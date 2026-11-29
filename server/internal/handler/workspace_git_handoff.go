@@ -203,7 +203,7 @@ func writeWorkspaceGitHandoffResponse(w http.ResponseWriter, row db.WorkspaceHan
 
 func writeWorkspaceGitHandoffStatus(w http.ResponseWriter, row db.WorkspaceHandoff, err error, progress protocol.WorkspaceTransferProgress) {
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "Git handoff not found")
+		writeError(w, http.StatusNotFound, workspaceGitHandoffNotFound)
 		return
 	}
 	if err != nil {

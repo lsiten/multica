@@ -46,6 +46,8 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	"document-comments/{id}":           func(f *privateRouteFixture, _ string) string { return f.documentComment() },
 	"meetings/{meetingId}":             func(f *privateRouteFixture, _ string) string { return f.meeting() },
 	"jev-decision-logs/{decisionId}":   func(f *privateRouteFixture, _ string) string { return f.jevDecision() },
+	"workspace-handoffs/{id}":          func(f *privateRouteFixture, caller string) string { return f.handoffReceipt(caller, false) },
+	"git-handoffs/{id}":                func(f *privateRouteFixture, caller string) string { return f.handoffReceipt(caller, true) },
 	"projects/{id}":                    func(f *privateRouteFixture, _ string) string { return f.projectID },
 	"resources/{resourceId}":           func(f *privateRouteFixture, _ string) string { return f.projectResource() },
 	"issue-views/{id}":                 func(f *privateRouteFixture, _ string) string { return f.projectView() },
@@ -82,6 +84,9 @@ type outsideProjectParam struct {
 var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"notification-bots/{id}":         {why: "a workspace notification delivery configuration, not a project object"},
 	"requests/{requestId}":           {why: "an ephemeral physical runtime desktop-control request, authorized by runtime ownership"},
+	"reports/{reportId}":             {why: "a report read within the separately authorized task", value: func(f *privateRouteFixture) string { return f.e2eReport() }},
+	"discover/{runtimeId}":           {why: "a workspace runtime queried for device inventory"},
+	"test-devices/{deviceId}":        {why: "a workspace-owned device registration, independent of any project"},
 	"participants/{memberType}":      {why: "a member type within the caller's gated chat session"},
 	"participants/{memberID}":        {why: "a participant within the caller's gated chat session"},
 	"revisions/{revision}":           {why: "a catalog revision number within the separately probed application", value: func(*privateRouteFixture) string { return "1" }},
@@ -153,10 +158,11 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 // routePrefixesNotProbed are route trees a member session cannot probe, each
 // with the reason.
 var routePrefixesNotProbed = map[string]string{
-	"/api/daemon/":           "daemon credentials: a runtime reaches the runs it executes, scoped by runtime ownership",
-	"/v1/":                   "Plugin API: plugin installation tokens only",
-	"/api/plugin-bridge/v1/": "plugin actions need an installed plugin, and the plugin API applies no project visibility yet (left as a decision in #10316)",
-	"/api/webhooks/":         "inbound webhooks, authenticated by their own token or signature",
+	"/api/daemon/":            "daemon credentials: a runtime reaches the runs it executes, scoped by runtime ownership",
+	"/v1/":                    "Plugin API: plugin installation tokens only",
+	"/api/plugin-bridge/v1/":  "plugin actions need an installed plugin, and the plugin API applies no project visibility yet (left as a decision in #10316)",
+	"/api/webhooks/":          "inbound webhooks, authenticated by their own token or signature",
+	"/api/e2e/device-bridge/": "an internal action authorized by its device reservation token",
 }
 
 // privateProjectRoutesNotProbed lists routes ("METHOD pattern") declaring a

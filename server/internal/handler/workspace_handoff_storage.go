@@ -126,7 +126,7 @@ func writeWorkspaceHandoffResponse(w http.ResponseWriter, row db.WorkspaceHandof
 
 func writeWorkspaceHandoffStatus(w http.ResponseWriter, row db.WorkspaceHandoff, err error, progress protocol.WorkspaceTransferProgress) {
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "workspace handoff not found")
+		writeError(w, http.StatusNotFound, workspaceHandoffNotFound)
 		return
 	}
 	if err != nil {

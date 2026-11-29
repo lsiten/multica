@@ -146,7 +146,7 @@ func gitHandoffStoredSides(row db.WorkspaceHandoff) (workspaceHandoffSides, bool
 func (h *Handler) reauthorizeWorkspaceGitHandoff(w http.ResponseWriter, r *http.Request, row db.WorkspaceHandoff, allowOfflineReceipt bool) (workspaceHandoffSides, bool) {
 	sides, ok := gitHandoffStoredSides(row)
 	if !ok {
-		writeError(w, http.StatusNotFound, "Git handoff not found")
+		writeError(w, http.StatusNotFound, workspaceGitHandoffNotFound)
 		return workspaceHandoffSides{}, false
 	}
 	actor := uuidToString(row.ActorID)
@@ -156,11 +156,13 @@ func (h *Handler) reauthorizeWorkspaceGitHandoff(w http.ResponseWriter, r *http.
 	}{{sides.source, false}, {sides.destination, true}} {
 		b := item.binding
 		endpoint := workspaceGitHandoffEndpoint{workspaceHandoffEndpoint: b.Endpoint, RepositoryResourceID: b.Git.RepositoryResourceID}
-		fresh, runtime, ok := h.resolveWorkspaceGitHandoffSide(w, r, workspaceGitHandoffLookup{
+		failure := &rpcResponseCapture{}
+		fresh, runtime, ok := h.resolveWorkspaceGitHandoffSide(failure, r, workspaceGitHandoffLookup{
 			actor: actor, destination: item.target, endpoint: endpoint, selection: b.Git.workspaceGitHandoffSelection,
 			allowOfflineReceipt: allowOfflineReceipt || workspaceGitHandoffTerminal(row.State),
 		})
 		if !ok {
+			writeWorkspaceHandoffScopeError(w, failure, workspaceGitHandoffNotFound)
 			return workspaceHandoffSides{}, false
 		}
 		if fresh.DirectoryKey != b.DirectoryKey || fresh.Path != b.Path || fresh.DirectoryRoot != b.DirectoryRoot ||

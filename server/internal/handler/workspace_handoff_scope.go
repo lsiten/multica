@@ -160,7 +160,7 @@ func (h *Handler) reauthorizeWorkspaceHandoff(w http.ResponseWriter, r *http.Req
 		return workspaceHandoffSides{}, false
 	}
 	if sides.source.Kind != "" || sides.destination.Kind != "" || sides.source.Git != nil || sides.destination.Git != nil {
-		writeError(w, http.StatusNotFound, "workspace handoff not found")
+		writeError(w, http.StatusNotFound, workspaceHandoffNotFound)
 		return workspaceHandoffSides{}, false
 	}
 	actor := uuidToString(row.ActorID)
@@ -168,10 +168,12 @@ func (h *Handler) reauthorizeWorkspaceHandoff(w http.ResponseWriter, r *http.Req
 		old         workspaceHandoffBinding
 		destination bool
 	}{{sides.source, false}, {sides.destination, true}} {
-		resolved, files, ok := h.resolveWorkspaceHandoffSide(w, r, workspaceHandoffLookup{
+		failure := &rpcResponseCapture{}
+		resolved, files, ok := h.resolveWorkspaceHandoffSide(failure, r, workspaceHandoffLookup{
 			actor: actor, endpoint: lookup.old.Endpoint, destination: lookup.destination, allowOfflineReceipt: allowOfflineReceipt,
 		})
 		if !ok {
+			writeWorkspaceHandoffScopeError(w, failure, workspaceHandoffNotFound)
 			return workspaceHandoffSides{}, false
 		}
 		if resolved.DirectoryKey != lookup.old.DirectoryKey || resolved.Path != lookup.old.Path || resolved.DirectoryRoot != lookup.old.DirectoryRoot || resolved.DaemonID != lookup.old.DaemonID {
