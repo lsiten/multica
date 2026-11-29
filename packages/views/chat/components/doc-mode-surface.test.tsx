@@ -1,18 +1,23 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import enCommon from "../../locales/en/common.json";
 import enChat from "../../locales/en/chat.json";
 import { useDocModeStore, useWorkspaceFileEditStore } from "@multica/core/chat";
-import type { ChatSessionFilesResponse } from "@multica/core/types";
+import type { ChatSessionFilesResponse, RuntimeDevice } from "@multica/core/types";
 import { DocModeSurface } from "./doc-mode-surface";
 import { applyReviewFileEdit, requestReviewPage } from "../../platform/local-review-pages";
-import { ApiError, setApiInstance } from "@multica/core/api";
+import { receiveWorkspaceDownload } from "../../platform/workspace-download";
+import { ApiClient, ApiError, setApiInstance } from "@multica/core/api";
+import { runtimeListOptions } from "@multica/core/runtimes/queries";
+import { warmWorkspaceReviewPeer } from "../../platform/workspace-review-peers";
+import { refreshWorkspaceDirectoryChanges } from "./workspace-directory-changes";
 
 const TEST_RESOURCES = { en: { common: enCommon, chat: enChat } };
+const FILE_REVISION = "a".repeat(64);
 beforeEach(() => useWorkspaceFileEditStore.setState({ pending: {} }));
 
 async function saveCheckpoint(note = "") {
@@ -74,6 +79,11 @@ vi.mock("../../platform/local-review-pages", async () => {
   };
 });
 
+vi.mock("../../platform/workspace-download", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../platform/workspace-download")>(),
+  receiveWorkspaceDownload: vi.fn(),
+}));
+
 // A controllable signed-in user: the Edit affordance is gated on a member (the
 // backend record handler also gates on requireUserID only), so the test drives
 // it directly rather than booting the whole auth store.
@@ -82,7 +92,7 @@ vi.mock("@multica/core/auth", () => ({
   useAuthStore: Object.assign(
     (selector?: (state: { user: unknown }) => unknown) =>
       selector ? selector({ user: authState.user }) : { user: authState.user },
-    { getState: () => ({ user: authState.user }) },
+    { getState: () => ({ user: authState.user, status: authState.user ? "authenticated" : "unauthenticated" }), subscribe: () => () => undefined },
   ),
   registerAuthStore: vi.fn(),
   createAuthStore: vi.fn(),
@@ -206,18 +216,21 @@ it("previews a project directory file without a run and keeps it read-only", asy
   expect(screen.queryByRole("button", { name: enChat.doc_mode.edit })).not.toBeInTheDocument();
 });
 
-function renderSurface(client = newClient()) {
+function renderSurface(client = newClient(), sessionId = "session-1", reactStrictMode = false) {
   return render(
     <QueryClientProvider client={client}>
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
-        <DocModeSurface wsId="ws-1" sessionId="session-1" />
+        <DocModeSurface wsId="ws-1" sessionId={sessionId} />
       </I18nProvider>
     </QueryClientProvider>,
+    { reactStrictMode },
   );
 }
 
 beforeEach(() => {
   vi.mocked(applyReviewFileEdit).mockClear();
+  vi.mocked(requestReviewPage).mockClear();
+  vi.mocked(receiveWorkspaceDownload).mockReset();
   Object.defineProperty(window, "desktopAPI", { configurable: true, value: undefined });
   vi.mocked(requestReviewPage).mockImplementation((input) =>
     Promise.resolve({ path: input.relative_path ?? ".", content: session.current.content }),
@@ -255,6 +268,65 @@ beforeEach(() => {
 });
 
 describe("DocModeSurface (workspace_file body + truncation notice)", () => {
+  it.each([
+    ["task", { taskId: "task-1", workDir: "/work" }, { task_id: "task-1", path: "/work" }],
+    ["project directory", { projectResourceId: "project-directory", workDir: "/project" }, { project_resource_id: "project-directory", path: "/project" }],
+  ] as const)("offers an explicit download for a stable %s file without readable preview content", async (_name, binding, expected) => {
+    authState.user = { id: "member" };
+    const file = {
+      kind: "workspace_file", id: "binary", label: "image.bin", fileId: "stable-id",
+      sessionId: "session-1", runtimeId: "rt-1", relativePath: "assets/image.bin", ...binding,
+    } as const;
+    useDocModeStore.getState().openDoc("session-1", file);
+    vi.mocked(requestReviewPage).mockRejectedValue(new Error("Binary file has no text preview"));
+    const pending = Promise.withResolvers<Blob>();
+    vi.mocked(receiveWorkspaceDownload).mockReturnValue(pending.promise);
+    renderSurface();
+
+    const button = await screen.findByRole("button", { name: enChat.doc_mode.download });
+    expect(receiveWorkspaceDownload).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(receiveWorkspaceDownload).toHaveBeenCalledExactlyOnceWith("ws-1", {
+      ...expected, file_id: "stable-id", runtime_id: "rt-1",
+    }, expect.any(AbortSignal));
+    const signal = vi.mocked(receiveWorkspaceDownload).mock.calls[0]?.[2];
+    expect(signal?.aborted).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: enChat.doc_mode.cancel_download }));
+    expect(signal?.aborted).toBe(true);
+    expect(screen.getByRole("button", { name: enChat.doc_mode.download })).toBeInTheDocument();
+    await act(async () => pending.resolve(new Blob()));
+  });
+
+  it("aborts a pending download when the document changes and suppresses any late save", async () => {
+    authState.user = { id: "member" };
+    const file = {
+      kind: "workspace_file", id: "binary", label: "old.bin", fileId: "old-id",
+      sessionId: "session-1", runtimeId: "rt-1", taskId: "task-1", relativePath: "old.bin",
+    } as const;
+    useDocModeStore.getState().openDoc("session-1", file);
+    const pending = Promise.withResolvers<Blob>();
+    vi.mocked(receiveWorkspaceDownload).mockReturnValue(pending.promise);
+    const createObjectURL = vi.fn(() => "blob:test");
+    class TestURL extends URL {
+      static createObjectURL = createObjectURL;
+    }
+    vi.stubGlobal("URL", TestURL);
+    try {
+      renderSurface();
+      fireEvent.click(await screen.findByRole("button", { name: enChat.doc_mode.download }));
+      const signal = vi.mocked(receiveWorkspaceDownload).mock.calls[0]?.[2];
+      act(() => {
+        useDocModeStore.getState().openDoc("session-1", { ...file, id: "next", fileId: "next-id", relativePath: "next.bin" });
+      });
+      expect(signal?.aborted).toBe(true);
+      await act(async () => pending.resolve(new Blob()));
+      expect(createObjectURL).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: enChat.doc_mode.download })).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each(["saved", "conflict", "failed"] as const)("keeps the newly selected document draft when an earlier workspace save returns %s", async (outcome) => {
     session.current.content = { ...session.current.content, has_more: false };
     let finish: () => void = () => { throw new Error("Save not started"); };
@@ -368,16 +440,91 @@ describe("DocModeSurface (workspace_file body + truncation notice)", () => {
       screen.getByText(enChat.doc_mode.truncated.replace("{{total}}", "100 KB")),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(requestReviewPage).toHaveBeenCalledTimes(1);
+    expect(requestReviewPage).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "file_content", offset: 0, limit: 64 * 1024 }),
+      expect.any(AbortSignal),
+    );
+    expect(screen.getByText(enChat.doc_mode.load_full_upgrade_required)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load full content" })).not.toBeInTheDocument();
   });
 
-  it("offers the original local file when the desktop path bridge is available", async () => {
-    const openPath = vi.fn().mockResolvedValue({ ok: true });
-    Object.defineProperty(window, "desktopAPI", { configurable: true, value: { openPath } });
+  it("keeps the bounded text visible while its first page refreshes", async () => {
+    const client = newClient();
+    openWorkspaceDoc();
+    renderSurface(client);
+    await screen.findByText("hello");
+
+    const refresh = Promise.withResolvers<Awaited<ReturnType<typeof requestReviewPage>>>();
+    vi.mocked(requestReviewPage).mockReturnValueOnce(refresh.promise);
+    void client.invalidateQueries({ queryKey: ["chat-workspace-file-content"] });
+    await waitFor(() => expect(requestReviewPage).toHaveBeenCalledTimes(2));
+
+    try {
+      expect(screen.getByText("hello")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    } finally {
+      await act(async () => refresh.resolve({ path: "src/app.ts", content: session.current.content }));
+    }
+  });
+
+  it("adopts a stable file ID from the bounded preview without repeating the first read", async () => {
+    const fileId = "a0e1ef62-cfab-4f92-a5cd-1e8714c51f8e";
+    vi.mocked(requestReviewPage).mockResolvedValue({
+      path: "src/app.ts", file_id: fileId, content_revision: FILE_REVISION, content: session.current.content,
+    });
     openWorkspaceDoc();
     renderSurface();
+
+    await screen.findByRole("button", { name: "Load full content" });
+    expect(useDocModeStore.getState().activeBySession["session-1"]?.fileId).toBe(fileId);
+    expect(requestReviewPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts a full load on document navigation and ignores its late response", async () => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof requestReviewPage>>>();
+    const continuationStarted = Promise.withResolvers<AbortSignal | undefined>();
+    const original = { path: "src/app.ts", content_revision: FILE_REVISION, content: { ...session.current.content, size: 11 } };
+    vi.mocked(requestReviewPage).mockImplementation(async (input, signal) => {
+      if (input.relative_path !== original.path) {
+        return { path: "src/next.ts", content: { ...original.content, text: "next", next_offset: 4, size: 4, has_more: false } };
+      }
+      if (input.offset === 0) return original;
+      continuationStarted.resolve(signal);
+      return pending.promise;
+    });
+    openWorkspaceDoc();
+    renderSurface();
+    fireEvent.click(await screen.findByRole("button", { name: "Load full content" }));
+    const continuationSignal = await continuationStarted.promise;
+
+    act(() => useDocModeStore.getState().openDoc("session-1", {
+      kind: "workspace_file", id: "task-1:src/next.ts", sessionId: "session-1",
+      taskId: "task-1", runtimeId: "rt-1", workDir: "/work", relativePath: "src/next.ts",
+    }));
+    expect(await screen.findByText("next")).toBeInTheDocument();
+    await act(async () => pending.resolve({
+      path: original.path,
+      content_revision: FILE_REVISION,
+      content: { ...original.content, text: " world", offset: 5, next_offset: 11, has_more: false },
+    }));
+
+    expect(screen.getByText("next")).toBeInTheDocument();
+    expect(continuationSignal?.aborted).toBe(true);
+  });
+
+  it("keeps a remote Office file in the workspace viewer even if a local path bridge is present", async () => {
+    const openPath = vi.fn().mockResolvedValue({ ok: true });
+    Object.defineProperty(window, "desktopAPI", { configurable: true, value: { openPath } });
+    useDocModeStore.getState().openDoc("session-1", {
+      kind: "workspace_file", id: "remote-office", sessionId: "session-1",
+      runtimeId: "remote-runtime", projectResourceId: "remote-directory", workDir: "/work", relativePath: "workbook.xlsx",
+    });
+    renderSurface();
     await screen.findByText("hello");
-    fireEvent.click(screen.getByRole("button", { name: "Open original file" }));
-    expect(openPath).toHaveBeenCalledWith("/work/src/app.ts");
+    expect(screen.queryByRole("button", { name: "Open original file" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open in Office" })).not.toBeInTheDocument();
+    expect(openPath).not.toHaveBeenCalled();
   });
 
   it("hides the truncation notice when the preview is complete", async () => {
@@ -391,40 +538,56 @@ describe("DocModeSurface (workspace_file body + truncation notice)", () => {
   });
 
   it("loads every page before enabling full workspace editing", async () => {
-    session.current.content = {
-      text: "hello",
-      encoding: "utf8",
-      offset: 0,
-      next_offset: 5,
-      size: 11,
-      has_more: true,
-    };
     vi.mocked(requestReviewPage).mockImplementation(async (input) => {
       const offset = input.action === "file_content" ? input.offset ?? 0 : 0;
       return {
         path: input.relative_path ?? ".",
+        content_revision: FILE_REVISION,
         content: {
-          text: offset === 0 ? "hello" : " world",
+          text: offset === 0 ? "hello\r\n" : "world",
           encoding: "utf8",
           offset,
-          next_offset: offset === 0 ? 5 : 11,
-          size: 11,
+          next_offset: offset === 0 ? 7 : 12,
+          size: 12,
           has_more: offset === 0,
         },
-      } as Awaited<ReturnType<typeof requestReviewPage>>;
+      };
     });
     openWorkspaceDoc();
     renderSurface();
     await screen.findByText("hello");
     fireEvent.click(screen.getByRole("button", { name: "Load full content" }));
-    await waitFor(() => {
-      expect(vi.mocked(requestReviewPage)).toHaveBeenCalledWith(
-        expect.objectContaining({ action: "file_content", offset: 5 }),
-      );
-    });
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     expect(screen.queryByRole("button", { name: "Load full content" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(await screen.findByTestId("doc-edit-input")).toHaveTextContent("hello world");
+    expect(requestReviewPage).toHaveBeenCalledTimes(2);
+    expect(requestReviewPage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: "file_content", offset: 7, snapshot_id: FILE_REVISION }),
+      expect.any(AbortSignal),
+    );
+    expect(await screen.findByTestId("doc-edit-input")).toHaveTextContent(/hello\s*world/);
+    editDocument("complete draft");
+    fireEvent.click(screen.getByRole("button", { name: "Apply to workspace file" }));
+    await waitFor(() => expect(applyReviewFileEdit).toHaveBeenCalledWith(expect.objectContaining({
+      edit_base: "hello\r\nworld", edit_new: "complete draft",
+    })));
+  });
+
+  it("keeps the preview read-only when a later page belongs to a different file revision", async () => {
+    vi.mocked(requestReviewPage).mockImplementation(async (input) => {
+      const offset = input.offset ?? 0;
+      return {
+        path: "src/app.ts",
+        content_revision: offset === 0 ? FILE_REVISION : "b".repeat(64),
+        content: { ...session.current.content, offset, size: 11, text: offset === 0 ? "hello" : " there", next_offset: offset === 0 ? 5 : 11, has_more: offset === 0 },
+      };
+    });
+    openWorkspaceDoc();
+    renderSurface();
+    fireEvent.click(await screen.findByRole("button", { name: "Load full content" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(enChat.doc_mode.load_full_failed);
+    expect(screen.getByText("hello")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
   });
 
   it("renders source files with syntax highlighting", async () => {
@@ -740,5 +903,812 @@ describe("DocModeSurface (requirement-doc human edit)", () => {
       note: "Resolved concurrent edits",
     });
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  });
+});
+
+const warmFile = {
+  kind: "workspace_file", id: "opened-file", sessionId: "session-1",
+  taskId: "219dc2af-ba55-4b4e-a11f-4b811ed20b46", runtimeId: "09b3675e-d4d9-44cc-992c-1e33f6860d00",
+  fileId: "fd125285-978f-4fc0-90ef-428e484f9fd5", directoryId: "c".repeat(64),
+  workDir: "/work", relativePath: "src/report.txt",
+} as const;
+
+it("restarts an open file's first preview request after an affected file change", async () => {
+  const client = newClient();
+  authState.user = { id: "reader" };
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof requestReviewPage>>>();
+  const page = (text: string) => ({
+    path: warmFile.relativePath, file_id: warmFile.fileId,
+    content: { encoding: "utf8" as const, text, offset: 0, next_offset: text.length, size: text.length, has_more: false },
+  });
+  vi.mocked(requestReviewPage).mockImplementationOnce(() => pending.promise).mockResolvedValue(page("Fresh preview"));
+  useDocModeStore.getState().openDoc("session-1", warmFile);
+  renderSurface(client, "session-1");
+  await waitFor(() => expect(requestReviewPage).toHaveBeenCalledOnce());
+  const originalSignal = vi.mocked(requestReviewPage).mock.calls[0]?.[1];
+
+  await act(async () => {
+    const refresh = refreshWorkspaceDirectoryChanges(client, "ws-1", [{
+      runtime_id: warmFile.runtimeId, task_id: warmFile.taskId, path: warmFile.workDir, paths: [warmFile.relativePath],
+    }]);
+    pending.resolve(page("Old preview"));
+    await refresh;
+  });
+  expect(originalSignal?.aborted).toBe(true);
+  expect(await screen.findByText("Fresh preview")).toBeInTheDocument();
+  expect(screen.queryByText("Old preview")).not.toBeInTheDocument();
+});
+
+it("reuses a registered file preview across chats and refreshes it for changes to that file", async () => {
+  const client = newClient();
+  const doc = {
+    kind: "workspace_file", id: "listed-file", relativePath: "notes.txt", fileId: warmFile.fileId,
+    runtimeId: warmFile.runtimeId, projectResourceId: "registered-directory", workDir: "/project",
+  } as const;
+  authState.user = { id: "reader" };
+  let body = "Original project notes";
+  vi.mocked(requestReviewPage).mockImplementation(async () => ({
+    path: doc.relativePath, file_id: doc.fileId,
+    content: { encoding: "utf8", text: body, offset: 0, next_offset: body.length, size: body.length, has_more: false },
+  }));
+  const open = (sessionId: string) => {
+    useDocModeStore.getState().openDoc(sessionId, { ...doc, sessionId });
+    return renderSurface(client, sessionId);
+  };
+  const first = open("session-1");
+  expect(await screen.findByText(body)).toBeInTheDocument();
+  first.unmount();
+
+  const second = open("session-2");
+  expect(await screen.findByText(body)).toBeInTheDocument();
+  expect(requestReviewPage).toHaveBeenCalledTimes(1);
+  body = "Updated project notes";
+  await act(() => refreshWorkspaceDirectoryChanges(client, "ws-1", [{
+    runtime_id: doc.runtimeId, project_resource_id: doc.projectResourceId, path: doc.workDir, paths: [doc.relativePath],
+  }]));
+  expect(await screen.findByText(body)).toBeInTheDocument();
+  expect(requestReviewPage).toHaveBeenCalledTimes(2);
+  second.unmount();
+
+  const reopened = open("session-1");
+  expect(await screen.findByText(body)).toBeInTheDocument();
+  expect(requestReviewPage).toHaveBeenCalledTimes(2);
+  reopened.unmount();
+
+  authState.user = { id: "different-reader" };
+  body = "Preview for a separate account";
+  open("session-1");
+  expect(await screen.findByText(body)).toBeInTheDocument();
+  expect(requestReviewPage).toHaveBeenCalledTimes(3);
+  expect(receiveWorkspaceDownload).not.toHaveBeenCalled();
+});
+const previewPrefix = "Warm bounded preview 😀\n";
+const boundedText = previewPrefix + "x".repeat(4096 - new TextEncoder().encode(previewPrefix).length);
+const totalSize = 4100;
+const warmAuthority = {
+  path: warmFile.relativePath, file_id: warmFile.fileId, directory_id: warmFile.directoryId,
+  directory_revision: 9, directory: false, size: totalSize, content_revision: FILE_REVISION,
+};
+const wirePreview = {
+  path: warmFile.relativePath, content_revision: FILE_REVISION,
+  content: { encoding: "utf8" as const, text: boundedText, offset: 0, next_offset: 4096, size: totalSize, has_more: true },
+};
+
+class PreviewChannel extends EventTarget {
+  readyState: RTCDataChannelState = "connecting";
+  readonly send = vi.fn<(message: string) => void>();
+  close() { this.readyState = "closed"; }
+  deliver(frame: unknown) { this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) })); }
+}
+
+class PreviewPeer extends EventTarget {
+  static peers: PreviewPeer[] = [];
+  static holdChannelOpen = false;
+  readonly channel = new PreviewChannel();
+  readonly iceGatheringState = "complete";
+  localDescription?: RTCSessionDescriptionInit;
+  constructor() { super(); PreviewPeer.peers.push(this); }
+  createDataChannel() { return this.channel; }
+  async createOffer(): Promise<RTCSessionDescriptionInit> { return { type: "offer", sdp: "browser offer" }; }
+  async setLocalDescription(offer: RTCSessionDescriptionInit) { this.localDescription = offer; }
+  async setRemoteDescription() {
+    if (!PreviewPeer.holdChannelOpen) this.openChannel();
+  }
+  openChannel() {
+    this.channel.readyState = "open";
+    this.channel.dispatchEvent(new Event("open"));
+  }
+  close() { this.channel.close(); }
+}
+
+async function preparePreviewFixture(options: {
+  readonly capabilities?: readonly string[];
+  readonly connect?: boolean;
+  readonly projectResourceId?: string;
+  readonly authority?: (init: RequestInit) => Promise<Response>;
+  readonly runtimeRead?: (runtime: RuntimeDevice) => Promise<Response>;
+} = {}) {
+  const { capabilities = ["workspace-review-peer-v1", "workspace-review-preview-v1", "workspace-item-v1"], connect = true,
+    authority = () => Promise.resolve(Response.json(warmAuthority)) } = options;
+  authState.user = { id: "account" };
+  const client = newClient();
+  const runtime: RuntimeDevice = {
+    id: warmFile.runtimeId, daemon_id: "fixture-runtime", status: "online", owner_id: "account", name: "Fixture runtime",
+    workspace_id: "ws-1", runtime_mode: "local", provider: "codex", launch_header: "", device_info: "test-host",
+    visibility: "private", last_seen_at: null, created_at: "2026-01-01", updated_at: "2026-01-01", metadata: { capabilities },
+  };
+  if (!options.runtimeRead) client.setQueryData(runtimeListOptions("ws-1").queryKey, [runtime]);
+  const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async (url, init) => {
+    if (url.endsWith("/mirror/config")) return Response.json({ ice_servers: [] });
+    if (url.endsWith("/workspace-item")) return authority(init);
+    if (new URL(url).pathname === "/api/runtimes" && options.runtimeRead) return options.runtimeRead(runtime);
+    if (new URL(url).pathname.endsWith("/workspace-peer")) {
+      if (JSON.parse(String(init.body)).action === "close") return new Response(null, { status: 204 });
+      return Response.json({ sdp: { type: "answer", sdp: "runtime answer" }, session_id: "973dcf54-cde2-4a1b-808c-ebd6220bac85", expires_at: new Date(Date.now() + 60_000).toISOString() });
+    }
+    return Response.json([]);
+  });
+  vi.stubGlobal("fetch", fetch);
+  vi.stubGlobal("RTCPeerConnection", PreviewPeer);
+  const transport = new ApiClient("https://api.test");
+  transport.setToken("test-credential");
+  setApiInstance(transport);
+  const itemCalls = () => fetch.mock.calls.filter(([url]) => url.endsWith("/workspace-item"));
+  vi.mocked(requestReviewPage).mockImplementation(async (input) => ({
+    ...warmAuthority, path: input.relative_path ?? warmFile.relativePath,
+    file_id: input.file_id, content_revision: input.snapshot_id,
+    content: { ...session.current.content, text: "Protected HTTPS fallback", next_offset: 24, size: 24, has_more: false },
+  }));
+  const source = options.projectResourceId ? { project_resource_id: options.projectResourceId } : { task_id: warmFile.taskId };
+  const scope = { workspaceId: "ws-1", target: { ...source, runtime_id: warmFile.runtimeId, path: warmFile.workDir, scope: "checkout" } } as const;
+  if (connect) {
+    warmWorkspaceReviewPeer(scope);
+    await waitFor(() => expect(PreviewPeer.peers[0]?.channel.readyState).toBe("open"));
+  }
+  return { client, itemCalls, channel: PreviewPeer.peers[0]?.channel };
+}
+
+describe("DocModeSurface explicit warm previews", () => {
+  afterEach(() => {
+    setApiInstance(new ApiClient("https://api.test"));
+    PreviewPeer.peers = [];
+    PreviewPeer.holdChannelOpen = false;
+    vi.unstubAllGlobals();
+  });
+
+  it("opens a warm preview with one identity request during a Strict Mode resubscription", async () => {
+    const { client, channel, itemCalls } = await preparePreviewFixture();
+    useDocModeStore.getState().openDoc("session-1", warmFile);
+    renderSurface(client, "session-1", true);
+
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledOnce());
+    act(() => channel?.deliver({ id: 1, result: wirePreview }));
+    expect(await screen.findByText(/Warm bounded preview/)).toBeInTheDocument();
+    expect(itemCalls()).toHaveLength(1);
+    expect(requestReviewPage).not.toHaveBeenCalled();
+  });
+
+  it("waits for runtime capabilities before reading a restored document", async () => {
+    const releaseRuntimeList = Promise.withResolvers<void>();
+    const runtimeRead = vi.fn(async (runtime: RuntimeDevice) => {
+      await releaseRuntimeList.promise;
+      return Response.json([runtime]);
+    });
+    const { client, itemCalls } = await preparePreviewFixture({ connect: false, runtimeRead });
+    useDocModeStore.getState().openDoc("session-1", warmFile);
+    renderSurface(client);
+    expect(requestReviewPage).not.toHaveBeenCalled();
+    await waitFor(() => expect(runtimeRead).toHaveBeenCalledOnce());
+    expect(requestReviewPage).not.toHaveBeenCalled();
+    expect(itemCalls()).toHaveLength(0);
+
+    await act(async () => releaseRuntimeList.resolve());
+    await waitFor(() => expect(PreviewPeer.peers[0]?.channel.send).toHaveBeenCalledOnce());
+    act(() => PreviewPeer.peers[0]?.channel.deliver({ id: 1, result: wirePreview }));
+    expect(await screen.findByText(/Warm bounded preview/)).toBeInTheDocument();
+    expect(requestReviewPage).not.toHaveBeenCalled();
+  });
+
+  it("opens a supported cold preview over the pending channel rather than fetching its body through HTTPS", async () => {
+    const { client, itemCalls } = await preparePreviewFixture({ connect: false });
+    PreviewPeer.holdChannelOpen = true;
+    useDocModeStore.getState().openDoc("session-1", warmFile);
+    renderSurface(client);
+    await waitFor(() => expect(itemCalls()).toHaveLength(1));
+    await waitFor(() => expect(PreviewPeer.peers).toHaveLength(1));
+    const peer = PreviewPeer.peers[0];
+    if (!peer) throw new Error("Missing preview peer");
+    expect(peer.channel.send).not.toHaveBeenCalled();
+    expect(requestReviewPage).not.toHaveBeenCalled();
+    act(() => peer.openChannel());
+    await waitFor(() => expect(peer.channel.send).toHaveBeenCalledOnce());
+    act(() => peer.channel.deliver({ id: 1, result: wirePreview }));
+    expect(await screen.findByText(/Warm bounded preview/)).toBeInTheDocument();
+    expect(requestReviewPage).not.toHaveBeenCalled();
+    expect(receiveWorkspaceDownload).not.toHaveBeenCalled();
+  });
+
+  it.each(["matching directory", "changed directory", "canceled"] as const)("resolves a binary file only on explicit download (%s)", async (outcome) => {
+    const relativePath = "assets/image.bin";
+    const projectResourceId = "cc9875e2-fa26-415d-9f7c-f64e55a3d8bc";
+    const downloadRuntimeId = "225e32b4-6c38-45dd-8675-a70d0d1c8cca";
+    const unresolved = Promise.withResolvers<Response>();
+    const { client, itemCalls } = await preparePreviewFixture({
+      connect: false, capabilities: [],
+      authority: async () => outcome === "canceled" ? unresolved.promise : Response.json({
+        ...warmAuthority, path: relativePath, directory_id: outcome === "changed directory" ? "d".repeat(64) : warmFile.directoryId,
+      }),
+    });
+    const runtimesKey = runtimeListOptions("ws-1").queryKey;
+    const [runtime] = client.getQueryData(runtimesKey) ?? [];
+    if (!runtime) throw new TypeError("Expected the browsing runtime");
+    const sender = { ...runtime, id: downloadRuntimeId, metadata: {
+      capabilities: ["workspace-transfer-download-v1", "workspace-transfer-download-revision-v1", "workspace-item-v1"],
+    } };
+    client.setQueryData(runtimesKey, [
+      runtime,
+      { ...sender, id: "wrong-owner", owner_id: "other" },
+      { ...sender, id: "wrong-daemon", daemon_id: "other" },
+      { ...sender, id: "unversioned", metadata: { capabilities: ["workspace-transfer-download-v1", "workspace-item-v1"] } },
+      sender,
+    ]);
+    useDocModeStore.getState().openDoc("session-1", {
+      ...warmFile, relativePath, projectResourceId, taskId: undefined, fileId: undefined,
+    });
+    vi.mocked(requestReviewPage).mockRejectedValue(new Error("Binary file has no text preview"));
+    const pending = Promise.withResolvers<Blob>();
+    vi.mocked(receiveWorkspaceDownload).mockReturnValue(pending.promise);
+    renderSurface(client);
+    await screen.findByRole("button", { name: enChat.doc_mode.retry });
+    expect(itemCalls()).toHaveLength(0);
+    expect(receiveWorkspaceDownload).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: enChat.doc_mode.download }));
+    await waitFor(() => expect(itemCalls()).toHaveLength(1));
+    expect(JSON.parse(String(itemCalls()[0]?.[1].body))).toEqual({
+      runtime_id: downloadRuntimeId, project_resource_id: projectResourceId, path: warmFile.workDir, relative_path: relativePath,
+    });
+    if (outcome === "canceled") {
+      fireEvent.click(screen.getByRole("button", { name: enChat.doc_mode.cancel_download }));
+      expect(itemCalls()[0]?.[1].signal?.aborted).toBe(true);
+      await act(async () => unresolved.resolve(Response.json({ ...warmAuthority, path: relativePath })));
+      expect(receiveWorkspaceDownload).not.toHaveBeenCalled();
+    } else if (outcome === "changed directory") {
+      await screen.findByRole("button", { name: enChat.doc_mode.download });
+      expect(receiveWorkspaceDownload).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() => expect(receiveWorkspaceDownload).toHaveBeenCalledExactlyOnceWith("ws-1", {
+        runtime_id: downloadRuntimeId, project_resource_id: projectResourceId, path: warmFile.workDir,
+        file_id: warmFile.fileId, snapshot_id: FILE_REVISION,
+      }, expect.any(AbortSignal)));
+      fireEvent.click(screen.getByRole("button", { name: enChat.doc_mode.cancel_download }));
+      await act(async () => pending.resolve(new Blob()));
+    }
+  });
+
+  it("reuses the preview body after reauthorizing a shallow registered file in another chat", async () => {
+    const projectResourceId = "cc9875e2-fa26-415d-9f7c-f64e55a3d8bc";
+    let revision = FILE_REVISION;
+    const { client, channel, itemCalls } = await preparePreviewFixture({
+      projectResourceId, authority: async () => Response.json({ ...warmAuthority, content_revision: revision }),
+    });
+    const open = (sessionId: string) => {
+      useDocModeStore.getState().openDoc(sessionId, { ...warmFile, projectResourceId, sessionId, taskId: undefined, fileId: undefined });
+      return renderSurface(client, sessionId);
+    };
+    const first = open("session-1");
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledOnce());
+    act(() => channel?.deliver({ id: 1, result: wirePreview }));
+    expect(await screen.findByText(/Warm bounded preview/)).toBeInTheDocument();
+    first.unmount();
+
+    const second = open("session-2");
+    await waitFor(() => expect(itemCalls()).toHaveLength(2));
+    expect(await screen.findByText(/Warm bounded preview/)).toBeInTheDocument();
+    expect(channel?.send).toHaveBeenCalledTimes(1);
+    second.unmount();
+
+    revision = "c".repeat(64);
+    open("session-3");
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/Warm bounded preview/)).not.toBeInTheDocument();
+    const changed = `Revised file body${"x".repeat(4096 - "Revised file body".length)}`;
+    act(() => channel?.deliver({ id: 2, result: {
+      ...wirePreview, content_revision: revision, content: { ...wirePreview.content, text: changed },
+    } }));
+    expect(await screen.findByText(/Revised file body/)).toBeInTheDocument();
+    expect(itemCalls()).toHaveLength(3);
+    expect(requestReviewPage).not.toHaveBeenCalled();
+    expect(receiveWorkspaceDownload).not.toHaveBeenCalled();
+  });
+
+  it("authorizes a selected file once and reads the bounded preview through owning-runtime IPC", async () => {
+    const { client, itemCalls } = await preparePreviewFixture({ connect: false });
+    const localRead = vi.fn().mockResolvedValue(wirePreview);
+    vi.stubGlobal("daemonAPI", {
+      getStatus: async () => ({ state: "running", daemonId: "fixture-runtime" }),
+      readLocalReviewPage: localRead,
+    });
+    useDocModeStore.getState().openDoc("session-1", warmFile);
+    renderSurface(client);
+    expect(await screen.findByText(/Warm bounded preview/)).toBeInTheDocument();
+    expect(itemCalls()).toHaveLength(1);
+    expect(localRead).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      workspace_id: "ws-1", task_id: warmFile.taskId, runtime_id: warmFile.runtimeId, path: warmFile.workDir,
+      relative_path: warmFile.relativePath, action: "file_content", scope: "run", limit: 4096, snapshot_id: FILE_REVISION,
+    }), expect.any(String));
+    expect(PreviewPeer.peers).toHaveLength(0);
+    expect(requestReviewPage).not.toHaveBeenCalled();
+  });
+
+  it("pins an explicit download to the displayed revision without another file lookup", async () => {
+    const { client, itemCalls, channel } = await preparePreviewFixture();
+    useDocModeStore.getState().openDoc("session-1", warmFile);
+    const pending = Promise.withResolvers<Blob>();
+    vi.mocked(receiveWorkspaceDownload).mockReturnValue(pending.promise);
+    renderSurface(client);
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledOnce());
+    act(() => channel?.deliver({ id: 1, result: wirePreview }));
+    expect(await screen.findByText(/Warm bounded preview/)).toBeInTheDocument();
+    expect(receiveWorkspaceDownload).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: enChat.doc_mode.download }));
+    expect(receiveWorkspaceDownload).toHaveBeenCalledExactlyOnceWith("ws-1", {
+      runtime_id: warmFile.runtimeId, task_id: warmFile.taskId, file_id: warmFile.fileId,
+      path: warmFile.workDir, snapshot_id: FILE_REVISION,
+    }, expect.any(AbortSignal));
+    expect(itemCalls()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: enChat.doc_mode.cancel_download }));
+    await act(async () => pending.resolve(new Blob()));
+  });
+
+  it("opens a search match inside the warm preview without reading the HTTPS body", async () => {
+    const { client, channel, itemCalls } = await preparePreviewFixture();
+    useDocModeStore.getState().openDoc("session-1", warmFile, { offset: 5, text: "bounded", line: 1 });
+    renderSurface(client);
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledOnce());
+    act(() => channel?.deliver({ id: 1, result: wirePreview }));
+    expect(await screen.findByText("bounded", { selector: "mark" })).toBeInTheDocument();
+    expect(itemCalls()).toHaveLength(1);
+    expect(requestReviewPage).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(screen.queryByText("bounded", { selector: "mark" })).not.toBeInTheDocument());
+    expect(screen.getByText(/Warm bounded preview/)).toBeInTheDocument();
+    expect(channel?.send).toHaveBeenCalledOnce();
+    expect(requestReviewPage).not.toHaveBeenCalled();
+  });
+
+  it("loads a deeper search match after the same file's warm prefix was cached", async () => {
+    const { client, channel, itemCalls } = await preparePreviewFixture();
+    useDocModeStore.getState().openDoc("session-1", warmFile);
+    renderSurface(client);
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledOnce());
+    act(() => channel?.deliver({ id: 1, result: wirePreview }));
+    expect(await screen.findByText(/Warm bounded preview/)).toBeInTheDocument();
+
+    const offset = 5_000;
+    const text = "deep match";
+    const body = "x".repeat(offset) + text;
+    vi.mocked(requestReviewPage).mockResolvedValueOnce({
+      ...warmAuthority,
+      content: { ...wirePreview.content, text: body, size: body.length, next_offset: body.length, has_more: false },
+    });
+    act(() => useDocModeStore.getState().openDoc("session-1", warmFile, { offset, text, line: 1 }));
+    expect(await screen.findByText(text, { selector: "mark" })).toBeInTheDocument();
+    expect(requestReviewPage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      action: "file_content", file_id: warmFile.fileId, offset: 0, limit: 65536,
+    }), expect.any(AbortSignal));
+    expect(channel?.send).toHaveBeenCalledOnce();
+    expect(itemCalls()).toHaveLength(1);
+  });
+
+  it("pins the compatibility read when UTF-8 fills the warm page before the search match", async () => {
+    const prefix = "界".repeat(1_365) + "a";
+    const offset = 1_500;
+    const text = "after prefix";
+    const body = prefix + "x".repeat(offset - prefix.length) + text;
+    const size = new TextEncoder().encode(body).length;
+    const { client, channel } = await preparePreviewFixture({
+      authority: async () => Response.json({ ...warmAuthority, size }),
+    });
+    vi.mocked(requestReviewPage).mockResolvedValueOnce({
+      ...warmAuthority,
+      content: { ...wirePreview.content, text: body, size, next_offset: size, has_more: false },
+    });
+    useDocModeStore.getState().openDoc("session-1", warmFile, { offset, text, line: 1 });
+    renderSurface(client);
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledOnce());
+    act(() => channel?.deliver({
+      id: 1, result: { ...wirePreview, content: { ...wirePreview.content, text: prefix, size } },
+    }));
+    expect(await screen.findByText(text, { selector: "mark" })).toBeInTheDocument();
+    expect(requestReviewPage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      action: "file_content", file_id: warmFile.fileId, snapshot_id: FILE_REVISION,
+    }), expect.any(AbortSignal));
+  });
+
+  it("reads through a multibyte search match over the same peer without a full download", async () => {
+    const prefix = "界".repeat(1_365);
+    const offset = 4_500;
+    const text = "deep match";
+    const remainder = "🙂" + "x".repeat(offset - prefix.length - 2) + text;
+    const bytes = new TextEncoder();
+    const nextOffset = bytes.encode(prefix).length;
+    const size = nextOffset + 4096 + 500;
+    const { client, channel, itemCalls } = await preparePreviewFixture({
+      capabilities: ["workspace-review-peer-v1", "workspace-review-preview-v1", "workspace-review-preview-ranges-v1", "workspace-item-v1"],
+      authority: async () => Response.json({ ...warmAuthority, size }),
+    });
+    useDocModeStore.getState().openDoc("session-1", warmFile, { offset, text, line: 1 });
+    renderSurface(client);
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledTimes(1));
+    act(() => channel?.deliver({ id: 1, result: {
+      ...wirePreview, content: { ...wirePreview.content, text: prefix, next_offset: nextOffset, size },
+    } }));
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(channel?.send.mock.lastCall?.[0] ?? "{}")).toEqual({
+      id: 2, op: "file.preview", path: warmFile.relativePath, limit: 4096, content_revision: FILE_REVISION, preview_offset: nextOffset,
+    });
+    const page = remainder + "z".repeat(4096 - bytes.encode(remainder).length);
+    act(() => channel?.deliver({ id: 2, result: { ...wirePreview, content: {
+      ...wirePreview.content, text: page, offset: nextOffset, next_offset: nextOffset + 4096, size,
+    } } }));
+    expect(await screen.findByText(text, { selector: "mark" })).toBeInTheDocument();
+    expect(itemCalls()).toHaveLength(1);
+    expect(channel?.send).toHaveBeenCalledTimes(2);
+    expect(requestReviewPage).not.toHaveBeenCalled();
+    expect(receiveWorkspaceDownload).not.toHaveBeenCalled();
+  });
+
+  it("reads no bodies until selection, then shows one revision-pinned 4 KiB preview and keeps explicit full ranges", async () => {
+    const { client, itemCalls, channel } = await preparePreviewFixture();
+    renderSurface(client);
+    expect(itemCalls()).toEqual([]);
+    expect(channel?.send).not.toHaveBeenCalled();
+    expect(requestReviewPage).not.toHaveBeenCalled();
+    act(() => useDocModeStore.getState().openDoc("session-1", warmFile));
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledOnce());
+    expect(itemCalls()).toHaveLength(1);
+    expect(JSON.parse(String(itemCalls()[0]?.[1].body))).toEqual({
+      task_id: warmFile.taskId, runtime_id: warmFile.runtimeId, path: warmFile.workDir, relative_path: warmFile.relativePath,
+    });
+    expect(JSON.parse(channel?.send.mock.lastCall?.[0] ?? "{}")).toEqual({
+      id: 1, op: "file.preview", path: warmFile.relativePath, limit: 4096, content_revision: FILE_REVISION,
+    });
+    act(() => channel?.deliver({ id: 1, result: wirePreview }));
+    const full = await screen.findByRole("button", { name: "Load full content" });
+    expect(screen.getByText(/Warm bounded preview/)).toBeInTheDocument();
+    expect(requestReviewPage).not.toHaveBeenCalled();
+    vi.mocked(requestReviewPage).mockResolvedValueOnce({
+      ...warmAuthority, content: { encoding: "utf8", text: "tail", offset: 4096, next_offset: totalSize, size: totalSize, has_more: false },
+    });
+    fireEvent.click(full);
+    expect(await screen.findByText(/x+tail/)).toBeInTheDocument();
+    expect(requestReviewPage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      action: "file_content", offset: 4096, snapshot_id: FILE_REVISION, file_id: warmFile.fileId,
+    }), expect.any(AbortSignal));
+  });
+
+  it("opens a deep search result from one pinned 4 KiB window", async () => {
+    const byteOffset = 16000;
+    const size = byteOffset + 4096;
+    const { client, channel, itemCalls } = await preparePreviewFixture({
+      authority: async () => Response.json({ ...warmAuthority, size }),
+    });
+    useDocModeStore.getState().openDoc("session-1", warmFile, {
+      offset: 15998, line: 2, text: "deep match",
+      window: { revision: FILE_REVISION, byteOffset, matchOffset: 0, column: 1 },
+    });
+    renderSurface(client);
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledOnce());
+    expect(JSON.parse(channel?.send.mock.lastCall?.[0] ?? "{}")).toEqual({
+      id: 1, op: "file.preview", path: warmFile.relativePath, limit: 4096, content_revision: FILE_REVISION, preview_offset: byteOffset,
+    });
+    act(() => channel?.deliver({ id: 1, result: { ...wirePreview, content: {
+      ...wirePreview.content, text: "deep match".padEnd(4096, "x"), size, offset: byteOffset, next_offset: size, has_more: false,
+    } } }));
+    expect(await screen.findByText("deep match", { selector: "mark" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(itemCalls()).toHaveLength(1);
+    expect(requestReviewPage).not.toHaveBeenCalled();
+    expect(receiveWorkspaceDownload).not.toHaveBeenCalled();
+  });
+
+  it("does not read replacement bytes when a clicked search result is stale", async () => {
+    const { client, channel, itemCalls } = await preparePreviewFixture();
+    useDocModeStore.getState().openDoc("session-1", warmFile, {
+      offset: 100, line: 2, text: "old match",
+      window: { revision: "b".repeat(64), byteOffset: 100, matchOffset: 0, column: 1 },
+    });
+    renderSurface(client);
+    expect(await screen.findByRole("alert")).toHaveTextContent(enChat.doc_file_list.search_failed);
+    expect(itemCalls()).toHaveLength(1);
+    expect(channel?.send).not.toHaveBeenCalled();
+    expect(requestReviewPage).not.toHaveBeenCalled();
+    expect(await screen.findByRole("button", { name: "Preview" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["returned revision", { ...wirePreview, content_revision: "b".repeat(64) }],
+    ["returned path", { ...wirePreview, path: "other/report.txt" }],
+    ["UTF-8 byte count", { ...wirePreview, content: { ...wirePreview.content, text: "用".repeat(4096) } }],
+    ["unsupported binary", null],
+  ] as const)("keeps the protected fallback after an invalid %s", async (_reason, result) => {
+    const { client, channel, itemCalls } = await preparePreviewFixture();
+    useDocModeStore.getState().openDoc("session-1", warmFile);
+    renderSurface(client);
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledOnce());
+    act(() => channel?.deliver(result ? { id: 1, result } : { id: 1, error: "failed" }));
+    expect(await screen.findByText("Protected HTTPS fallback")).toBeInTheDocument();
+    expect(screen.queryByText(/Warm bounded preview/)).not.toBeInTheDocument();
+    expect(itemCalls()).toHaveLength(1);
+    expect(requestReviewPage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      action: "file_content", offset: 0, limit: 65536, file_id: warmFile.fileId, snapshot_id: FILE_REVISION,
+    }), expect.any(AbortSignal));
+  });
+
+  it("leaves a revision conflict for explicit retry without authorizing a second preview", async () => {
+    const { client, channel, itemCalls } = await preparePreviewFixture();
+    client.setDefaultOptions({ queries: { retry: 1, retryDelay: 0 } });
+    vi.mocked(requestReviewPage).mockRejectedValueOnce(new Error("Workspace file revision mismatch"));
+    useDocModeStore.getState().openDoc("session-1", warmFile);
+    renderSurface(client);
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledOnce());
+    act(() => channel?.deliver({ id: 1, error: "failed" }));
+
+    expect(await screen.findByRole("button", { name: enChat.doc_mode.retry })).toBeInTheDocument();
+    expect(itemCalls()).toHaveLength(1);
+    expect(requestReviewPage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      file_id: warmFile.fileId, snapshot_id: FILE_REVISION,
+    }), expect.any(AbortSignal));
+    expect(screen.queryByText("Protected HTTPS fallback")).not.toBeInTheDocument();
+  });
+
+  it("does not relay a preview whose version was rejected by the peer", async () => {
+    const { client, channel, itemCalls } = await preparePreviewFixture();
+    useDocModeStore.getState().openDoc("session-1", warmFile);
+    renderSurface(client);
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledOnce());
+    act(() => channel?.deliver({ id: 1, result: { file_changed: true } }));
+
+    expect(await screen.findByRole("button", { name: enChat.doc_mode.retry })).toBeInTheDocument();
+    expect(itemCalls()).toHaveLength(1);
+    expect(requestReviewPage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["file ID", warmFile, { ...warmAuthority, file_id: "973dcf54-cde2-4a1b-808c-ebd6220bac85" }],
+    ["directory ID", { ...warmFile, fileId: undefined }, { ...warmAuthority, directory_id: "d".repeat(64) }],
+    ["entry type", warmFile, { ...warmAuthority, directory: true, size: undefined, content_revision: undefined }],
+  ] as const)("does not read a body when authority disagrees on the selected %s", async (_reason, selection, authority) => {
+    const { client, channel, itemCalls } = await preparePreviewFixture({ authority: () => Promise.resolve(Response.json(authority)) });
+    useDocModeStore.getState().openDoc("session-1", selection);
+    renderSurface(client);
+    expect(await screen.findByRole("button", { name: enChat.doc_mode.retry })).toBeInTheDocument();
+    expect(screen.queryByText("Protected HTTPS fallback")).not.toBeInTheDocument();
+    expect(itemCalls()).toHaveLength(1);
+    expect(channel?.send).not.toHaveBeenCalled();
+    expect(requestReviewPage).not.toHaveBeenCalled();
+  });
+
+  it("pins HTTPS to the authorized file ID when the runtime omits its content revision", async () => {
+    const { client, channel, itemCalls } = await preparePreviewFixture({
+      authority: async () => Response.json({ ...warmAuthority, content_revision: undefined }),
+    });
+    useDocModeStore.getState().openDoc("session-1", { ...warmFile, fileId: undefined });
+    renderSurface(client);
+    expect(await screen.findByText("Protected HTTPS fallback")).toBeInTheDocument();
+    expect(itemCalls()).toHaveLength(1);
+    expect(channel?.send).not.toHaveBeenCalled();
+    expect(requestReviewPage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      action: "file_content", offset: 0, limit: 65536, file_id: warmFile.fileId, snapshot_id: undefined,
+    }), expect.any(AbortSignal));
+  });
+
+  it.each([
+    ["cold connection with an older runtime", { connect: false, capabilities: ["workspace-review-peer-v1", "workspace-item-v1"] }],
+    ["warm connection with an older runtime", { capabilities: ["workspace-review-peer-v1", "workspace-item-v1"] }],
+  ] as const)("uses HTTPS directly on a %s without an item lookup", async (_reason, options) => {
+    const { client, itemCalls, channel } = await preparePreviewFixture(options);
+    useDocModeStore.getState().openDoc("session-1", warmFile);
+    renderSurface(client);
+    expect(await screen.findByText("Protected HTTPS fallback")).toBeInTheDocument();
+    expect(itemCalls()).toEqual([]);
+    if (channel) expect(channel.send).not.toHaveBeenCalled();
+    else expect(PreviewPeer.peers).toHaveLength(0);
+    expect(requestReviewPage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: "file_content", offset: 0, limit: 65536 }), expect.any(AbortSignal));
+  });
+
+  it("aborts the selected identity request on deselection and discards a late identity", async () => {
+    const response = Promise.withResolvers<Response>();
+    const { client, channel, itemCalls } = await preparePreviewFixture({ authority: () => response.promise });
+    useDocModeStore.getState().openDoc("session-1", warmFile);
+    renderSurface(client);
+    await waitFor(() => expect(itemCalls()).toHaveLength(1));
+    const signal = itemCalls()[0]?.[1].signal;
+    act(() => useDocModeStore.getState().selectChat("session-1"));
+    expect(signal?.aborted).toBe(true);
+    await act(async () => response.resolve(Response.json(warmAuthority)));
+    expect(channel?.send).not.toHaveBeenCalled();
+    expect(requestReviewPage).not.toHaveBeenCalled();
+  });
+
+  it("discards an in-flight preview on deselection without closing the channel or replaying the read", async () => {
+    const { client, channel } = await preparePreviewFixture();
+    useDocModeStore.getState().openDoc("session-1", warmFile);
+    renderSurface(client);
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledOnce());
+    act(() => useDocModeStore.getState().selectChat("session-1"));
+    await act(async () => channel?.deliver({ id: 1, result: wirePreview }));
+    expect(channel?.readyState).toBe("open");
+    expect(screen.queryByText(/Warm bounded preview/)).not.toBeInTheDocument();
+    expect(requestReviewPage).not.toHaveBeenCalled();
+  });
+
+  it("aborts the HTTPS preview after an unavailable peer response and ignores its late result", async () => {
+    const { client, channel } = await preparePreviewFixture();
+    const response = Promise.withResolvers<Awaited<ReturnType<typeof requestReviewPage>>>();
+    vi.mocked(requestReviewPage).mockReturnValueOnce(response.promise);
+    useDocModeStore.getState().openDoc("session-1", warmFile);
+    renderSurface(client);
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledOnce());
+    act(() => channel?.deliver({ id: 1, error: "failed" }));
+    await waitFor(() => expect(requestReviewPage).toHaveBeenCalledOnce());
+    const signal = vi.mocked(requestReviewPage).mock.lastCall?.[1];
+    act(() => useDocModeStore.getState().selectChat("session-1"));
+    expect(signal?.aborted).toBe(true);
+    await act(async () => response.resolve({ ...warmAuthority, content: { ...wirePreview.content, text: "Late protected preview" } }));
+    expect(screen.queryByText("Late protected preview")).not.toBeInTheDocument();
+  });
+
+  const directDownloadCapabilities = ["workspace-review-peer-v1", "workspace-review-preview-v1", "workspace-item-v1", "workspace-transfer-download-v1"] as const;
+
+  async function openDirectDownloadPreview(fixture: Awaited<ReturnType<typeof preparePreviewFixture>>, preview = wirePreview) {
+    const { client, channel } = fixture;
+    useDocModeStore.getState().openDoc("session-1", warmFile);
+    renderSurface(client);
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledOnce());
+    act(() => channel?.deliver({ id: 1, result: preview }));
+    return screen.findByRole("button", { name: "Load full content" });
+  }
+
+  it("loads full registered text from a compatible sender without changing the preview runtime", async () => {
+    const projectResourceId = "cc9875e2-fa26-415d-9f7c-f64e55a3d8bc";
+    const senderId = "225e32b4-6c38-45dd-8675-a70d0d1c8cca";
+    const { client, channel, itemCalls } = await preparePreviewFixture({ projectResourceId });
+    const runtimesKey = runtimeListOptions("ws-1").queryKey;
+    const [runtime] = client.getQueryData(runtimesKey) ?? [];
+    if (!runtime) throw new TypeError("Expected the browsing runtime");
+    client.setQueryData(runtimesKey, [runtime, {
+      ...runtime, id: senderId, metadata: {
+        capabilities: ["workspace-transfer-download-v1", "workspace-transfer-download-revision-v1"],
+      },
+    }]);
+    useDocModeStore.getState().openDoc("session-1", { ...warmFile, projectResourceId, taskId: undefined });
+    vi.mocked(receiveWorkspaceDownload).mockResolvedValueOnce(await new Response(`${boundedText}tail`).blob());
+    renderSurface(client);
+    await waitFor(() => expect(channel?.send).toHaveBeenCalledOnce());
+    act(() => channel?.deliver({ id: 1, result: wirePreview }));
+    const full = await screen.findByRole("button", { name: "Load full content" });
+    expect(JSON.parse(String(itemCalls()[0]?.[1].body))).toMatchObject({ runtime_id: warmFile.runtimeId });
+    expect(receiveWorkspaceDownload).not.toHaveBeenCalled();
+
+    fireEvent.click(full);
+    expect(await screen.findByText(/x+tail/)).toBeInTheDocument();
+    expect(receiveWorkspaceDownload).toHaveBeenCalledExactlyOnceWith("ws-1", {
+      runtime_id: senderId, project_resource_id: projectResourceId, path: warmFile.workDir,
+      file_id: warmFile.fileId, snapshot_id: FILE_REVISION,
+    }, expect.any(AbortSignal));
+    expect(requestReviewPage).not.toHaveBeenCalled();
+  });
+
+  it("downloads complete text only on explicit request and preserves BOM and CRLF for editing", async () => {
+    const lead = "\uFEFFWarm preview\r\n";
+    const encoder = new TextEncoder();
+    const prefix = lead + "x".repeat(4096 - encoder.encode(lead).length);
+    const original = `${prefix}\r\nComplete from peer\r\n`;
+    const bytes = encoder.encode(original);
+    const fixture = await preparePreviewFixture({ capabilities: directDownloadCapabilities,
+      authority: () => Promise.resolve(Response.json({ ...warmAuthority, size: bytes.length })) });
+    vi.mocked(receiveWorkspaceDownload).mockResolvedValueOnce(await new Response(bytes).blob());
+    const full = await openDirectDownloadPreview(fixture, { ...wirePreview, content: { ...wirePreview.content, text: prefix, size: bytes.length } });
+    expect(receiveWorkspaceDownload).not.toHaveBeenCalled();
+    expect(requestReviewPage).not.toHaveBeenCalled();
+
+    fireEvent.click(full);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    expect((await screen.findByTestId("doc-edit-input")).textContent).toBe(original);
+    expect(receiveWorkspaceDownload).toHaveBeenCalledExactlyOnceWith("ws-1", {
+      runtime_id: warmFile.runtimeId, task_id: warmFile.taskId, path: warmFile.workDir,
+      file_id: warmFile.fileId, snapshot_id: FILE_REVISION,
+    }, expect.any(AbortSignal));
+    expect(requestReviewPage).not.toHaveBeenCalled();
+  });
+
+  it("keeps the preview after a network failure and retries through the peer without a relay", async () => {
+    const fixture = await preparePreviewFixture({ capabilities: directDownloadCapabilities });
+    const full = await openDirectDownloadPreview(fixture);
+    vi.mocked(receiveWorkspaceDownload)
+      .mockRejectedValueOnce(new TypeError("Network failed"))
+      .mockResolvedValueOnce(await new Response(`${boundedText}tail`).blob());
+    fireEvent.click(full);
+    expect(await screen.findByRole("alert")).toHaveTextContent(enChat.doc_mode.load_full_failed);
+    expect(screen.getByText(/Warm bounded preview/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(requestReviewPage).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Load full content" }));
+    expect(await screen.findByText(/x+tail/)).toBeInTheDocument();
+    expect(receiveWorkspaceDownload).toHaveBeenCalledTimes(2);
+    expect(fixture.itemCalls()).toHaveLength(1);
+    expect(requestReviewPage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["size", () => new Response(boundedText).blob()],
+    ["preview prefix", () => new Response("a".repeat(totalSize)).blob()],
+    ["UTF-8", () => {
+      const bytes = new TextEncoder().encode(`${boundedText}tail`);
+      bytes[bytes.length - 1] = 0xff;
+      return new Response(bytes).blob();
+    }],
+  ] as const)("rejects a peer payload when its %s disagrees with the preview", async (_kind, blob) => {
+    const fixture = await preparePreviewFixture({ capabilities: directDownloadCapabilities });
+    vi.mocked(receiveWorkspaceDownload).mockResolvedValueOnce(await blob());
+    fireEvent.click(await openDirectDownloadPreview(fixture));
+    expect(await screen.findByRole("alert")).toHaveTextContent(enChat.doc_mode.load_full_failed);
+    expect(screen.getByText(/Warm bounded preview/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(requestReviewPage).not.toHaveBeenCalled();
+  });
+
+  it("stops an over-limit full-text load before negotiating binary transfer", async () => {
+    const size = 64 * 1024 * 1024 + 1;
+    const fixture = await preparePreviewFixture({ capabilities: directDownloadCapabilities,
+      authority: () => Promise.resolve(Response.json({ ...warmAuthority, size })) });
+    fireEvent.click(await openDirectDownloadPreview(fixture, { ...wirePreview, content: { ...wirePreview.content, size } }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(enChat.doc_mode.load_full_failed);
+    expect(screen.getByText(/Warm bounded preview/)).toBeInTheDocument();
+    expect(receiveWorkspaceDownload).not.toHaveBeenCalled();
+    expect(requestReviewPage).not.toHaveBeenCalled();
+  });
+
+  it("cancels a peer full transfer when the active preview revision changes", async () => {
+    let revision = FILE_REVISION;
+    const fixture = await preparePreviewFixture({ capabilities: directDownloadCapabilities,
+      authority: () => Promise.resolve(Response.json({ ...warmAuthority, content_revision: revision })) });
+    const transfer = Promise.withResolvers<Blob>();
+    vi.mocked(receiveWorkspaceDownload).mockReturnValueOnce(transfer.promise);
+    fireEvent.click(await openDirectDownloadPreview(fixture));
+    await waitFor(() => expect(receiveWorkspaceDownload).toHaveBeenCalledOnce());
+    const transferSignal = vi.mocked(receiveWorkspaceDownload).mock.lastCall?.[2];
+
+    revision = "d".repeat(64);
+    void fixture.client.invalidateQueries({ queryKey: ["chat-workspace-file-content"] });
+    await waitFor(() => expect(fixture.channel?.send).toHaveBeenCalledTimes(2));
+    const newText = `Revision changed${"y".repeat(4096 - "Revision changed".length)}`;
+    act(() => fixture.channel?.deliver({ id: 2, result: {
+      ...wirePreview, content_revision: revision, content: { ...wirePreview.content, text: newText },
+    } }));
+    expect(await screen.findByText(/Revision changed/)).toBeInTheDocument();
+    expect(transferSignal?.aborted).toBe(true);
+    await act(async () => transfer.resolve(await new Response(`${boundedText}tail`).blob()));
+    expect(screen.queryByText(/x+tail/)).not.toBeInTheDocument();
+    expect(requestReviewPage).not.toHaveBeenCalled();
+  });
+
+  it("discards a verified blob if the account changes before its text is decoded", async () => {
+    const fixture = await preparePreviewFixture({ capabilities: directDownloadCapabilities });
+    const bytes = new TextEncoder().encode(`${boundedText}tail`);
+    const blob = await new Response(bytes).blob();
+    const decode = Promise.withResolvers<ArrayBuffer>();
+    const arrayBuffer = vi.spyOn(blob, "arrayBuffer").mockReturnValue(decode.promise);
+    vi.mocked(receiveWorkspaceDownload).mockResolvedValueOnce(blob);
+    fireEvent.click(await openDirectDownloadPreview(fixture));
+    await waitFor(() => expect(arrayBuffer).toHaveBeenCalledOnce());
+    authState.user = { id: "new-account" };
+    await act(async () => decode.resolve(bytes.buffer));
+    expect(screen.queryByText(/x+tail/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
   });
 });

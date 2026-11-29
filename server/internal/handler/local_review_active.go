@@ -30,10 +30,20 @@ func (h *Handler) LocalReviewRelayStatus(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid review claim")
 		return
 	}
-	active := h.localReviewRelay.active(protocol.LocalReviewCommand{
+	claim := protocol.LocalReviewCommand{
 		ID: chi.URLParam(r, "commandId"), ClaimToken: input.ClaimToken,
 		WorkspaceID: uuidToString(runtime.WorkspaceID), RuntimeID: uuidToString(runtime.ID),
-	})
+	}
+	relay := h.localReviewRelay
+	active := relay.active(claim)
+	if !active && relay.signals != nil {
+		var err error
+		active, err = relay.signals.active(r.Context(), claim)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "workspace signaling is unavailable")
+			return
+		}
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, protocol.LocalReviewStatus{Active: &active})
 }

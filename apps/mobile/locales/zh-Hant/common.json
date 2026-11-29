@@ -1,4 +1,24 @@
 {
+  "task_preview": {
+    "waiting_for_device": "正在等待測試裝置",
+    "scenario_step": "第 {{index}}／{{total}} 步 · {{action}}",
+    "clicking": "正在點擊控制項",
+    "typing": "正在輸入文字",
+    "inspecting": "正在檢查介面",
+    "scrolling": "正在捲動",
+    "sandbox_desktop": "正在操作 Linux 沙箱",
+    "screenshot_time": "{{time}} 的截圖",
+    "unavailable": "預覽無法使用",
+    "retry": "重新連線預覽",
+    "connecting": "正在連線…",
+    "open": "查看操作",
+    "close": "關閉預覽",
+    "expand": "調整預覽大小",
+    "switch_source": "切換來源",
+    "desktop": "智慧體桌面",
+    "web": "正在檢查網頁",
+    "device": "正在執行裝置測試"
+  },
   "human_request": {
     "loading": "正在讀取請求...",
     "load_failed": "無法讀取請求。請重試，取得目前狀態。",

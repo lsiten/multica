@@ -17,6 +17,7 @@
 import { focusManager, onlineManager, QueryClient } from "@tanstack/react-query";
 import { AppState, type AppStateStatus } from "react-native";
 import NetInfo from "@react-native-community/netinfo";
+import { setWorkspaceReviewAppBackgrounded } from "./workspace-review-peers";
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -44,7 +45,11 @@ queryClient.setQueryDefaults(["inbox"], {
 // Foregrounding the app counts as "focus" → triggers refetchOnWindowFocus
 // for any stale queries the user is currently looking at.
 focusManager.setEventListener((handleFocus) => {
+  setWorkspaceReviewAppBackgrounded(AppState.currentState === "background");
   const sub = AppState.addEventListener("change", (status: AppStateStatus) => {
+    if (status === "active" || status === "background") {
+      setWorkspaceReviewAppBackgrounded(status === "background");
+    }
     handleFocus(status === "active");
   });
   return () => sub.remove();

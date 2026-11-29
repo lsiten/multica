@@ -13,12 +13,13 @@ import (
 )
 
 type operationReceipt struct {
-	Hash    string                                `json:"hash"`
-	State   string                                `json:"state"`
-	Failure string                                `json:"failure,omitempty"`
-	Request Request                               `json:"request"`
-	Result  protocol.WorkspaceFileOperationResult `json:"result"`
-	Edit    *protocol.WorkspaceFileEditResult     `json:"edit,omitempty"`
+	Hash              string                                `json:"hash"`
+	State             string                                `json:"state"`
+	Failure           string                                `json:"failure,omitempty"`
+	DestinationExists bool                                  `json:"destination_exists,omitempty"`
+	Request           Request                               `json:"request"`
+	Result            protocol.WorkspaceFileOperationResult `json:"result"`
+	Edit              *protocol.WorkspaceFileEditResult     `json:"edit,omitempty"`
 }
 
 func receiptKey(commandID string) string {

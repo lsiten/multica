@@ -1,4 +1,25 @@
 {
+  "task_preview": {
+    "waiting_for_device": "テストデバイスを待機中",
+    "scenario_step": "ステップ {{index}}／{{total}} · {{action}}",
+    "sandbox_desktop": "Linux サンドボックスで操作中",
+    "screenshot_time": "{{time}} のスクリーンショット",
+    "follow": "操作に追従",
+    "clicking": "項目をクリック中",
+    "typing": "テキストを入力中",
+    "inspecting": "画面を確認中",
+    "scrolling": "スクロール中",
+    "web": "Web ページを確認中",
+    "device": "デバイステストを実行中",
+    "open": "操作を見る",
+    "source": "プレビューを選択",
+    "expand": "プレビューを拡大",
+    "shrink": "プレビューを縮小",
+    "close": "プレビューを閉じる",
+    "unavailable": "プレビューを利用できません",
+    "connecting": "接続中…",
+    "desktop": "エージェントのデスクトップ"
+  },
   "actions": {
     "rename_issue": "Rename issue",
     "status": "Status",

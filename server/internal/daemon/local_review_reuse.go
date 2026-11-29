@@ -18,6 +18,26 @@ func (d *Daemon) reviewDirectoryTask(ctx context.Context, request worktreeReview
 	if _, _, err := d.resolveReviewRoot(ctx, request); err == nil {
 		return request.TaskID, nil
 	}
+	return d.reusedReviewDirectoryTask(ctx, request)
+}
+
+func (d *Daemon) resolveReviewDirectory(ctx context.Context, request worktreeReviewRequest) (string, string, error) {
+	path, root, resolveErr := d.resolveReviewRoot(ctx, request)
+	if resolveErr == nil {
+		return path, root, nil
+	}
+	task, err := d.reusedReviewDirectoryTask(ctx, request)
+	if err != nil {
+		return "", "", err
+	}
+	if task == request.TaskID {
+		return "", "", resolveErr
+	}
+	request.TaskID = task
+	return d.resolveReviewRoot(ctx, request)
+}
+
+func (d *Daemon) reusedReviewDirectoryTask(ctx context.Context, request worktreeReviewRequest) (string, error) {
 	if request.RuntimeID == "" {
 		return request.TaskID, nil
 	}

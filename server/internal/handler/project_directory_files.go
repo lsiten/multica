@@ -62,7 +62,8 @@ func (h *Handler) projectFileDirectories(ctx context.Context, workspaceID, proje
 	return directories, nil
 }
 
-func (h *Handler) authorizeProjectDirectoryRead(w http.ResponseWriter, r *http.Request, userID, resourceID, runtimeID, path string) (string, string, bool) {
+func (h *Handler) authorizeProjectDirectoryRead(w http.ResponseWriter, r *http.Request, input localReviewDirectoryInput) (string, string, bool) {
+	userID, resourceID, runtimeID, path := input.userID, input.projectResourceID, input.runtimeID, input.path
 	id, ok := parseUUIDOrBadRequest(w, resourceID, "project_resource_id")
 	if !ok {
 		return "", "", false
@@ -80,17 +81,31 @@ func (h *Handler) authorizeProjectDirectoryRead(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, "path must match the project directory")
 		return "", "", false
 	}
-	runtimes, err := h.Queries.ListAgentRuntimes(r.Context(), resource.WorkspaceID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "cannot resolve directory runtime")
-		return "", "", false
+	var runtime *db.AgentRuntime
+	if runtimeID != "" {
+		// An explicit runtime can provide a capability the default lacks.
+		// It must belong to the owner of the registered daemon in this workspace.
+		id, ok := parseUUIDOrBadRequest(w, runtimeID, "runtime_id")
+		if !ok {
+			return "", "", false
+		}
+		bound, err := h.Queries.GetAgentRuntimeForWorkspace(r.Context(), db.GetAgentRuntimeForWorkspaceParams{ID: id, WorkspaceID: resource.WorkspaceID})
+		if err == nil && bound.DaemonID.String == ref.DaemonID && bound.RuntimeMode == "local" && uuidToString(bound.OwnerID) == userID {
+			runtime = &bound
+		}
+	} else {
+		runtimes, err := h.Queries.ListAgentRuntimes(r.Context(), resource.WorkspaceID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "cannot resolve directory runtime")
+			return "", "", false
+		}
+		runtime = projectDirectoryRuntime(runtimes, ref.DaemonID, userID)
 	}
-	runtime := projectDirectoryRuntime(runtimes, ref.DaemonID, userID)
 	if runtime == nil || (runtimeID != "" && runtimeID != uuidToString(runtime.ID)) {
 		writeError(w, http.StatusNotFound, "directory runtime unavailable")
 		return "", "", false
 	}
-	if runtime.Status == "offline" {
+	if runtime.Status == "offline" && !input.allowOfflineReceipt {
 		writeError(w, http.StatusConflict, "directory runtime is offline")
 		return "", "", false
 	}

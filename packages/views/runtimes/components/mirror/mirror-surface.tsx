@@ -37,8 +37,9 @@ import { useCurrentMember } from "@multica/core/permissions";
 import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "../../../i18n";
 import { agentListOptions } from "@multica/core/workspace/queries";
-import { useVideoSession } from "./use-video-session";
+import { useMirrorQualityHandoff } from "./use-mirror-quality-handoff";
 import type { MirrorVideoState } from "./video-session";
+import type { MirrorVideoStats } from "./video-stats";
 import { MirrorVideo } from "./mirror-video";
 import { useMirrorPlatform } from "./mirror-platform";
 import { MirrorSourcePicker, mirrorSourceKey } from "./mirror-source-picker";
@@ -95,10 +96,12 @@ export function MirrorSurface({
     !!runtime.owner_id &&
     (runtime.owner_id === scope.accountId || runtime.visibility === "public");
   const online = runtime.status === "online" && !!runtime.daemon_id;
+  const [sourcePickerOpen, setSourcePickerOpen] = useState(false);
   const sources = useQuery({
-    ...vscreenSourcesOptions(scope),
+    ...vscreenSourcesOptions(scope, sourcePickerOpen),
     enabled: online && readable,
   });
+  const { refetch: refreshSources } = sources;
   const readiness = useQuery({
     ...agentDesktopReadinessOptions(scope),
     enabled: online && readable,
@@ -126,6 +129,11 @@ export function MirrorSurface({
     parseMirrorQualityMode(defaultStorage.getItem(qualityStorageKey)),
   );
   const [adaptiveProfile, setAdaptiveProfile] = useState<"smooth" | "clear" | "saver">("smooth");
+  const adaptiveCandidate = useRef<{
+    sample: MirrorVideoStats;
+    profile: MirrorQualityMode;
+    samples: number;
+  } | null>(null);
   const control = useMirrorControl(scope, online && readable);
   const agents = useQuery({
     ...agentListOptions(scope.workspaceId),
@@ -180,7 +188,15 @@ export function MirrorSurface({
   );
   const binding = online && readable && source ? source : null;
   const effectiveVideoProfile = qualityMode === "auto" ? adaptiveProfile : qualityMode;
-  const video = useVideoSession(scope, binding, retry, effectiveVideoProfile);
+  const video = useMirrorQualityHandoff(scope, binding, retry, effectiveVideoProfile);
+  const sourceLost =
+    video.reason === "source_gone" ||
+    video.reason === "source_unavailable" ||
+    video.reason === "no-display";
+
+  useEffect(() => {
+    if (online && readable && sourceLost) void refreshSources({ cancelRefetch: false });
+  }, [online, readable, refreshSources, sourceLost]);
 
   useEffect(() => {
     setQualityMode(parseMirrorQualityMode(defaultStorage.getItem(qualityStorageKey)));
@@ -196,17 +212,26 @@ export function MirrorSurface({
 
   useEffect(() => {
     const targetQuality = video.quality ?? video.metadata?.quality;
-    if (qualityMode !== "auto" || !video.statistics || !targetQuality) return;
+    const sample = video.statistics;
+    if (!binding || qualityMode !== "auto" || video.state !== "streaming" || !sample || !targetQuality) {
+      adaptiveCandidate.current = null;
+      return;
+    }
+    const previous = adaptiveCandidate.current;
+    if (previous?.sample === sample) return;
     const next = selectAdaptiveVideoProfile({
       current: adaptiveProfile,
-      roundTripTimeMs: video.statistics.roundTripTimeMs,
-      packetLossPercent: video.statistics.packetLossPercent,
-      framesPerSecond: video.statistics.framesPerSecond,
+      roundTripTimeMs: sample.roundTripTimeMs,
+      packetLossPercent: sample.packetLossPercent,
+      framesPerSecond: sample.framesPerSecond,
       targetFramesPerSecond: targetQuality.fps,
     });
+    const samples = previous?.profile === next ? previous.samples + 1 : 1;
+    adaptiveCandidate.current = { sample, profile: next, samples };
     if (next === "auto" || next === adaptiveProfile) return;
-    setAdaptiveProfile(next);
-  }, [adaptiveProfile, qualityMode, video.metadata?.quality, video.quality, video.statistics]);
+    // Only sustained observations justify opening a replacement viewer.
+    if (samples >= 3) setAdaptiveProfile(next);
+  }, [adaptiveProfile, binding, qualityMode, video.metadata?.quality, video.quality, video.state, video.statistics]);
 
   useEffect(() => {
     if (video.retryAt === null) return;
@@ -296,7 +321,7 @@ export function MirrorSurface({
                 reason === "source_unavailable" ||
                 reason === "no-display"
               ? t(($) => $.vscreen.source_gone)
-              : sources.isPending || video.state === "preparing"
+              : sources.isPending || (video.state === "preparing" && !video.reconnecting)
                 ? t(($) => $.vscreen.preparing)
                 : video.reconnecting
                   ? t(($) => $.vscreen.reconnecting)
@@ -1157,6 +1182,10 @@ export function MirrorSurface({
             selected={selected}
             enabled={online && readable && !sources.isPending}
             compact={compact}
+            onOpenChange={(open) => {
+              setSourcePickerOpen(open);
+              if (open && online && readable) void refreshSources({ cancelRefetch: false });
+            }}
             onSelect={(key) => {
               selectedOnce.current = true;
               setSelected(key);
@@ -1213,22 +1242,26 @@ export function MirrorSurface({
         >
           {video.stream && binding ? (
             <div className="absolute inset-0 flex items-center justify-center overflow-hidden">
-              <MirrorVideo
-                stream={video.stream}
-                onFrame={video.onFrame}
-                ready={video.state === "streaming"}
-                label={t(($) => $.mirror.frame_alt, { runtime: label })}
-                fit={viewMode === "fit" ? "contain" : viewMode === "fill" ? "cover" : "actual"}
-                zoom={zoom}
-                pan={pan}
-                interactive={controlling}
-                onPointerDown={remotePointerDown}
-                onPointerMove={remotePointerMove}
-                onPointerUp={remotePointerUp}
-                onPointerCancel={remotePointerCancel}
-                onWheel={remoteWheel}
-                onKeyDown={remoteKeyDown}
-              />
+              {video.layers.map(({ slot, stream, onFrame, visible, ready }) => (
+                <div key={slot} className="absolute inset-0 flex items-center justify-center" inert={!visible}>
+                  <MirrorVideo
+                    stream={stream}
+                    onFrame={onFrame}
+                    ready={ready}
+                    label={t(($) => $.mirror.frame_alt, { runtime: label })}
+                    fit={viewMode === "fit" ? "contain" : viewMode === "fill" ? "cover" : "actual"}
+                    zoom={zoom}
+                    pan={pan}
+                    interactive={visible && controlling}
+                    onPointerDown={remotePointerDown}
+                    onPointerMove={remotePointerMove}
+                    onPointerUp={remotePointerUp}
+                    onPointerCancel={remotePointerCancel}
+                    onWheel={remoteWheel}
+                    onKeyDown={remoteKeyDown}
+                  />
+                </div>
+              ))}
             </div>
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">

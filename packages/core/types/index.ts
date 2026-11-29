@@ -160,6 +160,7 @@ export type {
   MirrorSessionState,
   MirrorSession,
   MirrorSessionResponse,
+  MirrorSessionStatusOptions,
   CreateMirrorSessionRequest,
   MirrorNetworkMode,
   MirrorTransportPolicy,

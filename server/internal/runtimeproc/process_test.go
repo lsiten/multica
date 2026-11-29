@@ -294,6 +294,12 @@ func TestInterruptedMutationReceiptSurvivesChildCrash(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == ManagedEntrypoint {
+		if err := RunManaged(context.Background(), os.Stdin, "fixture", runProbe); err != nil {
+			os.Exit(95)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) == 2 && os.Args[1] == Entrypoint {
 		if err := RunProbe(context.Background(), os.Stdin, "fixture"); err != nil {
 			os.Exit(94)

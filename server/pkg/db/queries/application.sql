@@ -117,6 +117,28 @@ SELECT * FROM application_endpoint WHERE id=$1 AND workspace_id=$2;
 -- name: GetPublishedApplicationEndpoint :one
 SELECT * FROM application_endpoint WHERE id=$1 AND state='published';
 
+-- name: GetPublishedApplicationProxyState :one
+SELECT sqlc.embed(e), i.runtime_id,
+ COALESCE(i.generation, 0)::bigint AS instance_generation,
+ COALESCE(i.desired_state='running', false)::boolean AS instance_desired_running,
+ COALESCE(i.desired_state='running' AND i.process_state='running'
+  AND i.generation=i.observed_generation AND i.revision=i.observed_revision, false)::boolean AS instance_running,
+ source.runtime_id AS source_runtime_id,
+ COALESCE(source.generation, 0)::bigint AS source_generation,
+ COALESCE(source.desired_state='running', false)::boolean AS source_desired_running,
+ EXISTS (
+  SELECT 1 FROM member m
+  WHERE m.workspace_id=e.workspace_id AND m.user_id=sqlc.narg(user_id)::uuid
+   AND m.id=sqlc.narg(member_id)::uuid AND (e.visibility<>'private' OR e.published_by=m.user_id)
+ ) AS member_allowed
+FROM application_endpoint e
+LEFT JOIN application_instance i ON i.id=e.instance_id AND i.workspace_id=e.workspace_id
+LEFT JOIN application_instance source ON source.id=sqlc.narg(source_id)::uuid AND source.workspace_id=e.workspace_id
+WHERE e.id=sqlc.arg(endpoint_id) AND e.state='published';
+
+-- name: ListApplicationConnectionRuntimes :many
+SELECT * FROM agent_runtime WHERE workspace_id=$1 AND id=ANY(sqlc.arg(runtime_ids)::uuid[]);
+
 -- name: UpsertApplicationEndpoint :one
 INSERT INTO application_endpoint(workspace_id,application_id,instance_id,port,entry_path,visibility,published_by,state)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8)
@@ -199,6 +221,19 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *;
 
 -- name: ListApplicationOperationSteps :many
 SELECT * FROM application_operation_step WHERE operation_id=$1 AND workspace_id=$2 ORDER BY wave,application_id;
+
+-- name: ListReadyApplicationOperationRuntimes :many
+SELECT DISTINCT candidate.runtime_id
+FROM application_operation_step candidate
+JOIN application_operation operation ON operation.id=candidate.operation_id AND operation.workspace_id=candidate.workspace_id
+WHERE candidate.operation_id=$1 AND candidate.workspace_id=$2
+ AND operation.state IN ('queued','running','cancelling') AND operation.deadline_at>now()
+ AND candidate.state='queued' AND (candidate.lease_until IS NULL OR candidate.lease_until<now())
+ AND NOT EXISTS (
+  SELECT 1 FROM application_operation_step previous
+  WHERE previous.operation_id=candidate.operation_id AND previous.workspace_id=candidate.workspace_id
+   AND previous.wave<candidate.wave AND previous.state IN ('queued','running')
+ );
 
 -- name: CountApplicationInstanceOperations :one
 SELECT count(*) FROM application_operation_step WHERE instance_id=$1 AND workspace_id=$2 AND state IN ('queued','running');

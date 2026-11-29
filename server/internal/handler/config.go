@@ -142,7 +142,6 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 		LocalReviewSupported:               true,
 		LocalReviewPagingSupported:         true,
 		LocalReviewIndexSupported:          true,
-		LocalReviewSelectedMergeSupported:  true,
 		WorkspaceFileOperationsSupported:   true,
 		WorkspaceFileSelectionSupported:    true,
 		AgentConversationStartersSupported: true,

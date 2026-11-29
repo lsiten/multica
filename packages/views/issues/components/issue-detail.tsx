@@ -113,6 +113,7 @@ import { IssueProjectPicker } from "../../projects/components/issue-project-pick
 import { IssuePropertyPills } from "./issue-property-pills";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
+import { useTaskPreviews } from "../../runtimes/components/mirror/task-preview-provider";
 import { AgentRunComment, CommentCard } from "./comment-card";
 import { EMPTY_COMMENT_RUNS, buildCommentRunView, orderTimelineWithRuns, type CommentRun } from "./comment-runs";
 import { issueTasksOptions } from "@multica/core/issues/queries";
@@ -1832,6 +1833,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   } = useIssueTimeline(id, user?.id, activeDeliverableJump?.commentId);
 
   const { data: commentTasks, isLoading: commentTasksLoading } = useQuery({ ...issueTasksOptions(id), enabled: !guest });
+  useTaskPreviews(wsId, issue && !guest ? `issue:${issue.id}` : null, commentTasks, issue?.title);
   const handoffRound = useMemo(() => latestSquadHandoffRound(timeline), [timeline]);
   // Only a landing on data already in hand is worth holding the chrome for;
   // while the timeline is still on its way, the chrome renders in the wait.

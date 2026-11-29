@@ -132,3 +132,37 @@ func TestDesktopVoiceForwardsOnlyKnownRejectionCodes(t *testing.T) {
 		})
 	}
 }
+
+func TestRuntimeVoiceReadinessUsesAuthenticatedStatusWithoutRecording(t *testing.T) {
+	token := strings.Repeat("b", 64)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/status" || r.Header.Get("Authorization") != "Bearer "+token || r.ContentLength > 0 {
+			t.Errorf("unexpected voice status request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(map[string]any{"phase": "downloading", "percent": 47}); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "voice-bridge.json")
+	descriptor, err := json.Marshal(desktopVoiceDescriptor{URL: server.URL + "/transcribe", Token: token, StatusV1: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, descriptor, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MULTICA_VOICE_TRANSCRIBER", "")
+	t.Setenv("MULTICA_DESKTOP_VOICE_DESCRIPTOR", path)
+	d := &Daemon{cfg: Config{LaunchedBy: "desktop"}}
+	status := d.voiceReadiness(t.Context())
+	if status.Phase != "downloading" || status.Percent == nil || *status.Percent != 47 {
+		t.Fatalf("status = %#v, want download progress", status)
+	}
+	server.Close()
+	if status = d.voiceReadiness(t.Context()); status.Phase != "unavailable" {
+		t.Fatalf("stale bridge status = %#v", status)
+	}
+}

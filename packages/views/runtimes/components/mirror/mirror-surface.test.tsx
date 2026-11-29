@@ -80,31 +80,38 @@ vi.mock("@multica/core/runtimes", () => ({
     }),
   }),
 }));
+const videoFixture = vi.hoisted(() => {
+  const healthy = {
+    framesPerSecond: 24,
+    bitsPerSecond: 2_000_000,
+    packetLossPercent: 0.5,
+    roundTripTimeMs: 25,
+  };
+  return { healthy, stats: healthy, profile: vi.fn(), reason: null as string | null };
+});
 vi.mock("./use-video-session", () => ({
-  useVideoSession: () => ({
-    stream: null,
-    state: "streaming",
-    reason: null,
-    quality: {
-      width: 1600,
-      height: 900,
-      fps: 30,
-      bitrate: 4_000_000,
-      maxLevelIdc: 31,
-    },
-    metadata: null,
-    statistics: {
-      framesPerSecond: 24,
-      bitsPerSecond: 2_000_000,
-      packetLossPercent: 0.5,
-      roundTripTimeMs: 25,
-    },
-    onFrame: vi.fn(),
-    retryNow: vi.fn(),
-    cancelAutoRetry: vi.fn(),
-    retryAt: null,
-    retryAttempt: 0,
-  }),
+  useVideoSession: (_scope: unknown, _binding: unknown, _retry: unknown, profile: string) => {
+    videoFixture.profile(profile);
+    return {
+      stream: null,
+      state: "streaming",
+      reason: videoFixture.reason,
+      quality: {
+        width: 1600,
+        height: 900,
+        fps: 30,
+        bitrate: 4_000_000,
+        maxLevelIdc: 31,
+      },
+      metadata: null,
+      statistics: videoFixture.stats,
+      onFrame: vi.fn(),
+      retryNow: vi.fn(),
+      cancelAutoRetry: vi.fn(),
+      retryAt: null,
+      retryAttempt: 0,
+    };
+  },
 }));
 let platformOpenFloating:
   | ((scope: VscreenScope, title: string) => Promise<void>)
@@ -145,6 +152,10 @@ function renderSurface(compact = false) {
 
 describe("MirrorSurface canvas-first viewing", () => {
   beforeEach(() => {
+    sourceQuery.mockClear();
+    videoFixture.stats = videoFixture.healthy;
+    videoFixture.reason = null;
+    videoFixture.profile.mockClear();
     mirrorControl.status = { state: "view_only" };
     for (const method of [
       mirrorControl.request,
@@ -154,6 +165,33 @@ describe("MirrorSurface canvas-first viewing", () => {
       mirrorControl.stop,
       mirrorControl.refetch,
     ]) method.mockClear();
+  });
+  it("refreshes the current runtime catalog when the screen picker opens", async () => {
+    renderSurface();
+    const trigger = screen.getByRole("button", { name: "Screen source" });
+    await waitFor(() => expect(trigger).toHaveAttribute("title", expect.stringContaining("Display 1")));
+    expect(sourceQuery).toHaveBeenCalledTimes(1);
+    fireEvent.click(trigger);
+    expect(await screen.findByRole("option", { name: /Display 1/ })).toBeInTheDocument();
+    await waitFor(() => expect(sourceQuery).toHaveBeenCalledTimes(2));
+  });
+  it("refreshes once when the active peer reports that its screen disappeared", async () => {
+    const queryClient = new QueryClient();
+    const surface = () => (
+      <I18nProvider locale="en" resources={getTestResources()}>
+        <QueryClientProvider client={queryClient}>
+          <MirrorSurface scope={scope} runtime={runtime} />
+        </QueryClientProvider>
+      </I18nProvider>
+    );
+    const view = render(surface());
+    await screen.findByText("1600 × 900 · 24 FPS · 2.0 Mbps · 25 ms RTT · 0.5% loss");
+    expect(sourceQuery).toHaveBeenCalledTimes(1);
+    videoFixture.reason = "source_gone";
+    view.rerender(surface());
+    await waitFor(() => expect(sourceQuery).toHaveBeenCalledTimes(2));
+    view.rerender(surface());
+    expect(sourceQuery).toHaveBeenCalledTimes(2);
   });
   it("only reaches the streaming stage after frames are decoded", () => {
     const base = {
@@ -168,6 +206,33 @@ describe("MirrorSurface canvas-first viewing", () => {
     expect(mirrorConnectionStage({ ...base, videoState: "negotiating" })).toBe(3);
     expect(mirrorConnectionStage({ ...base, videoState: "decoding" })).toBe(4);
     expect(mirrorConnectionStage({ ...base, videoState: "streaming" })).toBe(5);
+  });
+  it("keeps the existing video profile through isolated loss and a quiet screen", async () => {
+    const queryClient = new QueryClient();
+    const surface = () => (
+      <I18nProvider locale="en" resources={getTestResources()}>
+        <QueryClientProvider client={queryClient}>
+          <MirrorSurface scope={scope} runtime={runtime} />
+        </QueryClientProvider>
+      </I18nProvider>
+    );
+    const view = render(surface());
+    await screen.findByText("1600 × 900 · 24 FPS · 2.0 Mbps · 25 ms RTT · 0.5% loss");
+    const observe = (framesPerSecond: number, packetLossPercent: number) => {
+      videoFixture.stats = { ...videoFixture.healthy, framesPerSecond, packetLossPercent };
+      view.rerender(surface());
+    };
+    observe(20, 10);
+    view.rerender(surface());
+    observe(0, 0);
+    observe(0, 0);
+    observe(0, 0);
+    expect(videoFixture.profile).not.toHaveBeenCalledWith("saver");
+    observe(20, 10);
+    observe(20, 10);
+    expect(videoFixture.profile).not.toHaveBeenCalledWith("saver");
+    observe(20, 10);
+    expect(videoFixture.profile).toHaveBeenLastCalledWith("saver");
   });
   it("shows measured receive statistics and starts an explicit control request", async () => {
     renderSurface();

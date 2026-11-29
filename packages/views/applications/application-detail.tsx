@@ -56,7 +56,22 @@ function InstanceCard({ instance, application, board, workspaceId, runtimeLabel,
     {metrics.length > 0 && <div className="grid gap-2 sm:grid-cols-3">{metrics.map(([key, value]) => <div key={key} className="rounded-lg bg-muted/40 p-3"><p className="text-caption text-muted-foreground">{key}</p><p className="mt-1 font-mono text-body tabular-nums">{value.toLocaleString(locale)}</p></div>)}</div>}
     {instance.revision !== child.revision && <p className="text-caption text-warning">{t(($) => $.pending_revision)}</p>}
     {instance.error && <p role="status" className="break-words text-caption text-destructive">{instance.error}</p>}
-    {endpoints.map((endpoint) => <div key={endpoint.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/50 p-3"><span className="text-caption">{endpoint.state === "published" ? t(($) => $.published) : t(($) => $.unpublished)} · {endpoint.port}{endpoint.entry_path} · {endpoint.visibility === "workspace" ? t(($) => $.visibility_workspace) : endpoint.visibility === "private" ? t(($) => $.visibility_private) : t(($) => $.visibility_unknown)}</span><div className="flex flex-wrap gap-2">{endpoint.state === "published" && <Button variant="outline" size="xs" disabled={opening || instance.status !== "running"} onClick={() => void openEndpoint(endpoint.id)}>{opening && <Loader2 className="animate-spin" />}{t(($) => $.open)}</Button>}{endpoint.can_manage && endpoint.state === "published" && <ApplicationAccessDialog workspaceId={workspaceId} application={child} endpointId={endpoint.id} />}{endpoint.can_manage && endpoint.state === "published" && <ApplicationOperationDialog workspaceId={workspaceId} application={child} board={board} action="unpublish" initialRuntimeId={instance.runtime_id} trigger={<Button size="xs" variant="ghost"><X />{labels.unpublish}</Button>} />}</div></div>)}
+    {endpoints.map((endpoint) => {
+      const published = endpoint.state === "published";
+      return (
+        <div key={endpoint.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/50 p-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption">
+            <span className="break-all">{published ? t(($) => $.published) : t(($) => $.unpublished)} · {endpoint.port}{endpoint.entry_path} · {endpoint.visibility === "workspace" ? t(($) => $.visibility_workspace) : endpoint.visibility === "private" ? t(($) => $.visibility_private) : t(($) => $.visibility_unknown)}</span>
+            {published && <span className="inline-flex items-center gap-1.5"><span className="text-muted-foreground">{t(($) => $.tunnel_state)}</span><ApplicationStatusBadge status={endpoint.tunnel_state} /></span>}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {published && <Button variant="outline" size="xs" disabled={opening || instance.status !== "running"} onClick={() => void openEndpoint(endpoint.id)}>{opening && <Loader2 className="animate-spin" />}{t(($) => $.open)}</Button>}
+            {endpoint.can_manage && published && <ApplicationAccessDialog workspaceId={workspaceId} application={child} endpointId={endpoint.id} />}
+            {endpoint.can_manage && published && <ApplicationOperationDialog workspaceId={workspaceId} application={child} board={board} action="unpublish" initialRuntimeId={instance.runtime_id} trigger={<Button size="xs" variant="ghost"><X />{labels.unpublish}</Button>} />}
+          </div>
+        </div>
+      );
+    })}
     {instance.can_manage && <div className="flex flex-wrap gap-2">
       {instance.desired_state === "stopped" ? <ApplicationOperationDialog workspaceId={workspaceId} application={child} board={board} action="start" initialRuntimeId={instance.runtime_id} trigger={<Button size="sm" variant="outline"><Play />{external ? t(($) => $.check_service) : labels.start}</Button>} /> : <ApplicationOperationDialog workspaceId={workspaceId} application={child} board={board} action="stop" initialRuntimeId={instance.runtime_id} trigger={<Button size="sm" variant="outline">{external ? t(($) => $.stop_monitor) : labels.stop}</Button>} />}
       {!external && <ApplicationOperationDialog workspaceId={workspaceId} application={child} board={board} action="restart" initialRuntimeId={instance.runtime_id} trigger={<Button size="sm" variant="outline"><RefreshCw />{labels.restart}</Button>} />}

@@ -46,6 +46,10 @@ func streamOwnerKey(streamID string) string   { return "multica:applications:str
 
 func (c *cluster) runtimeOwner(ctx context.Context, runtimeID string) (owner, error) {
 	value, err := c.redis.Get(ctx, runtimeOwnerKey(runtimeID)).Result()
+	return decodeRuntimeOwner(value, err)
+}
+
+func decodeRuntimeOwner(value string, err error) (owner, error) {
 	if errors.Is(err, redis.Nil) {
 		return owner{}, ErrOffline
 	}
@@ -102,12 +106,54 @@ func (h *Hub) Available(ctx context.Context, runtimeID string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if current.Origin != h.cluster.origin {
-		return true, nil
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.ownerAvailableLocked(runtimeID, current), nil
+}
+
+// BatchAvailability uses one Redis pipeline for the application board. Missing
+// entries mean the gateway could not verify availability.
+func (h *Hub) BatchAvailability(ctx context.Context, runtimeIDs []string) map[string]bool {
+	available := make(map[string]bool, len(runtimeIDs))
+	if len(runtimeIDs) == 0 {
+		return available
+	}
+	if h.cluster == nil {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, id := range runtimeIDs {
+			available[id] = h.controls[id] != nil
+		}
+		return available
+	}
+	commands := make(map[string]*redis.StringCmd, len(runtimeIDs))
+	_, err := h.cluster.redis.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+		for _, id := range runtimeIDs {
+			commands[id] = pipe.Get(ctx, runtimeOwnerKey(id))
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return available
 	}
 	h.mu.Lock()
+	defer h.mu.Unlock()
+	for id, command := range commands {
+		current, err := decodeRuntimeOwner(command.Result())
+		switch {
+		case err == nil:
+			available[id] = h.ownerAvailableLocked(id, current)
+		case errors.Is(err, ErrOffline):
+			available[id] = false
+		}
+	}
+	return available
+}
+
+func (h *Hub) ownerAvailableLocked(runtimeID string, current owner) bool {
+	if current.Origin != h.cluster.origin {
+		return true
+	}
 	local := h.controls[runtimeID]
-	ready := local != nil && local.epoch == current.Epoch
-	h.mu.Unlock()
-	return ready, nil
+	return local != nil && local.epoch == current.Epoch
 }

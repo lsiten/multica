@@ -22,6 +22,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "."),
+      "expo-crypto": "node:crypto",
     },
   },
   test: {
@@ -31,6 +32,11 @@ export default defineConfig({
       "app.config.test.ts",
       "lib/**/*.test.ts",
       "data/**/*.test.ts",
+      "components/chat/chat-session-actions.test.ts",
+      "components/project/checkout-source-control.test.ts",
+      "components/project/project-file-operation-modal.test.ts",
+      "components/project/project-file-action-menu.test.ts",
+      "components/project/project-handoff-progress.test.ts",
       "components/issue/run-cancel-button.test.ts",
       "components/inbox/inbox-screen.test.ts",
       "components/issue/timeline-list.test.ts",

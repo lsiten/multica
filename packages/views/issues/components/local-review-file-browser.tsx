@@ -1,12 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { skipToken, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { PagedReviewInput } from "@multica/core/types/local-review-pages";
-import type { ReviewManifest } from "@multica/core/types/local-review-pages";
+import type { ReviewManifest, ReviewVersionIdentity } from "@multica/core/types/local-review-pages";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
-import { readReviewFile, readReviewManifest } from "../../platform/local-review-pages";
+import { readGitManifest, readReviewFile, readReviewManifest } from "../../platform/local-review-pages";
 import { useT } from "../../i18n";
 import { LocalReviewError } from "./local-review-error";
 import { LocalReviewContent } from "./local-review-content";
@@ -16,15 +16,12 @@ import {
   ChevronRight,
   List,
   ListTree,
-  Minus,
-  Plus,
   Search,
   Sparkles,
   Type,
   WrapText,
   X,
 } from "@multica/ui/icons";
-import type { LocalIndexView } from "@multica/core/types/local-review-index";
 import { CodeMirrorDiff, type CodeMirrorDiffHandle } from "../../editor";
 import {
   reviewDirectoryGroups,
@@ -42,27 +39,15 @@ import {
   type ReviewCommentSide,
 } from "./local-review-comments";
 
-export type LocalReviewRowStaging = {
-  readonly files: LocalIndexView["status"]["files"];
-  readonly busy: boolean;
-  readonly preview?: ReviewManifest;
-  readonly previewError?: Error;
-  readonly workingPreview?: ReviewManifest;
-  readonly workingPreviewError?: Error;
-  readonly reason?: string;
-  readonly change: (action: "stage" | "unstage", path: string) => void;
-};
-export type LocalReviewFileSelection = { readonly files: readonly { readonly path: string }[]; readonly busy: boolean; readonly add: (file: ReviewManifest["page"]["files"][number]) => void; readonly remove: (path: string) => void; readonly addAll?: () => void; readonly removeAll?: () => void };
-
-export function LocalReviewFileBrowser({ request, manifest, compact = false, changesLabel, staging, selection, selectedPath, onSelectPath, diffLayout = "inherit", fileFilter = "all", fileView = "list", onFileFilterChange, onFileViewChange, comments = [], focusComment, commentSide = "new", onCommentSideChange, onAddComment, onFindings }: {
+export function LocalReviewFileBrowser({ request, manifest, accountId, compact = false, changesLabel, selectedPath, onSelectPath, requireExplicitSelection = false, diffLayout = "inherit", fileFilter = "all", fileView = "list", onFileFilterChange, onFileViewChange, comments = [], focusComment, commentSide = "new", onCommentSideChange, onAddComment, onFindings }: {
+  accountId?: string;
   compact?: boolean;
   changesLabel?: string;
   request: Omit<PagedReviewInput, "action">;
   manifest: ReviewManifest;
-  staging?: LocalReviewRowStaging;
-  selection?: LocalReviewFileSelection;
   selectedPath?: string;
   onSelectPath?: (path: string) => void;
+  requireExplicitSelection?: boolean;
   diffLayout?: ReviewDiffLayout | "inherit";
   fileFilter?: ReviewFileFilter;
   fileView?: ReviewFileView;
@@ -77,45 +62,25 @@ export function LocalReviewFileBrowser({ request, manifest, compact = false, cha
 }) {
   const { t } = useT("issues");
   const errorId = useId();
+  const explicitSelection = requireExplicitSelection || manifest.git_metadata_only === true;
   const [selected, setSelected] = useState(selectedPath ?? "");
-  const [stagedSelection, setStagedSelection] = useState("");
-  const [branchSelection, setBranchSelection] = useState("");
-  const [stagedVisible, setStagedVisible] = useState(100);
-  const [workingVisible, setWorkingVisible] = useState(100);
   const [query, setQuery] = useState("");
-  const [fileBrowserOpen, setFileBrowserOpen] = useState(!compact);
+  const [fileBrowserOpen, setFileBrowserOpen] = useState(!compact || explicitSelection);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [openTabs, setOpenTabs] = useState<readonly string[]>(selectedPath ? [selectedPath] : []);
   const searchRef = useRef<HTMLInputElement>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
   const changedListRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const files = useInfiniteQuery({
-    queryKey: ["review-version-files", request.workspace_id, request.runtime_id, request.task_id, request.project_resource_id, request.path, request.scope, request.target, manifest.version_id],
-    queryFn: ({ pageParam, signal }) => readReviewManifest({ ...request, target: manifest.header.target, action: "files", version_id: manifest.version_id, offset: pageParam, limit: 100 }, signal),
+    queryKey: ["review-version-files", request.workspace_id, accountId, request.runtime_id, request.task_id, request.project_resource_id, request.path, request.scope, request.target, manifest.version_id],
+    queryFn: ({ pageParam, signal }) => readReviewManifest({ ...request, target: manifest.header.target, action: "files", version_id: manifest.version_id, offset: pageParam, limit: 100 }, signal, { waitForGitPeer: true }),
     initialPageParam: 0,
     initialData: { pages: [manifest], pageParams: [0] },
     getNextPageParam: (last) => last.page.has_more ? last.page.next_offset : undefined,
     staleTime: Infinity, refetchOnWindowFocus: false, retry: false, networkMode: "always",
   });
-  const indexFiles = new Map(staging?.files.map((entry) => [entry.path, entry]));
-  const stagedFiles = staging?.files.filter((entry) => entry.staged) ?? [];
   const allRows = files.data.pages.flatMap((page) => page.page.files);
-  const pendingPaths = new Set(selection?.files.map((entry) => entry.path));
-  const workingFiles = new Map(staging?.workingPreview?.page.files.map((entry) => [entry.path, entry]));
-  const rows = allRows.filter((entry) => { const status = indexFiles.get(entry.path); return (!status?.staged || status.unstaged) && (!pendingPaths.has(entry.path) || status?.unstaged); }).map((entry) => indexFiles.get(entry.path)?.unstaged ? workingFiles.get(entry.path) ?? { ...entry, status: "working_only" } : entry);
-  const listedPaths = new Set(rows.map((entry) => entry.path));
-  for (const entry of staging?.files ?? []) {
-    if (entry.unstaged && !listedPaths.has(entry.path)) { rows.push(workingFiles.get(entry.path) ?? { path: entry.path, status: "working_only", preview: "text", additions: 0, deletions: 0 }); listedPaths.add(entry.path); }
-  }
-  rows.sort((first, second) => Number(!!indexFiles.get(second.path)?.unstaged) - Number(!!indexFiles.get(first.path)?.unstaged));
-  const statusRows: ReviewFileRow[] = rows.map((entry) => ({
-    ...entry,
-    indexFile: indexFiles.get(entry.path),
-  }));
-  const filteredRows = statusRows.filter((entry) =>
-    reviewFileMatchesFilter(entry, fileFilter, query),
-  );
+  const filteredRows = allRows.filter((entry) => reviewFileMatchesFilter(entry, fileFilter, query));
   const effectiveSelected = selectedPath || selected;
   const rememberTab = (path: string) => {
     if (!path) return;
@@ -131,9 +96,9 @@ export function LocalReviewFileBrowser({ request, manifest, compact = false, cha
       const next = tabs.filter((tab) => tab !== path);
       if (path === file?.path) {
         const fallback = next.at(-1);
-        if (fallback) {
-          setSelected(fallback);
-          onSelectPath?.(fallback);
+        if (fallback || explicitSelection) {
+          setSelected(fallback ?? "");
+          onSelectPath?.(fallback ?? "");
         }
       }
       return next;
@@ -156,29 +121,23 @@ export function LocalReviewFileBrowser({ request, manifest, compact = false, cha
     window.addEventListener("keydown", focusQuickOpen);
     return () => window.removeEventListener("keydown", focusQuickOpen);
   }, []);
-  const visibleRows = Math.max(workingVisible, allRows.length, filteredRows.findIndex((entry) => entry.path === effectiveSelected) + 1);
-  const activePath = effectiveSelected || filteredRows[0]?.path || allRows[0]?.path || "";
+  const activePath = effectiveSelected || (explicitSelection ? "" : filteredRows[0]?.path || allRows[0]?.path || "");
   useEffect(() => {
     if (!activePath) return;
     rowRefs.current.get(activePath)?.scrollIntoView?.({ block: "nearest" });
   }, [activePath]);
-  const branchPath = stagedSelection && indexFiles.get(stagedSelection)?.staged ? "" : pendingPaths.has(branchSelection) ? branchSelection : pendingPaths.has(activePath) && !indexFiles.get(activePath)?.unstaged ? activePath : "";
-  const selectBranch = (path: string) => { selectFile(path); setStagedSelection(""); setBranchSelection(path); };
-  const pendingIndex = selection?.files.findIndex((entry) => entry.path === branchPath) ?? -1;
-  const pendingNavigation = {
-    loading: selection?.busy ?? false,
-    previous: pendingIndex > 0 ? () => selectBranch(selection?.files[pendingIndex - 1]?.path ?? "") : undefined,
-    next: selection?.files[pendingIndex + 1] ? () => selectBranch(selection.files[pendingIndex + 1]?.path ?? "") : stagedFiles[0] ? () => selectStaged(stagedFiles[0]?.path ?? "") : filteredRows[0] ? () => { selectFile(filteredRows[0]?.path ?? ""); setStagedSelection(""); setBranchSelection(""); } : undefined,
-  };
-  const stagedPath = stagedSelection && indexFiles.get(stagedSelection)?.staged ? stagedSelection : indexFiles.get(activePath)?.staged && !indexFiles.get(activePath)?.unstaged ? activePath : "";
-  const stagedIndex = stagedFiles.findIndex((entry) => entry.path === stagedPath);
-  const selectStaged = (path: string) => { const position = stagedFiles.findIndex((entry) => entry.path === path); if (position >= stagedVisible) setStagedVisible(position + 1); selectFile(path); setStagedSelection(path); setBranchSelection(""); };
-  const stagedNavigation = {
-    loading: staging?.busy ?? false,
-    previous: stagedIndex > 0 ? () => selectStaged(stagedFiles[stagedIndex - 1]?.path ?? "") : selection?.files.length ? () => selectBranch(selection.files.at(-1)?.path ?? "") : undefined,
-    next: stagedFiles[stagedIndex + 1] ? () => selectStaged(stagedFiles[stagedIndex + 1]?.path ?? "") : filteredRows[0] ? () => { selectFile(filteredRows[0]?.path ?? ""); setStagedSelection(""); } : undefined,
-  };
-  const file = filteredRows.find((entry) => entry.path === effectiveSelected) ?? filteredRows[0];
+  const file = filteredRows.find((entry) => entry.path === effectiveSelected) ?? (explicitSelection ? undefined : filteredRows[0]);
+  const selectedGitFile = useQuery({
+    queryKey: ["git-comparison-file", request.workspace_id, accountId, request.runtime_id, request.task_id, request.project_resource_id, request.path, manifest.version_id, file?.path],
+    queryFn: manifest.git_metadata_only && file ? async ({ signal }) => {
+      const leaf = await readGitManifest({ ...request, target: manifest.header.target, version_id: manifest.version_id, file_path: file.path }, signal, { waitForGitPeer: true });
+      if (leaf.header.head !== manifest.header.head || leaf.header.base !== manifest.header.base || leaf.header.target_head !== manifest.header.target_head ||
+        leaf.header.commit_only !== manifest.header.commit_only) throw new Error("Git comparison changed; refresh before opening a file");
+      return leaf;
+    } : skipToken,
+    staleTime: Infinity, gcTime: 5 * 60_000, refetchOnWindowFocus: false, retry: false, networkMode: "always",
+  });
+  const patchManifest = manifest.git_metadata_only ? selectedGitFile.data : manifest;
   useEffect(() => {
     const closeDiffTab = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "w") return;
@@ -189,42 +148,35 @@ export function LocalReviewFileBrowser({ request, manifest, compact = false, cha
       setOpenTabs((tabs) => {
         const next = tabs.filter((tab) => tab !== file.path);
         const fallback = next.at(-1);
-        if (fallback) {
-          setSelected(fallback);
-          onSelectPath?.(fallback);
+        if (fallback || explicitSelection) {
+          setSelected(fallback ?? "");
+          onSelectPath?.(fallback ?? "");
         }
         return next;
       });
     };
     window.addEventListener("keydown", closeDiffTab);
     return () => window.removeEventListener("keydown", closeDiffTab);
-  }, [file?.path, onSelectPath]);
-  const workingPath = file && indexFiles.get(file.path)?.unstaged ? file.path : "";
-  const workingManifest = workingPath ? staging?.workingPreview : undefined;
+  }, [explicitSelection, file?.path, onSelectPath]);
   const fileIndex = filteredRows.findIndex((entry) => entry.path === file?.path);
   const nextFile = async () => {
     const next = filteredRows[fileIndex + 1];
     if (next) { selectFile(next.path); return; }
     if (!files.hasNextPage) return;
     const result = await files.fetchNextPage({ throwOnError: false });
-    const available = result.data?.pages.flatMap((page) => page.page.files).filter((entry) => {
-      const status = indexFiles.get(entry.path);
-      return (!status?.staged || status.unstaged)
-        && reviewFileMatchesFilter({ ...entry, indexFile: status }, fileFilter, query);
-    }) ?? [];
+    const available = result.data?.pages.flatMap((page) => page.page.files)
+      .filter((entry) => reviewFileMatchesFilter(entry, fileFilter, query)) ?? [];
     const position = available.findIndex((entry) => entry.path === file?.path);
     const loaded = position >= 0 ? available[position + 1] : undefined;
     if (loaded) selectFile(loaded.path);
   };
   const navigation = {
-    previous: fileIndex > 0 ? () => selectFile(filteredRows[fileIndex - 1]?.path ?? "") : stagedFiles.length ? () => selectStaged(stagedFiles.at(-1)?.path ?? "") : selection?.files.length ? () => selectBranch(selection.files.at(-1)?.path ?? "") : undefined,
+    previous: fileIndex > 0 ? () => selectFile(filteredRows[fileIndex - 1]?.path ?? "") : undefined,
     next: filteredRows[fileIndex + 1] || files.hasNextPage ? () => { void nextFile(); } : undefined,
     loading: files.isFetchingNextPage,
   };
   const renderChangedFile = (entry: ReviewFileRow) => {
-    const status = indexFiles.get(entry.path);
-    const forMerge = !!selection && !status?.unstaged;
-    const selectedRow = !stagedPath && !branchPath && file?.path === entry.path;
+    const selectedRow = file?.path === entry.path;
     return (
       <div key={entry.path} className={`group/file flex min-w-0 items-start ${selectedRow ? "bg-accent" : ""}`}>
         <button
@@ -235,11 +187,7 @@ export function LocalReviewFileBrowser({ request, manifest, compact = false, cha
           type="button"
           aria-pressed={selectedRow}
           title={entry.path}
-          onClick={() => {
-            selectFile(entry.path);
-            setStagedSelection("");
-            setBranchSelection("");
-          }}
+          onClick={() => selectFile(entry.path)}
           className={`flex min-w-0 flex-1 items-start gap-2 px-2 py-1.5 text-left text-caption hover:bg-accent ${selectedRow ? "font-semibold" : ""}`}
         >
           <span className="mt-0.5 w-3 shrink-0 text-center font-mono text-micro text-muted-foreground">
@@ -249,18 +197,11 @@ export function LocalReviewFileBrowser({ request, manifest, compact = false, cha
             <span className="block truncate">{entry.path.split("/").at(-1)}</span>
             <span className="block truncate text-micro text-muted-foreground">{entry.path.includes("/") ? entry.path.slice(0, entry.path.lastIndexOf("/")) : "."}</span>
           </span>
-          {entry.status !== "working_only" && (
-            <span className="shrink-0 tabular-nums text-micro text-muted-foreground">
-              <span className="text-success">+{entry.additions}</span>{" "}
-              <span className="text-destructive">-{entry.deletions}</span>
-            </span>
-          )}
+          <span className="shrink-0 tabular-nums text-micro text-muted-foreground">
+            <span className="text-success">+{entry.additions}</span>{" "}
+            <span className="text-destructive">-{entry.deletions}</span>
+          </span>
         </button>
-        {(staging || selection) && (
-          <div className="flex shrink-0 gap-1 pr-1 pt-1 opacity-0 transition-opacity group-hover/file:opacity-100 group-focus-within/file:opacity-100" title={forMerge ? t(($) => $.local_review.selection_hint) : staging?.reason || (!status ? t(($) => $.local_review.no_working_change) : status.conflicted || status.unsupported ? t(($) => $.local_review.index_unavailable) : undefined)}>
-            <Button variant="ghost" size="icon-xs" aria-label={forMerge ? t(($) => $.local_review.add_selection, { path: entry.path }) : t(($) => $.local_review.stage_file, { path: entry.path })} disabled={forMerge ? selection?.busy || manifest.header.dirty : staging?.busy || !status?.unstaged || status.conflicted || status.unsupported} onClick={() => { if (forMerge) selection?.add(entry); else staging?.change("stage", entry.path); }}><Plus aria-hidden="true" /></Button>
-          </div>
-        )}
       </div>
     );
   };
@@ -334,11 +275,7 @@ export function LocalReviewFileBrowser({ request, manifest, compact = false, cha
             <Button size="icon-xs" variant={fileView === "tree" ? "secondary" : "ghost"} aria-pressed={fileView === "tree"} aria-label={t(($) => $.local_review.tree_view)} onClick={() => onFileViewChange?.("tree")}><ListTree aria-hidden="true" /></Button>
           </div>
         </div>
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-          {selection?.addAll && <div className="flex flex-wrap gap-2 border-b p-2" title={t(($) => $.local_review.selection_hint)}><Button variant="outline" size="xs" disabled={selection.busy || manifest.header.dirty || !manifest.page.total_files} onClick={selection.addAll}>{t(($) => $.local_review.add_all_selection)}</Button><Button variant="ghost" size="xs" disabled={selection.busy || !selection.files.length} onClick={selection.removeAll}>{t(($) => $.local_review.remove_all_selection)}</Button></div>}
-          {selection && <div className="border-b"><h4 className="px-2 py-1.5 text-caption font-semibold">{t(($) => $.local_review.pending_merge)} · {selection.files.length}</h4>{selection.files.map((entry) => <div key={entry.path} className={`flex items-start ${branchPath === entry.path ? "bg-accent" : ""}`}><button type="button" aria-label={`${t(($) => $.local_review.pending_merge)} ${entry.path}`} aria-pressed={branchPath === entry.path} className="min-w-0 flex-1 break-all px-2 py-1.5 text-left text-caption" onClick={() => { selectFile(entry.path); setStagedSelection(""); setBranchSelection(entry.path); }}>{entry.path}</button><Button variant="ghost" size="icon-xs" className="mr-1 mt-1" aria-label={t(($) => $.local_review.remove_selection, { path: entry.path })} disabled={selection.busy} onClick={() => selection.remove(entry.path)}><Minus aria-hidden="true" /></Button></div>)}</div>}
-          {staging && <div className="border-b"><h4 className="px-2 py-1.5 text-caption font-semibold">{t(($) => $.local_review.staged)} · {stagedFiles.length}</h4>{stagedFiles.slice(0, stagedVisible).map((entry) => <div key={entry.path} className={`flex items-start ${stagedPath === entry.path ? "bg-accent" : ""}`}><button type="button" aria-label={`${t(($) => $.local_review.staged)} ${entry.path}`} aria-pressed={stagedPath === entry.path} className="min-w-0 flex-1 break-all px-2 py-1.5 text-left text-caption hover:bg-accent" onClick={() => selectStaged(entry.path)}>{entry.path}</button><Button className="mr-1 mt-1" variant="ghost" size="icon-xs" aria-label={t(($) => $.local_review.unstage_file, { path: entry.path })} disabled={staging.busy || entry.conflicted || entry.unsupported} onClick={() => staging.change("unstage", entry.path)}><Minus aria-hidden="true" /></Button></div>)}</div>}
-          {staging && stagedFiles.length > stagedVisible && <Button variant="ghost" className="m-2" onClick={() => setStagedVisible(stagedVisible + 100)}>{t(($) => $.local_review.staged)} · {t(($) => $.local_review.load_more_files)}</Button>}
+        <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="border-b px-2 py-1.5 text-caption font-semibold">{changesLabel ?? t(($) => $.local_review.branch_changes)} · {filteredRows.length}</div>
           {fileView === "tree" ? virtualizeTree ? (
             <div ref={changedListRef} className="h-[min(60vh,44rem)] min-h-72 overflow-auto">
@@ -410,8 +347,7 @@ export function LocalReviewFileBrowser({ request, manifest, compact = false, cha
                 })}
               </div>
             </div>
-          ) : filteredRows.slice(0, visibleRows).map(renderChangedFile)}
-          {filteredRows.length > visibleRows && <Button variant="ghost" className="m-2" onClick={() => setWorkingVisible(visibleRows + 100)}>{t(($) => $.local_review.unstaged)} · {t(($) => $.local_review.load_more_files)}</Button>}
+          ) : filteredRows.map(renderChangedFile)}
           <p className="p-2 text-caption text-muted-foreground">{changesLabel ?? t(($) => $.local_review.branch_changes)} · {t(($) => $.local_review.loaded_files, { loaded: allRows.length, total: manifest.page.total_files })}</p>
           {files.error && <LocalReviewError error={files.error} id={errorId} />}
           {files.hasNextPage && <Button className="m-2" variant="outline" disabled={files.isFetchingNextPage} onClick={() => void files.fetchNextPage()}>{t(($) => $.local_review.load_more_files)}</Button>}
@@ -431,7 +367,10 @@ export function LocalReviewFileBrowser({ request, manifest, compact = false, cha
             </div>
           ))}
         </div>}
-        {branchPath ? <LocalReviewPatch key={manifest.version_id + branchPath} request={request} manifest={manifest} filePath={branchPath} navigation={pendingNavigation} layout={diffLayout} comments={comments} focusComment={focusComment} commentSide={commentSide} onCommentSideChange={onCommentSideChange} onAddComment={onAddComment} onFindings={onFindings} /> : stagedPath ? staging?.preview ? <LocalReviewPatch key={staging.preview.version_id + stagedPath} request={request} manifest={staging.preview} filePath={stagedPath} navigation={stagedNavigation} layout={diffLayout} comments={comments} focusComment={focusComment} commentSide={commentSide} onCommentSideChange={onCommentSideChange} onAddComment={onAddComment} onFindings={onFindings} /> : staging?.previewError ? <LocalReviewError error={staging.previewError} id={errorId} /> : <p role="status" className="p-3 text-caption">{t(($) => $.local_review.loading)}</p> : workingPath ? workingManifest ? <LocalReviewPatch key={workingManifest.version_id + workingPath} request={request} manifest={workingManifest} filePath={workingPath} navigation={navigation} layout={diffLayout} comments={comments} focusComment={focusComment} commentSide={commentSide} onCommentSideChange={onCommentSideChange} onAddComment={onAddComment} onFindings={onFindings} /> : staging?.workingPreviewError ? <LocalReviewError error={staging.workingPreviewError} id={errorId} /> : <p role="status" className="p-3 text-caption">{t(($) => $.local_review.loading)}</p> : file ? <LocalReviewPatch key={manifest.version_id + file.path} request={request} manifest={manifest} filePath={file.path} navigation={navigation} layout={diffLayout} comments={comments} focusComment={focusComment} commentSide={commentSide} onCommentSideChange={onCommentSideChange} onAddComment={onAddComment} onFindings={onFindings} /> : <p className="p-3 text-caption">{t(($) => $.local_review.empty)}</p>}
+        {file && selectedGitFile.isFetching && <p role="status" className="p-3 text-caption">{t(($) => $.local_review.loading)}</p>}
+        {file && selectedGitFile.error && <LocalReviewError error={selectedGitFile.error} id={errorId} />}
+        {file && patchManifest && !selectedGitFile.error && <LocalReviewPatch key={patchManifest.version_id + file.path} request={request} manifest={patchManifest} accountId={accountId} filePath={file.path} navigation={navigation} layout={diffLayout} comments={comments} focusComment={focusComment} commentSide={commentSide} onCommentSideChange={onCommentSideChange} onAddComment={onAddComment} onFindings={onFindings} />}
+        {!file && !filteredRows.length && <p className="p-3 text-caption">{t(($) => $.local_review.empty)}</p>}
       </div>
     </div>
   );
@@ -439,9 +378,10 @@ export function LocalReviewFileBrowser({ request, manifest, compact = false, cha
 
 export type LocalReviewFileNavigation = { readonly previous?: () => void; readonly next?: () => void; readonly loading: boolean };
 
-function LocalReviewPatch({ request, manifest, filePath, navigation, layout, comments, focusComment, commentSide, onCommentSideChange, onAddComment, onFindings }: {
+export function LocalReviewPatch({ request, manifest, accountId, filePath, navigation, layout, comments, focusComment, commentSide, onCommentSideChange, onAddComment, onFindings }: {
   request: Omit<PagedReviewInput, "action">;
-  manifest: ReviewManifest;
+  manifest: ReviewVersionIdentity;
+  accountId?: string;
   filePath: string;
   navigation: LocalReviewFileNavigation;
   layout: ReviewDiffLayout | "inherit";
@@ -467,8 +407,8 @@ function LocalReviewPatch({ request, manifest, filePath, navigation, layout, com
   const diffRef = useRef<CodeMirrorDiffHandle>(null);
   const offset = offsets[index] ?? 0;
   const query = useQuery({
-    queryKey: ["review-version-patch", request.workspace_id, request.runtime_id, request.task_id, request.project_resource_id, request.path, request.scope, request.target, manifest.version_id, filePath, offset],
-    queryFn: ({ signal }) => readReviewFile({ ...request, target: manifest.header.target, action: "file", version_id: manifest.version_id, file_path: filePath, offset, limit: 200 }, signal),
+    queryKey: ["review-version-patch", request.workspace_id, accountId, request.runtime_id, request.task_id, request.project_resource_id, request.path, request.scope, request.target, manifest.version_id, filePath, offset],
+    queryFn: ({ signal }) => readReviewFile({ ...request, target: manifest.header.target, action: "file", version_id: manifest.version_id, file_path: filePath, offset, limit: 200 }, signal, { waitForGitPeer: true }),
     enabled: !showContent,
     retry: false, staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false, networkMode: "always",
   });

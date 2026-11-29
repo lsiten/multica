@@ -1,4 +1,5 @@
 import { assertLocalReviewActionSupported } from "../types/local-review-retirement";
+import { parseRetryAfter } from "./retry-after";
 import { createAgentCollaborationApi } from "./agent-answers";
 import { createApplicationRevisionApi } from "./application-revisions";
 import type { HumanRequest, HumanRequestAnswer, HumanTextReplyResult } from "../types/human-request";
@@ -46,7 +47,7 @@ import type {
   UpdateDocRequest,
   CreateDocFolderRequest,
 } from "../types/doc";
-import type { ZodType } from "zod";
+import { ZodError, type ZodType } from "zod";
 import type { JevDecisionLogDetail, JevDecisionLogFilters, JevDecisionLogListResponse } from "../types/jev-decision-logs";
 import { JevDecisionLogDetailSchema, JevDecisionLogListResponseSchema } from "./jev-decision-logs";
 import { AgentRuntimeSchema, EMPTY_RUNTIME } from "../runtimes/schema";
@@ -64,10 +65,21 @@ import { parseQoderConnection, parseQoderCatalog, type QoderInput } from "../run
 import { configStore } from "../config";
 import { pagedReviewCapabilitySchema, pagedReviewRequestSchema, parsePagedReviewResponse, type PagedReviewInput } from "../types/local-review-pages";
 import { localIndexCapabilitySchema } from "../types/local-review-index";
+import { workspaceFileOperationsCapabilitySchema } from "../types/workspace-file-operation";
 import { selectedMergeCapabilitySchema } from "../types/local-review-selection";
 import { localReviewBranchesSchema, localReviewCapabilitySchema, localReviewRelayResponseSchema, remoteWorktreesSchema } from "../types/local-review";
 import { ApplyRuntimeFileEditRequestSchema, parseRuntimeFileEditResult } from "./runtime-file-edit";
+import { matchesWorkspaceDownloadResume, workspaceDownloadOfferSchema, type WorkspaceDownloadOffer, type WorkspaceDownloadSignal } from "./workspace-download";
+import { WorkspaceReviewPeerContractError, workspaceReviewPeerAnswerSchema, workspaceReviewPeerLeaseSchema, workspaceReviewPeerHttpRequest, workspaceReviewPeerRequestSchema, type WorkspaceReviewPeerAnswer, type WorkspaceReviewPeerLease, type WorkspaceReviewPeerRequest } from "./workspace-review-peer";
+import { WorkspaceItemContractError, workspaceItemRequestSchema, workspaceItemSchema, type WorkspaceItem, type WorkspaceItemRequest } from "./workspace-item";
+import { workspaceHandoffRequestSchema, workspaceHandoffStatusSchema, workspaceHandoffMoveStatusSchema, type WorkspaceHandoffRequest, type WorkspaceHandoffStatus } from "../types/workspace-handoff";
+import { workspaceGitHandoffRequestSchema, workspaceGitHandoffStatusSchema, type WorkspaceGitHandoffRequest, type WorkspaceGitHandoffStatus } from "../types/workspace-git-handoff";
 import { environmentCommandSchema, parseEnvironmentPolicyStatus, parseEnvironmentRuntimes, parseEnvironmentOperationList, parseEnvironmentOperationStatus, type EnvironmentCommand } from "../types/environment-operations";
+import { parseRuntimeVoiceStatus } from "../types/runtime-voice-status";
+import { parseSandboxTestEnvironment, sandboxTestCommandSchema, type SandboxTestCommand } from "../types/sandbox-test-environment";
+import { parseTestDevices, testDeviceUpdateSchema, type TestDeviceUpdate } from "../types/test-device";
+import { parseE2EReport, parseE2EReportSummaries } from "../types/e2e-report";
+import { taskOperationPreviewSchema, type TaskOperationPreview } from "../types/task-operation-preview";
 import { parseManagedWorktrees, parseWorktreeCacheResults } from "../types/managed-worktree";
 import { parseWorktreeArchiveResults, parseWorktreeArchiveSummaries } from "../types/worktree-archives";
 import { parseWorktreeCleanupPreviews } from "../types/worktree-cleanup";
@@ -378,6 +390,7 @@ import type {
   MirrorEventsResponse,
   MirrorICEConfig,
   MirrorSessionResponse,
+  MirrorSessionStatusOptions,
 } from "../types";
 import type { OnboardingCompletionPath } from "../onboarding/types";
 import type {
@@ -780,9 +793,27 @@ export interface ApiClientOptions {
 export const FAST_READ_TIMEOUT_MS = 8_000;
 export const STARTUP_READ_TIMEOUT_MS = 10_000;
 
+const LOCAL_REVIEW_CAPABILITY_TTL_MS = 30_000;
+const localReviewReadCapabilitiesSchema = pagedReviewCapabilitySchema
+  .extend(localIndexCapabilitySchema.shape)
+  .extend(workspaceFileOperationsCapabilitySchema.shape);
+
+type LocalReviewReadCapabilities = ReturnType<typeof localReviewReadCapabilitiesSchema.parse>;
+
+type LocalReviewCapabilityLookup = {
+  readonly credential: string | null;
+  readonly controller: AbortController;
+  readonly result: Promise<LocalReviewReadCapabilities>;
+  expiresAt?: number;
+  readers: number;
+};
+
 type ApiRequestInit = RequestInit & {
   extraHeaders?: Record<string, string>;
   timeoutMs?: number;
+  redactBody?: boolean;
+  /** Optional transport traffic leaves session expiry to standard reads. */
+  passiveAuth?: boolean;
   /** Marks a POST that changes nothing on the server. */
   readOnly?: boolean;
 };
@@ -854,17 +885,6 @@ export class ApiError extends Error {
     this.body = body;
     if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
   }
-}
-
-/** A `Retry-After` value in milliseconds, or undefined when absent or unreadable. */
-export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
-  if (!value) return undefined;
-  const trimmed = value.trim();
-  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
-  // An HTTP date names its weekday and month; anything else is unreadable.
-  if (!/[a-z]/i.test(trimmed)) return undefined;
-  const at = Date.parse(trimmed);
-  return Number.isNaN(at) ? undefined : Math.max(0, at - now);
 }
 
 function assertAgentConversationStartersWriteSupported(data: {
@@ -1454,6 +1474,8 @@ export class ApiClient {
   private baseUrl: string;
   private token: string | null = null;
   private credentialRevision = 0;
+  private localReviewCapabilityLookup?: LocalReviewCapabilityLookup;
+  private workspaceReviewPeerSession = new AbortController();
   private vscreenAccountId: string | null = null;
   private logger: Logger;
   private options: ApiClientOptions;
@@ -1469,8 +1491,14 @@ export class ApiClient {
   }
 
   setToken(token: string | null) {
+    // Cookie-mode logout also calls setToken(null), before its cookies clear.
+    const changed = this.token !== token || token === null;
     if (this.token !== token) this.credentialRevision++;
     this.token = token;
+    if (changed) {
+      this.localReviewCapabilityLookup = undefined;
+      this.invalidateWorkspaceReviewPeers();
+    }
   }
 
   /**
@@ -1522,7 +1550,15 @@ export class ApiClient {
   }
 
   invalidateVscreenRequests(): void {
+    this.localReviewCapabilityLookup = undefined;
     this.credentialRevision++;
+    this.invalidateWorkspaceReviewPeers();
+  }
+
+  private invalidateWorkspaceReviewPeers(): void {
+    const previous = this.workspaceReviewPeerSession;
+    this.workspaceReviewPeerSession = new AbortController();
+    previous.abort();
   }
 
   vscreen(scope: VscreenScope) {
@@ -1618,7 +1654,7 @@ export class ApiClient {
     const rid = createRequestId();
     const start = Date.now();
     const method = init?.method ?? "GET";
-    const { extraHeaders, timeoutMs, readOnly: _readOnly, ...requestInit } = init ?? {};
+    const { extraHeaders, timeoutMs, redactBody, passiveAuth, readOnly: _readOnly, ...requestInit } = init ?? {};
     // The signal remains attached through body consumption, not only until headers arrive.
     const timeout = AbortSignal.timeout(timeoutMs ?? 30_000);
     const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
@@ -1646,7 +1682,7 @@ export class ApiClient {
       requestId: rid,
       method,
       path,
-      body: typeof init?.body === "string" ? init.body : null,
+      body: !redactBody && typeof init?.body === "string" ? init.body : null,
     });
 
     const send = async () => {
@@ -1692,7 +1728,7 @@ export class ApiClient {
     }
 
     if (!res.ok) {
-      if (res.status === 401) this.handleUnauthorized(credentialUsed);
+      if (res.status === 401 && !passiveAuth) this.handleUnauthorized(credentialUsed);
       const { message, body } = await this.parseErrorBody(res, `API error: ${res.status} ${res.statusText}`);
       const logLevel = res.status === 404 ? "warn" : "error";
       this.logger[logLevel](`← ${res.status} ${path}`, { rid, duration: `${Date.now() - start}ms`, error: message });
@@ -1723,32 +1759,262 @@ export class ApiClient {
     return result.local_review_supported === true;
   }
 
+  private localReviewCredential(): string | null {
+    return this.getToken() ?? this.readCookie(SESSION_CSRF_COOKIE) ?? this.readCookie(CSRF_COOKIE);
+  }
+
+  bindWorkspaceReviewPeerSession() {
+    const { signal } = this.workspaceReviewPeerSession;
+    const credential = this.localReviewCredential();
+    return { signal, isCurrent: () => !signal.aborted && this.localReviewCredential() === credential };
+  }
+
+  private async readLocalReviewCapabilities(timeout: AbortSignal, signal?: AbortSignal): Promise<LocalReviewReadCapabilities> {
+    const readerSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    readerSignal.throwIfAborted();
+    const credential = this.localReviewCredential();
+    let lookup = this.localReviewCapabilityLookup;
+    // Config declares server-build support. Every relay request still uses
+    // its own workspace authorization.
+    if (!lookup || lookup.credential !== credential || (lookup.expiresAt ?? Infinity) <= Date.now()) {
+      const controller = new AbortController();
+      const result = this.fetch<unknown>("/api/config", { signal: controller.signal })
+        .then((raw) => localReviewReadCapabilitiesSchema.parse(raw));
+      lookup = { credential, controller, result, readers: 0 };
+      this.localReviewCapabilityLookup = lookup;
+      const pending = lookup;
+      void result.then(
+        () => { pending.expiresAt = Date.now() + LOCAL_REVIEW_CAPABILITY_TTL_MS; },
+        () => { if (this.localReviewCapabilityLookup === pending) this.localReviewCapabilityLookup = undefined; },
+      );
+    }
+
+    const active = lookup;
+    active.readers++;
+    let abort: (() => void) | undefined;
+    try {
+      const result = await new Promise<LocalReviewReadCapabilities>((resolve, reject) => {
+        readerSignal.throwIfAborted();
+        abort = () => reject(readerSignal.reason);
+        readerSignal.addEventListener("abort", abort, { once: true });
+        void active.result.then(resolve, reject);
+      });
+      readerSignal.throwIfAborted();
+      if (this.localReviewCapabilityLookup !== active || this.localReviewCredential() !== active.credential) {
+        throw new DOMException("The review capability lookup belongs to a previous session", "AbortError");
+      }
+      return result;
+    } finally {
+      if (abort) readerSignal.removeEventListener("abort", abort);
+      active.readers--;
+      if (active.readers === 0 && active.expiresAt === undefined) {
+        if (this.localReviewCapabilityLookup === active) this.localReviewCapabilityLookup = undefined;
+        active.controller.abort();
+      }
+    }
+  }
+
   async supportsPagedLocalMR(signal?: AbortSignal): Promise<boolean> {
-    const timeout = AbortSignal.timeout(55000);
-    const result = pagedReviewCapabilitySchema.parse(await this.fetch<unknown>("/api/config", { signal: signal ? AbortSignal.any([signal, timeout]) : timeout }));
+    const result = await this.readLocalReviewCapabilities(AbortSignal.timeout(55000), signal);
     return result.local_review_paging_supported === true;
+  }
+
+  async getWorkspaceFileOperationCapabilities(
+    signal?: AbortSignal,
+  ): Promise<ReturnType<typeof workspaceFileOperationsCapabilitySchema.parse>> {
+    try {
+      const { workspace_file_operations_supported, workspace_file_selection_supported } =
+        await this.readLocalReviewCapabilities(AbortSignal.timeout(FAST_READ_TIMEOUT_MS), signal);
+      return { workspace_file_operations_supported, workspace_file_selection_supported };
+    } catch (error) {
+      if (error instanceof ZodError) return {};
+      throw error;
+    }
   }
 
   async executePagedLocalReview(input: PagedReviewInput, signal?: AbortSignal) {
     assertLocalReviewActionSupported(input.action);
     const request = pagedReviewRequestSchema.parse(input);
     const timeout = AbortSignal.timeout(55000);
+    const projectFileOperation = request.project_resource_id && (request.action === "file_operation" || request.action === "workspace_trash");
     const raw = await this.fetch<unknown>("/api/local-reviews/execute", {
       method: "POST", signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      headers: projectFileOperation ? workspaceHeader({ workspaceId: request.workspace_id }) : undefined,
       body: JSON.stringify({
         task_id: request.task_id, project_resource_id: request.project_resource_id, scope: request.scope, runtime_id: request.runtime_id,
         path: request.path, target: request.target, action: request.action, relative_path: request.relative_path, recursive: request.recursive,
         version_id: request.version_id, file_path: request.file_path, offset: request.offset, limit: request.limit,
         side: request.action === "content" ? request.side : undefined,
         snapshot_id: request.snapshot_id, command_id: request.command_id, comment: request.comment,
-        index_id: request.index_id, branch: request.branch, head: request.head, paths: request.paths, message: request.message,
+        index_id: request.index_id, index_side: request.index_side, branch: request.branch, head: request.head, paths: request.paths, message: request.message,
         file_operation: request.file_operation, file_id: request.file_id,
-        git_scope: request.git_scope, commit_sha: request.commit_sha,
+        git_scope: request.git_scope, commit_sha: request.commit_sha, git_metadata_only: request.git_metadata_only,
       }),
     });
     if (request.action === "branches" && raw && typeof raw === "object" && "branches" in raw) return parsePagedReviewResponse(request, raw);
     if (!raw || typeof raw !== "object" || !("page" in raw)) throw new Error("Review page response missing");
     return parsePagedReviewResponse(request, raw.page);
+  }
+
+  async signalWorkspaceReviewPeer(workspaceId: string, input: WorkspaceReviewPeerRequest & { action: "offer" }, signal?: AbortSignal): Promise<WorkspaceReviewPeerAnswer>;
+  async signalWorkspaceReviewPeer(workspaceId: string, input: WorkspaceReviewPeerRequest & { action: "refresh" }, signal?: AbortSignal): Promise<WorkspaceReviewPeerLease>;
+  async signalWorkspaceReviewPeer(workspaceId: string, input: WorkspaceReviewPeerRequest & { action: "close" }, signal?: AbortSignal): Promise<void>;
+  async signalWorkspaceReviewPeer(workspaceId: string, input: WorkspaceReviewPeerRequest, signal?: AbortSignal): Promise<WorkspaceReviewPeerAnswer | WorkspaceReviewPeerLease | void> {
+    signal?.throwIfAborted();
+    const parsed = workspaceReviewPeerRequestSchema.safeParse(input);
+    if (!parsed.success) throw new WorkspaceReviewPeerContractError();
+    const request = parsed.data;
+    const { endpoint, body } = workspaceReviewPeerHttpRequest(request);
+    const response = await this.fetchRaw(endpoint, {
+      method: "POST",
+      signal,
+      timeoutMs: request.action === "offer" ? 24_000 : 10_000,
+      redactBody: true,
+      passiveAuth: true,
+      headers: { "Content-Type": "application/json", "X-Workspace-ID": workspaceId, "X-Workspace-Slug": "" },
+      body: JSON.stringify(body),
+    });
+    if (request.action === "close") {
+      if (response.status !== 204) throw new WorkspaceReviewPeerContractError();
+      return;
+    }
+    const raw: unknown = await response.json().catch((): unknown => null);
+    signal?.throwIfAborted();
+    const lease = parseWithFallback<WorkspaceReviewPeerAnswer | WorkspaceReviewPeerLease | null>(raw,
+      request.action === "offer" ? workspaceReviewPeerAnswerSchema : workspaceReviewPeerLeaseSchema, null,
+      { endpoint: `POST ${endpoint}`, redactPayload: true },
+    );
+    if (!lease || Date.parse(lease.expires_at) <= Date.now() || (request.action === "refresh" && (lease.session_id !== request.session_id || lease.relay_instance !== request.relay_instance))) {
+      throw new WorkspaceReviewPeerContractError();
+    }
+    return lease;
+  }
+
+  async resolveWorkspaceItem(workspaceId: string, input: WorkspaceItemRequest, signal?: AbortSignal): Promise<WorkspaceItem> {
+    const parsed = workspaceItemRequestSchema.safeParse(input);
+    if (!parsed.success) throw new WorkspaceItemContractError();
+    const binding = this.bindWorkspaceReviewPeerSession();
+    const active = signal ? AbortSignal.any([signal, binding.signal]) : binding.signal;
+    active.throwIfAborted();
+    const endpoint = "/api/local-reviews/workspace-item";
+    const response = await this.fetchRaw(endpoint, {
+      method: "POST", signal: active, timeoutMs: 25_000, redactBody: true, passiveAuth: true,
+      headers: { "Content-Type": "application/json", "X-Workspace-ID": workspaceId, "X-Workspace-Slug": "" },
+      body: JSON.stringify(parsed.data),
+    });
+    const raw: unknown = await response.json().catch((): unknown => null);
+    active.throwIfAborted();
+    if (!binding.isCurrent()) throw new DOMException("The selected workspace item belongs to a previous session", "AbortError");
+    const item = parseWithFallback<WorkspaceItem | null>(raw, workspaceItemSchema, null, {
+      endpoint: `POST ${endpoint}`, redactPayload: true,
+    });
+    if (!item || item.path !== parsed.data.relative_path) throw new WorkspaceItemContractError();
+    return item;
+  }
+
+  async signalWorkspaceDownload(workspaceId: string, input: WorkspaceDownloadSignal & { action: "offer" }, signal?: AbortSignal, options?: { readonly windowed: true }): Promise<WorkspaceDownloadOffer>;
+  async signalWorkspaceDownload(workspaceId: string, input: WorkspaceDownloadSignal & { action: "answer" | "cancel" | "renew" }, signal?: AbortSignal): Promise<void>;
+  async signalWorkspaceDownload(workspaceId: string, input: WorkspaceDownloadSignal, signal?: AbortSignal, options?: { readonly windowed: true }): Promise<WorkspaceDownloadOffer | void> {
+    const path = "/api/local-reviews/workspace-downloads";
+    const offerQuery = options?.windowed ? "lease=1&windowed=1" : "lease=1";
+    const response = await this.fetchRaw(input.action === "offer" ? `${path}?${offerQuery}` : path, {
+      method: "POST",
+      signal,
+      timeoutMs: input.action === "offer" ? 50_000 : 10_000,
+      redactBody: true,
+      passiveAuth: input.action === "renew",
+      headers: { "Content-Type": "application/json", "X-Workspace-ID": workspaceId, "X-Workspace-Slug": "" },
+      body: JSON.stringify(input),
+    });
+    if (input.action !== "offer") {
+      if (response.status !== 204) throw new Error("Invalid workspace download signal response");
+      return;
+    }
+    const raw: unknown = await response.json();
+    const offer = parseWithFallback<WorkspaceDownloadOffer | null>(raw, workspaceDownloadOfferSchema, null, {
+      endpoint: "POST /api/local-reviews/workspace-downloads",
+      redactPayload: true,
+    });
+    if (!offer || (offer.windowed && !options?.windowed) || !matchesWorkspaceDownloadResume(offer, input.resume)) {
+      throw new Error("Invalid workspace download offer");
+    }
+    return offer;
+  }
+
+  startWorkspaceHandoff(workspaceId: string, input: WorkspaceHandoffRequest, intent?: "move"): Promise<WorkspaceHandoffStatus> {
+    const request = workspaceHandoffRequestSchema.parse(input);
+    return this.requestWorkspaceHandoff(workspaceId, request.id, "POST", { body: JSON.stringify(request), timeoutMs: 55_000 }, intent);
+  }
+
+  getWorkspaceHandoff(workspaceId: string, id: string, signal?: AbortSignal): Promise<WorkspaceHandoffStatus> {
+    return this.requestWorkspaceHandoff(workspaceId, id, "GET", { signal });
+  }
+
+  cancelWorkspaceHandoff(workspaceId: string, id: string): Promise<WorkspaceHandoffStatus> {
+    return this.requestWorkspaceHandoff(workspaceId, id, "DELETE");
+  }
+
+  async completeWorkspaceHandoffMove(workspaceId: string, id: string): Promise<WorkspaceHandoffStatus> {
+    const path = `/api/local-reviews/workspace-handoffs/${encodeURIComponent(id)}/complete-move`;
+    const parseReceipt = (raw: unknown) => parseWithFallback<WorkspaceHandoffStatus | null>(raw, workspaceHandoffMoveStatusSchema, null, {
+      endpoint: "POST /api/local-reviews/workspace-handoffs/:id/complete-move", redactPayload: true,
+    });
+    let raw: unknown;
+    try {
+      raw = await this.fetch<unknown>(path, {
+        method: "POST", headers: workspaceHeader({ workspaceId }), timeoutMs: 55_000, redactBody: true,
+      });
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 409) throw error;
+      const conflict = parseReceipt(error.body);
+      if (!conflict || conflict.id !== id || conflict.state !== "copied") throw error;
+      return conflict;
+    }
+    const receipt = parseReceipt(raw);
+    if (!receipt || receipt.id !== id || receipt.state === "copied") throw new Error("Invalid workspace handoff move receipt");
+    return receipt;
+  }
+
+  private async requestWorkspaceHandoff(
+    workspaceId: string, id: string, method: "POST" | "GET" | "DELETE", options?: ApiRequestInit, intent?: "move",
+  ): Promise<WorkspaceHandoffStatus> {
+    const base = "/api/local-reviews/workspace-handoffs";
+    const path = method === "POST" ? (intent === "move" ? `${base}?intent=move` : base) : `${base}/${encodeURIComponent(id)}`;
+    const raw = await this.fetch<unknown>(path, {
+      ...options, method, headers: workspaceHeader({ workspaceId }), redactBody: true,
+    });
+    const receipt = parseWithFallback<WorkspaceHandoffStatus | null>(raw, workspaceHandoffStatusSchema, null, {
+      endpoint: `${method} ${base}`, redactPayload: true,
+    });
+    if (!receipt || receipt.id !== id) throw new Error("Invalid workspace handoff receipt");
+    return receipt;
+  }
+
+  startWorkspaceGitHandoff(workspaceId: string, input: WorkspaceGitHandoffRequest): Promise<WorkspaceGitHandoffStatus> {
+    const request = workspaceGitHandoffRequestSchema.parse(input);
+    return this.requestWorkspaceGitHandoff(workspaceId, request.id, "POST", { body: JSON.stringify(request), timeoutMs: 55_000 });
+  }
+
+  getWorkspaceGitHandoff(workspaceId: string, id: string, signal?: AbortSignal): Promise<WorkspaceGitHandoffStatus> {
+    return this.requestWorkspaceGitHandoff(workspaceId, id, "GET", { signal });
+  }
+
+  cancelWorkspaceGitHandoff(workspaceId: string, id: string): Promise<WorkspaceGitHandoffStatus> {
+    return this.requestWorkspaceGitHandoff(workspaceId, id, "DELETE");
+  }
+
+  private async requestWorkspaceGitHandoff(
+    workspaceId: string, id: string, method: "POST" | "GET" | "DELETE", options?: ApiRequestInit,
+  ): Promise<WorkspaceGitHandoffStatus> {
+    const base = "/api/local-reviews/git-handoffs";
+    const raw = await this.fetch<unknown>(method === "POST" ? base : `${base}/${encodeURIComponent(id)}`, {
+      ...options, method, headers: workspaceHeader({ workspaceId }), redactBody: true,
+    });
+    const receipt = parseWithFallback<WorkspaceGitHandoffStatus | null>(raw, workspaceGitHandoffStatusSchema, null, {
+      endpoint: `${method} ${base}`, redactPayload: true,
+    });
+    if (!receipt || receipt.id !== id) throw new Error("Invalid Git handoff receipt");
+    return receipt;
   }
 
   async executeLocalReview(request: import("../types/local-review").LocalReviewRequest) {
@@ -1807,9 +2073,63 @@ export class ApiClient {
     }
   }
 
+  async executeRuntimeSandboxTest(workspaceId: string, runtimeId: string, input: SandboxTestCommand, signal?: AbortSignal) {
+    const command = sandboxTestCommandSchema.parse(input);
+    return parseSandboxTestEnvironment(await this.executeRuntimeEnvironmentCommand(workspaceId, runtimeId, command, signal));
+  }
+
+  async getRuntimeVoiceStatus(workspaceId: string, runtimeId: string, signal?: AbortSignal) {
+    return parseRuntimeVoiceStatus(await this.executeRuntimeEnvironmentCommand(workspaceId, runtimeId, { action: "voice_status" }, signal));
+  }
+
+  private executeRuntimeEnvironmentCommand(workspaceId: string, runtimeId: string, command: object, signal?: AbortSignal) {
+    const deadline = AbortSignal.timeout(55000);
+    return this.fetch<unknown>(`/api/runtimes/${encodeURIComponent(runtimeId)}/environments/execute`, {
+      method: "POST", body: JSON.stringify(command), headers: { "X-Workspace-ID": workspaceId, "X-Workspace-Slug": "" },
+      signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+      redactBody: true,
+    });
+  }
+
+  async listTestDevices(workspaceId: string, signal?: AbortSignal) {
+    return parseTestDevices(await this.fetch<unknown>("/api/test-devices/", {
+      headers: workspaceHeader({ workspaceId }), signal,
+    }));
+  }
+
+  async listE2EReports(workspaceId: string, taskId: string, signal?: AbortSignal) {
+    return parseE2EReportSummaries(await this.fetch<unknown>(`/api/e2e/tasks/${encodeURIComponent(taskId)}/reports`, {
+      headers: workspaceHeader({ workspaceId }), signal,
+    }));
+  }
+
+  async getTaskOperationPreview(workspaceId: string, taskId: string, frame: boolean, signal?: AbortSignal) {
+    const raw = await this.fetch<unknown>(`/api/tasks/${encodeURIComponent(taskId)}/operation-preview${frame ? "?frame=1" : ""}`, {
+      headers: workspaceHeader({ workspaceId }), signal,
+    });
+    return parseWithFallback<TaskOperationPreview | null>(raw ?? null, taskOperationPreviewSchema.nullable(), null, { endpoint: "task operation preview", redactPayload: true });
+  }
+
+  async getE2EReport(workspaceId: string, taskId: string, reportId: string, signal?: AbortSignal) {
+    return parseE2EReport(await this.fetch<unknown>(`/api/e2e/tasks/${encodeURIComponent(taskId)}/reports/${encodeURIComponent(reportId)}`, {
+      headers: workspaceHeader({ workspaceId }), signal,
+    }));
+  }
+
+  async discoverTestDevices(workspaceId: string, runtimeId: string) {
+    return parseTestDevices(await this.fetch<unknown>(`/api/test-devices/discover/${encodeURIComponent(runtimeId)}`, {
+      method: "POST", headers: workspaceHeader({ workspaceId }), timeoutMs: 40000,
+    }));
+  }
+
+  async updateTestDevice(workspaceId: string, deviceId: string, input: TestDeviceUpdate) {
+    return parseTestDevices(await this.fetch<unknown>(`/api/test-devices/${encodeURIComponent(deviceId)}`, {
+      method: "PUT", headers: workspaceHeader({ workspaceId }), body: JSON.stringify(testDeviceUpdateSchema.parse(input)),
+    }));
+  }
+
   async supportsLocalIndex(signal?: AbortSignal): Promise<boolean> {
-    const timeout = AbortSignal.timeout(15000);
-    const config = localIndexCapabilitySchema.parse(await this.fetch<unknown>("/api/config", { signal: signal ? AbortSignal.any([signal, timeout]) : timeout }));
+    const config = await this.readLocalReviewCapabilities(AbortSignal.timeout(15000), signal);
     return config.local_review_index_supported === true;
   }
 
@@ -3140,17 +3460,19 @@ export class ApiClient {
 
   async getMirrorICEConfig(
     runtimeId: string,
+    scope?: { readonly workspaceId: string; readonly signal: AbortSignal },
   ): Promise<MirrorICEConfig> {
     try {
       const res = await this.fetchRaw(
         `/api/runtimes/${encodeURIComponent(runtimeId)}/mirror/config`,
+        scope && { signal: scope.signal, passiveAuth: true, headers: { "X-Workspace-ID": scope.workspaceId, "X-Workspace-Slug": "" } },
       );
       const data: unknown = await res.json().catch((): unknown => null);
       return parseWithFallback(
         data,
         MirrorICEConfigSchema,
         EMPTY_MIRROR_ICE_CONFIG,
-        { endpoint: "GET /api/runtimes/:runtimeId/mirror/config" },
+        { endpoint: "GET /api/runtimes/:runtimeId/mirror/config", redactPayload: true },
       );
     } catch (error) {
       if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
@@ -3180,9 +3502,11 @@ export class ApiClient {
   async getMirrorSession(
     runtimeId: string,
     sessionId: string,
+    options?: MirrorSessionStatusOptions,
   ): Promise<MirrorSessionResponse> {
     const res = await this.fetchRaw(
-      `/api/runtimes/${encodeURIComponent(runtimeId)}/mirror/sessions/${encodeURIComponent(sessionId)}`,
+      `/api/runtimes/${encodeURIComponent(runtimeId)}/mirror/sessions/${encodeURIComponent(sessionId)}${options?.waitForAnswer ? "?wait_for_answer=1" : ""}`,
+      { signal: options?.signal },
     );
     return parseWithFallback(
       await res.json() as unknown,

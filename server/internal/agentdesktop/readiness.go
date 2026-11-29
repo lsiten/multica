@@ -14,8 +14,8 @@ import (
 )
 
 var (
-	capabilityOnce sync.Once
-	capability     protocol.AgentDesktopReadiness
+	capabilityMu sync.Mutex
+	capability   *protocol.AgentDesktopReadiness
 )
 
 type readinessEnvelope struct {
@@ -35,20 +35,31 @@ type readinessEnvelope struct {
 	SupportedSurfaces []string `json:"supported_surfaces"`
 }
 
-// Ready reports whether this host can advertise agent-desktop-v1. The result
-// is sampled once per daemon process; task startup still performs a fresh
-// preflight so permission or installation changes fail closed.
+// Ready reports whether this host can advertise desktop operations.
 func Ready() bool {
 	return CachedReadiness().Ready
 }
 
 func CachedReadiness() protocol.AgentDesktopReadiness {
-	capabilityOnce.Do(func() {
+	capabilityMu.Lock()
+	defer capabilityMu.Unlock()
+	if capability == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 		defer cancel()
-		capability, _ = Inspect(ctx)
-	})
-	return capability
+		result, _ := Inspect(ctx)
+		capability = &result
+	}
+	return *capability
+}
+
+func RefreshReadiness(ctx context.Context) (protocol.AgentDesktopReadiness, error) {
+	capabilityMu.Lock()
+	defer capabilityMu.Unlock()
+	result, err := Inspect(ctx)
+	if ctx.Err() == nil {
+		capability = &result
+	}
+	return result, err
 }
 
 // Prepare validates the pinned release before a daemon advertises desktop

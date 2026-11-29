@@ -5,6 +5,8 @@ import { Text } from "@/components/ui/text";
 import { Button } from "@/components/ui/button";
 import { ActorAvatar } from "@/components/ui/actor-avatar";
 import { RunTranscript } from "@/components/issue/run-transcript";
+import { RunE2EReports } from "@/components/issue/run-e2e-reports";
+import { useMobileTaskPreviews } from "@/components/issue/task-operation-preview";
 import { issueTasksOptions } from "@/data/queries/issues";
 import { runTranscriptMessagesOptions } from "@/data/queries/chat";
 import { useRunTranscriptRealtime } from "@/data/realtime/use-run-transcript-realtime";
@@ -27,6 +29,7 @@ export default function RunTranscriptRoute() {
     : undefined;
   const transcriptQuery = useQuery(runTranscriptMessagesOptions(task?.id));
   useRunTranscriptRealtime(issueId, task?.id);
+  useMobileTaskPreviews(wsId, issueId ? `issue:${issueId}` : null, task ? [task] : []);
 
   const retry = () => {
     void tasksQuery.refetch();
@@ -69,17 +72,16 @@ export default function RunTranscriptRoute() {
       task={task}
       items={transcriptQuery.data ?? []}
       header={
-        <View className="flex-row items-start gap-3 rounded-lg bg-muted/40 px-3 py-3">
-          <ActorAvatar type="agent" id={task.agent_id} size={32} showPresence />
-          <View className="min-w-0 flex-1 gap-1">
-            <Text className="text-sm font-semibold text-foreground">
-              {getName("agent", task.agent_id)}
-            </Text>
-            <Text className="text-sm text-muted-foreground">{summary}</Text>
-            <Text className={statusClass(task.status)}>
-              {t(`runs.status.${task.status}`)}
-            </Text>
+        <View className="gap-3">
+          <View className="flex-row items-start gap-3 rounded-lg bg-muted/40 px-3 py-3">
+            <ActorAvatar type="agent" id={task.agent_id} size={32} showPresence />
+            <View className="min-w-0 flex-1 gap-1">
+              <Text className="text-sm font-semibold text-foreground">{getName("agent", task.agent_id)}</Text>
+              <Text className="text-sm text-muted-foreground">{summary}</Text>
+              <Text className={statusClass(task.status)}>{t(`runs.status.${task.status}`)}</Text>
+            </View>
           </View>
+          {wsId && <RunE2EReports key={taskId} workspaceId={wsId} taskId={taskId} />}
         </View>
       }
     />

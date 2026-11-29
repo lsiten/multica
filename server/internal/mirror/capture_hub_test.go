@@ -142,7 +142,7 @@ func TestCaptureHubSlowReaderWaitsForIDR(t *testing.T) {
 			t.Fatal("fast viewer stalled")
 		}
 	}
-	waitFor(t, func() bool { return stream.requests.Load() > 2 })
+	waitFor(t, func() bool { return stream.requests.Load() == 2 })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 	if _, err := slow.Next(ctx); !errors.Is(err, context.DeadlineExceeded) {
@@ -153,6 +153,88 @@ func TestCaptureHubSlowReaderWaitsForIDR(t *testing.T) {
 		t.Fatal("reader did not resume on IDR")
 	}
 	t.Logf("fast reader received 6 units; slow reader resumed only IDR; keyframe requests=%d", stream.requests.Load())
+}
+
+func TestCaptureHubNewKeyframeReplacesQueuedFrames(t *testing.T) {
+	provider := &fixtureProvider{}
+	hub := NewCaptureHub(provider)
+	fast, err := hub.Subscribe(t.Context(), fixtureSource())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fast.Close()
+	slow, err := hub.Subscribe(t.Context(), fixtureSource())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slow.Close()
+	stream := provider.streams[0]
+	for i := byte(1); i <= 3; i++ {
+		stream.samples <- EncodedSample{AnnexB: []byte{i}, KeyFrame: i != 2}
+		if frame := readSample(t, fast); frame.AnnexB[0] != i {
+			t.Fatalf("current viewer received %d, want %d", frame.AnnexB[0], i)
+		}
+	}
+	// The fast reader can return before the same frame has reached the slow queue.
+	hub.mu.Lock()
+	hub.mu.Unlock()
+	if frame := readSample(t, slow); frame.AnnexB[0] != 3 || !frame.KeyFrame {
+		t.Fatalf("backlogged viewer did not start at the newer keyframe: %+v", frame)
+	}
+	stream.samples <- EncodedSample{AnnexB: []byte{4}}
+	if frame := readSample(t, slow); frame.AnnexB[0] != 4 || frame.KeyFrame {
+		t.Fatalf("backlogged viewer lost the following delta: %+v", frame)
+	}
+	if got := stream.requests.Load(); got != 1 {
+		t.Fatalf("received keyframe caused unnecessary encoding: %d requests", got)
+	}
+}
+
+func TestCaptureHubSharesRecoveryKeyframeAcrossViewers(t *testing.T) {
+	provider := &fixtureProvider{}
+	hub := NewCaptureHub(provider)
+	first, err := hub.Subscribe(t.Context(), fixtureSource())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	second, err := hub.Subscribe(t.Context(), fixtureSource())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	stream := provider.streams[0]
+	if got := stream.requests.Load(); got != 1 {
+		t.Fatalf("initial keyframe was not shared: %d requests", got)
+	}
+	stream.samples <- EncodedSample{AnnexB: []byte{1}, KeyFrame: true}
+	readSample(t, first)
+	readSample(t, second)
+
+	for _, viewer := range []*CaptureSubscription{first, second, first} {
+		if err := viewer.ForceKeyframe(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := stream.requests.Load(); got != 2 {
+		t.Fatalf("recovery keyframe request was duplicated: %d total", got)
+	}
+	// A request which did not yield an IDR must not suppress later recovery.
+	hub.mu.Lock()
+	first.entry.keyframeBy = time.Now().Add(-time.Millisecond)
+	hub.mu.Unlock()
+	if err := second.ForceKeyframe(); err != nil {
+		t.Fatal(err)
+	}
+	if got := stream.requests.Load(); got != 3 {
+		t.Fatalf("expired request prevented recovery: %d total", got)
+	}
+	stream.samples <- EncodedSample{AnnexB: []byte{2}, KeyFrame: true}
+	for _, viewer := range []*CaptureSubscription{first, second} {
+		if frame := readSample(t, viewer); !frame.KeyFrame || frame.AnnexB[0] != 2 {
+			t.Fatalf("viewer did not receive the shared recovery frame: %+v", frame)
+		}
+	}
 }
 
 func TestCaptureHubTerminalErrorAndCancelledSubscription(t *testing.T) {

@@ -3,6 +3,7 @@
 import { useId, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
+import { RunE2EReports } from "../../common/task-transcript/run-e2e-reports";
 import { useReducedMotion } from "@multica/core/appearance";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import { ArrowRight, Ban, ChevronRight, XCircle } from "@multica/ui/icons";
@@ -1138,6 +1139,7 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
           </>
         )}
       </dl>
+      <RunE2EReports taskId={run.task.id} />
     </div>
   );
 }

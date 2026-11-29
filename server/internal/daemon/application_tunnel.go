@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,10 +42,14 @@ func (c *Client) connectApplicationTunnel(ctx context.Context, runtimeID, kind, 
 		return nil, err
 	}
 	headers := http.Header{}
-	if token := c.Token(); token != "" {
+	token := c.Token()
+	if token != "" {
 		headers.Set("Authorization", "Bearer "+token)
 	}
-	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second, Proxy: taskWakeupProxy}
+	if kind == "control" && strings.HasPrefix(token, "mps_") {
+		dialer.Subprotocols = []string{applicationgateway.MultiplexProtocol}
+	}
 	connection, response, err := dialer.DialContext(ctx, address, headers)
 	if response != nil && response.Body != nil {
 		response.Body.Close()
@@ -95,23 +100,30 @@ func (d *Daemon) applicationTunnelLoop(ctx context.Context) {
 }
 
 func (d *Daemon) serveApplicationTunnel(ctx context.Context, runtimeID string) {
-	for attempt := 0; ctx.Err() == nil; attempt++ {
+	backoff := time.Second
+	for ctx.Err() == nil {
 		connection, err := d.applicationTransportFor(runtimeID).Tunnel(ctx, "control")
 		if err == nil {
-			err = d.readApplicationTunnel(ctx, runtimeID, connection)
+			connectedAt := time.Now()
+			if connection.Subprotocol() == applicationgateway.MultiplexProtocol {
+				err = d.readMultiplexApplicationTunnel(ctx, runtimeID, connection)
+			} else {
+				err = d.readApplicationTunnel(ctx, runtimeID, connection)
+			}
 			connection.Close()
+			if shouldResetTaskWakeupBackoff(time.Since(connectedAt)) {
+				backoff = time.Second
+			}
 		}
 		if ctx.Err() != nil {
 			return
 		}
-		d.logger.Debug("application data channel reconnecting", "runtime_id", runtimeID)
-		timer := time.NewTimer(time.Duration(min(30, 1<<min(attempt, 5))) * time.Second)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		delay := jitterDuration(backoff)
+		d.logger.Debug("application tunnel reconnecting", "runtime_id", runtimeID, "error", err, "retry_in", delay)
+		if err := sleepWithContext(ctx, delay); err != nil {
 			return
-		case <-timer.C:
 		}
+		backoff = min(taskWakeupMaxBackoff, 2*backoff)
 	}
 }
 
@@ -158,25 +170,9 @@ func (d *Daemon) readApplicationTunnel(ctx context.Context, runtimeID string, co
 }
 
 func (d *Daemon) forwardApplicationTunnel(ctx context.Context, request protocol.ApplicationTunnelRequest) error {
-	if !d.environmentRuntimeOwnedHere(environmentOperationScope{WorkspaceID: request.WorkspaceID, RuntimeID: request.RuntimeID}) {
-		return errors.New("application tunnel runtime ownership changed")
-	}
-	value, exists := d.applicationCommands.Load(request.InstanceID)
-	if !exists {
-		return errors.New("application instance is not registered locally")
-	}
-	command := value.(protocol.ApplicationControlCommand)
-	if command.WorkspaceID != request.WorkspaceID || command.RuntimeID != request.RuntimeID || command.Generation != request.Generation || request.Kind == "service" && command.Action == "stop" {
-		return errors.New("application tunnel instance scope changed")
-	}
-	if request.Kind != "service" && request.Kind != "logs" {
-		return errors.New("unsupported application tunnel kind")
-	}
-	if request.Kind == "service" && (request.Port < 1 || request.Port != command.Config.Port) {
-		return errors.New("application tunnel port is not authorized")
-	}
-	if request.Kind == "logs" && (request.Limit < 1 || request.Limit > 65536 || len(request.Cursor) > 512) {
-		return errors.New("invalid application log request")
+	command, err := d.applicationTunnelCommand(request)
+	if err != nil {
+		return err
 	}
 	data, err := d.applicationTransportFor(request.RuntimeID).Tunnel(ctx, "data")
 	if err != nil {
@@ -188,31 +184,57 @@ func (d *Daemon) forwardApplicationTunnel(ctx context.Context, request protocol.
 	}
 	stream := applicationgateway.NewStream(data, nil)
 	if request.Kind == "logs" {
-		if command.Config.Mode != "managed" {
-			return errors.New("external services do not have managed process logs")
-		}
 		page, err := d.readApplicationLogs(ctx, command, request.Cursor, request.Limit)
 		if err != nil {
 			return err
 		}
 		return json.NewEncoder(stream).Encode(page)
 	}
-	local, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(request.Port)))
+	local, err := dialApplicationOrigin(ctx, request.Port)
 	if err != nil {
 		return err
 	}
 	defer local.Close()
-	done := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			local.Close()
-			stream.Close()
-		case <-done:
-		}
-	}()
-	defer close(done)
+	stop := context.AfterFunc(ctx, func() {
+		local.Close()
+		stream.Close()
+	})
+	defer stop()
 	return applicationgateway.Bridge(stream, local)
+}
+
+func (d *Daemon) applicationTunnelCommand(request protocol.ApplicationTunnelRequest) (protocol.ApplicationControlCommand, error) {
+	var command protocol.ApplicationControlCommand
+	if !d.environmentRuntimeOwnedHere(environmentOperationScope{WorkspaceID: request.WorkspaceID, RuntimeID: request.RuntimeID}) {
+		return command, errors.New("application tunnel runtime ownership changed")
+	}
+	value, exists := d.applicationCommands.Load(request.InstanceID)
+	if !exists {
+		return command, errors.New("application instance is not registered locally")
+	}
+	command = value.(protocol.ApplicationControlCommand)
+	if command.WorkspaceID != request.WorkspaceID || command.RuntimeID != request.RuntimeID || command.Generation != request.Generation || request.Kind == "service" && command.Action == "stop" {
+		return command, errors.New("application tunnel instance scope changed")
+	}
+	if request.Kind != "service" && request.Kind != "logs" {
+		return command, errors.New("unsupported application tunnel kind")
+	}
+	if request.Kind == "service" && (request.Port < 1 || request.Port != command.Config.Port) {
+		return command, errors.New("application tunnel port is not authorized")
+	}
+	if request.Kind == "logs" {
+		if request.Limit < 1 || request.Limit > 65536 || len(request.Cursor) > 512 {
+			return command, errors.New("invalid application log request")
+		}
+		if command.Config.Mode != "managed" {
+			return command, errors.New("external services do not have managed process logs")
+		}
+	}
+	return command, nil
+}
+
+func dialApplicationOrigin(ctx context.Context, port int) (net.Conn, error) {
+	return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 }
 
 func (d *Daemon) readApplicationLogs(ctx context.Context, command protocol.ApplicationControlCommand, cursor string, limit int) (applicationhost.LogPage, error) {

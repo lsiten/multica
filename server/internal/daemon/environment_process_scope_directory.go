@@ -73,6 +73,13 @@ func (s *environmentProcessService) operationMutationScope(ctx context.Context, 
 }
 
 func (s *environmentProcessService) reviewMutationScope(ctx context.Context, input protocol.LocalReviewCommand) environmentMutationScope {
+	verifiedTrash := input.Action == protocol.WorkspaceVerifiedHandoffTrash || input.Action == protocol.WorkspaceVerifiedFolderHandoffTrash
+	if input.Action == protocol.WorkspaceLocalHandoffCopy {
+		return s.workspaceLocalHandoffMutationScope(ctx, input)
+	}
+	if input.ProjectResourceID != "" && (input.Action == "file_operation" || verifiedTrash) {
+		return s.projectWorkspaceFileMutationScope(input)
+	}
 	scope := environmentMutationScope{WorkspaceID: input.WorkspaceID}
 	if input.Environment != nil || input.Action == "environment" {
 		scope.Global = true
@@ -85,6 +92,9 @@ func (s *environmentProcessService) reviewMutationScope(ctx context.Context, inp
 		return scope
 	}
 	path, root, err := s.daemon.resolveReviewRoot(ctx, worktreeReviewRequest{WorkspaceID: input.WorkspaceID, RuntimeID: input.RuntimeID, TaskID: input.TaskID, Path: input.Path, ProjectResourceID: input.ProjectResourceID})
+	if err == nil && verifiedTrash {
+		path, err = verifiedWorkspaceHandoffTrashPath(path, root, input.Path)
+	}
 	if err != nil {
 		scope.broaden()
 		scope.Global = true

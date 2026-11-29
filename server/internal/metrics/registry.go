@@ -21,14 +21,15 @@ type RegistryOptions struct {
 }
 
 type Registry struct {
-	InboxRead    *InboxReadMetrics
-	Gatherer     prometheus.Gatherer
-	HTTP         *HTTPMetrics
-	Business     *BusinessMetrics
-	ChannelMedia *ChannelMediaReconcilerMetrics
-	ChannelLease *ChannelLeaseMetrics
-	Wecom        *WecomMetrics
-	DBRouting    *DBRoutingMetrics
+	InboxRead          *InboxReadMetrics
+	Gatherer           prometheus.Gatherer
+	HTTP               *HTTPMetrics
+	Business           *BusinessMetrics
+	ChannelMedia       *ChannelMediaReconcilerMetrics
+	ChannelLease       *ChannelLeaseMetrics
+	Wecom              *WecomMetrics
+	DBRouting          *DBRoutingMetrics
+	ApplicationGateway *ApplicationGatewayMetrics
 }
 
 func NewRegistry(opts RegistryOptions) *Registry {
@@ -62,6 +63,8 @@ func NewRegistry(opts RegistryOptions) *Registry {
 	reg.MustRegister(wecomMetrics.Collectors()...)
 	dbRoutingMetrics := NewDBRoutingMetrics()
 	reg.MustRegister(dbRoutingMetrics.Collectors()...)
+	applicationGateway := NewApplicationGatewayMetrics()
+	reg.MustRegister(applicationGateway.Collectors()...)
 
 	if opts.Pool != nil {
 		reg.MustRegister(NewDBCollector(opts.Pool, opts.ReplicaPool))
@@ -74,14 +77,15 @@ func NewRegistry(opts RegistryOptions) *Registry {
 	}
 
 	return &Registry{
-		InboxRead:    inboxRead,
-		Gatherer:     reg,
-		HTTP:         httpMetrics,
-		Business:     businessMetrics,
-		ChannelMedia: channelMedia,
-		ChannelLease: channelLease,
-		Wecom:        wecomMetrics,
-		DBRouting:    dbRoutingMetrics,
+		InboxRead:          inboxRead,
+		Gatherer:           reg,
+		HTTP:               httpMetrics,
+		Business:           businessMetrics,
+		ChannelMedia:       channelMedia,
+		ChannelLease:       channelLease,
+		Wecom:              wecomMetrics,
+		DBRouting:          dbRoutingMetrics,
+		ApplicationGateway: applicationGateway,
 	}
 }
 

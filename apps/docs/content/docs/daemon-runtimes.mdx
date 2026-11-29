@@ -256,6 +256,22 @@ On the runtime detail page, open the actions menu and choose **Delete runtime**.
 
 Runtime screen mirroring is read-only. The viewer can select a physical or system display and watch live H.264 video; it cannot send pointer or keyboard input, request takeover, select an app window, or return control to a run.
 
+If the runtime is producing frames but the first frame does not appear or playback stalls, the viewer requests a keyframe on the current connection. If the video still does not recover, it reconnects. A brief network interruption can recover on the same connection. If authorization renewal is temporarily unreachable, the viewer retries while the current grant is valid. Automatic quality changes require several consistent measurements. The viewer keeps playing the current video until the new quality produces its first frame. The screen picker refreshes the display list when opened and while it stays open.
+
+During a brief interruption in video playback, the viewer gives the current connection time to recover. If it recovers, the viewer requests a fresh keyframe on the same connection.
+
+If the connection is briefly marked as disconnected while new video frames still arrive, the viewer keeps the current session. If the control channel closes unexpectedly, the viewer checks the current session before reconnecting. A confirmed loss of access stops automatic reconnects. If the viewer goes offline, it waits for connectivity before attempting to open or reconnect the mirror. If the current viewing grant is still valid when connectivity returns, the viewer resumes renewal on the same session. If the grant expires during recovery, the viewer requests a new session and the server checks viewing access again. If the runtime reconnects its control connection and the same display is still authorized, the viewer automatically opens a new viewing session.
+
+If a temporary error interrupts the answer lookup before playback starts, the viewer retries the lookup on the current session until the negotiation deadline.
+
+On browsers with video frame callbacks, the viewer waits until the browser submits a frame for composition before it shows playback as live. The first-frame timeout starts when the page becomes visible. If the connection briefly drops before the first frame, the viewer waits for recovery and starts a fresh first-frame window when the connection returns.
+
+In the App task preview, a confirmed playback interruption can trigger one automatic reconnect. The App can automatically reconnect again 10 seconds after the replacement displays its first frame. If the App is offline, it waits for connectivity. If the viewing grant is still valid when connectivity returns, the App renews it on the existing connection. Losing access stops the preview. When the screen is still, the App checks whether the current connection responds before reconnecting.
+
+In task previews on App, Web, and Desktop, a temporary failure to check the task leaves an active screen mirror connected while its viewing grant remains valid. A confirmed loss of access closes the preview.
+
+In the mirror diagnostics, a route of `relay` means the selected WebRTC connection uses TURN on the viewer or runtime side. A dash means the browser has not supplied enough information about the selected pair.
+
 Multica no longer creates virtual displays for agent work. Desktop actions run only through the pinned `agent-desktop` release. A task can use those tools only when it has an authenticated mirror source binding and the daemon advertises `agent-desktop-v1`. If the provider, graphical session, permissions, or pinned installation is unavailable, the task fails explicitly instead of starting another GUI implementation.
 
 ### Permissions
@@ -429,3 +445,89 @@ If the problem persists, see [Troubleshooting](/troubleshooting).
 - [Install AI coding tools](/install-agent-runtime) — install and verify a supported AI coding tool.
 - [AI coding tools comparison](/providers) — compare models, session resumption, MCP, and skill support.
 - [Runs](/tasks) — queueing, stopping, and retries.
+
+## Sandbox tests and devices [#sandbox-tests]
+
+Use **Settings → Runtime environments → Voice transcription** to check the selected runtime’s connection and speech engine. The check does not record audio. A command-based engine can report that it is configured before its transcription is verified.
+
+Open **Settings → Runtime environments** to configure sandbox testing and view devices reported by runtimes in the workspace. A runtime with an available local Docker Engine can prepare and start the managed OpenSandbox service. If the runtime starts before Docker, it checks again while waiting for the engine. If components are missing, confirm **Install and enable**. The macOS setup uses an isolated Colima profile, and the Debian and Ubuntu setup uses Docker Engine where the daemon has administrator access. You can also configure a remote OpenSandbox and a compatible runner image.
+
+OpenSandbox starts the E2E runner for every test. Web tests are limited to origins approved by the runtime owner. Native tests connect over HTTPS through Multica to Appium listening on the test host’s loopback interface. Configure the driver for the target platform before granting access. Registered devices keep their last online time when disconnected. Device grants restrict who can use the target, the application IDs and allowed operations. Automatic selection and per-use confirmation are configurable.
+
+In **Settings → Runtime environments**, select the device host and expand **Device automation environment**. Detection shows the installed drivers, platform tools, and the sandbox connection. Confirm **Install** for a missing Agent Desktop, Agent Device, Android Platform Tools, iOS simulator runtime, or Appium driver. Multica reuses compatible host tools and installs Node.js in the runtime profile when needed. An installed Appium service starts on loopback for the selected platform. On macOS, install and initialize Xcode before downloading an iOS simulator runtime. Configure the Android SDK and Java on the host for native Android tests.
+
+Agents use the task’s `multica-device` tool entry for linked desktops, authorized mobile apps, and sandbox tests. Direct mobile operations share the same device grants and reservations as native E2E tests.
+
+While the task is active, the device tool continues waiting across individual requests and rechecks when a reservation is released. For direct mobile operations, enable capture when the device grants screenshots to see updated app frames in the task or chat preview.
+
+Use the matching [Appium driver](https://appium.io/docs/en/latest/ecosystem/drivers/) on each test host. macOS uses Mac2 and Windows uses WinCore in an interactive desktop session. Android uses UiAutomator2 with ADB on a physical device, an emulator, or an externally provisioned [ReDroid](https://github.com/remote-android/redroid-doc) instance. iOS uses XCUITest on a Mac with a configured Xcode Simulator or paired device. For a separately managed Appium service, start it with `appium --address 127.0.0.1 --port 4723` and have the test app installed on the target before running a test. The Windows application identifier can be an AUMID or an exact local executable path.
+
+From an active agent task, run `multica e2e web <url> <visible-text>` or `multica e2e device <platform> <app-id> <visible-text>`. For native tests, `--device` selects an exact target, `--tap-text` optionally taps an authorized control, and `--screenshot` captures the matched control when permitted. `multica e2e reports <task-id>` lists saved reports. Pass a report ID as the second argument to read the evidence, or open **E2E reports** in the issue run details. `multica sandbox run -- <command>` runs a standalone command in a disposable sandbox.
+
+If eligible devices are registered but none is available, the running request waits up to 90 seconds. When an eligible device becomes available, the same request continues. Canceling the run stops the wait. Multiple registrations of the same Apple device or simulator in one workspace share a reservation. Runtimes on the same host also share reservations for the same desktop or Android device.
+
+### Web scenarios
+
+Store a scenario in a JSON file and run `multica e2e web-scenario <file.json>` from an active agent task. Version 1 supports up to eight ordered steps, including `fill` by exact field label and `click` or `assert_text` by exact visible text. Include at least one assertion. Use test data for fill values. The operation preview shows the current step when a frame is being viewed. The report shows the first failure, later skipped steps, and a failure screenshot when available.
+
+```json
+{
+  "target_url": "https://example.test/orders",
+  "scenario": {
+    "version": 1,
+    "steps": [
+      { "kind": "fill", "target": "Order name", "value": "Test order" },
+      { "kind": "click", "target": "Save" },
+      { "kind": "assert_text", "target": "Order saved" }
+    ]
+  }
+}
+```
+
+### Native scenarios
+
+Run `multica e2e device-scenario <file.json>` from an active task with an authorized test device. Version 1 supports ordered `click` and `assert_text` steps. The last step must assert visible text. Set `capture: true` to request a screenshot of the final matched control when permitted.
+
+```json
+{
+  "platform": "macos",
+  "application": "com.example.orders",
+  "capture": true,
+  "scenario": {
+    "version": 1,
+    "steps": [
+      { "kind": "click", "target": "Save" },
+      { "kind": "assert_text", "target": "Order saved" }
+    ]
+  }
+}
+```
+
+### Run a suite
+
+Save related scenarios in a version 1 suite and run `multica e2e suite <file.json>`. Cases run serially in file order by default and keep separate task reports. Use `--case <id>` to rerun a specific case. A case that needs device confirmation pauses further cases. After approval, rerun that case and select any unexecuted cases you want to continue.
+Use `--parallel 2` for independent cases. Reports keep the file order. Cases sharing a device still wait for its reservation. If a case needs confirmation, cases already running may finish before the suite stops.
+
+```json
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "orders-web",
+      "web": {
+        "target_url": "https://example.test/orders",
+        "scenario": {
+          "version": 1,
+          "steps": [{ "kind": "assert_text", "target": "Orders" }]
+        }
+      }
+    }
+  ]
+}
+```
+
+### Preview agent activity
+
+Open a task or a chat that links to it to see a preview when a run has an available source and you have permission to view it. Close the preview to stop viewing while the run continues. Select **View agent activity** to reopen it.
+
+An attached runtime desktop can stream live. OpenSandbox browser tests and Linux graphical commands show sampled screenshots. Use `multica sandbox run --desktop -- <command>` for an isolated Linux display. Native E2E can show a screenshot if the test requests one and the device policy permits it. Saved E2E reports remain in the task’s run history.

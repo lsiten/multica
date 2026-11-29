@@ -1,4 +1,24 @@
 {
+  "task_preview": {
+    "waiting_for_device": "正在等待测试设备",
+    "scenario_step": "第 {{index}}／{{total}} 步 · {{action}}",
+    "clicking": "正在点击控件",
+    "typing": "正在输入文字",
+    "inspecting": "正在检查界面",
+    "scrolling": "正在滚动",
+    "sandbox_desktop": "正在操作 Linux 沙箱",
+    "screenshot_time": "{{time}} 的截图",
+    "unavailable": "预览不可用",
+    "retry": "重新连接预览",
+    "connecting": "正在连接…",
+    "open": "查看操作",
+    "close": "关闭预览",
+    "expand": "调整预览大小",
+    "switch_source": "切换来源",
+    "desktop": "智能体桌面",
+    "web": "正在检查网页",
+    "device": "正在运行设备测试"
+  },
   "actions": {
     "add": "添加",
     "back": "返回",

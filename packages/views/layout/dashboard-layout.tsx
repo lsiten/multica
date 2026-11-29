@@ -16,6 +16,7 @@ import { ShellRouteDataPrefetch } from "./route-data-prefetch";
 import { SpacePanel } from "./space-panel";
 import { WorkspacePresencePrefetch } from "./workspace-presence-prefetch";
 import { GlobalShortcuts } from "./global-shortcuts";
+import { TaskPreviewProvider } from "../runtimes/components/mirror/task-preview-provider";
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -64,6 +65,7 @@ export function DashboardLayout({
           className="h-svh bg-page-canvas pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] [--sidebar-wrapper-fill:var(--page-canvas)] md:bg-app-shell md:[--sidebar-wrapper-fill:var(--app-shell)]"
         >
           <AppShellProvider>
+            <TaskPreviewProvider>
             <ShellRouteDataPrefetch>
               <GlobalShortcuts />
               <WorkspacePresencePrefetch />
@@ -81,6 +83,7 @@ export function DashboardLayout({
                 <AppBottomBar />
               </div>
             </ShellRouteDataPrefetch>
+            </TaskPreviewProvider>
           </AppShellProvider>
         </SidebarProvider>
       </DashboardGuard>

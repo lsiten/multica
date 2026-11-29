@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/multica-ai/multica/server/internal/daemon/workspacefiles"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -118,6 +119,9 @@ func (d *Daemon) runTaskWakeupConnection(ctx context.Context, runtimeIDs []strin
 	// WS claims use the common capabilities plus scheduling hints that only the
 	// healthy-connection poller can consume.
 	capabilities := daemonClientCapabilities()
+	if d.client.managedWorkspaceFiles && workspacefiles.SupportsHandoff() {
+		capabilities += "," + protocol.DaemonCapabilityWorkspaceFolderHandoffV1 + "," + protocol.DaemonCapabilityWorkspaceVerifiedFolderMoveV1
+	}
 	if d.cfg.NativeHostExecutable != "" {
 		if managed := managedMirrorCapabilities(); len(managed) > 0 {
 			capabilities += "," + strings.Join(managed, ",")
@@ -544,6 +548,11 @@ func (d *Daemon) readTaskWakeupMessagesForConnectionAndWriter(ctx context.Contex
 			var query protocol.AgentDesktopControlStartQuery
 			if json.Unmarshal(msg.Payload, &query) == nil {
 				go d.handleAgentDesktopControlStartQuery(ctx, query, enqueue, mirrorGeneration)
+			}
+		case protocol.EventTestDeviceActionQuery:
+			var query protocol.TestDeviceActionQuery
+			if json.Unmarshal(msg.Payload, &query) == nil {
+				go d.handleTestDeviceActionQuery(ctx, query, enqueue, mirrorGeneration)
 			}
 		case protocol.EventAgentDesktopControlInputQuery:
 			var query protocol.AgentDesktopControlInputQuery

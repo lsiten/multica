@@ -37,6 +37,12 @@ it("retains server file identities on directory and content pages and rejects ma
   const directory = pagedReviewRequestSchema.parse({ task_id: "task", workspace_id: "ws", path: "/repo", action: "workspace_files" });
   const page = { path: "/repo", directory_id: id, entries: [{ path: "notes.md", file_id: fileId, size: 4, directory: false }] };
   expect(parsePagedReviewResponse(directory, page)).toMatchObject(page);
+  expect(parsePagedReviewResponse(directory, {
+    ...page, entries: [{ ...page.entries[0], modified_at_ms: 1_700_000_000_000 }],
+  })).toMatchObject({ entries: [{ file_id: fileId, modified_at_ms: 1_700_000_000_000 }] });
+  expect(parsePagedReviewResponse(directory, {
+    ...page, entries: [{ ...page.entries[0], modified_at_ms: "malformed" }],
+  })).toMatchObject({ ...page, entries: [{ ...page.entries[0], modified_at_ms: undefined }] });
   expect(() => parsePagedReviewResponse(directory, { ...page, entries: [{ ...page.entries[0], file_id: "wrong" }] })).toThrow();
   const file = pagedReviewRequestSchema.parse({ task_id: "task", workspace_id: "ws", path: "/repo", action: "file_content", relative_path: "notes.md", limit: 20 });
   const content = { path: "notes.md", file_id: fileId, directory_id: id, content: { text: "body", encoding: "utf8", offset: 0, next_offset: 4, size: 4, has_more: false } };
@@ -113,4 +119,12 @@ it("rejects a dirty or mismatched committed Git manifest", () => {
 it("rejects nonprogressing workspace commit history", () => {
   const input = pagedReviewRequestSchema.parse({ task_id: "task", workspace_id: "ws", path: "/repo", scope: "checkout", action: "git_history" });
   expect(() => parsePagedReviewResponse(input, { commits: [], next_offset: 0, has_more: true })).toThrow(/pagination/);
+});
+
+it("rejects history from a different snapshot when loading the next page", () => {
+  const head = "1".repeat(40);
+  const input = pagedReviewRequestSchema.parse({ task_id: "task", workspace_id: "ws", path: "/repo", scope: "checkout", action: "git_history", offset: 1, head });
+  const page = { commits: [{ sha: "2".repeat(40), subject: "Previous commit" }], next_offset: 2, has_more: false };
+  expect(parsePagedReviewResponse(input, { ...page, head })).toMatchObject({ head });
+  expect(() => parsePagedReviewResponse(input, { ...page, head: "3".repeat(40) })).toThrow(/snapshot mismatch/);
 });

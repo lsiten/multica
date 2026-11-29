@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"github.com/multica-ai/multica/server/internal/applicationgateway"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -188,6 +190,110 @@ func TestApplicationServiceGrantClosesLiveControlAndData(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestApplicationServiceGrantRenewalKeepsLiveStreamsPastPreviousExpiry(t *testing.T) {
+	f := newApplicationServiceGrantFixture(t)
+	oldExpiry := time.Now().Add(4 * time.Second)
+	f.fx.Exec(t, "UPDATE application_service_grant SET expires_at=$1 WHERE token_hash=$2", oldExpiry, auth.HashToken(f.grant.Token))
+	server := f.server(t)
+	dialer := websocket.Dialer{Subprotocols: []string{applicationgateway.MultiplexProtocol}}
+	address := "ws" + strings.TrimPrefix(server.URL, "http") + f.path("/applications/tunnel/control") + "?daemon_id=" + f.daemon
+	control, _, err := dialer.DialContext(t.Context(), address, http.Header{"Authorization": {"Bearer " + f.grant.Token}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { control.Close() })
+	if control.Subprotocol() != applicationgateway.MultiplexProtocol {
+		t.Fatal("scoped runtime did not negotiate multiplexing")
+	}
+	multiplex, err := applicationgateway.NewMultiplexRuntime(control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { multiplex.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	registered := time.NewTicker(5 * time.Millisecond)
+	defer registered.Stop()
+	for !f.handler.ApplicationGateway.Connected(f.runtime) {
+		select {
+		case <-registered.C:
+		case <-ctx.Done():
+			t.Fatal("gateway did not register renewed runtime")
+		}
+	}
+	opened := make(chan net.Conn, 1)
+	openError := make(chan error, 1)
+	go func() {
+		stream, err := f.handler.ApplicationGateway.Open(ctx, protocol.ApplicationTunnelRequest{
+			RuntimeID: f.runtime, WorkspaceID: f.workspace, InstanceID: uuid.NewString(),
+			EndpointID: uuid.NewString(), Generation: 1, Kind: "service", Port: 4100,
+		})
+		if err != nil {
+			openError <- err
+			return
+		}
+		opened <- stream
+	}()
+	data, err := applicationgateway.AcceptMultiplexStream(ctx, multiplex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer data.Close()
+	if _, err := applicationgateway.ReadMultiplexRequest(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := applicationgateway.WriteMultiplexResult(data, applicationgateway.MuxReady, 0); err != nil {
+		t.Fatal(err)
+	}
+	var stream net.Conn
+	select {
+	case stream = <-opened:
+		defer stream.Close()
+	case err := <-openError:
+		t.Fatal(err)
+	case <-ctx.Done():
+		t.Fatal("gateway did not open multiplexed stream")
+	}
+	renew := protocol.RenewApplicationServiceGrantRequest{ServiceInstanceID: f.instance, Generation: 1, Token: f.grant.Token}
+	path := f.path("/application-service-grants/renew")
+	testutil.Call(t, f.router.ServeHTTP, applicationServiceRequest("POST", path, f.grant.Token, renew)).Want(http.StatusForbidden)
+	stale := renew
+	stale.Generation++
+	testutil.Call(t, f.router.ServeHTTP, applicationServiceRequest("POST", path, f.control, stale)).Want(http.StatusUnauthorized)
+	var renewed protocol.RenewApplicationServiceGrantResponse
+	testutil.Call(t, f.router.ServeHTTP, applicationServiceRequest("POST", path, f.control, renew)).Want(http.StatusOK).JSON(&renewed)
+	if !renewed.ExpiresAt.After(oldExpiry) {
+		t.Fatal("renewal did not extend the previous expiry")
+	}
+
+	timer := time.NewTimer(time.Until(oldExpiry.Add(100 * time.Millisecond)))
+	defer timer.Stop()
+	select {
+	case <-multiplex.CloseChan():
+		t.Fatal("control disconnected during renewal")
+	case <-timer.C:
+	}
+	if _, err := stream.Write([]byte("still connected")); err != nil {
+		t.Fatal(err)
+	}
+	if err := data.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	body := make([]byte, len("still connected"))
+	if _, err := io.ReadFull(data, body); err != nil || string(body) != "still connected" {
+		t.Fatalf("live stream after previous expiry: %q, %v", body, err)
+	}
+
+	revoke := protocol.RevokeApplicationServiceGrantRequest{ServiceInstanceID: f.instance, Generation: 1}
+	testutil.Call(t, f.router.ServeHTTP, applicationServiceRequest("POST", f.path("/application-service-grants/revoke"), f.control, revoke)).Want(http.StatusNoContent)
+	select {
+	case <-multiplex.CloseChan():
+	case <-ctx.Done():
+		t.Fatal("explicit revocation left the multiplexed carrier open")
+	}
+	testutil.Call(t, f.router.ServeHTTP, applicationServiceRequest("POST", path, f.control, renew)).Want(http.StatusUnauthorized)
 }
 
 func TestApplicationServiceGrantDataRevocationPreservesLegacyControl(t *testing.T) {

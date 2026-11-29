@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -13,14 +14,17 @@ import (
 )
 
 type pagedReviewContext struct {
-	request    worktreeReviewRequest
-	path, root string
+	request         worktreeReviewRequest
+	path, root      string
+	projectFileRoot os.FileInfo
 }
 type pagedReviewManifest struct {
-	VersionID string                      `json:"version_id"`
-	Header    localreview.VersionHeader   `json:"header"`
-	Page      localreview.VersionFilePage `json:"page"`
-	Review    localreview.RecordView      `json:"review"`
+	VersionID       string                      `json:"version_id"`
+	ParentVersionID string                      `json:"parent_version_id,omitempty"`
+	Header          localreview.VersionHeader   `json:"header"`
+	Page            localreview.VersionFilePage `json:"page"`
+	Review          localreview.RecordView      `json:"review"`
+	GitMetadataOnly bool                        `json:"git_metadata_only,omitempty"`
 }
 type pagedReviewFile struct {
 	VersionID string                 `json:"version_id"`
@@ -61,6 +65,15 @@ func (d *Daemon) pagedReviewRead(w http.ResponseWriter, r *http.Request, scope p
 		return
 	}
 	request := scope.request
+	selectedCheckoutFile := request.Action == "git_manifest" && request.VersionID != ""
+	if request.Action == "git_manifest" && !selectedCheckoutFile && request.FilePath != "" {
+		http.Error(w, "invalid Git comparison request", http.StatusBadRequest)
+		return
+	}
+	if selectedCheckoutFile && (request.FilePath == "" || request.Offset != 0 || request.GitScope != "" || request.CommitSHA != "" || request.GitMetadataOnly) {
+		http.Error(w, "invalid Git comparison file request", http.StatusBadRequest)
+		return
+	}
 	maxLimit := 500
 	if request.Action == "content" {
 		maxLimit = 64 << 10
@@ -73,7 +86,7 @@ func (d *Daemon) pagedReviewRead(w http.ResponseWriter, r *http.Request, scope p
 		request.Limit = 100
 	}
 	if request.Action == "repositories" {
-		repositories, err := localreview.Repositories(r.Context(), scope.path)
+		repositories, err := localreview.WorkspaceRepositories(r.Context(), scope.path)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
@@ -134,7 +147,7 @@ func (d *Daemon) pagedReviewRead(w http.ResponseWriter, r *http.Request, scope p
 	if (request.Action == "manifest" || request.Action == "git_manifest") && id == "" {
 		d.maintainReviewCache(r.Context(), store, scope.root, true)
 		if request.Action == "git_manifest" {
-			version, err = store.CaptureCheckout(r.Context(), localreview.CheckoutRequest{Path: scope.path, Scope: request.GitScope, Target: request.Target, Commit: request.CommitSHA})
+			version, err = store.CaptureCheckout(r.Context(), localreview.CheckoutRequest{Path: scope.path, Scope: request.GitScope, Target: request.Target, Commit: request.CommitSHA, MetadataOnly: request.GitMetadataOnly})
 		} else if binding, bindingErr := execenv.ReadReviewDirectory(scope.root); bindingErr == nil && binding.SourcePath == request.Path && binding.Commit != "" {
 			version, err = store.CaptureCommitted(r.Context(), localreview.CommittedRequest{Path: scope.path, Branch: binding.Branch, Head: binding.Commit, Target: request.Target})
 		} else {
@@ -158,6 +171,19 @@ func (d *Daemon) pagedReviewRead(w http.ResponseWriter, r *http.Request, scope p
 	if err := store.TouchVersion(r.Context(), id, accessedAt); err != nil {
 		http.Error(w, "review version expired; refresh the review", http.StatusConflict)
 		return
+	}
+	var parentVersionID string
+	if selectedCheckoutFile {
+		parentVersionID = id
+		version, id, err = store.SelectCheckoutFile(r.Context(), parentVersionID, version, request.FilePath)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		if err := store.TouchVersion(r.Context(), id, accessedAt); err != nil {
+			http.Error(w, "review version expired; refresh the review", http.StatusConflict)
+			return
+		}
 	}
 	if request.Action == "lease" {
 		w.Header().Set("Content-Type", "application/json")
@@ -283,7 +309,7 @@ func (d *Daemon) pagedReviewRead(w http.ResponseWriter, r *http.Request, scope p
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	response := pagedReviewManifest{VersionID: id, Header: version.Header, Page: page, Review: record.View()}
+	response := pagedReviewManifest{VersionID: id, ParentVersionID: parentVersionID, Header: version.Header, Page: page, Review: record.View(), GitMetadataOnly: request.Action == "git_manifest" && request.GitMetadataOnly}
 	if err := json.NewEncoder(w).Encode(response); err != nil {
 		d.logger.Debug("local review manifest response interrupted", "error", err)
 	}

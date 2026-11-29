@@ -37,4 +37,14 @@ describe("mirror adaptive quality", () => {
       targetFramesPerSecond: 30,
     })).toBe("smooth");
   });
+
+  it("does not treat a static display or a low negotiated frame rate as poor connectivity", () => {
+    const cleanNetwork = { roundTripTimeMs: 100, packetLossPercent: 0 };
+    expect(selectAdaptiveVideoProfile({
+      ...cleanNetwork, current: "smooth", framesPerSecond: 0, targetFramesPerSecond: 30,
+    })).toBe("smooth");
+    expect(selectAdaptiveVideoProfile({
+      ...cleanNetwork, current: "smooth", framesPerSecond: 8, targetFramesPerSecond: 10,
+    })).toBe("smooth");
+  });
 });

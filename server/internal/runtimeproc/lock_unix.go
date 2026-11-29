@@ -3,9 +3,13 @@
 package runtimeproc
 
 import (
-	"golang.org/x/sys/unix"
+	"errors"
 	"os"
+
+	"golang.org/x/sys/unix"
 )
+
+func ownerLockContended(err error) bool { return errors.Is(err, unix.EWOULDBLOCK) }
 
 func lockFile(path string) (*os.File, error) {
 	fd, err := unix.Open(path, unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)

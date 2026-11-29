@@ -24,12 +24,14 @@ export function MirrorSourcePicker({
   selected,
   enabled,
   compact,
+  onOpenChange,
   onSelect,
 }: {
   readonly catalog: readonly MirrorSourceDescriptor[];
   readonly selected: string;
   readonly enabled: boolean;
   readonly compact: boolean;
+  readonly onOpenChange?: (open: boolean) => void;
   readonly onSelect: (key: string) => void;
 }) {
   const { t } = useT("runtimes");
@@ -55,7 +57,7 @@ export function MirrorSourcePicker({
       ? t(($) => $.vscreen.source_gone)
       : t(($) => $.vscreen.choose_source);
   return (
-    <Popover>
+    <Popover onOpenChange={onOpenChange}>
       <PopoverTrigger
         disabled={!enabled}
         data-compact={compact ? "true" : undefined}

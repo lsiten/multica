@@ -31,10 +31,8 @@ func TestMergedInventoryAndCleanupPreserveNewIgnoredOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	commit, err := localreview.Merge(t.Context(), snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	worktreeTestGit(t, repo, "merge", "--no-ff", "-m", "Recorded delivery", "agent/delivery")
+	commit := worktreeTestGit(t, repo, "rev-parse", "HEAD")
 	if err := localreview.SaveRecord(root, localreview.RecordKey(snapshot), localreview.Record{State: "merged", SnapshotID: snapshot.ID, SourceHead: snapshot.Head, Snapshot: &snapshot, MergedCommit: commit}); err != nil {
 		t.Fatal(err)
 	}

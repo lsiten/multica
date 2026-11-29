@@ -29,7 +29,7 @@ func TestCheckoutReviewProjectDescendantCarriesServerBoundRoot(t *testing.T) {
 				return
 			case <-ticker.C:
 			}
-			command := testHandler.localReviewRelay.claim(testWorkspaceID, runtime)
+			command := testHandler.localReviewRelay.claim(testWorkspaceID, runtime).Command
 			if command == nil {
 				continue
 			}

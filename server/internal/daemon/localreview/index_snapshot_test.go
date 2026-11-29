@@ -19,7 +19,7 @@ func TestStagedSnapshotDoesNotReadNewerWorkingBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	version, err := store.CaptureStaged(t.Context(), repo, status.IndexID)
+	version, err := store.CaptureStaged(t.Context(), IndexSnapshotRequest{Repository: repo, IndexID: status.IndexID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestUnstagedSnapshotComparesWorkingBytesAgainstIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	version, err := store.CaptureUnstaged(t.Context(), repo, status.IndexID)
+	version, err := store.CaptureUnstaged(t.Context(), IndexSnapshotRequest{Repository: repo, IndexID: status.IndexID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,5 +88,29 @@ func TestUnstagedSnapshotComparesWorkingBytesAgainstIndex(t *testing.T) {
 	}
 	if !old || !current {
 		t.Fatal("missing index-to-working comparison")
+	}
+}
+
+func TestUnstagedSnapshotCapturesOnlyTheSelectedUntrackedLiteralPath(t *testing.T) {
+	repo := repository(t)
+	write(t, repo, "working[1].txt", "selected bytes\n")
+	write(t, repo, "working1.txt", "unrelated bytes\n")
+	status, err := ReadIndexStatus(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenBlobStore(t.TempDir(), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	version, err := store.CaptureUnstaged(t.Context(), IndexSnapshotRequest{
+		Repository: repo, IndexID: status.IndexID, FilePath: "working[1].txt",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(version.Files) != 1 || version.Files[0].Path != "working[1].txt" || version.Files[0].Status != "untracked" {
+		t.Fatalf("expected only the selected untracked file: %+v", version.Files)
 	}
 }

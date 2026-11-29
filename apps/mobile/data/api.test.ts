@@ -169,3 +169,64 @@ describe("api.sendChatMessage steering", () => {
     expect(body.content).toBe("use the new path");
   });
 });
+
+describe("native workspace download signaling", () => {
+  const source = {
+    runtime_id: "00000000-0000-4000-8000-000000000001",
+    file_id: "00000000-0000-4000-8000-000000000002",
+    project_resource_id: "00000000-0000-4000-8000-000000000003",
+    path: "/project",
+  };
+  const response = {
+    session_id: "download-session",
+    sdp: { type: "offer", sdp: "v=0" },
+    size: 4,
+    sha256: "c".repeat(64),
+    expires_at: "2026-11-29T01:00:00Z",
+    ice: { ice_servers: [], turn_configured: false },
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("uses the exact workspace header and requests lease and windowed transfer only on the offer", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(response))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(api.signalWorkspaceDownload("workspace-1", { ...source, action: "offer" })).resolves.toEqual(response);
+    const renew = { ...source, action: "renew", session_id: "download-session" } as const;
+    await expect(api.signalWorkspaceDownload("workspace-1", renew)).resolves.toBeUndefined();
+    const requests = fetchMock.mock.calls.map(([url, init]) =>
+      [new URL(String(url)).search, init?.headers, JSON.parse(String(init?.body))],
+    );
+    expect(requests).toEqual([
+      ["?lease=1&windowed=1", expect.objectContaining({ "X-Workspace-ID": "workspace-1", "X-Workspace-Slug": "" }), { ...source, action: "offer" }],
+      ["", expect.objectContaining({ "X-Workspace-ID": "workspace-1", "X-Workspace-Slug": "" }), renew],
+    ]);
+  });
+
+  it("rejects an invalid manifest and omits signaling secrets from the parse diagnostic", async () => {
+    const diagnostic = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      ...response, sha256: "invalid",
+      ice: { ice_servers: [{ urls: ["turn:example.test"], credential: "secret-fixture" }], turn_configured: true },
+    })));
+    await expect(api.signalWorkspaceDownload("workspace-1", { ...source, action: "offer" })).rejects.toThrow("Invalid workspace download offer");
+    expect(diagnostic).toHaveBeenCalledWith(expect.stringContaining("workspace-downloads"), expect.objectContaining({ received: "[redacted]" }));
+    expect(JSON.stringify(diagnostic.mock.calls)).not.toContain("secret-fixture");
+  });
+
+  it("preserves the server wait on a throttled renewal response", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", {
+      status: 429,
+      headers: { "Retry-After": "7" },
+    })));
+    await expect(api.signalWorkspaceDownload("workspace-1", {
+      ...source, action: "renew", session_id: "download-session",
+    })).rejects.toMatchObject({ status: 429, retryAfterMs: 7_000 });
+  });
+});

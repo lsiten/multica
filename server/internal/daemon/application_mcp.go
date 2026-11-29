@@ -81,13 +81,21 @@ type applicationMCPServer struct {
 }
 
 func (s *applicationMCPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	serveTaskToolMCP(w, r, applicationMCPName, applicationMCPDescriptors(), s.invoke)
+}
+
+func serveTaskToolMCP(w http.ResponseWriter, r *http.Request, name string, tools []map[string]any, invoke func(context.Context, string, json.RawMessage) (any, error)) {
+	serveTaskToolMCPWithTimeout(w, r, name, tools, 60*time.Second, invoke)
+}
+
+func serveTaskToolMCPWithTimeout(w http.ResponseWriter, r *http.Request, name string, tools []map[string]any, timeout time.Duration, invoke func(context.Context, string, json.RawMessage) (any, error)) {
 	if r.Method != http.MethodPost {
 		http.NotFound(w, r)
 		return
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, (80<<10)+1))
 	if err != nil || len(raw) > 80<<10 {
-		writePluginHookMCPError(w, nil, -32600, "application tool request exceeds 80 KiB")
+		writePluginHookMCPError(w, nil, -32600, "tool request exceeds 80 KiB")
 		return
 	}
 	var request pluginHookMCPRequest
@@ -97,35 +105,35 @@ func (s *applicationMCPServer) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	}
 	switch request.Method {
 	case "initialize":
-		writePluginHookMCPResult(w, request.ID, map[string]any{"protocolVersion": pluginHookMCPProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]string{"name": applicationMCPName, "version": "1"}})
+		writePluginHookMCPResult(w, request.ID, map[string]any{"protocolVersion": pluginHookMCPProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]string{"name": name, "version": "1"}})
 	case "notifications/initialized":
 		w.WriteHeader(http.StatusAccepted)
 	case "tools/list":
-		writePluginHookMCPResult(w, request.ID, map[string]any{"tools": applicationMCPDescriptors()})
+		writePluginHookMCPResult(w, request.ID, map[string]any{"tools": tools})
 	case "tools/call":
 		var call struct {
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
 		}
 		if err := json.Unmarshal(request.Params, &call); err != nil {
-			writePluginHookMCPError(w, request.ID, -32602, "invalid application tool parameters")
+			writePluginHookMCPError(w, request.ID, -32602, "invalid tool parameters")
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
-		result, err := s.invoke(ctx, call.Name, call.Arguments)
+		result, err := invoke(ctx, call.Name, call.Arguments)
 		if err != nil {
 			writePluginHookMCPResult(w, request.ID, map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": err.Error()}}})
 			return
 		}
 		encoded, err := json.Marshal(result)
 		if err != nil {
-			writePluginHookMCPError(w, request.ID, -32603, "could not encode application result")
+			writePluginHookMCPError(w, request.ID, -32603, "could not encode tool result")
 			return
 		}
 		writePluginHookMCPResult(w, request.ID, map[string]any{"content": []map[string]string{{"type": "text", "text": string(encoded)}}})
 	default:
-		writePluginHookMCPError(w, request.ID, -32601, "unsupported application MCP method")
+		writePluginHookMCPError(w, request.ID, -32601, "unsupported MCP method")
 	}
 }
 

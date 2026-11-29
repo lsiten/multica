@@ -63,6 +63,25 @@ it("preserves checkout scope and known owning runtime for branch reads", async (
   expect(review).toHaveBeenCalledWith(profile, expect.objectContaining({ scope: "checkout", task_id: "task", runtime_id: "runtime" }), undefined);
 });
 
+it("forwards metadata-only checkout comparisons to the owning Desktop daemon", async () => {
+  const version = "b".repeat(64);
+  const manifest = {
+    version_id: version, git_metadata_only: true,
+    header: { repository: "/repo", branch: "feature", target: "main", head: "c".repeat(40), target_head: "d".repeat(40),
+      base: "d".repeat(40), dirty: false, committed: true },
+    page: { files: [], total_files: 0, next_offset: 0, has_more: false, additions: 0, deletions: 0 },
+    review: { snapshot_id: version, state: "draft", comment: "", merged_commit: "", events: [] },
+  };
+  const review = vi.fn().mockImplementation(async (_profile, input: { readonly git_metadata_only?: boolean }) => {
+    if (!input.git_metadata_only) throw new Error("Desktop daemon request lost its metadata-only option");
+    return manifest;
+  });
+  await expect(requestLocalReviewPage({
+    task_id: "task", workspace_id: "ws", runtime_id: "runtime", path: "/repo",
+    target: "main", scope: "checkout", action: "git_manifest", git_scope: "branch", git_metadata_only: true,
+  }, { resolveProfile: async () => profile, health: async () => health, review })).resolves.toEqual({ ...manifest, runtime_id: "runtime" });
+});
+
 it.each(["submit", "approve", "request_changes", "merge", "merge_selected", "stage", "unstage", "commit"])("rejects retired %s before resolving a profile", async (action) => {
   const resolveProfile = vi.fn();
   const review = vi.fn();

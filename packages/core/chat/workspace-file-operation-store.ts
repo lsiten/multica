@@ -8,24 +8,38 @@ import { registerDraftCleanup } from "../drafts/cleanup-registry";
 import { createSafeId } from "../utils";
 import { workspaceFileOperationSchema, type WorkspaceFileOperation } from "../types/workspace-file-operation";
 
-const ContextSchema = z.object({
-  workspace_id: z.string().min(1), runtime_id: z.string().min(1),
-  task_id: z.string().min(1), path: z.string().min(1),
+const ContextBase = z.object({
+  workspace_id: z.string().min(1), runtime_id: z.string().min(1), path: z.string().min(1),
 });
+const ContextSchema = z.union([
+  ContextBase.extend({ task_id: z.string().min(1), project_resource_id: z.undefined().optional(), scope: z.undefined().optional() }),
+  ContextBase.extend({ project_resource_id: z.string().min(1), task_id: z.undefined().optional(), scope: z.literal("directory") }),
+]);
 const PendingSchema = z.object({ context: ContextSchema, commandId: z.string().min(1).max(128), operation: workspaceFileOperationSchema });
 const PersistedSchema = z.object({ pending: z.record(z.string(), z.unknown()) });
 export type WorkspaceFileOperationContext = Readonly<z.infer<typeof ContextSchema>>;
 export type PendingWorkspaceFileOperation = Readonly<z.infer<typeof PendingSchema>>;
 
 export function workspaceFileOperationScope(context: WorkspaceFileOperationContext): string {
-  // A relative path is only meaningful inside its task/runtime checkout.
-  // Include both identities so identical paths in parallel worktrees cannot
-  // overwrite one another's pending command.
-  return JSON.stringify([context.workspace_id, context.runtime_id, context.task_id, context.path]);
+  // Preserve the task key used by installed clients. Project resources that
+  // point at the same path still own separate pending commands.
+  const locator = context.scope === "directory"
+    ? [context.scope, context.project_resource_id]
+    : [context.task_id];
+  return JSON.stringify([context.workspace_id, context.runtime_id, ...locator, context.path]);
 }
 
-function legacyWorkspaceFileOperationScope(context: WorkspaceFileOperationContext): string {
-  return JSON.stringify([context.workspace_id, context.path]);
+export function findPendingWorkspaceFileOperation(
+  pending: Readonly<Record<string, PendingWorkspaceFileOperation>>,
+  context: WorkspaceFileOperationContext,
+): PendingWorkspaceFileOperation | undefined {
+  const exact = pending[workspaceFileOperationScope(context)];
+  if (exact || context.scope !== "directory") return exact;
+  // Runtime aliases share the registered folder. Keep the original command
+  // and storage key so receipt lookup still uses the original binding.
+  return Object.values(pending).find(({ context: original }) => original.scope === "directory" &&
+    original.workspace_id === context.workspace_id && original.project_resource_id === context.project_resource_id &&
+    original.path === context.path);
 }
 
 interface WorkspaceFileOperationState {
@@ -41,13 +55,8 @@ export const useWorkspaceFileOperationStore = create<WorkspaceFileOperationState
     pending: {},
     prepare: (context, operation) => {
       const scope = workspaceFileOperationScope(context);
-      const existing = get().pending[scope];
-      if (existing) {
-        if (existing.context.runtime_id === context.runtime_id && existing.context.task_id === context.task_id) return existing;
-        const rebound = { ...existing, context };
-        set((state) => ({ pending: { ...state.pending, [scope]: rebound } }));
-        return rebound;
-      }
+      const existing = findPendingWorkspaceFileOperation(get().pending, context);
+      if (existing) return existing;
       const pending = { context, operation, commandId: createSafeId() };
       set((state) => ({ pending: { ...state.pending, [scope]: pending } }));
       return pending;
@@ -70,8 +79,9 @@ export const useWorkspaceFileOperationStore = create<WorkspaceFileOperationState
         const entry = PendingSchema.safeParse(value);
         if (!entry.success) return [];
         const expected = workspaceFileOperationScope(entry.data.context);
-        const legacy = legacyWorkspaceFileOperationScope(entry.data.context);
-        return scope === expected || scope === legacy ? [[expected, entry.data]] : [];
+        const legacyTask = entry.data.context.scope !== "directory"
+          && scope === JSON.stringify([entry.data.context.workspace_id, entry.data.context.path]);
+        return scope === expected || legacyTask ? [[expected, entry.data]] : [];
       }));
       return { ...current, pending };
     },

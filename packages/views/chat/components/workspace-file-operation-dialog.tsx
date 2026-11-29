@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { applyWorkspaceFileOperationResult, useWorkspaceFileOperationStore, workspaceFileOperationScope, type PendingWorkspaceFileOperation, type WorkspaceFileOperationContext } from "@multica/core/chat";
+import { applyWorkspaceFileOperationResult, findPendingWorkspaceFileOperation, useWorkspaceFileOperationStore, type PendingWorkspaceFileOperation, type WorkspaceFileOperationContext } from "@multica/core/chat";
 import { workspaceFileOperationSchema, type WorkspaceFileOperation } from "@multica/core/types/workspace-file-operation";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter } from "@multica/ui/components/ui/alert-dialog";
 import { Loader2 } from "@multica/ui/icons";
 import { useT } from "../../i18n";
-import { useWorkspaceFileOperation } from "./use-workspace-file-operation";
+import { isWorkspaceFileDestinationConflict, useWorkspaceFileOperation } from "./use-workspace-file-operation";
 
 export type WorkspaceFileChoice = { readonly pending: PendingWorkspaceFileOperation } | {
   readonly context: WorkspaceFileOperationContext;
@@ -22,8 +22,7 @@ export function WorkspaceFileOperationDialog({ choice, onClose }: { readonly cho
   const { t } = useT("chat");
   const context = "pending" in choice ? choice.pending.context : choice.context;
   const initial = "pending" in choice ? choice.pending.operation : choice.operation;
-  const scope = workspaceFileOperationScope(context);
-  const pending = useWorkspaceFileOperationStore((state) => state.pending[scope]);
+  const pending = useWorkspaceFileOperationStore((state) => findPendingWorkspaceFileOperation(state.pending, context));
   const operation = pending?.operation ?? initial;
   const [destination, setDestination] = useState(initial.kind === "move" ? initial.destination : initial.path);
   const mutation = useWorkspaceFileOperation();
@@ -42,7 +41,8 @@ export function WorkspaceFileOperationDialog({ choice, onClose }: { readonly cho
   };
   const label = t(($) => $.file_operations[operation.kind]);
   const error = mutation.isError && <div role="alert" className="space-y-2 text-body text-destructive">
-    <p>{t(($) => pending ? $.file_operations.unconfirmed : $.file_operations.failed)}</p>
+    <p>{t(($) => pending ? $.file_operations.unconfirmed
+      : isWorkspaceFileDestinationConflict(mutation.error) ? $.workspace_handoff.destination_exists : $.file_operations.failed)}</p>
     <details className="text-caption text-muted-foreground"><summary>{t(($) => $.doc_file_list.error_details)}</summary><p className="break-words">{mutation.error.message}</p></details>
   </div>;
   const close = <Button type="button" variant="outline" disabled={mutation.isPending} onClick={onClose}>{t(($) => $.file_creation.close)}</Button>;

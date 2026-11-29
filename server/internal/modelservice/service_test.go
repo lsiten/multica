@@ -167,36 +167,6 @@ func (m *fakeManager) Close() error {
 	m.server.Close()
 	return nil
 }
-func TestMain(m *testing.M) {
-	if len(os.Args) == 2 && os.Args[1] == runtimeproc.Entrypoint {
-		bootstrap, err := runtimeproc.ReadBootstrap(os.Stdin, "fixture")
-		if err != nil {
-			os.Exit(91)
-		}
-		if os.Getenv("MULTICA_TOKEN") != "" {
-			os.Exit(92)
-		}
-		if os.Getenv("MODEL_FIXTURE") == "fake" {
-			manager := newFake(bootstrap.Root)
-			manager.status.Installed = false
-			manager.status.State = "not_installed"
-			service, err := newService(bootstrap, manager)
-			if err != nil {
-				os.Exit(93)
-			}
-			service.leaseTTL = 300 * time.Millisecond
-			if err = service.serve(context.Background()); err != nil {
-				os.Exit(94)
-			}
-		} else {
-			if err = Run(context.Background(), bootstrap); err != nil {
-				os.Exit(95)
-			}
-		}
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
 func fixture(t *testing.T, fake bool) (*Client, runtimeproc.Bootstrap) {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())

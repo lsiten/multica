@@ -77,15 +77,11 @@ func TestViewerNotificationsDefaultPersistsTrue(t *testing.T) {
 		t.Skip("database not available")
 	}
 	h := mirrorNetworkTestHandler(t)
-	t.Cleanup(func() {
-		testutil.Call(t, h.UpdateWorkspaceMirrorNetwork,
-			mirrorNetworkRequest(t, http.MethodPatch, map[string]any{"mode": "builtin"}),
-		).Want(http.StatusOK)
-	})
+	workspaceID := newMirrorNetworkTestWorkspace(t)
 
 	// Explicit opt-out.
 	testutil.Call(t, h.UpdateWorkspaceMirrorNetwork,
-		mirrorNetworkRequest(t, http.MethodPatch, map[string]any{
+		mirrorNetworkRequest(workspaceID, http.MethodPatch, map[string]any{
 			"mode":                         "builtin",
 			"viewer_notifications_enabled": false,
 		}),
@@ -95,7 +91,7 @@ func TestViewerNotificationsDefaultPersistsTrue(t *testing.T) {
 		ViewerNotificationsEnabled bool `json:"viewer_notifications_enabled"`
 	}
 	testutil.Call(t, h.GetWorkspaceMirrorNetwork,
-		mirrorNetworkRequest(t, http.MethodGet, nil),
+		mirrorNetworkRequest(workspaceID, http.MethodGet, nil),
 	).Want(http.StatusOK).JSON(&disabled)
 	if disabled.ViewerNotificationsEnabled {
 		t.Fatal("viewer_notifications_enabled = true, want false after opt-out")
@@ -103,7 +99,7 @@ func TestViewerNotificationsDefaultPersistsTrue(t *testing.T) {
 
 	// Re-enable.
 	testutil.Call(t, h.UpdateWorkspaceMirrorNetwork,
-		mirrorNetworkRequest(t, http.MethodPatch, map[string]any{
+		mirrorNetworkRequest(workspaceID, http.MethodPatch, map[string]any{
 			"mode":                         "builtin",
 			"viewer_notifications_enabled": true,
 		}),
@@ -112,7 +108,7 @@ func TestViewerNotificationsDefaultPersistsTrue(t *testing.T) {
 		ViewerNotificationsEnabled bool `json:"viewer_notifications_enabled"`
 	}
 	testutil.Call(t, h.GetWorkspaceMirrorNetwork,
-		mirrorNetworkRequest(t, http.MethodGet, nil),
+		mirrorNetworkRequest(workspaceID, http.MethodGet, nil),
 	).Want(http.StatusOK).JSON(&enabled)
 	if !enabled.ViewerNotificationsEnabled {
 		t.Fatal("viewer_notifications_enabled = false, want true after opt-in")

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -50,10 +51,8 @@ func (h *Handler) EnqueueApplicationOperation(w http.ResponseWriter, r *http.Req
 		}
 	}
 	h.applicationChanged(r, workspaceID, actor, view.ID)
-	if h.DaemonHub != nil {
-		for _, step := range operation.Steps {
-			h.DaemonHub.NotifyPendingWork(step.RuntimeID, protocol.PendingWorkKindApplication)
-		}
+	for _, step := range operation.Steps {
+		h.requestDaemonPendingWork(step.RuntimeID, protocol.PendingWorkKindApplication)
 	}
 	writeJSON(w, http.StatusAccepted, operation)
 }
@@ -78,10 +77,8 @@ func (h *Handler) CancelApplicationOperation(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	h.applicationChanged(r, workspaceID, actor, view.ID)
-	if h.DaemonHub != nil {
-		for _, step := range operation.Steps {
-			h.DaemonHub.NotifyPendingWork(step.RuntimeID, protocol.PendingWorkKindApplication)
-		}
+	for _, step := range operation.Steps {
+		h.requestDaemonPendingWork(step.RuntimeID, protocol.PendingWorkKindApplication)
 	}
 	writeJSON(w, http.StatusAccepted, operation)
 }
@@ -304,6 +301,18 @@ func (h *Handler) CompleteRuntimeApplication(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	h.applicationInstanceChanged(runtime.WorkspaceID, input.Result.Observation.InstanceID, uuidToString(operationID))
+	if h.DaemonPendingWork != nil || h.DaemonHub != nil {
+		runtimes, err := h.Queries.ListReadyApplicationOperationRuntimes(r.Context(), db.ListReadyApplicationOperationRuntimesParams{
+			OperationID: operationID,
+			WorkspaceID: runtime.WorkspaceID,
+		})
+		if err != nil {
+			slog.Warn("list ready application operation runtimes", "operation_id", uuidToString(operationID), "error", err)
+		}
+		for _, runtimeID := range runtimes {
+			h.requestDaemonPendingWork(uuidToString(runtimeID), protocol.PendingWorkKindApplication)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"operation_id": uuidToString(operationID)})
 }
 

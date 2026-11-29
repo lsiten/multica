@@ -12,6 +12,7 @@ var (
 	ErrOperationMismatch    = errors.New("file operation ID was used with different data")
 	ErrOperationUnconfirmed = errors.New("file operation may have completed; refresh the directory before taking another action")
 	ErrOperationRejected    = errors.New("file operation did not change the working directory")
+	ErrDestinationExists    = errors.New("workspace file destination already exists")
 	ErrUnsupportedEntry     = errors.New("only regular files and directories can be managed")
 )
 
@@ -63,6 +64,9 @@ func Apply(ctx context.Context, scope Scope, request Request) (protocol.Workspac
 			return previous.Result, nil
 		case "failed":
 			if request.OperationID != "" {
+				if previous.DestinationExists {
+					return empty, errors.Join(ErrOperationRejected, ErrDestinationExists)
+				}
 				return empty, errors.Join(ErrOperationRejected, errors.New(previous.Failure))
 			}
 		case "prepared":
@@ -79,10 +83,17 @@ func Apply(ctx context.Context, scope Scope, request Request) (protocol.Workspac
 	}
 	result, operationErr := perform(ctx, root, execution{request: request, records: records, key: key})
 	if operationErr != nil {
+		if errors.Is(operationErr, ErrOperationUnconfirmed) {
+			return empty, operationErr
+		}
 		receipt.State = "failed"
 		receipt.Failure = operationErr.Error()
+		receipt.DestinationExists = request.Operation.Kind != protocol.WorkspaceTrash && errors.Is(operationErr, os.ErrExist)
 		if err := saveReceipt(records, key, receipt); err != nil {
 			return empty, errors.Join(operationErr, ErrOperationUnconfirmed, err)
+		}
+		if receipt.DestinationExists {
+			return empty, errors.Join(ErrOperationRejected, ErrDestinationExists, operationErr)
 		}
 		return empty, errors.Join(ErrOperationRejected, operationErr)
 	}
@@ -122,6 +133,14 @@ func perform(ctx context.Context, root *os.Root, execution execution) (protocol.
 		result.Directory = true
 		return result, root.Mkdir(operation.Path, 0o755)
 	case protocol.WorkspaceMove, protocol.WorkspaceTrash:
+		if operation.ExpectedSHA256 != "" {
+			if err := trashVerifiedHandoff(ctx, root, execution); err != nil {
+				return result, err
+			}
+			result.RecoveryID, result.SHA256 = execution.request.CommandID, operation.ExpectedSHA256
+			result.Directory = operation.ExpectedDirectory
+			return result, nil
+		}
 		info, err := regularEntry(root, operation.Path)
 		if err != nil {
 			return result, err

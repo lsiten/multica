@@ -46,7 +46,7 @@ func ReadIndexStatus(ctx context.Context, path string) (IndexStatus, error) {
 	if err != nil {
 		return IndexStatus{}, err
 	}
-	raw, err := git(ctx, path, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--renames")
+	raw, err := gitWithHandoffExcluded(ctx, path, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--renames")
 	if err != nil {
 		return IndexStatus{}, err
 	}

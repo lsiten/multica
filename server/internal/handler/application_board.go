@@ -41,6 +41,7 @@ type applicationEndpointView struct {
 	EntryPath     string `json:"entry_path"`
 	Visibility    string `json:"visibility"`
 	State         string `json:"state"`
+	TunnelState   string `json:"tunnel_state"`
 	Revision      int64  `json:"revision"`
 	CanManage     bool   `json:"can_manage"`
 }
@@ -114,6 +115,7 @@ func (h *Handler) GetApplicationBoard(w http.ResponseWriter, r *http.Request) {
 	}
 	usedRuntimes := map[string]bool{}
 	manageableInstances := map[string]bool{}
+	instanceRuntimes := map[string]string{}
 	now := time.Now()
 	for _, instance := range instances {
 		if !visibleApplications[uuidToString(instance.ApplicationID)] {
@@ -130,6 +132,7 @@ func (h *Handler) GetApplicationBoard(w http.ResponseWriter, r *http.Request) {
 		row := applicationInstanceView{ID: uuidToString(instance.ID), WorkspaceID: uuidToString(instance.WorkspaceID), ApplicationID: uuidToString(instance.ApplicationID), RuntimeID: runtimeID, Revision: instance.Revision, ObservedRevision: instance.ObservedRevision, Generation: instance.Generation, ObservedGeneration: instance.ObservedGeneration, DesiredState: instance.DesiredState, ProcessState: instance.ProcessState, HealthState: instance.HealthState, RuntimeState: instance.RuntimeStatus.String, Error: instance.Error, CodeVersion: instance.CodeVersion, Dirty: instance.Dirty, StartedAt: applicationTimestamp(instance.StartedAt), ObservedAt: applicationTimestamp(instance.ObservedAt), Metrics: metrics, CanManage: canManage}
 		row.Status = application.InstanceStatus(row.DesiredState, row.ProcessState, row.HealthState, row.RuntimeState, row.Generation, row.ObservedGeneration, row.ObservedAt, applicationTimestamp(instance.RuntimeLastSeenAt), now)
 		manageableInstances[row.ID] = canManage
+		instanceRuntimes[row.ID] = runtimeID
 		usedRuntimes[runtimeID] = true
 		view.Instances = append(view.Instances, row)
 		switch row.Status {
@@ -150,6 +153,8 @@ func (h *Handler) GetApplicationBoard(w http.ResponseWriter, r *http.Request) {
 		h.applicationError(w, err)
 		return
 	}
+	publishedRuntimes := map[string]bool{}
+	runtimeIDs := []string{}
 	for _, endpoint := range endpoints {
 		if !visibleApplications[uuidToString(endpoint.ApplicationID)] {
 			continue
@@ -157,7 +162,22 @@ func (h *Handler) GetApplicationBoard(w http.ResponseWriter, r *http.Request) {
 		if endpoint.Visibility == "private" && endpoint.PublishedBy != member.UserID {
 			continue
 		}
-		view.Endpoints = append(view.Endpoints, applicationEndpointView{ID: uuidToString(endpoint.ID), ApplicationID: uuidToString(endpoint.ApplicationID), InstanceID: uuidToString(endpoint.InstanceID), Port: endpoint.Port, EntryPath: endpoint.EntryPath, Visibility: endpoint.Visibility, State: endpoint.State, Revision: endpoint.Revision, CanManage: manageableInstances[uuidToString(endpoint.InstanceID)]})
+		instanceID := uuidToString(endpoint.InstanceID)
+		view.Endpoints = append(view.Endpoints, applicationEndpointView{ID: uuidToString(endpoint.ID), ApplicationID: uuidToString(endpoint.ApplicationID), InstanceID: instanceID, Port: endpoint.Port, EntryPath: endpoint.EntryPath, Visibility: endpoint.Visibility, State: endpoint.State, TunnelState: "unknown", Revision: endpoint.Revision, CanManage: manageableInstances[instanceID]})
+		if runtimeID := instanceRuntimes[instanceID]; endpoint.State == "published" && runtimeID != "" && !publishedRuntimes[runtimeID] {
+			publishedRuntimes[runtimeID] = true
+			runtimeIDs = append(runtimeIDs, runtimeID)
+		}
+	}
+	available := h.ApplicationGateway.BatchAvailability(r.Context(), runtimeIDs)
+	for index := range view.Endpoints {
+		endpoint := &view.Endpoints[index]
+		if online, known := available[instanceRuntimes[endpoint.InstanceID]]; endpoint.State == "published" && known {
+			endpoint.TunnelState = "offline"
+			if online {
+				endpoint.TunnelState = "online"
+			}
+		}
 	}
 	view.Operations, err = h.applicationService().ListOperations(r.Context(), workspaceID, pgtype.UUID{})
 	if err != nil {

@@ -3,10 +3,12 @@ import { issueRouteRef } from "@multica/core/paths/paths";
 
 import { ChevronRight, Eye, File, Folder, FolderOpen, GitBranch, Loader2, Search } from "@multica/ui/icons";
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { documentDraftKey, useDocModeStore, selectActiveDocument } from "@multica/core/chat";
+import { documentDraftKey, useDocModeStore, selectActiveDocument, workspaceFileOperationScope, workspaceHandoffAttemptScope, type WorkspaceFileOperationContext } from "@multica/core/chat";
 import { useLocalDirectoryStore } from "@multica/core/chat/local-directory-store";
 import { chatSessionFilesOptions } from "@multica/core/chat/queries";
 import { api, ApiError } from "@multica/core/api";
+import { workspaceItemRequestSchema } from "@multica/core/api/workspace-item";
+import { useAuthStore } from "@multica/core/auth";
 import { projectDetailOptions, projectKeys } from "@multica/core/projects/queries";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useT } from "../../i18n";
@@ -31,6 +33,8 @@ import { WorkspaceFilePending } from "./workspace-file-pending";
 import { WorkspaceFileTrash } from "./workspace-file-trash";
 import { WorkspaceFileOperationDialog, type WorkspaceFileChoice } from "./workspace-file-operation-dialog";
 import { chatKeys } from "@multica/core/chat/queries";
+import { workspaceHandoffSourceSchema } from "@multica/core/types/workspace-handoff";
+import { WorkspaceHandoffDialog, type WorkspaceHandoffChoice } from "./workspace-handoff-dialog";
 
 // Files come from the selected project's bound directories and run worktrees.
 // The server projects their identities; the owning runtime reads the chosen
@@ -48,6 +52,7 @@ export interface DocumentListItem {
   relativePath?: string;
   readonly fileId?: string;
   readonly directoryId?: string;
+  readonly metadataSize?: number;
   contentType?: string;
   directory?: boolean;
 }
@@ -109,15 +114,35 @@ type AttachmentScope = "outputs" | "references" | "all";
 
 export function DocModeFileList(props: FileListProps) {
   const [choice, setChoice] = useState<WorkspaceFileChoice | null>(null);
+  const accountId = useAuthStore((state) => state.user?.id);
+  const [activeHandoff, setActiveHandoff] = useState<string>();
+  const [handoffs, setHandoffs] = useState<Readonly<Record<string, {
+    readonly wsId: string; readonly accountId: string | undefined; readonly choice: WorkspaceHandoffChoice;
+  }>>>({});
+  function showHandoff(choice: WorkspaceHandoffChoice) {
+    const key = workspaceHandoffAttemptScope(props.wsId, accountId, choice.source, choice.intent);
+    setHandoffs((previous) => {
+      const next = Object.fromEntries(Object.entries(previous).filter(([entryKey, entry]) =>
+        entryKey === key || entry.choice.intent === "move",
+      ));
+      return { ...next, [key]: { wsId: props.wsId, accountId, choice } };
+    });
+    setActiveHandoff(key);
+  }
   return <div className="flex h-full min-h-0 min-w-0 flex-col">
     <WorkspaceFilePending wsId={props.wsId} onResume={(pending) => setChoice({ pending })} />
-    <DocModeFileListContent {...props} onChoose={setChoice} onProjectSwitch={() => setChoice(null)} />
+    <DocModeFileListContent {...props} onChoose={setChoice} onProjectSwitch={() => setChoice(null)} onHandoff={showHandoff} />
+    {Object.entries(handoffs).filter(([, entry]) => entry.wsId === props.wsId && entry.accountId === accountId).map(([key, entry]) =>
+      <WorkspaceHandoffDialog key={key} wsId={entry.wsId} choice={entry.choice} open={activeHandoff === key}
+        onOpenChange={(open) => setActiveHandoff((current) => open ? key : current === key ? undefined : current)} />,
+    )}
     {choice && <WorkspaceFileOperationDialog key={"pending" in choice ? choice.pending.commandId : JSON.stringify([choice.context, choice.operation])} choice={choice} onClose={() => setChoice(null)} />}
   </div>;
 }
 
-function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoose, onProjectSwitch }: FileListProps & { readonly onChoose: (choice: WorkspaceFileChoice) => void; readonly onProjectSwitch: () => void }) {
+function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoose, onProjectSwitch, onHandoff }: FileListProps & { readonly onHandoff: (choice: WorkspaceHandoffChoice) => void; readonly onChoose: (choice: WorkspaceFileChoice) => void; readonly onProjectSwitch: () => void }) {
   const { t } = useT("chat");
+  const accountId = useAuthStore((state) => state.user?.id);
   const workspaceSlug = useWorkspaceSlug();
   const isGroupChat = session?.kind === "group";
   const [activeTab, setActiveTab] = useState<"files" | "changes" | "attachments" | "issues" | "group">(isGroupChat ? "group" : "files");
@@ -148,21 +173,10 @@ function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoos
     ...chatSessionFilesOptions(wsId, sessionId ?? "", selectedProjectId, activeTab === "attachments"),
   });
   const { data: sessionFiles, isLoading: sessionFilesLoading, isError: sessionFilesError, error: sessionFilesQueryError, refetch: refetchSessionFiles } = sessionFilesQuery;
-  // A session's project context is its own; switching sessions must not carry the
-  // previous session's selected project into the new one (which would leave the
-  // panel showing a stale project title). Reset the sticky selection whenever the
-  // session changes so it re-derives from the new session's files below.
+  // Only an explicit user choice overrides the project resolved by the server.
   useEffect(() => {
     setSelectedProjectId(undefined);
   }, [sessionId]);
-  useEffect(() => {
-    if (selectedProjectId === undefined && sessionFiles) {
-      setSelectedProjectId(
-        sessionFiles.selected_project_id ??
-          (sessionFiles.selection_required ? undefined : sessionFiles.project_id ?? undefined),
-      );
-    }
-  }, [selectedProjectId, sessionFiles]);
   useEffect(() => {
     if (!selectedProjectId || !(sessionFilesQueryError instanceof ApiError) || ![403, 404].includes(sessionFilesQueryError.status)) return;
     setSelectedProjectId(undefined);
@@ -170,6 +184,7 @@ function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoos
     if (sessionId) useDocModeStore.getState().selectChat(sessionId);
   }, [selectedProjectId, sessionFilesQueryError, sessionId, wsId]);
   const projectID = selectedProjectId ??
+    sessionFiles?.selected_project_id ??
     (sessionFiles?.selection_required ? "" : sessionFiles?.project_id ?? "");
   const activeDoc = useDocModeStore(selectActiveDocument(sessionId ?? ""));
   const setCurrentDirectory = useLocalDirectoryStore((state) => state.setCurrentDirectory);
@@ -218,7 +233,7 @@ function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoos
   const searchTerm = filter.trim().toLowerCase();
   const [searchCollapsed, setSearchCollapsed] = useState<{scope: string; paths: Set<string>}>({scope:"", paths:new Set()});
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set());
-  const { entries: workspaceEntries, nestedQueries, directories, selected: selectedDirectory, select: selectDirectory, query: workspaceFiles, request, directoryKey, gitRequest, search, hasMore, loadMore, refresh: refreshDirectory } = useChatFileDirectory(
+  const { entries: workspaceEntries, nestedQueries, directories, selected: selectedDirectory, select: selectDirectory, query: workspaceFiles, request, directoryKey, gitRequest, search, contentSearchPeer, transportPending, hasMore, loadMore, refresh: refreshDirectory, requireAuthoritativeChildren } = useChatFileDirectory(
     wsId, sessionId, projectID, sessionFiles, activeDoc, activeTab === "files", expandedDirs, { term: searchTerm, mode: searchMode },
   );
   const selectProject = useCallback((projectId: string | null) => {
@@ -232,16 +247,48 @@ function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoos
     if (sessionId) useDocModeStore.getState().selectChat(sessionId);
     if (sessionId) selectedProjectMutation.mutate({ sessionId, projectId });
   }, [clearCurrentDirectory, isGroupChat, onProjectSwitch, selectedProjectMutation, sessionId]);
-  const contentSearch = useWorkspaceContentSearch({ request, directoryKey, term: filter.trim(), enabled: activeTab === "files" && searchMode === "content" && !!sessionId });
+  const contentSearch = useWorkspaceContentSearch({ request, directoryKey, term: filter.trim(), peer: contentSearchPeer, enabled: activeTab === "files" && !transportPending && searchMode === "content" && !!sessionId });
   const openDoc = useDocModeStore((s) => s.openDoc);
   const searchScope = JSON.stringify([wsId, sessionId, projectID, selectedDirectory?.key, searchTerm]);
   const collapsedPaths = searchCollapsed.scope === searchScope ? searchCollapsed.paths : new Set<string>();
   const resourceDirectoryId = workspaceFiles.data?.directory_id ?? search.data?.pages.find((page) => page.directoryId)?.directoryId;
-  const operationContext = selectedDirectory?.taskId && selectedDirectory.runtimeId && !selectedDirectory.projectResourceId
-    ? { workspace_id: wsId, task_id: selectedDirectory.taskId, runtime_id: selectedDirectory.runtimeId, path: selectedDirectory.path } : null;
-  const operationsSupported = workspaceFiles.data?.file_operations_supported === true && workspaceFiles.data.file_operation_identity_supported === true;
-  const fileActions = (doc: DocumentListItem | undefined) => operationContext && doc?.fileId && doc.relativePath
-    ? <WorkspaceFileActions context={operationContext} path={doc.relativePath} fileId={doc.fileId} directory={!!doc.directory} supported={operationsSupported} onChoose={onChoose} /> : null;
+  const operationLocation = selectedDirectory?.runtimeId
+    ? { workspace_id: wsId, runtime_id: selectedDirectory.runtimeId, path: selectedDirectory.path } : null;
+  const operationContext: WorkspaceFileOperationContext | null = selectedDirectory && operationLocation
+    ? selectedDirectory.projectResourceId
+      ? { ...operationLocation, project_resource_id: selectedDirectory.projectResourceId, scope: "directory" }
+      : selectedDirectory.taskId ? { ...operationLocation, task_id: selectedDirectory.taskId } : null
+    : null;
+  const operationsSupported = (!selectedDirectory?.projectResourceId || workspaceFiles.isSuccess)
+    && workspaceFiles.data?.file_operations_supported === true && workspaceFiles.data.file_operation_identity_supported === true;
+  const fileActions = (doc: DocumentListItem | undefined) => {
+    if (!doc?.relativePath) return null;
+    const location = {
+      runtime_id: doc.runtimeId, task_id: doc.taskId, project_resource_id: doc.projectResourceId,
+      path: doc.workDir,
+    };
+    const path = doc.relativePath;
+    const directory = doc.directory === true;
+    const source = workspaceHandoffSourceSchema.safeParse({ ...location, file_id: doc.fileId });
+    const item = doc.metadataSize !== undefined && doc.directoryId ? workspaceItemRequestSchema.safeParse({ ...location, relative_path: path }) : undefined;
+    if (!doc.fileId && !item?.success) return null;
+    const resolveFileId = item?.success ? async (signal: AbortSignal) => {
+      const identity = await api.resolveWorkspaceItem(wsId, item.data, signal);
+      return identity.directory_id === doc.directoryId && identity.path === path && identity.directory === directory &&
+        (directory || identity.size === undefined || identity.size === doc.metadataSize) ? identity.file_id : null;
+    } : undefined;
+    const canHandoff = source.success || !!resolveFileId;
+    const handoff = (fileId: string, intent: WorkspaceHandoffChoice["intent"]) => {
+      const resolved = workspaceHandoffSourceSchema.safeParse({ ...location, file_id: fileId });
+      if (resolved.success) onHandoff({ source: resolved.data, path, directory, intent });
+    };
+    return <WorkspaceFileActions key={JSON.stringify([accountId, directoryKey, path, directory, doc.fileId, doc.directoryId, doc.metadataSize])}
+      context={operationContext} path={path} fileId={doc.fileId} directory={directory} supported={operationsSupported}
+      resolveFileId={resolveFileId} onIdentityUnavailable={requireAuthoritativeChildren} onChoose={onChoose}
+      onCopy={canHandoff ? (fileId) => handoff(fileId, "copy") : undefined}
+      onMove={canHandoff && (!doc.projectResourceId || operationsSupported)
+        ? (fileId) => handoff(fileId, "move") : undefined} />;
+  };
 
   const allDocuments = useMemo((): DocumentListItem[] => {
     if (!selectedDirectory) return [];
@@ -263,6 +310,7 @@ function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoos
           relativePath,
           fileId: entry.file_id,
           directoryId: resourceDirectoryId,
+          metadataSize: entry.metadataOnly ? entry.size : undefined,
         };
       });
   }, [projectID, selectedDirectory, sessionId, workspaceEntries, resourceDirectoryId]);
@@ -353,7 +401,7 @@ function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoos
 
   // Only surface no-match when the filter actively excludes every openable row;
   // a bare project header (or repo references) with no files is not "no match".
-  const showNoMatch = !!searchTerm && !search.searching && !search.hasNextPage && !search.isError && visible.length === 0 && visibleRepoReferences.length === 0;
+  const showNoMatch = !!searchTerm && !transportPending && !search.searching && !search.hasNextPage && !search.isError && visible.length === 0 && visibleRepoReferences.length === 0;
   const displayedDirectory = selectedDirectory?.path;
   const renderTree = (nodes: FileTreeNode[], depth = 0): ReactNode[] => nodes.flatMap((node) => {
     if (node.directory) {
@@ -444,8 +492,10 @@ function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoos
             <option value="content">{t(($) => $.doc_file_list.content_search)}</option>
           </select>
         </div>}
-        {activeTab === "files" && searchTerm && searchMode === "name" && <WorkspaceFileSearchStatus search={search} />}
-        {activeTab === "files" && searchTerm && searchMode === "content" && !!request && <WorkspaceContentSearchStatus search={contentSearch} />}
+        {activeTab === "files" && searchTerm && transportPending &&
+          <p role="status" className="px-1 pt-2 text-caption text-muted-foreground">{t(($) => $.doc_file_list.searching)}</p>}
+        {activeTab === "files" && searchTerm && !transportPending && searchMode === "name" && <WorkspaceFileSearchStatus search={search} />}
+        {activeTab === "files" && searchTerm && !transportPending && searchMode === "content" && !!request && <WorkspaceContentSearchStatus search={contentSearch} />}
       </div>
       {(sessionFiles?.projects ?? []).length > 0 && (
         <div className="border-b p-2">
@@ -523,6 +573,9 @@ function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoos
               <ChatChangesPanel
                 key={`${gitRequest.task_id || gitRequest.project_resource_id}:${gitRequest.path}:changes`}
                 request={gitRequest}
+                handoffSource={projectID && gitRequest.project_resource_id && gitRequest.runtime_id && selectedDirectory?.projectResourceId === gitRequest.project_resource_id
+                  ? { projectId: projectID, resourceId: gitRequest.project_resource_id, runtimeId: gitRequest.runtime_id, path: gitRequest.path }
+                  : undefined}
                 onChanged={() => { void refreshDirectory(); }}
                 onInvalidBinding={clearCurrentDirectory}
               />
@@ -586,7 +639,7 @@ function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoos
           {selectedDirectory && (
             <div className="space-y-2 px-3 pb-2">
               {directories.length > 1 || selectedDirectory.scope === "project_task" ? (
-                <ChatDirectorySelector key={JSON.stringify([wsId, sessionId, selectedProjectId])} directories={directories} selected={selectedDirectory} onSelect={selectDirectory} />
+                <ChatDirectorySelector key={JSON.stringify([wsId, sessionId, projectID])} directories={directories} selected={selectedDirectory} onSelect={selectDirectory} />
               ) : (
                 <div className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground" title={displayedDirectory}>
                   <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -594,17 +647,16 @@ function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoos
                   <span className="min-w-0 truncate font-mono" dir="ltr">{displayedDirectory}</span>
                 </div>
               )}
-              {selectedDirectory.projectResourceId && <p className="text-caption text-muted-foreground">{t(($) => $.doc_file_list.read_only)}</p>}
-              {operationContext && <div className="flex flex-wrap items-center gap-1"><WorkspaceFileCreate
-                key={JSON.stringify([wsId, selectedDirectory.runtimeId, selectedDirectory.path])}
-                supported={workspaceFiles.data?.file_operations_supported === true && workspaceFiles.data.file_operation_identity_supported === true}
+              {selectedDirectory.projectResourceId && !operationsSupported && workspaceFiles.isSuccess
+                && <p className="text-caption text-muted-foreground">{t(($) => $.doc_file_list.read_only)}</p>}
+              {operationContext && <div key={workspaceFileOperationScope(operationContext)} className="flex flex-wrap items-center gap-1"><WorkspaceFileCreate
+                supported={operationsSupported}
                 context={operationContext}
                 onCreated={(result) => {
-                  void refreshDirectory();
                   if (!result.directory) openDoc(sessionId ?? "", {
-                    kind: "workspace_file", id: `${selectedDirectory.taskId}:${result.path}`, label: result.path,
+                    kind: "workspace_file", id: `${selectedDirectory.taskId ?? selectedDirectory.key}:${result.path}`, label: result.path,
                     sessionId: sessionId ?? undefined, projectId: projectID || undefined,
-                    taskId: selectedDirectory.taskId, runtimeId: selectedDirectory.runtimeId,
+                    taskId: selectedDirectory.taskId, projectResourceId: selectedDirectory.projectResourceId, runtimeId: selectedDirectory.runtimeId,
                     workDir: selectedDirectory.path, relativePath: result.path,
                     fileId: result.file_id, directoryId: result.directory_id, directoryRevision: result.directory_revision,
                   });
@@ -629,7 +681,7 @@ function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoos
               )}
               <Button type="button" variant="outline" size="sm" onClick={() => {
                 void refetchSessionFiles();
-                if (selectedDirectory.runtimeId) void (workspaceFiles.isFetchNextPageError ? loadMore() : workspaceFiles.refetch());
+                if (selectedDirectory.runtimeId) void refreshDirectory();
               }}>
                 {t(($) => $.doc_file_list.retry)}
               </Button>
@@ -672,7 +724,7 @@ function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoos
           ) : (
             <div className="flex-1" />
           )}
-          {!searchTerm && hasMore && <Button type="button" variant="ghost" size="sm" disabled={workspaceFiles.isFetching} onClick={() => void loadMore()}>{t(($) => $.doc_file_list.load_more)}</Button>}
+          {!searchTerm && hasMore && !workspaceFiles.isError && <Button type="button" variant="ghost" size="sm" disabled={workspaceFiles.isFetching} onClick={() => void loadMore()}>{t(($) => $.doc_file_list.load_more)}</Button>}
         </div>
       )}
     </div>

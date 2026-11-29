@@ -1,4 +1,25 @@
 {
+  "task_preview": {
+    "waiting_for_device": "Esperando un dispositivo de prueba",
+    "scenario_step": "Paso {{index}} de {{total}} · {{action}}",
+    "sandbox_desktop": "Ejecutando en el entorno aislado de Linux",
+    "screenshot_time": "Captura a las {{time}}",
+    "follow": "Seguir actividad",
+    "clicking": "Pulsando un control",
+    "typing": "Escribiendo texto",
+    "inspecting": "Inspeccionando la interfaz",
+    "scrolling": "Desplazando la vista",
+    "web": "Comprobando la página web",
+    "device": "Ejecutando una prueba en el dispositivo",
+    "open": "Ver actividad",
+    "source": "Elegir vista previa",
+    "expand": "Expandir vista previa",
+    "shrink": "Reducir vista previa",
+    "close": "Cerrar vista previa",
+    "unavailable": "Vista previa no disponible",
+    "connecting": "Conectando…",
+    "desktop": "Escritorio del agente"
+  },
   "page": {
     "title": "Runtimes",
     "connect_remote": "Añadir una máquina",

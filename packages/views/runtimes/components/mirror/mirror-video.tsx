@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import type {
   MouseEvent as ReactMouseEvent,
   KeyboardEvent as ReactKeyboardEvent,
@@ -31,7 +31,7 @@ export function MirrorVideo({
 }: {
   readonly stream: MediaStream;
   readonly label: string;
-  readonly onFrame: () => void;
+  readonly onFrame: (compositor?: boolean) => void;
   readonly ready: boolean;
   readonly fit?: "contain" | "cover" | "actual";
   readonly zoom?: number;
@@ -46,13 +46,34 @@ export function MirrorVideo({
   readonly onKeyDown?: (event: ReactKeyboardEvent<HTMLVideoElement>) => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
+  const reportFrame = useEffectEvent((presentedStream: MediaStream, compositor: boolean) => {
+    if (stream === presentedStream) onFrame(compositor);
+  });
   useEffect(() => {
     const element = video.current;
     if (!element) return;
+    let disposed = false;
+    let callback: number | undefined;
+    const present = () => {
+      if (disposed || element.srcObject !== stream) return;
+      reportFrame(stream, true);
+      if (!disposed) callback = element.requestVideoFrameCallback(present);
+    };
+    const loaded = () => {
+      if (disposed || element.srcObject !== stream || element.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || element.videoWidth <= 0) return;
+      element.removeEventListener("loadeddata", loaded);
+      reportFrame(stream, false);
+    };
+    callback = element.requestVideoFrameCallback?.(present);
+    if (callback === undefined) element.addEventListener("loadeddata", loaded);
     element.srcObject = stream;
     return () => {
+      disposed = true;
+      if (callback === undefined) element.removeEventListener("loadeddata", loaded);
+      else element.cancelVideoFrameCallback?.(callback);
       element.srcObject = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reportFrame is an Effect Event.
   }, [stream]);
   return (
     <video
@@ -85,13 +106,6 @@ export function MirrorVideo({
         if (point) onWheel?.(point, event);
       }}
       onKeyDown={onKeyDown}
-      onLoadedData={(event) => {
-        if (
-          event.currentTarget.readyState >= 2 &&
-          event.currentTarget.videoWidth > 0
-        )
-          onFrame();
-      }}
       style={{
         transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
         transformOrigin: "center center",

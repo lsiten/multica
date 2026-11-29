@@ -18,7 +18,6 @@ type indexTransaction struct {
 	lock                                        *os.File
 	lockInfo                                    os.FileInfo
 	repository, branch, head, original, scratch string
-	published                                   bool
 }
 
 func openIndexTransaction(ctx context.Context, repository string) (*indexTransaction, error) {
@@ -65,35 +64,6 @@ func openIndexTransaction(ctx context.Context, repository string) (*indexTransac
 
 func (tx *indexTransaction) scratchPath() string { return filepath.Join(tx.root.Name(), tx.scratch) }
 
-// publish holds Git's conventional index.lock throughout preparation. It only
-// replaces the real index after checking the original bytes and current branch.
-func (tx *indexTransaction) publish(ctx context.Context) error {
-	if tx.root == nil || tx.lock == nil || tx.published {
-		return ErrIndexStateChanged
-	}
-	if !tx.ownsLock() {
-		return ErrIndexBusy
-	}
-	if _, err := copyIndex(ctx, tx.root, tx.scratch, tx.lock); err != nil {
-		return err
-	}
-	if err := tx.validate(ctx); err != nil {
-		return err
-	}
-	if err := tx.lock.Sync(); err != nil {
-		return err
-	}
-	if err := tx.lock.Close(); err != nil {
-		return err
-	}
-	tx.lock = nil
-	if err := tx.root.Rename("index.lock", "index"); err != nil {
-		return err
-	}
-	tx.published = true
-	return nil
-}
-
 func (tx *indexTransaction) validate(ctx context.Context) error {
 	branch, err := trimmed(ctx, tx.repository, "symbolic-ref", "--short", "HEAD")
 	if err != nil {
@@ -138,7 +108,7 @@ func (tx *indexTransaction) Close() error {
 			err = errors.Join(err, removeErr)
 		}
 	}
-	if !tx.published && tx.ownsLock() {
+	if tx.ownsLock() {
 		err = errors.Join(err, tx.root.Remove("index.lock"))
 	}
 	err = errors.Join(err, tx.root.Close())

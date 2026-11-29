@@ -2,9 +2,13 @@ package localreview
 
 import (
 	"context"
+	"errors"
+	"os/exec"
 	"strconv"
 	"strings"
 )
+
+var ErrCheckoutHistoryChanged = errors.New("checkout history changed")
 
 type VersionCommit struct {
 	SHA     string `json:"sha"`
@@ -50,11 +54,49 @@ func (v ReviewVersion) CommitPage(ctx context.Context, request FilePageRequest) 
 	return page, nil
 }
 
-func CheckoutHistory(ctx context.Context, path string, request FilePageRequest) (VersionCommitPage, error) {
+type CheckoutHistoryPage struct {
+	VersionCommitPage
+	Head string `json:"head"`
+}
+
+func CheckoutHistory(ctx context.Context, path, anchor string, request FilePageRequest) (CheckoutHistoryPage, error) {
 	head, err := trimmed(ctx, path, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
-		return VersionCommitPage{}, err
+		return CheckoutHistoryPage{}, err
+	}
+	return checkoutHistoryFromHead(ctx, path, head, anchor, request)
+}
+
+// CheckoutHistoryAtRoot uses one Git invocation to bind the exact checkout and
+// resolve its current commit. Git must not discover a parent repository.
+func CheckoutHistoryAtRoot(ctx context.Context, path, anchor string, request FilePageRequest) (CheckoutHistoryPage, error) {
+	raw, err := git(ctx, path, "rev-parse", "--show-toplevel", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return CheckoutHistoryPage{}, err
+	}
+	rootAndHead := strings.TrimSuffix(raw, "\n")
+	separator := strings.LastIndexByte(rootAndHead, '\n')
+	if separator < 0 || rootAndHead[:separator] != path || !validGitObjectID(rootAndHead[separator+1:]) {
+		return CheckoutHistoryPage{}, ErrInvalidReviewVersion
+	}
+	return checkoutHistoryFromHead(ctx, path, rootAndHead[separator+1:], anchor, request)
+}
+
+func checkoutHistoryFromHead(ctx context.Context, path, head, anchor string, request FilePageRequest) (CheckoutHistoryPage, error) {
+	if anchor != "" && anchor != head {
+		if !validGitObjectID(anchor) {
+			return CheckoutHistoryPage{}, ErrInvalidReviewVersion
+		}
+		if _, err := git(ctx, path, "merge-base", "--is-ancestor", anchor, head); err != nil {
+			var exit *exec.ExitError
+			if errors.As(err, &exit) && exit.ExitCode() == 1 {
+				return CheckoutHistoryPage{}, ErrCheckoutHistoryChanged
+			}
+			return CheckoutHistoryPage{}, ErrInvalidReviewVersion
+		}
+		head = anchor
 	}
 	version := ReviewVersion{Header: VersionHeader{Repository: path, Head: head}}
-	return version.CommitPage(ctx, request)
+	page, err := version.CommitPage(ctx, request)
+	return CheckoutHistoryPage{VersionCommitPage: page, Head: head}, err
 }

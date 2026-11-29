@@ -365,6 +365,7 @@ type MessageKindRecorder interface {
 type Hub struct {
 	voicePending          map[string]*voicePending
 	runtimeQueriesPending map[string]*runtimeQueryPending
+	mirrorSourceLookups   map[mirrorSourceLookupKey]*mirrorSourceLookup
 	upgrader              websocket.Upgrader
 
 	mu          sync.RWMutex
@@ -1151,6 +1152,10 @@ func (c *client) handleFrame(raw []byte) {
 		c.handleRuntimeQueryResult(msg.Payload, protocol.EventAgentDesktopPermissionGuideResult)
 	case protocol.EventAgentDesktopControlStartResult:
 		c.handleRuntimeQueryResult(msg.Payload, protocol.EventAgentDesktopControlStartResult)
+	case protocol.EventTestDeviceActionResult:
+		c.handleRuntimeQueryResult(msg.Payload, protocol.EventTestDeviceActionResult)
+	case protocol.EventTestDeviceActionProgress:
+		c.handleRuntimeQueryProgress(msg.Payload)
 	case protocol.EventAgentDesktopControlInputResult:
 		c.handleRuntimeQueryResult(msg.Payload, protocol.EventAgentDesktopControlInputResult)
 	case protocol.EventAgentDesktopControlStopResult:

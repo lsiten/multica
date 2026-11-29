@@ -846,6 +846,19 @@ deleted_project_folders AS (
 )
 DELETE FROM project WHERE project.workspace_id = $1;
 
+-- name: DeleteWorkspaceSandboxTesting :exec
+WITH
+deleted_device_leases AS (
+    DELETE FROM workspace_test_device_lease AS lease WHERE lease.workspace_id = $1
+),
+deleted_device_approvals AS (
+    DELETE FROM workspace_test_device_approval_use AS approval WHERE approval.workspace_id = $1
+),
+deleted_devices AS (
+    DELETE FROM workspace_test_device AS device WHERE device.workspace_id = $1
+)
+DELETE FROM workspace_e2e_run AS run WHERE run.workspace_id = $1;
+
 -- name: DeleteWorkspaceProjectGraphEvents :exec
 DELETE FROM project_graph_event WHERE workspace_id = $1;
 

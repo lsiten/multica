@@ -3,12 +3,12 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/multica-ai/multica/server/internal/daemon/workspacefiles"
 )
 
 const chatWorkspaceFileLimit = 5000
@@ -20,6 +20,9 @@ func safeWorkspaceRelativePath(raw string) (string, error) {
 	}
 	if filepath.IsAbs(cleaned) || !filepath.IsLocal(cleaned) {
 		return "", errors.New("workspace file path escapes task directory")
+	}
+	if workspacefiles.IsHandoffStagingPath(cleaned) {
+		return "", errWorkspaceHandoffStagingPath
 	}
 	return cleaned, nil
 }
@@ -46,17 +49,33 @@ func (d *Daemon) workspaceFileRead(w http.ResponseWriter, r *http.Request, scope
 		http.Error(w, "workspace file escapes task directory", http.StatusForbidden)
 		return
 	}
+	if workspacefiles.IsHandoffStagingPath(inside) {
+		http.Error(w, errWorkspaceHandoffStagingPath.Error(), http.StatusForbidden)
+		return
+	}
 	if scope.request.Action == "workspace_files" {
+		taskOperations := scope.request.TaskID != "" && (d.environmentServiceOwner || d.environmentProcessMode())
+		fileOperations := taskOperations || scope.projectFileRoot != nil
 		if scope.request.Recursive != nil && !*scope.request.Recursive {
-			page, err := readWorkspaceDirectoryPage(r.Context(), root, resolved, scope.request.Offset, scope.request.Limit)
+			caller, _ := r.Context().Value(workspaceDirectoryCallerKey{}).(workspaceDirectoryCaller)
+			location := workspaceDirectoryLocation{
+				caller: caller, workspace: scope.request.WorkspaceID, ownerRoot: scope.root,
+				resource: scope.request.ProjectResourceID, root: root, relative: inside,
+			}
+			bounds := workspaceDirectoryBounds{offset: scope.request.Offset, limit: scope.request.Limit, revision: scope.request.SnapshotID}
+			page, err := d.workspaceDirectoryCache.readPage(r.Context(), location, bounds)
+			if errors.Is(err, errWorkspaceDirectoryListChanged) {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
 			if err != nil {
 				http.Error(w, "cannot list workspace directory", http.StatusConflict)
 				return
 			}
 			page.Path = scope.request.Path
-			page.FileOperationsSupported = scope.request.TaskID != "" && (d.environmentServiceOwner || d.environmentProcessMode())
+			page.FileOperationsSupported = fileOperations
 			page.FileOperationIdentitySupported = page.FileOperationsSupported
-			page.FileEditIdentitySupported = page.FileOperationsSupported
+			page.FileEditIdentitySupported = taskOperations
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
 			_ = json.NewEncoder(w).Encode(page)
@@ -80,6 +99,12 @@ func (d *Daemon) workspaceFileRead(w http.ResponseWriter, r *http.Request, scope
 			rel, relErr := filepath.Rel(root, path)
 			if relErr != nil || !filepath.IsLocal(rel) {
 				return errors.New("workspace file path escapes task directory")
+			}
+			if workspacefiles.IsHandoffStagingPath(rel) {
+				if dirEntry.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
 			}
 			if dirEntry.IsDir() && (dirEntry.Name() == ".git" || dirEntry.Name() == ".multica") {
 				if path != resolved {
@@ -115,7 +140,7 @@ func (d *Daemon) workspaceFileRead(w http.ResponseWriter, r *http.Request, scope
 			Path                           string  `json:"path"`
 			Entries                        []entry `json:"entries"`
 			Truncated                      bool    `json:"truncated"`
-		}{FileOperationsSupported: scope.request.TaskID != "" && (d.environmentServiceOwner || d.environmentProcessMode()), FileOperationIdentitySupported: scope.request.TaskID != "" && (d.environmentServiceOwner || d.environmentProcessMode()), FileEditIdentitySupported: scope.request.TaskID != "" && (d.environmentServiceOwner || d.environmentProcessMode()), Path: scope.request.Path, Entries: entries, Truncated: truncated})
+		}{FileOperationsSupported: fileOperations, FileOperationIdentitySupported: fileOperations, FileEditIdentitySupported: taskOperations, Path: scope.request.Path, Entries: entries, Truncated: truncated})
 		return
 	}
 	info, err := os.Stat(resolved)
@@ -133,54 +158,24 @@ func (d *Daemon) workspaceFileRead(w http.ResponseWriter, r *http.Request, scope
 		return
 	}
 	defer file.Close()
-	if _, err := file.Seek(int64(scope.request.Offset), io.SeekStart); err != nil {
-		http.Error(w, "cannot seek workspace file", http.StatusConflict)
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		http.Error(w, "workspace file changed", http.StatusConflict)
 		return
 	}
-	content, err := io.ReadAll(io.LimitReader(file, int64(scope.request.Limit)+1))
+	page, err := readWorkspaceFileContentPage(r.Context(), workspaceFilePageSource{file: file, info: opened}, workspaceFilePageRequest{
+		path: filepath.ToSlash(relative), revision: scope.request.SnapshotID,
+		offset: scope.request.Offset, limit: scope.request.Limit,
+	})
 	if err != nil {
-		http.Error(w, "cannot read workspace file", http.StatusConflict)
+		status := http.StatusConflict
+		if errors.Is(err, errWorkspaceFilePageText) {
+			status = http.StatusUnsupportedMediaType
+		}
+		http.Error(w, err.Error(), status)
 		return
 	}
-	if len(content) > scope.request.Limit {
-		content = content[:scope.request.Limit]
-	}
-	// A read boundary can split a multibyte character; back up over the trailing
-	// partial rune so the page stays decodable. Anything still invalid is a
-	// non-text file and is rejected.
-	if !utf8.ValidString(string(content)) {
-		for i := len(content); i > len(content)-4 && i > 0; i-- {
-			if utf8.ValidString(string(content[:i])) {
-				content = content[:i]
-				break
-			}
-		}
-		if !utf8.ValidString(string(content)) {
-			http.Error(w, "workspace file is not UTF-8 text", http.StatusUnsupportedMediaType)
-			return
-		}
-	}
-	text := string(content)
-	nextOffset := scope.request.Offset + len(content)
-	hasMore := int64(nextOffset) < info.Size()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(struct {
-		Path    string `json:"path"`
-		Content struct {
-			Text       string `json:"text"`
-			Encoding   string `json:"encoding"`
-			Offset     int    `json:"offset"`
-			NextOffset int    `json:"next_offset"`
-			Size       int64  `json:"size"`
-			HasMore    bool   `json:"has_more"`
-		} `json:"content"`
-	}{Path: filepath.ToSlash(relative), Content: struct {
-		Text       string `json:"text"`
-		Encoding   string `json:"encoding"`
-		Offset     int    `json:"offset"`
-		NextOffset int    `json:"next_offset"`
-		Size       int64  `json:"size"`
-		HasMore    bool   `json:"has_more"`
-	}{Text: text, Encoding: "utf8", Offset: scope.request.Offset, NextOffset: nextOffset, Size: info.Size(), HasMore: hasMore}})
+	_ = json.NewEncoder(w).Encode(page)
 }

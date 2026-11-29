@@ -20,9 +20,10 @@ static const NSUInteger maxSampleBytes = 8 * 1024 * 1024;
   NSCondition *_condition;
   dispatch_queue_t _queue;
   CVPixelBufferRef _pending;
-  CMTime _pendingPTS, _pendingDuration;
+  CMTime _pendingPTS, _pendingDuration, _lastSubmittedPTS;
   NSMutableArray<VSSample *> *_samples;
   BOOL _scheduled, _closing, _closed, _forceKeyframe, _awaitingIDR;
+  BOOL _pendingInput, _replayPending, _replayEnabled;
   int _failure;
   uint32_t _inFlight, _peakInFlight, _peakQueued;
   uint64_t _droppedInput, _droppedOutput;
@@ -32,6 +33,7 @@ static const NSUInteger maxSampleBytes = 8 * 1024 * 1024;
 }
 - (void)output:(CMSampleBufferRef)sample status:(OSStatus)status;
 - (void)drain;
+- (void)scheduleDrainLocked;
 @end
 
 static void encoded(void *context, void *source, OSStatus status,
@@ -56,6 +58,7 @@ static void encoded(void *context, void *source, OSStatus status,
   _config.excluded = NULL;
   _config.excluded_count = 0;
   _forceKeyframe = YES;
+  _replayEnabled = YES;
   _awaitingIDR = YES;
   NSDictionary *spec = @{
     (__bridge NSString *)
@@ -122,6 +125,16 @@ static void encoded(void *context, void *source, OSStatus status,
   [_condition broadcast];
   [_condition unlock];
 }
+- (void)scheduleDrainLocked {
+  if (_scheduled || _closing || _failure || !_pendingInput)
+    return;
+  _scheduled = YES;
+  dispatch_async(_queue, ^{
+    @autoreleasepool {
+      [self drain];
+    }
+  });
+}
 - (void)enqueueBuffer:(CVPixelBufferRef)buffer
                   pts:(CMTime)pts
              duration:(CMTime)duration {
@@ -132,32 +145,37 @@ static void encoded(void *context, void *source, OSStatus status,
   }
   if (_pending) {
     CVPixelBufferRelease(_pending);
-    _droppedInput++;
+    if (_pendingInput && !_replayPending)
+      _droppedInput++;
   }
   _pending = CVPixelBufferRetain(buffer);
   _pendingPTS = pts;
   _pendingDuration = duration;
-  if (!_scheduled) {
-    _scheduled = YES;
-    dispatch_async(_queue, ^{
-      @autoreleasepool {
-        [self drain];
-      }
-    });
-  }
+  _pendingInput = YES;
+  _replayPending = NO;
+  [self scheduleDrainLocked];
   [_condition unlock];
 }
 - (void)drain {
   for (;;) {
     [_condition lock];
-    if (_closing || !_pending || _inFlight >= 2) {
+    if (_closing || _failure || !_pendingInput || _inFlight >= 2) {
       _scheduled = NO;
       [_condition unlock];
       return;
     }
     CVPixelBufferRef buffer = _pending;
-    _pending = NULL;
+    if (_replayEnabled)
+      CVPixelBufferRetain(buffer);
+    else
+      _pending = NULL;
+    _pendingInput = NO;
+    _replayPending = NO;
     CMTime pts = _pendingPTS, duration = _pendingDuration;
+    if (CMTIME_IS_NUMERIC(pts) && CMTIME_IS_NUMERIC(_lastSubmittedPTS) &&
+        CMTimeCompare(pts, _lastSubmittedPTS) <= 0)
+      pts = CMTimeAdd(_lastSubmittedPTS, CMTimeMake(1, _config.fps));
+    _lastSubmittedPTS = pts;
     BOOL force = _forceKeyframe;
     _forceKeyframe = NO;
     _inFlight++;
@@ -185,14 +203,7 @@ static void encoded(void *context, void *source, OSStatus status,
   [_condition lock];
   if (_inFlight)
     _inFlight--;
-  if (!_closing && _pending && !_scheduled) {
-    _scheduled = YES;
-    dispatch_async(_queue, ^{
-      @autoreleasepool {
-        [self drain];
-      }
-    });
-  }
+  [self scheduleDrainLocked];
   [_condition unlock];
   if (status != noErr || !sample || !CMSampleBufferDataIsReady(sample)) {
     if (status != noErr)
@@ -346,13 +357,33 @@ static void encoded(void *context, void *source, OSStatus status,
 }
 - (int)forceKeyframe {
   [_condition lock];
-  if (_closing) {
+  if (_closing || _failure) {
+    int status = _failure ?: 6;
     [_condition unlock];
-    return 6;
+    return status;
   }
   _forceKeyframe = YES;
+  if (_replayEnabled && _pending && !_pendingInput &&
+      CMTIME_IS_NUMERIC(_lastSubmittedPTS)) {
+    _pendingInput = YES;
+    _replayPending = YES;
+    _pendingDuration = CMTimeMake(1, _config.fps);
+    _pendingPTS = CMTimeAdd(_lastSubmittedPTS, _pendingDuration);
+    [self scheduleDrainLocked];
+  }
   [_condition unlock];
   return 0;
+}
+- (void)disableFrameReplay {
+  [_condition lock];
+  _replayEnabled = NO;
+  if (_pending && (!_pendingInput || _replayPending)) {
+    CVPixelBufferRelease(_pending);
+    _pending = NULL;
+    _pendingInput = NO;
+    _replayPending = NO;
+  }
+  [_condition unlock];
 }
 - (int)close:(uint32_t)milliseconds {
   NSDate *deadline =
@@ -364,6 +395,8 @@ static void encoded(void *context, void *source, OSStatus status,
       CVPixelBufferRelease(_pending);
       _pending = NULL;
     }
+    _pendingInput = NO;
+    _replayPending = NO;
     [_samples removeAllObjects];
     [_condition broadcast];
     dispatch_async(_queue, ^{
@@ -394,6 +427,7 @@ static void encoded(void *context, void *source, OSStatus status,
       _peakQueued,      _droppedInput, _droppedOutput,           _hardware,
       _hardwareKnown,   _closed};
   memcpy(stats->profile_level, _profileLevel, sizeof(_profileLevel));
+  stats->pending_input = _pendingInput ? 1 : 0;
   [_condition unlock];
 }
 - (int)fixtureFrame:(uint32_t)index {

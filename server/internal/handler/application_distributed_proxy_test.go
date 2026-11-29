@@ -17,7 +17,6 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/multica-ai/multica/server/internal/applicationgateway"
 	"github.com/multica-ai/multica/server/internal/auth"
-	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -61,29 +60,27 @@ func applicationDistributedProxyFixture(t *testing.T, service http.Handler) (*Ha
 	makeNode := func() (*Handler, *httptest.Server) {
 		h := *testHandler
 		h.cfg.ApplicationOrigin = "http://apps.localhost"
-		upgrader := websocket.Upgrader{}
+		upgrader := websocket.Upgrader{Subprotocols: []string{applicationgateway.MultiplexProtocol}}
 		server := httptest.NewServer(h.ApplicationHostBoundary(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == applicationgateway.PeerPath {
 				h.ApplicationGateway.ServePeer(w, r)
+				return
+			}
+			if r.URL.Path != "/control" {
+				http.NotFound(w, r)
 				return
 			}
 			connection, err := upgrader.Upgrade(w, r, nil)
 			if err != nil {
 				return
 			}
-			if r.URL.Path == "/control" {
-				if err := h.ApplicationGateway.Control(r.Context(), runtimeID, connection); err != nil {
-					return
-				}
+			if connection.Subprotocol() != applicationgateway.MultiplexProtocol {
+				connection.Close()
+				t.Error("distributed gateway did not negotiate multiplexing")
 				return
 			}
-			var input protocol.ApplicationTunnelRequest
-			if err := connection.ReadJSON(&input); err != nil {
-				connection.Close()
+			if err := h.ApplicationGateway.MultiplexControl(r.Context(), runtimeID, testWorkspaceID, connection); err != nil {
 				return
-			}
-			if err := h.ApplicationGateway.AttachStream(r.Context(), runtimeID, testWorkspaceID, input.StreamID, input.Token, connection); err != nil {
-				connection.Close()
 			}
 		})))
 		h.ApplicationGateway, err = applicationgateway.NewClusterHub(client, server.URL, auth.JWTSecret())
@@ -111,8 +108,14 @@ func applicationDistributedProxyFixture(t *testing.T, service http.Handler) (*Ha
 	}
 	owner, first := makeNode()
 	ingress, second := makeNode()
-	control, _, err := websocket.DefaultDialer.DialContext(ctx, "ws"+strings.TrimPrefix(first.URL, "http")+"/control", nil)
+	dialer := websocket.Dialer{Subprotocols: []string{applicationgateway.MultiplexProtocol}}
+	control, _, err := dialer.DialContext(ctx, "ws"+strings.TrimPrefix(first.URL, "http")+"/control", nil)
 	if err != nil {
+		t.Fatal(err)
+	}
+	multiplex, err := applicationgateway.NewMultiplexRuntime(control)
+	if err != nil {
+		control.Close()
 		t.Fatal(err)
 	}
 	for !owner.ApplicationGateway.Connected(runtimeID) {
@@ -128,41 +131,31 @@ func applicationDistributedProxyFixture(t *testing.T, service http.Handler) (*Ha
 		defer close(done)
 		defer workers.Wait()
 		for {
-			var input protocol.ApplicationTunnelRequest
-			if err := control.ReadJSON(&input); err != nil {
+			stream, err := applicationgateway.AcceptMultiplexStream(bridgeCtx, multiplex)
+			if err != nil {
 				return
 			}
 			workers.Go(func() {
-				data, _, err := websocket.DefaultDialer.DialContext(bridgeCtx, "ws"+strings.TrimPrefix(second.URL, "http")+"/data", nil)
-				if err != nil {
+				defer stream.Close()
+				if _, err := applicationgateway.ReadMultiplexRequest(stream); err != nil {
 					return
 				}
-				defer data.Close()
-				if err := data.WriteJSON(input); err != nil {
-					return
-				}
+				started := time.Now()
 				connection, err := (&net.Dialer{}).DialContext(bridgeCtx, "tcp", strings.TrimPrefix(local.URL, "http://"))
 				if err != nil {
 					return
 				}
 				defer connection.Close()
-				closed := make(chan struct{})
-				go func() {
-					select {
-					case <-bridgeCtx.Done():
-						connection.Close()
-						data.Close()
-					case <-closed:
-					}
-				}()
-				defer close(closed)
-				if err := applicationgateway.Bridge(applicationgateway.NewStream(data, nil), connection); err != nil {
+				if err := applicationgateway.WriteMultiplexResult(stream, applicationgateway.MuxReady, time.Since(started)); err != nil {
+					return
+				}
+				if err := applicationgateway.Bridge(stream, connection); err != nil {
 					return
 				}
 			})
 		}
 	}()
-	t.Cleanup(func() { stopBridges(); control.Close(); <-done })
+	t.Cleanup(func() { stopBridges(); multiplex.Close(); <-done })
 	session, err := applicationgateway.SignAccess(auth.JWTSecret(), uuidToString(endpoint.ID), testWorkspaceID, testUserID, applicationTestMemberID(t, testUserID), endpoint.Revision)
 	if err != nil {
 		t.Fatal(err)

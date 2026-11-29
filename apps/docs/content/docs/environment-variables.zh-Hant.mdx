@@ -62,6 +62,8 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_APP_URL` | 回退到 `FRONTEND_ORIGIN` | 使用者可訪問的 Web 地址；CLI 登入和帳號繫結連結使用它 |
 | `MULTICA_PUBLIC_URL` | 空 | 公網 API 地址；用於 webhook URL 和執行時連線說明 |
 | `MULTICA_DAEMON_SERVER_URL` | 回退到 `MULTICA_PUBLIC_URL`，再回退到 `MULTICA_APP_URL` / `FRONTEND_ORIGIN` | API 程序寫入 `multica setup self-host` 命令的服務端地址；守護程序訪問 API 的地址與公網 webhook 地址不同時設定 |
+| `MULTICA_APPLICATION_ORIGIN` | 空 | 應用的獨立來源，需將萬用字元 DNS 和 TLS 指向後端並保留 `Host` 和 WebSocket 升級。留空時，透過 `MULTICA_PUBLIC_URL` 下的 `/app/<端點 ID>` 存取。 |
+| `MULTICA_APPLICATION_PEER_ORIGIN` | 空 | 多節點應用閘道使用的節點內部位址。為每個後端設定可直接連線的獨立位址，並共用 Redis 和 `JWT_SECRET`。 |
 | `CORS_ALLOWED_ORIGINS` | 空 | 額外允許的 HTTP origin，逗號分隔 |
 | `ALLOWED_ORIGINS` | 回退到 CORS / 前端地址 | WebSocket origin 白名單，逗號分隔 |
 | `COOKIE_DOMAIN` | 空 | 前後端不同 host 且瀏覽器直接訪問 API 域時必須設定；單域部署保持為空 |
@@ -176,6 +178,8 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 反向代理後的部署需要填寫真實代理網段。不要直接信任所有來源，否則客戶端可以偽造轉發 IP。
 
 認證限流需要配置 `REDIS_URL`；未配置時，啟動日誌會提示認證限流已關閉。邀請限流在沒有 Redis 時仍使用程序記憶體，配置 Redis 後則在多個副本間共享額度。如果已配置的 Redis 臨時不可用，認證限流仍選擇放行，而邀請建立會返回可重試的 `503`，不會在失去防護時傳送郵件。
+
+設定共用 Redis 後，執行時可透過其他 API 副本領取和回報專案點對點信令、傳輸回條和檔案身分查詢。Redis 記錄會在短時間後到期。走點對點鏈路的檔案內容和 Git 套件由通訊端直接傳輸。點對點連線建立期間，第一批淺層目錄、Git 歷史、儲存庫和分支清單也可跨 API 副本回傳。Redis 只接收這些回應中的中繼資料欄位。
 
 ## 外部整合
 

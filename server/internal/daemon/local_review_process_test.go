@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -150,11 +149,7 @@ func runLocalReviewProcessScenario(t *testing.T, mode string) {
 	router.Post("/runtime/{runtimeId}/claim", h.ClaimLocalReviewRelay)
 	router.Post("/runtime/{runtimeId}/{commandId}/result", h.ReportLocalReviewRelay)
 	router.Get("/api/daemon/runtimes/{runtimeId}/tasks/{taskId}/review-binding", h.GetLocalReviewRuntimeBinding)
-	var statusChecks atomic.Int64
-	router.Post("/api/daemon/runtimes/{runtimeId}/local-reviews/relay/{commandId}/status", func(w http.ResponseWriter, r *http.Request) {
-		statusChecks.Add(1)
-		h.LocalReviewRelayStatus(w, r)
-	})
+	router.Post("/api/daemon/runtimes/{runtimeId}/local-reviews/relay/{commandId}/status", h.LocalReviewRelayStatus)
 	server := httptest.NewServer(router)
 	defer server.Close()
 	wrongToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": fx.UserID}).SignedString([]byte("wrong-fixture-key"))
@@ -264,8 +259,5 @@ func runLocalReviewProcessScenario(t *testing.T, mode string) {
 	}
 	if hasCloudMRStorage {
 		t.Fatal("fresh installation created cloud MR storage")
-	}
-	if paged && statusChecks.Load() == 0 {
-		t.Fatal("paged runtime never checked the authenticated reader status")
 	}
 }

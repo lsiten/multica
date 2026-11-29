@@ -34,29 +34,38 @@ func daemonFixtureEntry(_ *testing.M) {
 		os.Exit(0)
 	}
 
-	if len(os.Args) != 2 || os.Args[1] != runtimeproc.Entrypoint {
+	if len(os.Args) != 2 || (os.Args[1] != runtimeproc.Entrypoint && os.Args[1] != runtimeproc.ManagedEntrypoint) {
 		return
-	}
-	bootstrap, err := runtimeproc.ReadBootstrap(os.Stdin, "fixture/commit")
-	if err != nil {
-		os.Exit(92)
 	}
 	if os.Getenv("MULTICA_TOKEN") != "" {
 		os.Exit(93)
 	}
-	switch bootstrap.Identity.Scope.Service {
-	case "environment":
-		err = RunEnvironmentService(context.Background(), bootstrap)
-	case "application":
-		err = RunApplicationService(context.Background(), bootstrap)
-	case "gateway":
-		err = RunGatewayService(context.Background(), bootstrap)
-	default:
-		err = RunMirrorService(context.Background(), bootstrap)
+	var err error
+	if os.Args[1] == runtimeproc.ManagedEntrypoint {
+		err = runtimeproc.RunManaged(context.Background(), os.Stdin, "fixture/commit", serveRuntimeFixture)
+	} else {
+		bootstrap, readErr := runtimeproc.ReadBootstrap(os.Stdin, "fixture/commit")
+		if readErr != nil {
+			os.Exit(92)
+		}
+		err = serveRuntimeFixture(context.Background(), bootstrap)
 	}
 	if err != nil {
 		_, _ = os.Stderr.WriteString(err.Error())
 		os.Exit(94)
 	}
 	os.Exit(0)
+}
+
+func serveRuntimeFixture(ctx context.Context, bootstrap runtimeproc.Bootstrap) error {
+	switch bootstrap.Identity.Scope.Service {
+	case "environment":
+		return RunEnvironmentService(ctx, bootstrap)
+	case "application":
+		return RunApplicationService(ctx, bootstrap)
+	case "gateway":
+		return RunGatewayService(ctx, bootstrap)
+	default:
+		return RunMirrorService(ctx, bootstrap)
+	}
 }

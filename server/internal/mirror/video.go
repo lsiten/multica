@@ -13,12 +13,16 @@ import (
 )
 
 type videoPeer struct {
-	source       EncodedSource
-	metadata     *webrtc.DataChannel
-	lastMetadata time.Time
-	track        *webrtc.TrackLocalStaticSample
-	sender       *webrtc.RTPSender
-	attach       func() (*CaptureSubscription, error)
+	source          EncodedSource
+	metadata        *webrtc.DataChannel
+	lastMetadata    time.Time
+	lastProbe       time.Time
+	track           *webrtc.TrackLocalStaticSample
+	sender          *webrtc.RTPSender
+	attach          func() (*CaptureSubscription, error)
+	subscription    *CaptureSubscription
+	lastKeyframe    time.Time
+	keyframePending bool
 }
 
 // SetCaptureHub installs the daemon-owned shared source registry before negotiation.
@@ -93,6 +97,7 @@ func (m *RuntimeMirror) attachVideo(viewerID string, peer *mirrorPeer) {
 		_ = m.removePeer(viewerID, peer, true)
 		return
 	}
+	peer.video.subscription = sub
 	peer.detach = func() {
 		if err := sub.Close(); err != nil {
 			peer.mu.Lock()
@@ -121,13 +126,13 @@ func (m *RuntimeMirror) attachVideo(viewerID string, peer *mirrorPeer) {
 				return
 			}
 			if nextPTS > 0 && sample.PTSNanos > nextPTS {
-				if err := peer.video.track.WriteSample(media.Sample{Duration: time.Duration(sample.PTSNanos - nextPTS)}); err != nil {
+				if err := peer.writeVideoSample(media.Sample{Duration: time.Duration(sample.PTSNanos - nextPTS)}); err != nil {
 					_ = m.removePeer(viewerID, peer, true)
 					return
 				}
 			}
 			nextPTS = sample.PTSNanos + sample.DurationNanos
-			if err := peer.video.track.WriteSample(media.Sample{Data: sample.AnnexB, Duration: time.Duration(sample.DurationNanos)}); err != nil {
+			if err := peer.writeVideoSample(media.Sample{Data: sample.AnnexB, Duration: time.Duration(sample.DurationNanos)}); err != nil {
 				_ = m.removePeer(viewerID, peer, true)
 				return
 			}
@@ -146,7 +151,7 @@ func (m *RuntimeMirror) attachVideo(viewerID string, peer *mirrorPeer) {
 			for _, packet := range packets {
 				switch packet.(type) {
 				case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
-					if err := sub.ForceKeyframe(); err != nil {
+					if err := peer.requestVideoKeyframe(nil); err != nil {
 						_ = m.removePeer(viewerID, peer, true)
 						return
 					}
@@ -154,4 +159,13 @@ func (m *RuntimeMirror) attachVideo(viewerID string, peer *mirrorPeer) {
 			}
 		}
 	}()
+}
+
+func (peer *mirrorPeer) writeVideoSample(sample media.Sample) error {
+	peer.mu.Lock()
+	defer peer.mu.Unlock()
+	if peer.closed {
+		return ErrViewerClosed
+	}
+	return peer.video.track.WriteSample(sample)
 }

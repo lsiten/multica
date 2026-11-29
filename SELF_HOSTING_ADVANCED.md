@@ -614,6 +614,13 @@ multica.example.com {
         }
     }
 
+    @applications path /app/* /api/daemon/runtimes/*/applications/tunnel/control /api/daemon/runtimes/*/applications/tunnel/data
+    handle @applications {
+        reverse_proxy localhost:8080 {
+            flush_interval -1
+        }
+    }
+
     # Everything else → frontend
     reverse_proxy localhost:3000
 }
@@ -648,6 +655,11 @@ Two non-obvious bits inside the `/ws` block are worth calling out — both are c
 ### Nginx
 
 ```nginx
+map $http_upgrade $multica_connection_upgrade {
+    default upgrade;
+    ''      '';
+}
+
 # Frontend
 server {
     listen 443 ssl;
@@ -672,6 +684,19 @@ server {
 
     ssl_certificate     /path/to/cert.pem;
     ssl_certificate_key /path/to/key.pem;
+
+    location ~ ^/(app/|api/daemon/runtimes/[^/]+/applications/tunnel/(control|data)$) {
+        proxy_pass http://localhost:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $multica_connection_upgrade;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 86400;
+        proxy_buffering off;
+        proxy_request_buffering off;
+    }
 
     location / {
         proxy_pass http://localhost:8080;
@@ -702,6 +727,31 @@ server {
     }
 }
 ```
+
+When `MULTICA_APPLICATION_ORIGIN` is unset, application links use
+`MULTICA_PUBLIC_URL/app/<endpoint-id>`. Route the path to the backend and use
+applications that support a URL prefix. To isolate applications from the
+platform origin, configure `MULTICA_APPLICATION_ORIGIN` with wildcard DNS and
+TLS and forward its endpoint subdomains to the backend. Preserve the original
+`Host` and WebSocket upgrades on both the application and runtime tunnel routes.
+
+For example, serve `MULTICA_APPLICATION_ORIGIN=https://apps.example.com` with
+a wildcard certificate on Caddy:
+
+```text
+https://*.apps.example.com {
+    tls /path/to/wildcard-cert.pem /path/to/wildcard-key.pem
+    reverse_proxy localhost:8080 {
+        flush_interval -1
+    }
+}
+```
+
+With `METRICS_ADDR` enabled, the backend exports
+`multica_application_gateway_stage_seconds` for authorization, stream attachment,
+origin dialing, response headers, and same-node reconnects. It also reports
+active requests and socket events. Runtime IDs and endpoint addresses do not
+appear in metric labels.
 
 When using separate domains for frontend and backend, set these environment variables accordingly:
 

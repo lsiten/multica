@@ -121,7 +121,7 @@ func (s *mirrorProcessService) ready(ctx context.Context) error {
 }
 func (s *mirrorProcessService) poll(generation uint64, renew bool) bool {
 	s.mu.Lock()
-	if s.closed || generation != s.generation {
+	if s.closed || generation != s.generation || renew && !s.bound {
 		s.mu.Unlock()
 		return false
 	}

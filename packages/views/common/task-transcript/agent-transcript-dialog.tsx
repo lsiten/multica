@@ -6,6 +6,7 @@ import { prefersReducedMotion, useReducedMotion } from "@multica/core/appearance
 import { useWorkspaceId } from "@multica/core/hooks";
 import { UI_EASE_IN, UI_EASE_OUT, UI_EASE_OUT_CSS, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useTraceIssueLabels } from "./use-trace-issue-labels";
+import { RunE2EReports } from "./run-e2e-reports";
 import { Virtuoso, type VirtuosoHandle, type Components } from "react-virtuoso";
 import {
   Bot,
@@ -1079,7 +1080,7 @@ export function AgentTranscriptDialog({
                   >
                     <Info className="h-3.5 w-3.5" />
                   </PopoverTrigger>
-                  <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)] p-3">
+                  <PopoverContent align="end" className="max-h-[min(65dvh,var(--available-height))] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto p-3">
                     <div className="mb-2 text-caption font-medium text-foreground">
                       {t(($) => $.transcript.run_info)}
                     </div>
@@ -1196,6 +1197,7 @@ export function AgentTranscriptDialog({
                           />
                         </>
                       )}
+                      <RunE2EReports taskId={task.id} />
                     </div>
                   </PopoverContent>
                 </Popover>

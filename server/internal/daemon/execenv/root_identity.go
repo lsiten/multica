@@ -1,6 +1,7 @@
 package execenv
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -202,6 +203,42 @@ func validTaskRootSegment(segment, id string, workspace bool) bool {
 		return true
 	}
 	return strings.HasSuffix(segment, "-"+key)
+}
+
+// TaskRootCandidates finds paths that could hold the given task without opening
+// unrelated roots or inspecting task contents. Callers must verify owner markers.
+func TaskRootCandidates(ctx context.Context, workspacesRoot string, owner EnvRootOwner) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	workspaces, err := os.ReadDir(workspacesRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("execenv: scan existing task roots: %w", err)
+	}
+	var candidates []string
+	for _, workspace := range workspaces {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		name := workspace.Name()
+		if !workspace.IsDir() || strings.HasPrefix(name, ".") || !validTaskRootSegment(name, owner.WorkspaceID, true) {
+			continue
+		}
+		workspaceDir := filepath.Join(workspacesRoot, name)
+		tasks, err := os.ReadDir(workspaceDir)
+		if err != nil {
+			continue
+		}
+		for _, task := range tasks {
+			if task.IsDir() && validTaskRootSegment(task.Name(), owner.TaskID, false) {
+				candidates = append(candidates, filepath.Join(workspaceDir, task.Name()))
+			}
+		}
+	}
+	return candidates, ctx.Err()
 }
 
 // ValidateEnvRootOwnerPath proves that envRoot is the two-level task root

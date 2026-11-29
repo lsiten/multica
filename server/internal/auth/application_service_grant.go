@@ -19,6 +19,7 @@ type ApplicationServiceIdentity struct {
 	ServiceInstanceID string
 	Generation        int64
 	Operation         string
+	CanTunnelData     bool
 	ExpiresAt         time.Time
 }
 

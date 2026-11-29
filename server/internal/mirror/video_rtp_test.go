@@ -73,10 +73,17 @@ func TestVideoTwoRealPionPeersReceiveH264AndPLI(t *testing.T) {
 	sample := encodedIDRFixture(t)
 	received := []chan []byte{make(chan []byte, 1), make(chan []byte, 1)}
 	metadata := []chan VideoFrameMetadata{make(chan VideoFrameMetadata, 1), make(chan VideoFrameMetadata, 1)}
+	type revokeObservation struct {
+		reason        CaptureReason
+		senderStopped bool
+	}
+	revocations := []chan revokeObservation{make(chan revokeObservation, 1), make(chan revokeObservation, 1)}
+	channels := []chan struct{}{make(chan struct{}), make(chan struct{})}
 	peers := make([]*webrtc.PeerConnection, 2)
+	senders := make([]atomic.Pointer[webrtc.RTPSender], 2)
 	ssrcs := make([]atomic.Uint32, 2)
 	for i := range 2 {
-		pc, offer := videoOffer(t, webrtc.RTPCodecTypeVideo, func(message webrtc.DataChannelMessage) {
+		pc, offer, channel := videoOfferWithMetadata(t, webrtc.RTPCodecTypeVideo, func(message webrtc.DataChannelMessage) {
 			if !message.IsString {
 				t.Error("video sent binary media over control datachannel")
 				return
@@ -86,11 +93,22 @@ func TestVideoTwoRealPionPeersReceiveH264AndPLI(t *testing.T) {
 				t.Error(err)
 				return
 			}
+			if state.Type == CaptureErrorMessageType {
+				var notice CaptureErrorMessage
+				if err := json.Unmarshal(message.Data, &notice); err != nil {
+					t.Error(err)
+					return
+				}
+				sender := senders[i].Load()
+				revocations[i] <- revokeObservation{notice.Reason, sender != nil && sender.Track() == nil}
+				return
+			}
 			select {
 			case metadata[i] <- state:
 			default:
 			}
 		})
+		channel.OnClose(func() { close(channels[i]) })
 		peers[i] = pc
 		pc.OnTrack(func(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
 			ssrcs[i].Store(uint32(track.SSRC()))
@@ -128,6 +146,7 @@ func TestVideoTwoRealPionPeersReceiveH264AndPLI(t *testing.T) {
 		if !strings.Contains(answer.SDP, "profile-level-id=42c028") {
 			t.Fatal("answer did not advertise actual encoder profile/level")
 		}
+		senders[i].Store(answer.peer.video.sender)
 		answer.Commit()
 		cancel()
 		if err := pc.SetRemoteDescription(answer.Pion()); err != nil {
@@ -194,8 +213,23 @@ func TestVideoTwoRealPionPeersReceiveH264AndPLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return p.streams[0].requests.Load() > before })
+	revokeStarted := time.Now()
 	if !m.RevokeViewerGrant("a", "a", 1) {
 		t.Fatal("revoke failed")
+	}
+	revokeElapsed := time.Since(revokeStarted)
+	select {
+	case notice := <-revocations[0]:
+		if notice.reason != "viewer_revoked" || !notice.senderStopped {
+			t.Fatalf("revocation notice arrived before media stopped or with wrong reason: %+v", notice)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("revoked viewer did not receive the control notice")
+	}
+	select {
+	case <-channels[0]:
+	case <-time.After(time.Second):
+		t.Fatal("revoked viewer control channel remained open")
 	}
 	hub.mu.Lock()
 	remaining := len(ai.entry.subscribers)
@@ -203,5 +237,18 @@ func TestVideoTwoRealPionPeersReceiveH264AndPLI(t *testing.T) {
 	if remaining != 2 || p.streams[0].closed.Load() {
 		t.Fatalf("one revoke disturbed other viewer/AI: %d", remaining)
 	}
-	t.Logf("two real Pion peers received identical %d-byte SPS/PPS/IDR via SRTP; PLI requested encoder IDR; revoke retained other viewer and AI", len(sample))
+	survivorFrame := bytes.Clone(sample)
+	survivorFrame[len(survivorFrame)-1] ^= 1
+	p.streams[0].samples <- EncodedSample{AnnexB: survivorFrame, KeyFrame: true, DurationNanos: int64(time.Second / 30)}
+	select {
+	case got := <-received[1]:
+		if !bytes.Equal(got, survivorFrame) {
+			t.Fatal("surviving viewer did not receive the post-revocation frame")
+		}
+	case <-revocations[1]:
+		t.Fatal("revocation affected the other viewer")
+	case <-time.After(time.Second):
+		t.Fatal("other viewer stopped receiving RTP")
+	}
+	t.Logf("real Pion viewers received identical %d-byte SPS/PPS/IDR; PLI reached the encoder; revoked viewer received viewer_revoked with its RTP sender stopped and the other viewer continued receiving RTP; revoke completed in %v", len(sample), revokeElapsed)
 }

@@ -41,7 +41,7 @@ func TestLocalReviewRelaySharedByIssueTableSnapshot(t *testing.T) {
 
 	// Then the original handler sees every request once and can complete each one.
 	for range 32 {
-		command := testHandler.localReviewRelay.claim("snapshot-workspace", "snapshot-runtime")
+		command := testHandler.localReviewRelay.claim("snapshot-workspace", "snapshot-runtime").Command
 		if command == nil {
 			t.Fatal("request was isolated in the snapshot relay")
 		}
@@ -54,7 +54,7 @@ func TestLocalReviewRelaySharedByIssueTableSnapshot(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if testHandler.localReviewRelay.claim("snapshot-workspace", "snapshot-runtime") != nil {
+	if testHandler.localReviewRelay.claim("snapshot-workspace", "snapshot-runtime").Command != nil {
 		t.Fatal("request was claimed more than once")
 	}
 }

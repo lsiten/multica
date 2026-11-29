@@ -27,6 +27,8 @@ package runtimeproc
 // explicit domain reconciliation outside this package. No automatic replay occurs.
 //
 // Root cancellation of Process terminates that exact child. Normal callers should
-// Stop and Wait to allow domain cleanup. This initial transport does not implement
-// independent descendant survival, Windows Job Object breakaway or control ownership
-// transfer. Domain handlers own their descendants and must cooperate with cancellation.
+// Stop and Wait to allow domain cleanup. A parent-bound service also shuts down
+// through Serve on EOF from its private launcher pipe. It retains the ownership
+// lock until shutdown and receipt persistence have finished. Independent services
+// can be reopened through their existing authenticated record. Domain handlers
+// own their descendants and must cooperate with cancellation.

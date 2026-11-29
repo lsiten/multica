@@ -1,4 +1,4 @@
-import { MirrorPlatformProvider, type MirrorPlatform } from "@multica/views/runtimes/mirror";
+import { MirrorPlatformProvider, TaskPreviewProvider, type MirrorPlatform } from "@multica/views/runtimes/mirror";
 import { LocalVoiceProvider } from "./platform/local-voice-provider";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -546,6 +546,7 @@ export default function App() {
           >
             <LocalVoiceProvider locale={locale}>
             <MirrorPlatformProvider value={mirrorPlatform}>
+            <TaskPreviewProvider>
             <DesktopAuthSessionBridge />
             <NativeContextMenu />
             {windowContext.kind === "main" && <DiagnosticRouteReporter />}
@@ -567,6 +568,7 @@ export default function App() {
               windowContext.kind === "main" && (
                 <DesktopDevToolbar apiUrl={runtimeConfigResult.config.apiUrl} />
               )}
+            </TaskPreviewProvider>
             </MirrorPlatformProvider>
             </LocalVoiceProvider>
           </CoreProvider>

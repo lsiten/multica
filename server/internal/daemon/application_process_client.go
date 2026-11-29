@@ -76,14 +76,8 @@ func (d *Daemon) ensureApplicationProcess(ctx context.Context) (*applicationProc
 	if err = runtimeproc.PrepareRoot(root); err != nil {
 		return nil, err
 	}
-	// Retire a dead prior owner FIRST, before the fail-closed manager reconcile
-	// below. A crashed (non-stopped) record must not permanently block this
-	// start, and the manager reconcile below returns on a non-stopped record,
-	// so it would leave a crashed owner unretired. A live owner is never
-	// retired (the owner.lock is the final gate), so this is safe even if the
-	// liveness pre-check is wrong.
-	if err = d.crashDetectAndReconcile(ctx, root, identity.Scope, "application"); err != nil {
-		d.logger.Warn("application crash-detection reconcile skipped; start proceeds", "error", err)
+	if err = d.reconcileManagedRuntime(ctx, root, identity.Scope); err != nil {
+		return nil, err
 	}
 	// Fail closed if the application manager ownership cannot be proven.
 	if err = d.reconcileApplicationManager(ctx, root, identity.Scope); err != nil {
@@ -113,7 +107,7 @@ func (d *Daemon) ensureApplicationProcess(ctx context.Context) (*applicationProc
 			environment[name] = value
 		}
 	}
-	process, err := runtimeproc.Start(context.Background(), runtimeproc.LaunchConfig{Executable: executable, SHA256: hex.EncodeToString(hash.Sum(nil)), Environment: environment, Bootstrap: b, StartupTimeout: 30 * time.Second})
+	process, err := runtimeproc.Start(context.Background(), runtimeproc.LaunchConfig{Executable: executable, SHA256: hex.EncodeToString(hash.Sum(nil)), Environment: environment, Bootstrap: b, StartupTimeout: 30 * time.Second, FollowParent: true})
 	if err != nil {
 		return nil, err
 	}
@@ -270,11 +264,21 @@ func (c *applicationProcessClient) sync(ctx context.Context) (resultErr error) {
 		if exists && time.Until(old.ExpiresAt) > 5*time.Minute {
 			continue
 		}
+		if exists && old.ExpiresAt.After(time.Now()) {
+			expires, err := c.daemon.client.RenewApplicationServiceGrant(ctx, old)
+			if err != nil {
+				return err
+			}
+			old.ExpiresAt = expires
+			grants[id] = old
+			changed = true
+			continue
+		}
 		state, err := c.daemon.client.ApplicationServiceGrantState(ctx, id)
 		if err != nil {
 			return err
 		}
-		if exists && state.ServiceInstanceID != old.ServiceInstanceID {
+		if exists && (state.ServiceInstanceID != old.ServiceInstanceID || state.Revoked) {
 			return errors.New("application service authority replaced")
 		}
 		grant, err := c.daemon.client.IssueApplicationServiceGrant(ctx, id, protocol.ApplicationServiceGrantRequest{ServiceInstanceID: c.bootstrap.Identity.InstanceID, ExpectedGeneration: state.Generation, Operations: []string{"sync", "claim", "observe", "result", "lease", "tunnel_control", "tunnel_data"}})

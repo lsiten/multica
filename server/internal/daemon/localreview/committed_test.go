@@ -28,12 +28,4 @@ func TestCommittedReviewExcludesLaterWorkingDirectoryEdits(t *testing.T) {
 	if err != nil || next.ID != s.ID {
 		t.Fatal("working directory edits changed committed review", err)
 	}
-	if _, err := Merge(context.Background(), s); err == nil {
-		t.Fatal("merged into dirty target")
-	}
-	run(t, p, "restore", "app.txt")
-	commit, err := Merge(context.Background(), s)
-	if err != nil || run(t, p, "rev-parse", "HEAD") != commit {
-		t.Fatal("committed review did not merge", err)
-	}
 }

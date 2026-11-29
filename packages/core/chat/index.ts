@@ -14,8 +14,10 @@ export { useLocalDirectoryStore, selectCurrentLocalDirectory } from "./local-dir
 export type { CurrentLocalDirectory } from "./local-directory-store";
 export { chatFileDirectories } from "./file-directories";
 export type { ChatFileDirectory } from "./file-directories";
-export { useWorkspaceFileOperationStore, workspaceFileOperationScope } from "./workspace-file-operation-store";
+export { findPendingWorkspaceFileOperation, useWorkspaceFileOperationStore, workspaceFileOperationScope } from "./workspace-file-operation-store";
 export type { PendingWorkspaceFileOperation, WorkspaceFileOperationContext } from "./workspace-file-operation-store";
+export { rememberGitHandoffAttempt, settleGitHandoffAttempt, useGitHandoffAttemptStore } from "./git-handoff-attempt-store";
+export { rememberWorkspaceHandoffAttempt, updateWorkspaceHandoffAttempt, useWorkspaceHandoffAttemptStore, workspaceHandoffAttemptScope } from "./workspace-handoff-attempt-store";
 export type { RecentContextEntry, RecentContextType } from "./recent-context-store";
 export { canContinueChatFailure } from "./failure-recovery";
 export { useChatRunPolicyStore } from "./run-policy-store";

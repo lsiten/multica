@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/multica-ai/multica/server/internal/applicationgateway"
 	"github.com/multica-ai/multica/server/internal/auth"
 )
 
@@ -19,13 +20,29 @@ func (h *Handler) ConnectApplicationControl(w http.ResponseWriter, r *http.Reque
 	if !h.authorizeApplicationServiceSocket(w, r, runtime) {
 		return
 	}
-	connection, err := applicationTunnelUpgrader.Upgrade(w, r, nil)
+	upgrader := applicationTunnelUpgrader
+	if auth.ApplicationServiceIdentityFromContext(r.Context()).CanTunnelData {
+		upgrader.Subprotocols = []string{applicationgateway.MultiplexProtocol}
+	}
+	connection, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
+	channel := "control"
+	multiplex := connection.Subprotocol() == applicationgateway.MultiplexProtocol
+	if multiplex {
+		channel = "multiplex"
+	}
+	h.ApplicationGatewayMetrics.RecordSocket(channel, "connected")
+	defer h.ApplicationGatewayMetrics.RecordSocket(channel, "closed")
 	ctx, stop := h.applicationServiceSocket(r, connection)
 	defer stop()
-	if err = h.ApplicationGateway.Control(ctx, uuidToString(runtime.ID), connection); err != nil {
+	if multiplex {
+		err = h.ApplicationGateway.MultiplexControl(ctx, uuidToString(runtime.ID), uuidToString(runtime.WorkspaceID), connection)
+	} else {
+		err = h.ApplicationGateway.Control(ctx, uuidToString(runtime.ID), connection)
+	}
+	if err != nil {
 		return
 	}
 }
@@ -43,6 +60,8 @@ func (h *Handler) ConnectApplicationStream(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return
 	}
+	h.ApplicationGatewayMetrics.RecordSocket("data", "connected")
+	defer h.ApplicationGatewayMetrics.RecordSocket("data", "handler_done")
 	ctx, stop := h.applicationServiceSocket(r, connection)
 	defer stop()
 	connection.SetReadLimit(1024)

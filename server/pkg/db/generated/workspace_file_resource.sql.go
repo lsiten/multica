@@ -125,6 +125,36 @@ func (q *Queries) DeleteWorkspaceFileResourcesForWorkspace(ctx context.Context, 
 	return err
 }
 
+const getWorkspaceFileActivePath = `-- name: GetWorkspaceFileActivePath :one
+SELECT id, workspace_id, directory_key, path_key, relative_path, directory, binding_ref, state, recovery_id, created_at, updated_at FROM workspace_file_resource
+WHERE workspace_id = $1 AND directory_key = $2 AND path_key = $3 AND state = 'active'
+`
+
+type GetWorkspaceFileActivePathParams struct {
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	DirectoryKey string      `json:"directory_key"`
+	PathKey      string      `json:"path_key"`
+}
+
+func (q *Queries) GetWorkspaceFileActivePath(ctx context.Context, arg GetWorkspaceFileActivePathParams) (WorkspaceFileResource, error) {
+	row := q.db.QueryRow(ctx, getWorkspaceFileActivePath, arg.WorkspaceID, arg.DirectoryKey, arg.PathKey)
+	var i WorkspaceFileResource
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.DirectoryKey,
+		&i.PathKey,
+		&i.RelativePath,
+		&i.Directory,
+		&i.BindingRef,
+		&i.State,
+		&i.RecoveryID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getWorkspaceFileResource = `-- name: GetWorkspaceFileResource :one
 SELECT id, workspace_id, directory_key, path_key, relative_path, directory, binding_ref, state, recovery_id, created_at, updated_at FROM workspace_file_resource
 WHERE workspace_id = $1 AND directory_key = $2 AND id = $3

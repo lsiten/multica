@@ -7,9 +7,64 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
+
+func TestVideoToolboxIdleKeyframeWithoutAnotherInput(t *testing.T) {
+	stream, err := newEncoderFixture(Config{DisplayID: 1, Width: 320, Height: 180, FPS: 30, Bitrate: 1000000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := stream.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := stream.fixtureFrame(1); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := stream.Next(ctx)
+	if err != nil || !initial.KeyFrame {
+		t.Fatalf("first frame was not an IDR: %v", err)
+	}
+	if err := stream.ForceKeyframe(ctx); err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := stream.Next(ctx)
+	if err != nil {
+		t.Fatalf("idle encoder did not produce another frame: %v", err)
+	}
+	types := annexBNALTypes(replayed.AnnexB)
+	if !replayed.KeyFrame || replayed.PTSNanos <= initial.PTSNanos || !slices.Contains(types, 5) {
+		t.Fatalf("idle encoder did not produce a new Annex-B IDR: keyframe=%v types=%v PTS=%d after %d", replayed.KeyFrame, types, replayed.PTSNanos, initial.PTSNanos)
+	}
+	stats, err := stream.Stats()
+	if err != nil || stats.RetainedInput != 1 || stats.PendingInput != 0 {
+		t.Fatalf("idle retention = %+v, %v", stats, err)
+	}
+	if err := stream.fixtureFrame(2); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := stream.Next(ctx)
+	if err != nil || fresh.PTSNanos <= replayed.PTSNanos {
+		t.Fatalf("fresh input overlapped the recovery PTS: %d after %d, %v", fresh.PTSNanos, replayed.PTSNanos, err)
+	}
+	t.Logf("VideoToolbox produced a %d-byte idle IDR, then accepted a fresh frame at a later PTS", len(replayed.AnnexB))
+}
+
+func annexBNALTypes(annex []byte) []uint8 {
+	var types []uint8
+	for i := 0; i+4 < len(annex); i++ {
+		if annex[i] == 0 && annex[i+1] == 0 && annex[i+2] == 0 && annex[i+3] == 1 {
+			types = append(types, annex[i+4]&31)
+		}
+	}
+	return types
+}
 
 func TestVideoToolboxSyntheticEncode(t *testing.T) {
 	encodeSynthetic(t, Config{DisplayID: 1, Width: 1600, Height: 900, FPS: 30, Bitrate: 4000000, MaxLevelIDC: 40})
@@ -67,12 +122,7 @@ func encodeSynthetic(t *testing.T, config Config) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var types []uint8
-		for i := 0; i+4 < len(sample.AnnexB); i++ {
-			if sample.AnnexB[i] == 0 && sample.AnnexB[i+1] == 0 && sample.AnnexB[i+2] == 0 && sample.AnnexB[i+3] == 1 {
-				types = append(types, sample.AnnexB[i+4]&31)
-			}
-		}
+		types := annexBNALTypes(sample.AnnexB)
 		receipt := receipt{index, sample.PTSNanos, sample.DurationNanos, sample.KeyFrame, len(sample.AnnexB), types}
 		receipts = append(receipts, receipt)
 		encoded = append(encoded, sample.AnnexB...)
@@ -150,7 +200,7 @@ func TestVideoToolboxBoundedBurstAndClose(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if stats.RetainedInput == 0 && stats.InFlight == 0 {
+		if stats.PendingInput == 0 && stats.InFlight == 0 {
 			break
 		}
 	}

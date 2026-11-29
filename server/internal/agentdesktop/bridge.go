@@ -16,7 +16,7 @@ import (
 
 const (
 	BridgeCommand = "internal-agent-desktop-bridge"
-	ServerName    = "agent-desktop"
+	ServerName    = "multica-device"
 )
 
 type BridgeConfig struct {
@@ -25,6 +25,7 @@ type BridgeConfig struct {
 	RuntimeID         string
 	Executable        string
 	Headed            bool
+	ToolEndpoint      string
 }
 
 type bridgeEnvelope struct {
@@ -54,6 +55,12 @@ func MCPConfig(config BridgeConfig) (json.RawMessage, error) {
 	if config.Headed {
 		args = append(args, "--headed")
 	}
+	if config.ToolEndpoint != "" {
+		if _, err := deviceToolEndpoint(config.ToolEndpoint); err != nil {
+			return nil, err
+		}
+		args = append(args, "--device-tool-url", config.ToolEndpoint)
+	}
 	return json.Marshal(map[string]any{
 		"mcpServers": map[string]any{
 			ServerName: map[string]any{
@@ -64,13 +71,17 @@ func MCPConfig(config BridgeConfig) (json.RawMessage, error) {
 	})
 }
 
-// RunBridge owns one task-scoped session and forwards the agent-desktop MCP
-// protocol unchanged. It performs cleanup only after the child has exited.
+// RunBridge serves the device catalog and owns the task-scoped desktop session.
+// Desktop session cleanup starts after the child exits.
 func RunBridge(ctx context.Context, config BridgeConfig, stdin io.Reader, stdout, stderr io.Writer) error {
 	if strings.TrimSpace(config.Executable) == "" {
 		return errors.New("agent-desktop executable is required")
 	}
 	if err := Prepare(ctx, config.Executable); err != nil {
+		return err
+	}
+	mux, err := newDeviceToolMux(ctx, config.ToolEndpoint)
+	if err != nil {
 		return err
 	}
 	sessionID, err := startSession(ctx, config, stderr)
@@ -103,7 +114,7 @@ func RunBridge(ctx context.Context, config BridgeConfig, stdin io.Reader, stdout
 	output := &synchronizedWriter{w: stdout}
 	outputErr := make(chan error, 1)
 	go func() {
-		_, copyErr := io.Copy(output, childOutput)
+		copyErr := mux.forwardDesktopResponses(output, childOutput)
 		outputErr <- copyErr
 	}()
 	inputErr := make(chan error, 1)
@@ -115,6 +126,7 @@ func RunBridge(ctx context.Context, config BridgeConfig, stdin io.Reader, stdout
 			childInput,
 			newHumanRequestApprover(config.TaskID, config.Headed),
 			config.Headed,
+			mux,
 		)
 	}()
 

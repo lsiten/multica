@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api, getApi } from "@multica/core/api";
-import type { CreateMirrorSessionRequest, VscreenScope } from "@multica/core/types";
+import type { CreateMirrorSessionRequest, MirrorSessionStatusOptions, VscreenScope } from "@multica/core/types";
 import { MirrorFrameReassembler } from "./frame-reassembler";
+import { MirrorAnswerTimeout, waitForMirrorStatus } from "./mirror-answer-wait";
 import {
   peerConfiguration,
   waitForUsableIceCandidates,
@@ -73,6 +74,7 @@ function parseMirrorErrorMessage(data: string): MirrorErrorMessage | null {
 
 function failureReasonFromError(error: unknown): RuntimeMirrorFailureReason {
   if (error instanceof MirrorConnectionError) return error.reason;
+  if (error instanceof MirrorAnswerTimeout) return "negotiation-timeout";
   if (error instanceof ApiError) {
     if (error.status === 501) return "unsupported";
     if (error.status === 409) return "offline";
@@ -114,11 +116,13 @@ export function useRuntimeMirrorSession({
     const client = scope ? getApi().vscreen(scope).legacy : {
       getIceConfig: () => api.getMirrorICEConfig(runtimeId),
       createSession: (input: CreateMirrorSessionRequest) => api.createMirrorSession(runtimeId, input),
-      getSession: (viewer: { sessionId: string; viewerId: string }) => api.getMirrorSession(runtimeId, viewer.sessionId),
+      getSession: (viewer: { sessionId: string; viewerId: string }, options?: MirrorSessionStatusOptions) =>
+        api.getMirrorSession(runtimeId, viewer.sessionId, options),
       closeSession: (viewer: { sessionId: string; viewerId: string }) => api.closeMirrorSession(runtimeId, viewer.sessionId, viewer.viewerId),
     };
     let disposed = false;
     let failed = false;
+    const abort = new AbortController();
     let peer: RTCPeerConnection | null = null;
     let sessionId: string | null = null;
     const currentViewerId = viewerId();
@@ -128,6 +132,7 @@ export function useRuntimeMirrorSession({
     const fail = (error: unknown) => {
       if (disposed || failed) return;
       failed = true;
+      abort.abort();
       const reason = failureReasonFromError(error);
       setFailureReason(reason);
       setState("failed");
@@ -223,27 +228,18 @@ export function useRuntimeMirrorSession({
         sessionId = created.id;
         if (disposed || failed) { closeSession(); return; }
 
-        const deadline = Date.now() + 30_000;
-        while (!disposed && !failed && Date.now() < deadline) {
-          const session = await client.getSession({ sessionId: created.id, viewerId: currentViewerId });
-          if (disposed || failed) return;
-          const sessionFailure = mirrorSessionFailureReason(session);
-          if (sessionFailure) {
-            throw new MirrorConnectionError(sessionFailure);
-          }
-          if (session.state === "answered" && session.answer) {
-            if (session.answer.type !== "answer") {
-              throw new MirrorConnectionError("transport");
-            }
-            await peer.setRemoteDescription({
-              type: "answer",
-              sdp: session.answer.sdp,
-            });
-            return;
-          }
-          await new Promise((resolve) => setTimeout(resolve, 300));
-        }
-        if (!disposed) throw new MirrorConnectionError("negotiation-timeout");
+        const answer = await waitForMirrorStatus({
+          signal: abort.signal,
+          read: (signal) => client.getSession({ sessionId: created.id, viewerId: currentViewerId }, { signal, waitForAnswer: true }),
+          answerFrom: (session) => {
+            const reason = mirrorSessionFailureReason(session);
+            if (reason) throw new MirrorConnectionError(reason);
+            if (session.state !== "answered" || !session.answer) return undefined;
+            if (session.answer.type !== "answer") throw new MirrorConnectionError("transport");
+            return { type: "answer", sdp: session.answer.sdp };
+          },
+        });
+        if (!disposed && !failed) await peer.setRemoteDescription(answer);
       } catch (error) {
         fail(error);
       }
@@ -252,6 +248,7 @@ export function useRuntimeMirrorSession({
 
     return () => {
       disposed = true;
+      abort.abort();
       peer?.close();
       closeSession();
       if (imageUrlRef.current) {

@@ -27,6 +27,11 @@ type EnvironmentCommand struct {
 	Operation   *EnvironmentOperationRequest `json:"operation,omitempty"`
 	OperationID string                       `json:"operation_id,omitempty"`
 	Policy      *EnvironmentPolicy           `json:"policy,omitempty"`
+	Sandbox     *SandboxTestSettings         `json:"sandbox,omitempty"`
+	WebTest     *SandboxWebTestRequest       `json:"web_test,omitempty"`
+	DeviceTest  *SandboxDeviceTestRequest    `json:"device_test,omitempty"`
+	Dependency  DeviceDependency             `json:"dependency,omitempty"`
+	Execution   *SandboxExecutionRequest     `json:"execution,omitempty"`
 }
 
 type EnvironmentPolicy struct {
@@ -93,8 +98,29 @@ func (command EnvironmentCommand) Validate() error {
 	if command.Action != "policy_update" && command.Policy != nil {
 		return errors.New("policy input only allowed for policy update")
 	}
+	if command.Action != "sandbox_configure" && command.Sandbox != nil {
+		return errors.New("sandbox settings are only allowed when configuring the sandbox")
+	}
+	if command.Action != "sandbox_web_test" && command.WebTest != nil {
+		return errors.New("a Web test is only allowed when running a sandbox test")
+	}
+	if command.Action != "sandbox_device_test" && command.DeviceTest != nil {
+		return errors.New("a device reservation is only allowed when running a native test")
+	}
+	if command.Action != "sandbox_execute" && command.Execution != nil {
+		return errors.New("a command is only allowed for sandbox execution")
+	}
+	if command.Action == "device_install" {
+		if !command.Dependency.Installable() || command.Operation != nil || command.OperationID != "" {
+			return errors.New("invalid device dependency installation")
+		}
+		return nil
+	}
+	if command.Dependency != "" {
+		return errors.New("device dependency requires an installation command")
+	}
 	switch command.Action {
-	case "inventory", "cache_preview", "cleanup_preview", "archive_preview", "archives", "operations", "policy":
+	case "inventory", "cache_preview", "cleanup_preview", "archive_preview", "archives", "operations", "policy", "sandbox_status", "sandbox_check", "sandbox_install", "test_device_discover", "device_desktop_permissions", "voice_status":
 		if command.Operation != nil || command.OperationID != "" {
 			return errors.New("read operation cannot carry mutation input")
 		}
@@ -103,6 +129,26 @@ func (command EnvironmentCommand) Validate() error {
 			return errors.New("policy update requires only policy input")
 		}
 		return command.Policy.Validate()
+	case "sandbox_configure":
+		if command.Sandbox == nil || command.Operation != nil || command.OperationID != "" {
+			return errors.New("sandbox configuration requires only sandbox settings")
+		}
+		return command.Sandbox.Validate()
+	case "sandbox_web_test":
+		if command.WebTest == nil || command.Operation != nil || command.OperationID != "" {
+			return errors.New("sandbox execution requires a Web test")
+		}
+		return command.WebTest.Validate()
+	case "sandbox_device_test":
+		if command.DeviceTest == nil || command.Operation != nil || command.OperationID != "" {
+			return errors.New("sandbox execution requires a reserved test device")
+		}
+		return command.DeviceTest.Validate()
+	case "sandbox_execute":
+		if command.Execution == nil || command.Operation != nil || command.OperationID != "" {
+			return errors.New("sandbox execution requires a command")
+		}
+		return command.Execution.Validate()
 	case "operation_status", "operation_cancel":
 		if !ValidEnvironmentIdentity(command.OperationID) || command.Operation != nil {
 			return errors.New("operation identity required")

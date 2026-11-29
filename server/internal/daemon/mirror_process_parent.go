@@ -17,14 +17,22 @@ func (d *Daemon) bindMirrorProcess(ctx context.Context, generation mirrorConnect
 	if err != nil {
 		return err
 	}
-	resources, err := d.mirrorRoster()
+	binding, err := d.mirrorConnectionBinding(generation)
 	if err != nil {
 		return err
+	}
+	return client.bind(ctx, binding, enqueue)
+}
+
+func (d *Daemon) mirrorConnectionBinding(generation mirrorConnectionGeneration) (mirrorConnectionBinding, error) {
+	resources, err := d.mirrorRoster()
+	if err != nil {
+		return mirrorConnectionBinding{}, err
 	}
 	d.mu.Lock()
 	serverGeneration := d.vscreenServerGeneration
 	d.mu.Unlock()
-	return client.bind(ctx, mirrorConnectionBinding{Generation: uint64(generation), ServerGeneration: serverGeneration, Resources: resources}, enqueue)
+	return mirrorConnectionBinding{Generation: uint64(generation), ServerGeneration: serverGeneration, Resources: resources}, nil
 }
 
 func (d *Daemon) currentMirrorProcess() (*mirrorProcessClient, error) {

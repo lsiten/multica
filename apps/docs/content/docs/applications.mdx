@@ -31,13 +31,15 @@ For HTTP dependencies, add a connection binding such as `API_URL` and a correspo
 
 Start launches the service and checks readiness. Publish creates an authenticated access endpoint for a running instance; enabling automatic publication publishes after readiness. Unpublish revokes access while leaving the process running.
 
-Self-hosted deployments need `MULTICA_APPLICATION_ORIGIN` on a dedicated wildcard application domain, with matching DNS and TLS. It must differ from the Multica management origin. See [Environment variables](/environment-variables) for configuration and multi-server gateway routing.
+When `MULTICA_APPLICATION_ORIGIN` is unset, open applications at `/app/<endpoint-id>` on `MULTICA_PUBLIC_URL`. Route `/app/*` and the runtime application tunnel WebSockets to the backend. Applications opened under `/app/` need to support a URL prefix. Use a dedicated wildcard application origin with DNS and TLS for origin isolation. See [Environment variables](/environment-variables) for multi-server gateway routing.
 
 Open an endpoint from Multica to exchange a single-use launch ticket for an application-only session. Platform login credentials are not forwarded to services. HTTP, WebSocket, SSE, uploads, and downloads use the runtime's outgoing tunnel. Public anonymous sharing is not supported.
 
 ## Status, logs, and recovery
 
 Process, health, publication, and runtime connectivity are separate facts. An offline runtime does not prove its service stopped. Check operation steps for partial failures and blocked dependencies; accepting an operation does not confirm completion.
+
+The **Application tunnel** status next to each published endpoint shows whether the gateway sees a connected runtime. Use the health state to check the service itself.
 
 Logs support resumable cursors, pause, search, and downloading the loaded tail. Output is bounded and rotated; a gap means older output is no longer available. Stopped-service logs remain available while retained locally and the runtime can be reached. Do not store secrets as ordinary configuration variables: use local environment references. Known credentials are redacted from application output.
 

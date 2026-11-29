@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -24,27 +25,21 @@ func (d *Daemon) runProjectDirectoryRead(ctx context.Context, command protocol.L
 		result.Error = "invalid checkout read request"
 		return result
 	}
-	if err := localReviewOperations.Lock(ctx); err != nil {
+	if err := ctx.Err(); err != nil {
 		result.Error = err.Error()
 		return result
 	}
-	defer localReviewOperations.Unlock()
-	path, err := filepath.EvalSymlinks(command.Path)
-	if err != nil {
-		result.Error = "project directory unavailable"
-		return result
+	if gate := reviewRequestGate(command.Action, command.Recursive, command.SnapshotID); gate != nil {
+		if err := gate.Lock(ctx); err != nil {
+			result.Error = err.Error()
+			return result
+		}
+		defer gate.Unlock()
 	}
-	if command.DirectoryRoot != "" {
-		bound, err := filepath.EvalSymlinks(command.DirectoryRoot)
-		if err != nil {
-			result.Error = "project directory unavailable"
-			return result
-		}
-		rel, err := filepath.Rel(bound, path)
-		if err != nil || !filepath.IsLocal(rel) {
-			result.Error = "repository is outside project directory"
-			return result
-		}
+	path, err := resolveProjectDirectoryReadPath(command)
+	if err != nil {
+		result.Error = err.Error()
+		return result
 	}
 	// Git commands can implicitly walk to a parent repository. Require an exact
 	// checkout root before exposing index data for a bound resource directory.
@@ -62,8 +57,16 @@ func (d *Daemon) runProjectDirectoryRead(ctx context.Context, command protocol.L
 			return result
 		}
 	}
-	request := worktreeReviewRequest{GitScope: command.GitScope, CommitSHA: command.CommitSHA, FilePath: command.FilePath, Side: command.Side, Action: command.Action, Path: command.Path, Target: command.Target, WorkspaceID: command.WorkspaceID, RuntimeID: command.RuntimeID, RelativePath: command.RelativePath, Recursive: command.Recursive, VersionID: command.VersionID, Offset: command.Offset, Limit: command.Limit, Scope: command.Scope}
+	request := worktreeReviewRequest{GitScope: command.GitScope, CommitSHA: command.CommitSHA, Head: command.Head, FilePath: command.FilePath, Side: command.Side, Action: command.Action, Path: command.Path, Target: command.Target, WorkspaceID: command.WorkspaceID, RuntimeID: command.RuntimeID, RelativePath: command.RelativePath, Recursive: command.Recursive, VersionID: command.VersionID, Offset: command.Offset, Limit: command.Limit, Scope: command.Scope}
+	request.ProjectResourceID = command.ProjectResourceID
+	request.SnapshotID = command.SnapshotID
+	request.IndexSide = command.IndexSide
+	request.GitMetadataOnly = command.GitMetadataOnly
+	request.IndexID, request.Branch = command.IndexID, command.Branch
 	scope := pagedReviewContext{request: request, path: path, root: root}
+	if command.Action == "workspace_files" {
+		scope.projectFileRoot, _ = d.projectWorkspaceFileRoot(command, path)
+	}
 	if command.Scope == "checkout" {
 		scope, err = d.checkoutReviewScope(ctx, scope)
 		if err != nil {
@@ -79,6 +82,10 @@ func (d *Daemon) runProjectDirectoryRead(ctx context.Context, command protocol.L
 		}
 		return result
 	}
+	if command.Action == "workspace_files" && command.Recursive != nil && !*command.Recursive {
+		caller := workspaceDirectoryCaller{actorID: command.ActorID, runtimeID: command.RuntimeID}
+		ctx = context.WithValue(ctx, workspaceDirectoryCallerKey{}, caller)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/project-directory/read", nil)
 	if err != nil {
 		result.Error = err.Error()
@@ -92,4 +99,27 @@ func (d *Daemon) runProjectDirectoryRead(ctx context.Context, command protocol.L
 	}
 	result.Page = append(result.Page, capture.body.Bytes()...)
 	return result
+}
+
+var (
+	errProjectDirectoryUnavailable = errors.New("project directory unavailable")
+	errProjectDirectoryEscape      = errors.New("repository is outside project directory")
+)
+
+func resolveProjectDirectoryReadPath(command protocol.LocalReviewCommand) (string, error) {
+	path, err := filepath.EvalSymlinks(command.Path)
+	if err != nil {
+		return "", errProjectDirectoryUnavailable
+	}
+	if command.DirectoryRoot != "" {
+		bound, err := filepath.EvalSymlinks(command.DirectoryRoot)
+		if err != nil {
+			return "", errProjectDirectoryUnavailable
+		}
+		rel, err := filepath.Rel(bound, path)
+		if err != nil || !filepath.IsLocal(rel) {
+			return "", errProjectDirectoryEscape
+		}
+	}
+	return path, nil
 }

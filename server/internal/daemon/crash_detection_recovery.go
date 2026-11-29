@@ -6,9 +6,22 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/runtimeproc"
 )
+
+func (d *Daemon) reconcileManagedRuntime(ctx context.Context, root string, scope runtimeproc.Scope) error {
+	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := runtimeproc.WaitForOwnerRelease(wait, root, scope); err != nil {
+		return err
+	}
+	if err := d.crashDetectAndReconcile(ctx, root, scope, scope.Service); err != nil {
+		d.logger.Warn("runtime crash reconciliation skipped; start proceeds", "service", scope.Service, "error", err)
+	}
+	return nil
+}
 
 // crashDetectAndReconcile retires a prior owner with unresolved state that is provably
 // dead, so a crashed service's record does not permanently block the split

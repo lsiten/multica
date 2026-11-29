@@ -37,10 +37,12 @@ type applicationProcessInventory struct {
 	Unknown      bool                              `json:"unknown"`
 }
 type applicationRuntimeCohort struct {
-	client *ApplicationServiceClient
-	cancel context.CancelFunc
-	done   chan struct{}
-	wake   chan struct{}
+	client  *ApplicationServiceClient
+	ctx     context.Context
+	cancel  context.CancelFunc
+	done    chan struct{}
+	wake    chan struct{}
+	renewed chan struct{}
 }
 type applicationProcessService struct {
 	bootstrap     runtimeproc.Bootstrap
@@ -240,7 +242,15 @@ func (s *applicationProcessService) bind(ctx context.Context, b applicationProce
 	}
 	for id, c := range previous {
 		next := clients[id]
-		if next != nil && next.grant.Generation == c.client.grant.Generation && next.grant.Token == c.client.grant.Token {
+		if next != nil && next.grant.Generation == c.client.grant.Generation && next.grant.Token == c.client.grant.Token && c.ctx.Err() == nil {
+			if next.grant.ExpiresAt.After(c.client.expiresAt()) {
+				c.client.expiry.Store(next.grant.ExpiresAt.UnixNano())
+				select {
+				case c.renewed <- struct{}{}:
+				default:
+				}
+			}
+			next.CloseIdleConnections()
 			delete(clients, id)
 			continue
 		}
@@ -253,7 +263,7 @@ func (s *applicationProcessService) bind(ctx context.Context, b applicationProce
 			return err
 		}
 		life, cancel := context.WithCancel(s.lifetime)
-		c := &applicationRuntimeCohort{client: client, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
+		c := &applicationRuntimeCohort{client: client, ctx: life, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), renewed: make(chan struct{}, 1)}
 		s.daemon.mu.Lock()
 		workspace := s.daemon.workspaces[client.grant.WorkspaceID]
 		if workspace == nil {
@@ -285,11 +295,14 @@ func (s *applicationProcessService) bind(ctx context.Context, b applicationProce
 }
 func (s *applicationProcessService) runRuntime(ctx context.Context, id string, c *applicationRuntimeCohort) {
 	defer close(c.done)
-	ctx, cancel := context.WithDeadline(ctx, c.client.grant.ExpiresAt)
-	defer cancel()
+	expiryDone := make(chan struct{})
+	go func() {
+		defer close(expiryDone)
+		c.watchExpiry(ctx)
+	}()
 	tunnelDone := make(chan struct{})
 	go func() { defer close(tunnelDone); s.daemon.serveApplicationTunnel(ctx, id) }()
-	defer func() { cancel(); <-tunnelDone }()
+	defer func() { c.cancel(); <-tunnelDone; <-expiryDone }()
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	semaphore := make(chan struct{}, 4)
@@ -306,6 +319,25 @@ func (s *applicationProcessService) runRuntime(ctx context.Context, id string, c
 		case <-ticker.C:
 		case <-c.wake:
 		}
+	}
+}
+
+func (c *applicationRuntimeCohort) watchExpiry(ctx context.Context) {
+	timer := time.NewTimer(time.Until(c.client.expiresAt()))
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.renewed:
+		case <-timer.C:
+		}
+		remaining := time.Until(c.client.expiresAt())
+		if remaining <= 0 {
+			c.cancel()
+			return
+		}
+		timer.Reset(remaining)
 	}
 }
 func (s *applicationProcessService) remove(ctx context.Context, id string, stop bool) error {

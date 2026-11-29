@@ -210,6 +210,32 @@ func (q *Queries) LockApplicationServiceRuntimeOwner(ctx context.Context, arg Lo
 	return i, err
 }
 
+const renewApplicationServiceGrant = `-- name: RenewApplicationServiceGrant :one
+UPDATE application_service_grant
+SET expires_at=GREATEST(expires_at, $4::timestamptz)
+WHERE token_hash=$1 AND runtime_id=$2 AND generation=$3 AND expires_at>clock_timestamp()
+RETURNING expires_at
+`
+
+type RenewApplicationServiceGrantParams struct {
+	TokenHash  string             `json:"token_hash"`
+	RuntimeID  pgtype.UUID        `json:"runtime_id"`
+	Generation int64              `json:"generation"`
+	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+}
+
+func (q *Queries) RenewApplicationServiceGrant(ctx context.Context, arg RenewApplicationServiceGrantParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, renewApplicationServiceGrant,
+		arg.TokenHash,
+		arg.RuntimeID,
+		arg.Generation,
+		arg.ExpiresAt,
+	)
+	var expires_at pgtype.Timestamptz
+	err := row.Scan(&expires_at)
+	return expires_at, err
+}
+
 const replaceApplicationServiceAuthority = `-- name: ReplaceApplicationServiceAuthority :one
 UPDATE application_service_authority
 SET workspace_id= $1, daemon_id= $2, owner_id= $3,

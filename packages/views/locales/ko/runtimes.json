@@ -1,4 +1,25 @@
 {
+  "task_preview": {
+    "waiting_for_device": "테스트 기기 대기 중",
+    "scenario_step": "{{index}}/{{total}}단계 · {{action}}",
+    "sandbox_desktop": "Linux 샌드박스에서 작업 중",
+    "screenshot_time": "{{time}} 스크린샷",
+    "follow": "작업 따라가기",
+    "clicking": "컨트롤 클릭 중",
+    "typing": "텍스트 입력 중",
+    "inspecting": "인터페이스 검사 중",
+    "scrolling": "스크롤 중",
+    "web": "웹 페이지 확인 중",
+    "device": "기기 테스트 실행 중",
+    "open": "작업 보기",
+    "source": "미리보기 선택",
+    "expand": "미리보기 확대",
+    "shrink": "미리보기 축소",
+    "close": "미리보기 닫기",
+    "unavailable": "미리보기를 사용할 수 없음",
+    "connecting": "연결 중…",
+    "desktop": "에이전트 데스크톱"
+  },
   "actions": {
     "rename_issue": "Rename issue",
     "status": "Status",

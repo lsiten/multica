@@ -8,6 +8,12 @@ import (
 )
 
 func localReviewReadOnly(command protocol.LocalReviewCommand) bool {
+	if command.Action == protocol.WorkspaceLocalHandoffRecoverMove {
+		return command.Environment == nil
+	}
+	if command.Action == protocol.WorkspaceItemAction {
+		return command.Environment == nil
+	}
 	if command.Action == "environment" || command.Environment != nil {
 		if command.Action != "environment" || command.Environment == nil {
 			return false
@@ -43,10 +49,19 @@ func (d *Daemon) runClaimedReview(ctx context.Context, command protocol.LocalRev
 // Probe only transient claim liveness. Network errors or malformed replies do
 // not imply cancellation; the bounded read deadline still stops orphaned work.
 func (d *Daemon) watchReviewReader(ctx context.Context, command protocol.LocalReviewCommand, cancel context.CancelFunc) {
+	// Fast reads finish before the first tick and need no status request.
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	path := "/api/daemon/runtimes/" + command.RuntimeID + "/local-reviews/relay/" + command.ID + "/status"
 	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if ctx.Err() != nil {
+			return
+		}
 		probe, stop := context.WithTimeout(ctx, 2*time.Second)
 		var status protocol.LocalReviewStatus
 		err := d.client.postJSON(probe, path, protocol.LocalReviewStatusRequest{ClaimToken: command.ClaimToken}, &status)
@@ -54,11 +69,6 @@ func (d *Daemon) watchReviewReader(ctx context.Context, command protocol.LocalRe
 		if err == nil && status.Active != nil && !*status.Active {
 			cancel()
 			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
 		}
 	}
 }

@@ -4,6 +4,7 @@ import { Redirect, Stack, useLocalSearchParams } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { workspaceListOptions } from "@/data/queries/workspaces";
 import { useWorkspaceStore } from "@/data/workspace-store";
+import { MobileTaskPreviewProvider } from "@/components/issue/task-operation-preview";
 import { RealtimeProvider } from "@/data/realtime/realtime-provider";
 import { useInboxRealtime } from "@/data/realtime/use-inbox-realtime";
 import { useIssuesRealtime } from "@/data/realtime/use-issues-realtime";
@@ -131,6 +132,7 @@ export default function WorkspaceLayout() {
   // iOS Stack header with the standard back button + swipe-to-dismiss.
   return (
     <RealtimeProvider>
+      <MobileTaskPreviewProvider key={matched.id} workspaceId={matched.id}>
       <RealtimeSubscriptions />
       <Stack>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
@@ -147,6 +149,10 @@ export default function WorkspaceLayout() {
             title: t("navigation:routes.project"),
             headerBackTitle: t("back"),
           }}
+        />
+        <Stack.Screen
+          name="project/[id]/files/[resourceId]"
+          options={{ headerBackTitle: t("back") }}
         />
         <Stack.Screen
           name="project/[id]/edit"
@@ -299,6 +305,7 @@ export default function WorkspaceLayout() {
         <Stack.Screen name="issues-filter" options={SHEET_OPTIONS} />
         {/* Chat session-switch sheet. */}
         <Stack.Screen name="chat-sessions" options={SHEET_OPTIONS} />
+        <Stack.Screen name="chat-files/[sessionId]" options={{ headerBackTitle: t("back") }} />
         {/* Workspace switcher — reached from the More popover's collapsed
             WorkspaceCard. Two-step (pick → iOS Alert confirm → switch). */}
         <Stack.Screen name="switch-workspace" options={SHEET_OPTIONS} />
@@ -368,6 +375,7 @@ export default function WorkspaceLayout() {
           }}
         />
       </Stack>
+      </MobileTaskPreviewProvider>
     </RealtimeProvider>
   );
 }

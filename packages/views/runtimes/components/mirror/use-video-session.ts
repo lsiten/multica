@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { onlineManager } from "@tanstack/react-query";
 import { getApi } from "@multica/core/api";
 import type { MirrorVideoStats } from "./video-stats";
 import type {
@@ -14,12 +15,26 @@ import {
   type MirrorVideoState,
 } from "./video-session";
 
+const retryableFailures = new Set([
+  "transport",
+  "negotiation_timeout",
+  "negotiation-failed",
+  "negotiation_failed",
+  "session-expired",
+]);
+const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
+const isOnline = () => onlineManager.isOnline();
+const serverOnline = () => true;
+
 export function useVideoSession(
   scope: VscreenScope,
   binding: MirrorSourceBinding | null,
   retry: number,
   videoProfile: MirrorVideoProfile = "auto",
+  allowAutoRetry = true,
+  taskId?: string,
 ) {
+  const online = useSyncExternalStore(subscribeOnline, isOnline, serverOnline);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [statistics, setStatistics] = useState<MirrorVideoStats | null>(null);
   const [quality, setQuality] = useState<VscreenVideoQuality | null>(null);
@@ -49,14 +64,18 @@ export function useVideoSession(
     binding?.nativeEpoch,
     binding?.generation,
     videoProfile,
+    taskId,
   ]);
   const renderedIdentity = useRef(identity);
+  const renderedRetry = useRef(retry);
+  const hasBinding = binding !== null;
   useEffect(() => {
     let active = true;
     const session = binding
       ? new MirrorVideoSession({
           api: getApi().vscreen(scope),
           binding,
+          taskId,
           videoProfile,
           callbacks: {
             statistics: (value) => {
@@ -74,18 +93,19 @@ export function useVideoSession(
             state: (state, reason) => {
               if (active) {
                 setStatus({ state, reason });
-                if (state === "decoding" || state === "streaming") {
+                if (state === "streaming") {
+                  setReconnecting(false);
                   clearTimeout(stableConnectionTimer.current);
                   stableConnectionTimer.current = setTimeout(() => {
                     stableConnectionTimer.current = undefined;
                     autoRetryAttempt.current = 0;
                     setRetryAttempt(0);
                     setRetryAt(null);
-                    setReconnecting(false);
                   }, 10_000);
                 } else if (state === "failed") {
                   clearTimeout(stableConnectionTimer.current);
                   stableConnectionTimer.current = undefined;
+                  if (!retryableFailures.has(reason ?? "")) setReconnecting(false);
                 }
               }
             },
@@ -93,24 +113,24 @@ export function useVideoSession(
         })
       : null;
     sessionRef.current = session;
+    if (renderedIdentity.current !== identity || renderedRetry.current !== retry) {
+      autoRetryAttempt.current = 0;
+      setReconnecting(false);
+      setRetryAttempt(0);
+      setAutoRetryPaused(false);
+    }
     renderedIdentity.current = identity;
+    renderedRetry.current = retry;
     setStream(null);
     setMetadata(null);
     setQuality(null);
     setStatistics(null);
     setStatus({ state: binding ? "preparing" : "closed" });
-    setReconnecting(false);
-    setRetryAttempt(0);
     setRetryAt(null);
-    setAutoRetryPaused(false);
     const pageClosed = () => {
       void session?.close();
     };
     window.addEventListener("pagehide", pageClosed);
-    void closing.current.then(() => {
-      if (active) return session?.start();
-      return undefined;
-    });
     return () => {
       window.removeEventListener("pagehide", pageClosed);
       active = false;
@@ -126,45 +146,53 @@ export function useVideoSession(
   }, [identity, retry, autoRetry]);
 
   useEffect(() => {
+    if (!online) return;
+    const session = sessionRef.current;
+    let active = true;
+    void closing.current.then(() => {
+      if (active && isOnline()) return session?.start();
+      return undefined;
+    });
+    return () => { active = false; };
+  }, [identity, retry, autoRetry, online]);
+
+  useEffect(() => {
     // Only retry failures that can clear without changing permissions or the
     // selected source. Permanent capture/auth failures remain actionable.
-    const retryable = new Set([
-      "transport",
-      "negotiation_timeout",
-      "negotiation-failed",
-      "negotiation_failed",
-      "session-expired",
-    ]);
     if (
       autoRetryPaused ||
-      !binding ||
+      !allowAutoRetry ||
+      !hasBinding ||
       status.state !== "failed" ||
-      !retryable.has(status.reason ?? "")
+      !retryableFailures.has(status.reason ?? "")
     ) {
       return;
     }
+    setReconnecting(true);
+    if (!online) {
+      setRetryAt(null);
+      return;
+    }
     const attempt = autoRetryAttempt.current;
-    autoRetryAttempt.current += 1;
     const backoff = Math.min(1_000 * 2 ** Math.min(attempt, 4), 16_000);
     const delay = Math.max(1_000, Math.round(backoff * (0.75 + Math.random() * 0.5)));
     setRetryAttempt(attempt + 1);
     setRetryAt(Date.now() + delay);
-    setReconnecting(true);
     autoRetryTimer.current = setTimeout(() => {
       autoRetryTimer.current = undefined;
       setRetryAt(null);
+      if (!isOnline()) return;
+      autoRetryAttempt.current = attempt + 1;
       setAutoRetry((value) => value + 1);
     }, delay);
     return () => {
       clearTimeout(autoRetryTimer.current);
       autoRetryTimer.current = undefined;
     };
-  }, [autoRetryPaused, binding, status.reason, status.state]);
-  const onFrame = () => {
-    if (renderedIdentity.current !== identity) return;
-    setStatus((current) =>
-      current.state === "decoding" ? { state: "streaming" } : current,
-    );
+  }, [allowAutoRetry, autoRetryPaused, hasBinding, online, status.reason, status.state]);
+  const onFrame = (compositor?: boolean) => {
+    if (renderedIdentity.current !== identity || !stream) return;
+    sessionRef.current?.onFrame(stream, compositor);
   };
   const current = renderedIdentity.current === identity;
   return {
@@ -172,7 +200,7 @@ export function useVideoSession(
     metadata: current ? metadata : null,
     quality: current ? quality : null,
     statistics: current ? statistics : null,
-    reconnecting,
+    reconnecting: current && reconnecting,
     retryAttempt: current ? retryAttempt : 0,
     retryAt: current ? retryAt : null,
     cancelAutoRetry: () => {
@@ -183,6 +211,8 @@ export function useVideoSession(
       setAutoRetryPaused(true);
     },
     retryNow: () => {
+      autoRetryAttempt.current = 0;
+      setRetryAttempt(0);
       setAutoRetryPaused(false);
       setRetryAt(null);
       setReconnecting(true);

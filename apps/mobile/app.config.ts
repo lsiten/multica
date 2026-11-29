@@ -34,6 +34,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     // icon size from this single PNG.
     icon: "./assets/icon.png",
     ios: {
+      infoPlist: {
+        ...config.ios?.infoPlist,
+        NSLocalNetworkUsageDescription: "Connect directly to Multica runtimes on your local network.",
+      },
       // Expo keeps the top-level portrait policy for iPhone while adding all
       // iPad orientations required for multitasking when tablet support is on.
       supportsTablet: true,
@@ -68,6 +72,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       "expo-image",
       "expo-localization",
       "expo-secure-store",
+      "expo-sharing",
       ...(nativeAPNs ? ["expo-notifications"] : []),
       "@react-native-community/datetimepicker",
       "react-native-enriched-markdown",

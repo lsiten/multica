@@ -6,16 +6,25 @@ import (
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/applicationgateway"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-func (h *Handler) applicationConnectionRuntimeAllowed(ctx context.Context, member db.Member, instances ...db.ApplicationInstance) bool {
-	for _, instance := range instances {
-		runtime, err := h.Queries.GetAgentRuntimeForWorkspace(ctx, db.GetAgentRuntimeForWorkspaceParams{ID: instance.RuntimeID, WorkspaceID: instance.WorkspaceID})
-		if err != nil || !canUseRuntimeForAgent(member, runtime) {
+func (h *Handler) applicationConnectionRuntimeAllowed(ctx context.Context, workspaceID, userID, source, target pgtype.UUID) bool {
+	ids := []pgtype.UUID{source}
+	if target != source {
+		ids = append(ids, target)
+	}
+	runtimes, err := h.Queries.ListApplicationConnectionRuntimes(ctx, db.ListApplicationConnectionRuntimesParams{WorkspaceID: workspaceID, RuntimeIds: ids})
+	if err != nil || len(runtimes) != len(ids) {
+		return false
+	}
+	for _, runtime := range runtimes {
+		if !service.RuntimeAllowsUser(runtime, userID) {
 			return false
 		}
 	}
@@ -80,7 +89,7 @@ func (h *Handler) ResolveApplicationConnection(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusForbidden, "application connection membership was revoked")
 		return
 	}
-	if !h.applicationConnectionRuntimeAllowed(r.Context(), member, source, target) {
+	if !h.applicationConnectionRuntimeAllowed(r.Context(), workspaceID, member.UserID, source.RuntimeID, target.RuntimeID) {
 		writeError(w, http.StatusForbidden, "application connection runtime access was revoked")
 		return
 	}

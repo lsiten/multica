@@ -31,6 +31,7 @@ import { useChatMessageActions } from "./use-chat-message-actions";
 import { useMessageSourceNavigation } from "./use-message-source-navigation";
 import { useDocWorkingIndicator } from "./use-doc-working-indicator";
 import { useQuickActionsFailureToast } from "./use-quick-actions-failure-toast";
+import { useChatTaskPreviews } from "./use-chat-task-previews";
 import type { useChatController } from "./use-chat-controller";
 
 export function ChatPageConversation({ controller: c, leading, onArchive, onProjectChange, onStartNewChat, sourceMessageId, enterTransition }: {
@@ -44,6 +45,7 @@ export function ChatPageConversation({ controller: c, leading, onArchive, onProj
 }) {
   const wakeups = useChatWakeups(c.activeSessionId);
   const controls = useChatRunControls(c);
+  useChatTaskPreviews(c.wsId, c.activeSessionId, c.messages, c.pendingTask, c.currentSession?.title);
   const messageActions = useChatMessageActions(c, onStartNewChat);
   const { data: quickActionsPending = null } = useQuery(chatQuickActionsPendingOptions(c.activeSessionId ?? ""));
   useQuickActionsPendingTimeout(c.activeSessionId, quickActionsPending);

@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/multica-ai/multica/server/internal/daemon/execenv"
-	"github.com/multica-ai/multica/server/pkg/protocol"
 	"net/http"
 	"path/filepath"
+
+	"github.com/multica-ai/multica/server/internal/agentdesktop"
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func (d *Daemon) executeEnvironmentCommand(ctx context.Context, scope environmentOperationScope, command protocol.EnvironmentCommand) (any, error) {
@@ -18,6 +20,40 @@ func (d *Daemon) executeEnvironmentCommand(ctx context.Context, scope environmen
 		return nil, errors.New("runtime workspace ownership changed")
 	}
 	switch command.Action {
+	case "voice_status":
+		return d.voiceReadiness(ctx), nil
+	case "sandbox_status":
+		return d.detectSandboxTestEnvironment(ctx), nil
+	case "sandbox_configure":
+		if err := d.configureSandboxTestProvider(ctx, *command.Sandbox); err != nil {
+			return nil, err
+		}
+		return d.sandboxTestEnvironment(ctx), nil
+	case "sandbox_check":
+		return d.checkSandboxTestEnvironment(ctx)
+	case "sandbox_web_test":
+		return d.runSandboxWebTest(ctx, *command.WebTest)
+	case "sandbox_device_test":
+		return d.runSandboxDeviceTest(ctx, *command.DeviceTest)
+	case "sandbox_execute":
+		return d.executeSandboxCommand(ctx, *command.Execution)
+	case "sandbox_install":
+		if err := d.installSandboxTestEnvironment(ctx); err != nil {
+			return nil, err
+		}
+		return d.sandboxTestEnvironment(ctx), nil
+	case "device_install":
+		if err := d.queueDeviceSetup(command.Dependency); err != nil {
+			return nil, err
+		}
+		return d.sandboxTestEnvironment(ctx), nil
+	case "device_desktop_permissions":
+		if err := agentdesktop.OpenPermissionGuide(ctx); err != nil {
+			return nil, err
+		}
+		return d.sandboxTestEnvironment(ctx), nil
+	case "test_device_discover":
+		return d.discoverTestDevices(ctx), nil
 	case "policy":
 		return d.environmentPolicyStatus(scope)
 	case "policy_update":

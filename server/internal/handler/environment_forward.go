@@ -42,14 +42,29 @@ func (h *Handler) ForwardRuntimeEnvironment(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "invalid environment command")
 		return
 	}
+	if input.Action == "sandbox_web_test" || input.Action == "sandbox_device_test" || input.Action == "sandbox_execute" {
+		writeError(w, http.StatusForbidden, "an authenticated agent task is required to run a test")
+		return
+	}
 	var extra json.RawMessage
 	if decoder.Decode(&extra) != io.EOF {
 		writeError(w, http.StatusBadRequest, "single environment command required")
 		return
 	}
+	if input.Action == "voice_status" {
+		w.Header().Set("Cache-Control", "no-store")
+		if runtime.Status != "online" || !runtime.DaemonID.Valid {
+			writeJSON(w, http.StatusOK, protocol.RuntimeVoiceStatus{Phase: "offline"})
+			return
+		}
+		if !runtimeHasCapability(runtime.Metadata, protocol.DaemonCapabilityVoiceStatusV1) {
+			writeJSON(w, http.StatusOK, protocol.RuntimeVoiceStatus{Phase: "upgrade_required"})
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	exchange, err := h.localReviewRelay.enqueue(protocol.LocalReviewCommand{
+	exchange, err := h.enqueueLocalReview(ctx, protocol.LocalReviewCommand{
 		WorkspaceID: uuidToString(runtime.WorkspaceID), RuntimeID: uuidToString(runtime.ID), ActorID: user, Action: "environment", Environment: &input,
 	})
 	if err != nil {

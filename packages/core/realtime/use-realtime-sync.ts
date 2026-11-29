@@ -2191,8 +2191,10 @@ export function useRealtimeSync(
         }
         qc.invalidateQueries({
           queryKey: ["chat-workspace-file-content", wsId],
-          predicate: (query) => query.queryKey[4] === payload.task_id
-            || (!!payload.chat_session_id && query.queryKey[2] === payload.chat_session_id),
+          predicate: ({ queryKey: [, , context, request] }) =>
+            (typeof request === "object" && request !== null && "task_id" in request && request.task_id === payload.task_id)
+            || (!!payload.chat_session_id && typeof context === "object" && context !== null
+              && "sessionId" in context && context.sessionId === payload.chat_session_id),
         });
         if (payload.chat_session_id) {
           const doc = useDocModeStore.getState().activeBySession[payload.chat_session_id];

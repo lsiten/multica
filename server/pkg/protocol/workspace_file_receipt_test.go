@@ -93,3 +93,33 @@ func TestWorkspaceFileReceiptMatchesRecoveryAndCreatedEntryType(t *testing.T) {
 		})
 	}
 }
+
+func TestVerifiedFolderTrashReceiptRequiresDirectoryAndDigest(t *testing.T) {
+	const digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	command := LocalReviewCommand{Action: "file_operation", CommandID: "folder-trash", FileOperationID: "admission",
+		FileOperation: &WorkspaceFileOperation{Kind: WorkspaceTrash, Path: "tree", ExpectedDirectory: true,
+			ExpectedFileID: "872098e5-bf78-44a0-b454-ab287ba95040", ExpectedSHA256: digest}}
+	for _, test := range []struct {
+		name      string
+		directory bool
+		digest    string
+		ok        bool
+	}{
+		{"confirmed folder", true, digest, true},
+		{"reported file", false, digest, false},
+		{"missing verification", true, "", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			raw, err := json.Marshal(WorkspaceFileOperationResult{
+				Kind: "file_operation", CommandID: command.CommandID, OperationID: command.FileOperationID,
+				Operation: WorkspaceTrash, Path: "tree", RecoveryID: command.CommandID, Directory: test.directory, SHA256: test.digest,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ParseWorkspaceFileReceipt(command, LocalReviewResult{Page: raw}); (err == nil) != test.ok {
+				t.Fatalf("folder receipt accepted = %t, want %t: %v", err == nil, test.ok, err)
+			}
+		})
+	}
+}

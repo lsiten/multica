@@ -83,6 +83,13 @@
     "retry": "重试",
     "continue": "继续"
   },
+  "runtime_files": {
+    "title": "文件",
+    "projects": "项目",
+    "unavailable": "无法加载此对话的文件。",
+    "directory_unavailable": "此目录未关联你拥有的运行时。",
+    "empty": "此对话没有可用的已注册项目文件夹。"
+  },
   "a11y": {
     "suggested_followups": "建议的后续操作",
     "show_error_details": "显示错误详情",

@@ -69,6 +69,11 @@ func TestLocalReviewClaimRequiresOwningCredential(t *testing.T) {
 			}
 			r = testutil.WithURLParams(r, "runtimeId", runtime)
 			testutil.Call(t, testHandler.ClaimLocalReviewRelay, r).Want(tc.status)
+			read := newRequestAsUser(tc.user, http.MethodPost, "/claim-file-reads", nil)
+			if tc.daemon != "" {
+				read = newDaemonTokenRequest(http.MethodPost, "/claim-file-reads", nil, testWorkspaceID, tc.daemon)
+			}
+			testutil.Call(t, testHandler.ClaimLocalReviewFileRead, testutil.WithURLParams(read, "runtimeId", runtime)).Want(tc.status)
 		})
 	}
 }

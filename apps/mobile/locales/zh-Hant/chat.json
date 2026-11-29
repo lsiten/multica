@@ -83,6 +83,13 @@
     "retry": "重試",
     "continue": "繼續"
   },
+  "runtime_files": {
+    "title": "檔案",
+    "projects": "專案",
+    "unavailable": "無法載入此對話的檔案。",
+    "directory_unavailable": "此目錄未連結你擁有的執行環境。",
+    "empty": "此對話沒有可用的已註冊專案資料夾。"
+  },
   "a11y": {
     "suggested_followups": "建議的後續操作",
     "show_error_details": "顯示錯誤詳情",

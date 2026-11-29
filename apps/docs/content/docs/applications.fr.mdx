@@ -21,11 +21,15 @@ Une liaison HTTP comme `API_URL` nécessite une relation de dépendance et un po
 
 ## Publication et suivi
 
-Démarrer exécute le service ; publier crée un accès authentifié. La publication automatique intervient après la disponibilité. Dépublier révoque l’accès sans arrêter le processus. Pour l’auto-hébergement, configurez `MULTICA_APPLICATION_ORIGIN` avec un domaine générique dédié, DNS et TLS, distinct du domaine de gestion. Voir les [variables d’environnement](/environment-variables).
+Démarrer exécute le service ; publier crée un accès authentifié. La publication automatique intervient après la disponibilité. Dépublier révoque l’accès sans arrêter le processus.
+
+Si `MULTICA_APPLICATION_ORIGIN` est vide, ouvrez l’application sous `/app/<id>` sur `MULTICA_PUBLIC_URL`. Acheminez `/app/*` et les WebSockets du tunnel d’applications vers le backend. L’application doit accepter un préfixe d’URL. Pour isoler l’origine, configurez un domaine générique dédié avec DNS et TLS. Voir les [variables d’environnement](/environment-variables).
 
 Ouvrir depuis Multica échange un ticket à usage unique contre une session propre à l’application. Les identifiants de connexion de la plateforme ne sont pas transmis. HTTP, WebSocket, SSE, transferts et téléchargements utilisent le tunnel sortant. Le partage public anonyme n’est pas disponible.
 
 Processus, santé, publication et connectivité sont distincts. Un environnement hors ligne ne prouve pas l’arrêt du service. Consultez les étapes des opérations pour les échecs partiels. L’annulation reste `cancelling` jusqu’à confirmation et préserve les branches terminées ainsi que les services partagés.
+
+Le **Tunnel de l’application** indique si la passerelle voit une connexion pour le point d’accès publié. L’état de santé concerne le service lui-même.
 
 Les journaux ont des curseurs, une recherche, une pause et un téléchargement du contenu chargé. Leur rétention est limitée ; un écart indique une perte de contenu ancien. Les journaux arrêtés restent consultables tant qu’ils sont conservés et que l’environnement est accessible. Utilisez des références d’environnement locales pour les secrets ; les identifiants connus sont masqués. Les tentatives automatiques sont limitées et optionnelles ; la restauration après redémarrage de l’ordinateur est désactivée par défaut. Arrêtez les instances et retirez les références avant suppression.
 

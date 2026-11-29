@@ -3,6 +3,7 @@ package protocol
 import "encoding/json"
 
 const (
+	DaemonCapabilityVoiceStatusV1       = "voice-status-v1"
 	DaemonCapabilitySkillBundlesV1      = "skill-bundles-v1"
 	DaemonCapabilityCoalescedCommentsV1 = "coalesced-comments-v1"
 	// DaemonCapabilityLocalWorktreeV1 advertises that the daemon implements
@@ -220,6 +221,7 @@ const (
 	// its queued environment commands instead of heartbeating. Older daemons
 	// heartbeat as for any kind, which claims nothing.
 	PendingWorkKindEnvironmentCommand = "environment_command"
+	PendingWorkKindLocalReview        = "local_review"
 )
 
 // PendingWorkPayload is sent from server to daemon as a wakeup hint when a

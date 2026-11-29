@@ -75,3 +75,48 @@ it("migrates the legacy workspace/path scope without dropping a retry", async ()
 
   expect(useWorkspaceFileOperationStore.getState().pending[workspaceFileOperationScope(context)]).toEqual(pending);
 });
+
+it("rehydrates one original operation across runtime aliases of a registered directory", async () => {
+  const { task_id, ...location } = context;
+  const registered = { ...location, scope: "directory", project_resource_id: task_id } as const;
+  const otherRuntime = { ...registered, runtime_id: "other-runtime" };
+  const alias = { ...registered, project_resource_id: "another-resource" };
+  const operation = { kind: "create_directory", path: "notes" } as const;
+  const store = useWorkspaceFileOperationStore.getState();
+  const pending = store.prepare(registered, operation);
+  const persisted = localStorage.getItem("multica_workspace_file_creations");
+  if (!persisted) throw new Error("Project operation was not persisted");
+  useWorkspaceFileOperationStore.setState({ pending: {} });
+  localStorage.setItem("multica_workspace_file_creations", persisted);
+  await useWorkspaceFileOperationStore.persist.rehydrate();
+
+  const rehydrated = useWorkspaceFileOperationStore.getState();
+  expect(rehydrated.prepare(registered, { kind: "create_directory", path: "other" })).toEqual(pending);
+  expect(rehydrated.prepare(otherRuntime, { kind: "create_directory", path: "another" })).toEqual(pending);
+  expect(rehydrated.prepare(alias, operation).commandId).not.toBe(pending.commandId);
+  expect(rehydrated.prepare(context, operation).commandId).not.toBe(pending.commandId);
+  rehydrated.settle(workspaceFileOperationScope(pending.context), pending.commandId);
+  expect(rehydrated.prepare(otherRuntime, operation).commandId).not.toBe(pending.commandId);
+});
+
+it("keeps both original receipts when an older client already saved commands through separate aliases", async () => {
+  const { task_id, ...location } = context;
+  const initial = { ...location, scope: "directory", project_resource_id: task_id } as const;
+  const other = { ...initial, runtime_id: "other-runtime" };
+  const operation = { kind: "create_directory", path: "notes" } as const;
+  const store = useWorkspaceFileOperationStore.getState();
+  const first = store.prepare(initial, operation);
+  const second = { commandId: "different-command", context: other, operation: { ...operation, path: "drafts" } };
+  localStorage.setItem("multica_workspace_file_creations", JSON.stringify({ state: { pending: {
+    [workspaceFileOperationScope(initial)]: first,
+    [workspaceFileOperationScope(other)]: second,
+  } }, version: 0 }));
+  await useWorkspaceFileOperationStore.persist.rehydrate();
+
+  const rehydrated = useWorkspaceFileOperationStore.getState();
+  expect(rehydrated.prepare(other, operation)).toEqual(second);
+  rehydrated.settle(workspaceFileOperationScope(other), second.commandId);
+  expect(rehydrated.prepare(other, operation)).toEqual(first);
+  rehydrated.settle(workspaceFileOperationScope(initial), first.commandId);
+  expect(useWorkspaceFileOperationStore.getState().pending).toEqual({});
+});

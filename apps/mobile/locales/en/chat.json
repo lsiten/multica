@@ -83,6 +83,13 @@
     "retry": "Retry",
     "continue": "Continue"
   },
+  "runtime_files": {
+    "title": "Files",
+    "projects": "Projects",
+    "unavailable": "Could not load this chat’s files.",
+    "directory_unavailable": "No runtime you own is linked to this directory.",
+    "empty": "No registered project folder is available in this chat."
+  },
   "a11y": {
     "suggested_followups": "Suggested follow-ups",
     "show_error_details": "Show error details",

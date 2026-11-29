@@ -196,6 +196,8 @@ Deployments behind a reverse proxy must list their real proxy ranges. Do not bla
 
 The auth rate limits require `REDIS_URL`; without it, the startup log notes that auth rate limiting is disabled. Invitation limits still run in process-local memory without Redis and become shared across replicas when Redis is configured. If configured Redis becomes temporarily unavailable, auth rate limiting fails open, while invitation creation returns a retryable `503` instead of sending email without protection.
 
+API replicas that share Redis can claim and return workspace peer signaling, transfer receipts, and file identity lookups on a different replica from the requesting client. Redis entries are short-lived. File contents and Git bundles on the peer path travel between endpoints. The initial shallow directory, Git history, repository and branch lists can also be served across replicas while a peer connects. Only metadata fields from those responses enter Redis.
+
 ## External integrations
 
 | Integration | Variable | Description |
@@ -215,7 +217,7 @@ The auth rate limits require `REDIS_URL`; without it, the startup log notes that
 | Self-hosted Git | `MULTICA_VCS_SECRET_KEY` | Base64-encoded 32-byte encryption key (`openssl rand -base64 32`); the feature is entirely unavailable without it |
 | Plugins | `MULTICA_PLUGIN_SECRET_KEY` | Base64-encoded 32-byte key for stored secrets and encrypted surface launch URLs |
 | Plugins | `MULTICA_PLUGIN_SURFACE_ORIGIN` | Dedicated cookie-free browser origin routed to this backend; must differ from app/API origins and preserve `Host` |
-| Applications | `MULTICA_APPLICATION_ORIGIN` | Dedicated base origin for application endpoints, separate from app/API/plugin origins. Route wildcard DNS/TLS to the backend, preserving `Host` and WebSocket upgrades. HTTPS is required outside localhost; empty disables remote access. |
+| Applications | `MULTICA_APPLICATION_ORIGIN` | Dedicated base origin for application endpoints, separate from app/API/plugin origins. Route wildcard DNS/TLS to the backend, preserving `Host` and WebSocket upgrades. HTTPS is required outside localhost. If unset, applications use `/app/<endpoint-id>` on `MULTICA_PUBLIC_URL`. |
 | Applications | `MULTICA_APPLICATION_PEER_ORIGIN` | Unique internal HTTP(S) origin of this backend replica, reachable directly by other replicas with WebSocket upgrades. Requires `REDIS_URL` and a shared `JWT_SECRET`; use a per-node address rather than the public load balancer. |
 | Plugins | `MULTICA_PLUGIN_API_URL` | Complete versioned Plugin Public API base URL, such as `https://plugin-api.example.com/v1`; falls back to `MULTICA_PUBLIC_URL` + `/v1` |
 | Plugins | `MULTICA_PLUGIN_DIR` | Optional absolute directory used to publish local plugin bundles during development |

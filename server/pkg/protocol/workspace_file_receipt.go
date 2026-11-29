@@ -30,6 +30,9 @@ func ParseWorkspaceFileReceipt(command LocalReviewCommand, response LocalReviewR
 		destination = operation.Destination
 	case WorkspaceTrash:
 		recovery = command.CommandID
+		if operation.ExpectedSHA256 != "" && (result.Directory != operation.ExpectedDirectory || result.SHA256 != operation.ExpectedSHA256) {
+			return WorkspaceFileOperationResult{}, ErrInvalidWorkspaceFileReceipt
+		}
 	case WorkspaceRestore:
 		recovery = operation.RecoveryID
 	case WorkspaceCreateFile:

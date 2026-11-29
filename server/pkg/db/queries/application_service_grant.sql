@@ -30,6 +30,12 @@ RETURNING *;
 INSERT INTO application_service_grant(token_hash,runtime_id,generation,operations,expires_at)
 VALUES ($1,$2,$3,$4,$5);
 
+-- name: RenewApplicationServiceGrant :one
+UPDATE application_service_grant
+SET expires_at=GREATEST(expires_at, sqlc.arg(expires_at)::timestamptz)
+WHERE token_hash=$1 AND runtime_id=$2 AND generation=$3 AND expires_at>clock_timestamp()
+RETURNING expires_at;
+
 -- name: GetApplicationServiceGrant :one
 SELECT g.*, a.workspace_id, a.daemon_id, a.owner_id, a.member_id, a.service_instance_id
 FROM application_service_grant g

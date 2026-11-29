@@ -18,20 +18,23 @@ import {
 import { matchesVscreenScope } from "./vscreen-state";
 
 const id = VscreenIdentitySchema;
+const playbackStatusFields = {
+  id,
+  workspace_id: id,
+  runtime_id: id,
+  user_id: id,
+  viewer_id: id,
+  state: z.enum(["offered", "answered", "failed", "closed", "expired", "unknown"]).catch("unknown"),
+  failure_reason: z.string().optional(),
+  viewer_grant: MirrorViewerGrantSchema.optional(),
+};
+const playbackStatusSchema = z.object(playbackStatusFields);
 const sessionSchema = z
   .object({
-    id,
-    workspace_id: id,
-    runtime_id: id,
-    user_id: id,
+    ...playbackStatusFields,
     daemon_id: id,
-    viewer_id: id,
     created_at: z.iso.datetime({ offset: true }),
     expires_at: z.iso.datetime({ offset: true }),
-    state: z
-      .enum(["offered", "answered", "failed", "closed", "expired", "unknown"])
-      .catch("unknown"),
-    failure_reason: z.string().optional(),
     answer: z
       .object({ type: z.literal("answer"), sdp: z.string().min(1) })
       .optional(),
@@ -45,7 +48,6 @@ const sessionSchema = z
       ),
       turn_configured: z.boolean(),
     }),
-    viewer_grant: MirrorViewerGrantSchema.optional(),
     video_quality: VscreenVideoQualitySchema.optional(),
   })
   .transform((wire) => ({
@@ -75,6 +77,7 @@ const videoMetadataSchema = z
     geometry_revision: VscreenRevisionSchema,
     pts_nanos: z.number().nonnegative(),
     quality: VscreenVideoQualitySchema,
+    playback_probe: z.literal(true).optional().catch(undefined),
   })
   .transform((wire) => ({
     type: wire.type,
@@ -82,6 +85,7 @@ const videoMetadataSchema = z
     geometryRevision: wire.geometry_revision,
     ptsNanos: wire.pts_nanos,
     quality: wire.quality,
+    ...(wire.playback_probe && { playbackProbe: wire.playback_probe }),
   }));
 
 export function matchesMirrorBinding(
@@ -158,6 +162,8 @@ export function parseVscreenMirrorSession(
     (viewer.sessionId !== undefined && session.id !== viewer.sessionId)
   )
     return null;
+  if (viewer.sessionId !== undefined && (session.state === "closed" || session.state === "expired"))
+    return { ...session, answer: undefined };
   const grant = session.viewerGrant;
   if (
     !grant ||
@@ -167,6 +173,20 @@ export function parseVscreenMirrorSession(
   )
     return null;
   return session;
+}
+
+export function parseVscreenMirrorPlaybackStatus(raw: unknown, scope: VscreenScope, viewer: VscreenViewerSession) {
+  const status = parseWithFallback<z.infer<typeof playbackStatusSchema> | null>(raw, playbackStatusSchema, null, {
+    endpoint: "GET /api/runtimes/:runtimeId/mirror/sessions/:sessionId?status_only=1",
+  });
+  if (!status || status.id !== viewer.sessionId || status.viewer_id !== viewer.viewerId ||
+      status.workspace_id !== scope.workspaceId || status.runtime_id !== scope.runtimeId || status.user_id !== scope.accountId)
+    return null;
+  if (status.state !== "closed" && status.state !== "expired" && status.state !== "failed") {
+    const grant = status.viewer_grant;
+    if (!grant || !matchesVscreenScope(grant, scope) || grant.userId !== scope.accountId || !matchesGrant(grant, viewer)) return null;
+  }
+  return { state: status.state, failureReason: status.failure_reason };
 }
 
 export function parseVscreenVideoMetadata(

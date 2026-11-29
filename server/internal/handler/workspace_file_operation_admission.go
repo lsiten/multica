@@ -63,7 +63,7 @@ func (h *Handler) admitWorkspaceFileOperation(ctx context.Context, directory wor
 		if err != nil {
 			return db.WorkspaceFileOperation{}, err
 		}
-		if file.State != "active" || file.RelativePath != operation.Path {
+		if file.State != "active" || file.RelativePath != operation.Path || (operation.ExpectedSHA256 != "" && file.Directory != operation.ExpectedDirectory) {
 			return db.WorkspaceFileOperation{}, errWorkspaceFileUnavailable
 		}
 	}

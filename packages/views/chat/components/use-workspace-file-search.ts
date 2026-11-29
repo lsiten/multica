@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import { useInfiniteQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import type { PagedReviewInput } from "@multica/core/types/local-review-pages";
+import type { WorkspaceReviewPeerScope } from "../../platform/workspace-review-peers";
 import { readWorkspaceSearchPage, type DirectorySearchCursor, WORKSPACE_DIRECTORY_READ_TIMEOUT_MS } from "./workspace-directory-query";
 
 const SEARCH_BATCH_PAGES = 20;
 const INITIAL_CURSOR: DirectorySearchCursor = { path: ".", offset: 0 };
 
-export function useWorkspaceFileSearch(request: PagedReviewInput | null, directoryKey: QueryKey, term: string, enabled: boolean) {
+export function useWorkspaceFileSearch(request: PagedReviewInput | null, directoryKey: QueryKey, term: string, enabled: boolean, peer?: WorkspaceReviewPeerScope, rootIdentity?: string, preferLocal?: boolean) {
   const client = useQueryClient();
-  const queryKey = [...directoryKey, "search", term];
+  const queryKey = [...directoryKey, "search", term, rootIdentity];
   const key = JSON.stringify(queryKey);
   const [budget, setBudget] = useState({ key: "", pages: SEARCH_BATCH_PAGES });
   const pageLimit = budget.key === key ? budget.pages : SEARCH_BATCH_PAGES;
@@ -17,7 +18,7 @@ export function useWorkspaceFileSearch(request: PagedReviewInput | null, directo
     initialPageParam: INITIAL_CURSOR,
     queryFn: ({ pageParam, signal }) => {
       if (!request) throw new Error("workspace directory is unavailable");
-      return readWorkspaceSearchPage(request, term, pageParam, AbortSignal.any([signal, AbortSignal.timeout(WORKSPACE_DIRECTORY_READ_TIMEOUT_MS)]));
+      return readWorkspaceSearchPage(request, term, pageParam, AbortSignal.any([signal, AbortSignal.timeout(WORKSPACE_DIRECTORY_READ_TIMEOUT_MS)]), peer, preferLocal);
     },
     getNextPageParam: (page) => page.next,
     enabled: enabled && !!request && !!term,

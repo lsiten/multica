@@ -2913,6 +2913,18 @@ type WorkspaceComposioConnection struct {
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 }
 
+type WorkspaceE2eRun struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	TaskID      pgtype.UUID        `json:"task_id"`
+	AgentID     pgtype.UUID        `json:"agent_id"`
+	RuntimeID   pgtype.UUID        `json:"runtime_id"`
+	DeviceID    pgtype.UUID        `json:"device_id"`
+	Status      string             `json:"status"`
+	Result      []byte             `json:"result"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
 type WorkspaceFileHostState struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	HostKey     string      `json:"host_key"`
@@ -2951,6 +2963,20 @@ type WorkspaceFileResource struct {
 	RecoveryID   pgtype.Text        `json:"recovery_id"`
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+}
+
+type WorkspaceHandoff struct {
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	ActorID            pgtype.UUID        `json:"actor_id"`
+	ID                 pgtype.UUID        `json:"id"`
+	RequestHash        string             `json:"request_hash"`
+	SourceBinding      []byte             `json:"source_binding"`
+	DestinationBinding []byte             `json:"destination_binding"`
+	SourceSession      string             `json:"source_session"`
+	DestinationSession string             `json:"destination_session"`
+	State              string             `json:"state"`
+	ErrorCode          string             `json:"error_code"`
+	ExpiresAt          pgtype.Timestamptz `json:"expires_at"`
 }
 
 type WorkspaceInvitation struct {
@@ -2995,4 +3021,46 @@ type WorkspaceShareLink struct {
 	UseCount    int32              `json:"use_count"`
 	IsActive    bool               `json:"is_active"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type WorkspaceTestDevice struct {
+	ID             pgtype.UUID        `json:"id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	RuntimeID      pgtype.UUID        `json:"runtime_id"`
+	Fingerprint    string             `json:"fingerprint"`
+	Backend        string             `json:"backend"`
+	Platform       string             `json:"platform"`
+	Kind           string             `json:"kind"`
+	Name           string             `json:"name"`
+	DisplayName    string             `json:"display_name"`
+	Presence       string             `json:"presence"`
+	LastObservedAt pgtype.Timestamptz `json:"last_observed_at"`
+	LastOnlineAt   pgtype.Timestamptz `json:"last_online_at"`
+	RegisteredAt   pgtype.Timestamptz `json:"registered_at"`
+	Policy         []byte             `json:"policy"`
+	PolicyRevision int64              `json:"policy_revision"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	DriverReady    bool               `json:"driver_ready"`
+}
+
+type WorkspaceTestDeviceApprovalUse struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	RequestID   pgtype.UUID        `json:"request_id"`
+	UsedAt      pgtype.Timestamptz `json:"used_at"`
+}
+
+type WorkspaceTestDeviceLease struct {
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	DeviceID        pgtype.UUID        `json:"device_id"`
+	LeaseID         pgtype.UUID        `json:"lease_id"`
+	TaskID          pgtype.UUID        `json:"task_id"`
+	AgentID         pgtype.UUID        `json:"agent_id"`
+	PolicyRevision  int64              `json:"policy_revision"`
+	Application     string             `json:"application"`
+	Operations      []string           `json:"operations"`
+	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	MemberUserID    pgtype.UUID        `json:"member_user_id"`
+	BridgeDigest    string             `json:"bridge_digest"`
+	BridgeAction    []byte             `json:"bridge_action"`
+	BridgeClaimedAt pgtype.Timestamptz `json:"bridge_claimed_at"`
 }

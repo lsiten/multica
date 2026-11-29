@@ -185,6 +185,13 @@ multica.example.com {
         }
     }
 
+    @applications path /app/* /api/daemon/runtimes/*/applications/tunnel/control /api/daemon/runtimes/*/applications/tunnel/data
+    handle @applications {
+        reverse_proxy 127.0.0.1:8080 {
+            flush_interval -1
+        }
+    }
+
     # 나머지 경로는 frontend로 전달하며 frontend가 API와 로그인 요청을 proxy
     handle {
         reverse_proxy 127.0.0.1:3000

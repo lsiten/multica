@@ -10,6 +10,7 @@
              duration:(CMTime)duration;
 - (int)next:(VSEncodedSample *)sample timeout:(uint32_t)milliseconds;
 - (int)forceKeyframe;
+- (void)disableFrameReplay;
 - (int)close:(uint32_t)milliseconds;
 - (int)fixtureFrame:(uint32_t)index;
 - (void)fail:(int)status;

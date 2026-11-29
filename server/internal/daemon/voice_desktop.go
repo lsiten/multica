@@ -16,8 +16,9 @@ import (
 )
 
 type desktopVoiceDescriptor struct {
-	URL   string `json:"url"`
-	Token string `json:"token"`
+	URL      string `json:"url"`
+	Token    string `json:"token"`
+	StatusV1 bool   `json:"status_v1"`
 }
 
 func (d *Daemon) transcribeVoice(ctx context.Context, request protocol.VoiceRequest) protocol.VoiceResult {
@@ -25,15 +26,22 @@ func (d *Daemon) transcribeVoice(ctx context.Context, request protocol.VoiceRequ
 	if strings.TrimSpace(executable) != "" || d.cfg.LaunchedBy != "desktop" {
 		return transcribeVoiceRequest(ctx, request, executable)
 	}
-	path := os.Getenv("MULTICA_DESKTOP_VOICE_DESCRIPTOR")
-	if path == "" {
-		root, err := os.UserConfigDir()
-		if err != nil {
-			return protocol.VoiceResult{RuntimeEnvelope: request.RuntimeEnvelope, Reason: "transcriber_unavailable"}
-		}
-		path = filepath.Join(root, "Multica", "voice-bridge.json")
+	path, err := desktopVoiceDescriptorPath()
+	if err != nil {
+		return protocol.VoiceResult{RuntimeEnvelope: request.RuntimeEnvelope, Reason: "transcriber_unavailable"}
 	}
 	return transcribeDesktopVoice(ctx, request, path)
+}
+
+func desktopVoiceDescriptorPath() (string, error) {
+	if path := os.Getenv("MULTICA_DESKTOP_VOICE_DESCRIPTOR"); path != "" {
+		return path, nil
+	}
+	root, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, "Multica", "voice-bridge.json"), nil
 }
 
 func transcribeDesktopVoice(ctx context.Context, request protocol.VoiceRequest, path string) protocol.VoiceResult {

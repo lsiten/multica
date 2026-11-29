@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"golang.org/x/sync/semaphore"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-func TestReviewRecoveryCancelsWhileAnotherOperationHoldsLock(t *testing.T) {
+func TestReviewReadCancelsWhileAnotherOperationHoldsLock(t *testing.T) {
 	// Given an occupied review gate and an already disconnected request.
 	if !localReviewOperations.TryLock() {
 		t.Fatal("review gate unexpectedly occupied")
@@ -23,10 +25,11 @@ func TestReviewRecoveryCancelsWhileAnotherOperationHoldsLock(t *testing.T) {
 		<-joined
 	}()
 	d := &Daemon{}
-	// When recovery waits for the same gate.
+	directory := t.TempDir()
+	// When a project directory read waits for the same gate.
 	go func() {
 		defer close(joined)
-		result, _ := d.recoverRemoteMerge(ctx, worktreeReviewRequest{}, "")
+		result := d.runProjectDirectoryRead(ctx, protocol.LocalReviewCommand{WorkspaceID: "workspace", Path: directory, Action: "workspace_files"})
 		finished <- result.Error
 	}()
 	// Then cancellation returns without requiring the active operation to finish.
@@ -36,7 +39,7 @@ func TestReviewRecoveryCancelsWhileAnotherOperationHoldsLock(t *testing.T) {
 			t.Fatalf("expected cancellation, got %q", message)
 		}
 	case <-time.After(time.Second):
-		t.Error("cancelled recovery remains blocked on review gate")
+		t.Error("cancelled read remains blocked on review gate")
 	}
 }
 

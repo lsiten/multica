@@ -1665,6 +1665,10 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 			run:  func() error { return qtx.DeleteWorkspaceRuntimesAndProjects(ctx, requester.WorkspaceID) },
 		},
 		{
+			name: "delete sandbox tests and devices",
+			run:  func() error { return qtx.DeleteWorkspaceSandboxTesting(ctx, requester.WorkspaceID) },
+		},
+		{
 			name: "delete workspace Jev config",
 			run:  func() error { return qtx.DeleteWorkspaceJevConfig(ctx, requester.WorkspaceID) },
 		},

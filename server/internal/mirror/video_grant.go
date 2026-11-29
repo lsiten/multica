@@ -55,7 +55,7 @@ func (m *RuntimeMirror) RevokeViewerGrant(viewerID, grantID string, generation u
 	if peer == nil {
 		return false
 	}
-	closed, _ := m.closePeer(viewerID, peer, peerCloseOptions{fromCallback: true, guard: func(p *mirrorPeer) bool {
+	closed, _ := m.closePeer(viewerID, peer, peerCloseOptions{fromCallback: true, viewerRevoked: true, guard: func(p *mirrorPeer) bool {
 		return p.grant != nil && p.grant.value.GrantID == grantID && generation >= p.grant.generation
 	}})
 	return closed

@@ -8,6 +8,7 @@ export interface LocalDaemonStatus {
   daemonId: string | null;
   deviceName: string | null;
   running: boolean;
+  checking: boolean;
 }
 
 interface DaemonStatusLike {
@@ -34,11 +35,12 @@ function readDaemonAPI(): DaemonAPILike | undefined {
 }
 
 function toStatus(s: DaemonStatusLike | undefined): LocalDaemonStatus {
-  if (!s) return { daemonId: null, deviceName: null, running: false };
+  if (!s) return { daemonId: null, deviceName: null, running: false, checking: false };
   return {
     daemonId: s.daemonId ?? null,
     deviceName: s.deviceName ?? null,
     running: s.state === "running",
+    checking: false,
   };
 }
 
@@ -58,6 +60,7 @@ export function useLocalDaemonStatus(): LocalDaemonStatus {
     daemonId: null,
     deviceName: null,
     running: false,
+    checking: typeof readDaemonAPI()?.getStatus === "function",
   }));
 
   useEffect(() => {
@@ -68,7 +71,7 @@ export function useLocalDaemonStatus(): LocalDaemonStatus {
       api.getStatus().then((s) => {
         if (!cancelled) setStatus(toStatus(s));
       }).catch(() => {
-        // Ignore — onStatusChange will populate once the daemon comes up.
+        if (!cancelled) setStatus((previous) => previous.checking ? { ...previous, checking: false } : previous);
       });
     }
     const unsubscribe = api.onStatusChange?.((s) => {

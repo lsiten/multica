@@ -39,7 +39,7 @@ func TestWorkspaceTrashRelayShowsOnlyThisNamespacesConfirmedDeletions(t *testing
 				return
 			case <-ticker.C:
 			}
-			command := testHandler.localReviewRelay.claim(testWorkspaceID, alias.binding.RuntimeID)
+			command := testHandler.localReviewRelay.claim(testWorkspaceID, alias.binding.RuntimeID).Command
 			if command == nil {
 				continue
 			}

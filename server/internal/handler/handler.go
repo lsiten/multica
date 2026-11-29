@@ -243,8 +243,8 @@ type RuntimeRecoveryNotifier interface {
 }
 
 type Handler struct {
-	InboxReads *inboxread.Guard
-	InboxTrimmer *inbox.Trimmer
+	InboxReads         *inboxread.Guard
+	InboxTrimmer       *inbox.Trimmer
 	ApplicationGateway *applicationgateway.Hub
 	// Query snapshots shallow-copy Handler, so relay state and its mutex must stay shared.
 	localReviewRelay          *localReviewRelay
@@ -320,6 +320,7 @@ type Handler struct {
 	// every Record* method is nil-safe and obsmetrics.RecordEvent treats a
 	// nil Metrics as "PostHog only".
 	Metrics                      *obsmetrics.BusinessMetrics
+	ApplicationGatewayMetrics    *obsmetrics.ApplicationGatewayMetrics
 	PATCache                     *auth.PATCache
 	DaemonTokenCache             *auth.DaemonTokenCache
 	MembershipCache              *auth.MembershipCache

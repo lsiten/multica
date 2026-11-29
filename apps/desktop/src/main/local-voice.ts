@@ -117,7 +117,7 @@ export async function setupLocalVoice(): Promise<void> {
     const locale = audio.language ?? app.getPreferredSystemLanguages()[0] ?? app.getLocale();
     try { return await transcribe(id, samples, mapVoiceLanguage(locale), null); }
     finally { signal.removeEventListener("abort", cancel); }
-  });
+  }, () => pending ? { phase: "busy" } : status);
     process.env.MULTICA_DESKTOP_VOICE_DESCRIPTOR = descriptorPath;
   } catch (error) {
     if (!(error instanceof Error)) throw error;

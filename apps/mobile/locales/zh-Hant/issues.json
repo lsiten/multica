@@ -270,6 +270,17 @@
     "error": "未知錯誤"
   },
   "runs": {
+    "e2e_reports": {
+      "skipped": "已跳過",
+      "step_kind": { "launch": "啟動應用程式", "open": "開啟頁面", "click": "點擊", "fill": "輸入文字", "assert_text": "檢查可見文字" },
+      "title": "E2E 報告",
+      "empty": "尚無已儲存的報告",
+      "passed": "已通過",
+      "failed": "未通過",
+      "error": "發生錯誤",
+      "unknown": "未知",
+      "screenshot": "E2E 截圖"
+    },
     "active": "進行中",
     "past": "歷史",
     "title": "AI 代理執行",

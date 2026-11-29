@@ -44,6 +44,10 @@ func RunHost(build string) error {
 		return err
 	}
 	defer connection.Close()
+	if err := startDisplayMonitor(); err != nil {
+		return fmt.Errorf("register display change monitor: %w", err)
+	}
+	defer stopDisplayMonitor()
 	done := make(chan error, 1)
 	go func() {
 		done <- serve(connection, token, build)
@@ -105,23 +109,25 @@ func handleCaptureRequest(host *captureHost, catalog sourceCatalog, nativeEpoch 
 		response.Error = "resource_invalid"
 		return response
 	}
-	displays, err := listDisplays()
-	if err != nil {
-		response.Error = err.Error()
-		return response
-	}
-	catalog.refresh(displays, nativeEpoch)
-	sources, err := catalog.project(request.Resource)
-	if err != nil {
-		response.Error = err.Error()
-		return response
-	}
 	var descriptor *CaptureDescriptor
+	var err error
 	switch request.Operation {
-	case "sources":
-		response.Sources = sources
-		return response
-	case "start_capture":
+	case "sources", "start_capture":
+		displays, inventoryErr := host.displays.current()
+		if inventoryErr != nil {
+			response.Error = inventoryErr.Error()
+			return response
+		}
+		catalog.refresh(displays, nativeEpoch)
+		sources, projectErr := catalog.project(request.Resource)
+		if projectErr != nil {
+			response.Error = projectErr.Error()
+			return response
+		}
+		if request.Operation == "sources" {
+			response.Sources = sources
+			return response
+		}
 		descriptor, err = host.start(request, sources)
 	case "stop_capture", "force_keyframe", "capture_status":
 		descriptor, err = host.operate(request)

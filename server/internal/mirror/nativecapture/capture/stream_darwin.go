@@ -18,7 +18,7 @@ import (
 
 // Stream owns its native session. Close must confirm callback quiescence before release.
 type Stream struct {
-	mu     sync.Mutex
+	mu     sync.RWMutex
 	handle C.uintptr_t
 }
 
@@ -56,15 +56,15 @@ func (s *Stream) Next(ctx context.Context) (Sample, error) {
 		if err := ctx.Err(); err != nil {
 			return Sample{}, err
 		}
-		s.mu.Lock()
+		s.mu.RLock()
 		if s.handle == 0 {
-			s.mu.Unlock()
+			s.mu.RUnlock()
 			return Sample{}, ErrClosed
 		}
 		var sample C.VSEncodedSample
 		status := C.vs_capture_next(s.handle, 50, &sample)
 		if status != 0 {
-			s.mu.Unlock()
+			s.mu.RUnlock()
 			if status == 9 {
 				continue
 			}
@@ -72,18 +72,20 @@ func (s *Stream) Next(ctx context.Context) (Sample, error) {
 		}
 		result := Sample{AnnexB: C.GoBytes(unsafe.Pointer(sample.bytes), C.int(sample.length)), PTSNanos: int64(sample.pts_ns), DurationNanos: int64(sample.duration_ns), KeyFrame: sample.keyframe != 0}
 		C.vs_sample_free(&sample)
-		s.mu.Unlock()
+		s.mu.RUnlock()
 		return result, nil
 	}
 }
 
-// ForceKeyframe requests an IDR for the next available input frame.
+// ForceKeyframe requests an IDR, reusing the last input for an idle source.
 func (s *Stream) ForceKeyframe(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// Native encoder operations have their own lock. Keep the handle alive
+	// without waiting for a concurrent Next to end its native wait.
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	if s.handle == 0 {
 		return ErrClosed
 	}
@@ -145,8 +147,8 @@ func newEncoderFixture(config Config) (*Stream, error) {
 	return &Stream{handle: handle}, nil
 }
 func (s *Stream) fixtureFrame(index uint32) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	if s.handle == 0 {
 		return ErrClosed
 	}
@@ -155,8 +157,8 @@ func (s *Stream) fixtureFrame(index uint32) error {
 
 // Stats returns native counters without exposing callback-owned buffers.
 func (s *Stream) Stats() (Stats, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	if s.handle == 0 {
 		return Stats{}, ErrClosed
 	}
@@ -164,7 +166,14 @@ func (s *Stream) Stats() (Stats, error) {
 	if err := nativeError(C.vs_capture_stats(s.handle, &stats)); err != nil {
 		return Stats{}, err
 	}
-	return Stats{uint32(stats.retained_input), uint32(stats.in_flight), uint32(stats.queued_samples), uint32(stats.peak_in_flight), uint32(stats.peak_queued), uint64(stats.dropped_input), uint64(stats.dropped_output), stats.hardware != 0, stats.hardware_known != 0, C.GoString(&stats.profile_level[0])}, nil
+	return Stats{
+		RetainedInput: uint32(stats.retained_input), PendingInput: uint32(stats.pending_input),
+		InFlight: uint32(stats.in_flight), QueuedSamples: uint32(stats.queued_samples),
+		PeakInFlight: uint32(stats.peak_in_flight), PeakQueued: uint32(stats.peak_queued),
+		DroppedInput: uint64(stats.dropped_input), DroppedOutput: uint64(stats.dropped_output),
+		HardwareAccelerated: stats.hardware != 0, HardwareKnown: stats.hardware_known != 0,
+		ActualProfileLevelID: C.GoString(&stats.profile_level[0]),
+	}, nil
 }
 
 // PermissionGranted checks screen-recording consent without prompting or starting capture.

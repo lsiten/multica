@@ -853,6 +853,25 @@ func (q *Queries) DeleteWorkspaceRuntimesAndProjects(ctx context.Context, worksp
 	return err
 }
 
+const deleteWorkspaceSandboxTesting = `-- name: DeleteWorkspaceSandboxTesting :exec
+WITH
+deleted_device_leases AS (
+    DELETE FROM workspace_test_device_lease AS lease WHERE lease.workspace_id = $1
+),
+deleted_device_approvals AS (
+    DELETE FROM workspace_test_device_approval_use AS approval WHERE approval.workspace_id = $1
+),
+deleted_devices AS (
+    DELETE FROM workspace_test_device AS device WHERE device.workspace_id = $1
+)
+DELETE FROM workspace_e2e_run AS run WHERE run.workspace_id = $1
+`
+
+func (q *Queries) DeleteWorkspaceSandboxTesting(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteWorkspaceSandboxTesting, workspaceID)
+	return err
+}
+
 const deleteWorkspaceSquadCollaborationGraphs = `-- name: DeleteWorkspaceSquadCollaborationGraphs :exec
 DELETE FROM squad_collaboration_graph WHERE workspace_id = $1
 `

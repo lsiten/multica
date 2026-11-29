@@ -17,12 +17,13 @@ type SessionStore struct {
 }
 
 type storedSession struct {
-	metadata   Session
-	offer      protocol.MirrorSessionDescription
-	answer     protocol.MirrorSessionDescription
-	offerUsed  bool
-	answerSet  bool
-	answerUsed bool
+	metadata     Session
+	offer        protocol.MirrorSessionDescription
+	answer       protocol.MirrorSessionDescription
+	offerUsed    bool
+	answerSet    bool
+	answerUsed   bool
+	stateChanged chan struct{}
 }
 
 func (s *SessionStore) Create(ctx context.Context, input CreateSessionInput) (Session, error) {
@@ -111,6 +112,7 @@ func (s *SessionStore) SetAnswerWithQuality(ctx context.Context, sessionID strin
 	stored.answer = answer
 	stored.answerSet = true
 	stored.metadata.State = SessionStateAnswered
+	stored.notifyStateChange()
 	return nil
 }
 
@@ -137,6 +139,7 @@ func (s *SessionStore) SetFailure(ctx context.Context, sessionID string, identit
 	stored.metadata.State = SessionStateFailed
 	stored.metadata.FailureReason = reason
 	stored.clearSignalingData()
+	stored.notifyStateChange()
 	return nil
 }
 
@@ -150,6 +153,9 @@ func (s *SessionStore) Answer(ctx context.Context, sessionID string, identity Se
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := contextError(ctx); err != nil {
+		return protocol.MirrorSessionDescription{}, err
+	}
 	stored, err := s.lookupLocked(sessionID, identity)
 	if err != nil {
 		return protocol.MirrorSessionDescription{}, err
@@ -201,13 +207,17 @@ func (s *SessionStore) Close(ctx context.Context, sessionID string, identity Ses
 		return nil
 	}
 	now := s.clock.Now()
-	if s.deleteExpiredLocked(sessionID, now) {
-		stored.metadata.State = SessionStateExpired
+	if s.deleteExpiredLocked(stored.metadata.ID, now) {
 		return ErrSessionExpired
 	}
-	stored.metadata.State = SessionStateClosed
-	stored.clearSignalingData()
+	stored.close()
 	return nil
+}
+
+func (s *storedSession) close() {
+	s.metadata.State = SessionStateClosed
+	s.clearSignalingData()
+	s.notifyStateChange()
 }
 
 func (s *storedSession) clearSignalingData() {
@@ -221,10 +231,7 @@ func (s *SessionStore) lookupLocked(sessionID string, identity SessionIdentity) 
 		return nil, err
 	}
 	now := s.clock.Now()
-	if s.deleteExpiredLocked(sessionID, now) {
-		if stored.metadata.State != SessionStateClosed {
-			stored.metadata.State = SessionStateExpired
-		}
+	if s.deleteExpiredLocked(stored.metadata.ID, now) {
 		return nil, ErrSessionExpired
 	}
 	if stored.metadata.State == SessionStateClosed {

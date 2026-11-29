@@ -186,6 +186,13 @@ multica.example.com {
         }
     }
 
+    @applications path /app/* /api/daemon/runtimes/*/applications/tunnel/control /api/daemon/runtimes/*/applications/tunnel/data
+    handle @applications {
+        reverse_proxy 127.0.0.1:8080 {
+            flush_interval -1
+        }
+    }
+
     # Everything else goes to the frontend, which forwards API and login requests
     handle {
         reverse_proxy 127.0.0.1:3000

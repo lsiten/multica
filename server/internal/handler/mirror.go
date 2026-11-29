@@ -21,11 +21,13 @@ type createMirrorSessionRequest struct {
 	Transport        string                            `json:"transport,omitempty"`
 	Source           *protocol.MirrorSource            `json:"source,omitempty"`
 	SourceGeneration string                            `json:"source_generation,omitempty"`
+	TaskID           string                            `json:"task_id,omitempty"`
 	VideoProfile     string                            `json:"video_profile,omitempty"`
 	Offer            protocol.MirrorSessionDescription `json:"offer"`
 }
 
 type mirrorSessionResponse struct {
+	TaskID      string                      `json:"task_id,omitempty"`
 	ViewerGrant *protocol.MirrorViewerGrant `json:"viewer_grant,omitempty"`
 	mirror.SessionMetadata
 	Answer    *protocol.MirrorSessionDescription `json:"answer,omitempty"`
@@ -127,47 +129,11 @@ func (h *Handler) CreateMirrorSession(w http.ResponseWriter, r *http.Request) {
 	h.recordMirrorEvent(r.Context(), rt.WorkspaceID, rt.ID, mirrorRuntimeNoticeName(rt),
 		mirrorEventSessionStarted, "", strings.TrimSpace(req.ViewerID))
 	writeJSON(w, http.StatusCreated, mirrorSessionResponse{
+		TaskID:          req.TaskID,
 		SessionMetadata: session.Metadata(),
 		ViewerGrant:     payload.ViewerGrant,
 		ICEConfig:       icePlan.Protocol(),
 	})
-}
-
-func (h *Handler) GetMirrorSession(w http.ResponseWriter, r *http.Request) {
-	runtimeID := chi.URLParam(r, "runtimeId")
-	rt, _, ok := h.requireRuntimeReadAccess(w, r, "mirror_session_status", runtimeID)
-	if !ok {
-		return
-	}
-	metadata, err := h.MirrorSessions.MetadataByID(r.Context(), chi.URLParam(r, "sessionId"))
-	if err != nil {
-		h.writeMirrorSessionError(w, err)
-		return
-	}
-	if metadata.RuntimeID != runtimeID || metadata.UserID != requestUserID(r) {
-		writeError(w, http.StatusNotFound, "mirror session not found")
-		return
-	}
-	icePlan, ok := h.runtimeMirrorPlan(w, r, rt)
-	if !ok {
-		return
-	}
-	response := mirrorSessionResponse{SessionMetadata: metadata, ICEConfig: icePlan.Protocol()}
-	if record, err := h.MirrorGrants.Lookup(metadata.ID, metadata.UserID, metadata.RuntimeID, time.Now()); err == nil {
-		response.ViewerGrant = &record.Grant
-	}
-	if metadata.State == mirror.SessionStateAnswered {
-		answer, answerErr := h.MirrorSessions.Answer(r.Context(), metadata.ID, mirror.SessionIdentity{
-			WorkspaceID: metadata.WorkspaceID, RuntimeID: metadata.RuntimeID, UserID: metadata.UserID,
-			DaemonID: metadata.DaemonID, ViewerID: metadata.ViewerID,
-		})
-		if answerErr != nil {
-			h.writeMirrorSessionError(w, answerErr)
-			return
-		}
-		response.Answer = &answer
-	}
-	writeJSON(w, http.StatusOK, response)
 }
 
 func (h *Handler) CloseMirrorSession(w http.ResponseWriter, r *http.Request) {

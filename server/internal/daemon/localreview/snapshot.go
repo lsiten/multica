@@ -53,18 +53,31 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 
 // git disables external diff helpers and optional index writes during inspection.
 func git(ctx context.Context, path string, args ...string) (string, error) {
+	return runGit(ctx, gitCommand{path: path, args: args, literalPaths: "1"})
+}
+
+type gitCommand struct {
+	path, literalPaths string
+	args               []string
+}
+
+func runGit(ctx context.Context, command gitCommand) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	options := []string{"--no-pager", "-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-C", path}
+	args := command.args
+	options := []string{"--no-pager", "-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-C", command.path}
 	if len(args) > 0 && (args[0] == "status" || args[0] == "diff") {
-		filters, err := InspectionFilterOptions(ctx, path)
+		filters, err := InspectionFilterOptions(ctx, command.path)
 		if err != nil {
 			return "", err
 		}
 		options = append(options, filters...)
 	}
 	cmd := exec.CommandContext(ctx, "git", append(options, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_LITERAL_PATHSPECS=1", "GIT_NO_REPLACE_OBJECTS=1")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_LITERAL_PATHSPECS="+command.literalPaths, "GIT_NO_REPLACE_OBJECTS=1")
+	if command.literalPaths == "0" {
+		cmd.Env = append(cmd.Env, "GIT_GLOB_PATHSPECS=0", "GIT_NOGLOB_PATHSPECS=0", "GIT_ICASE_PATHSPECS=0")
+	}
 	out, stderr := &boundedOutput{}, &boundedOutput{}
 	cmd.Stdout, cmd.Stderr = out, stderr
 	if err := cmd.Run(); err != nil {
@@ -138,7 +151,7 @@ func Read(ctx context.Context, path, target string) (Snapshot, error) {
 	if s.Base, err = trimmed(ctx, path, "merge-base", s.Head, s.TargetHead); err != nil {
 		return s, errors.New("branches have no common ancestor")
 	}
-	status, err := git(ctx, path, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	status, err := gitWithHandoffExcluded(ctx, path, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil {
 		return s, err
 	}
@@ -146,7 +159,7 @@ func Read(ctx context.Context, path, target string) (Snapshot, error) {
 	if s.Commits, err = git(ctx, path, "log", "--format=%H %s", s.TargetHead+".."+s.Head); err != nil {
 		return s, err
 	}
-	names, err := git(ctx, path, "diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", s.Base, "--")
+	names, err := gitWithHandoffExcluded(ctx, path, "diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", s.Base)
 	if err != nil {
 		return s, err
 	}
@@ -167,7 +180,7 @@ func Read(ctx context.Context, path, target string) (Snapshot, error) {
 		s.Files = append(s.Files, File{Path: name, Status: "tracked", Patch: patch})
 		seen[name] = true
 	}
-	untracked, err := git(ctx, path, "ls-files", "--others", "--exclude-standard", "-z")
+	untracked, err := gitWithHandoffExcluded(ctx, path, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return s, err
 	}

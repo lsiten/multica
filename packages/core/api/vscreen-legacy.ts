@@ -2,6 +2,7 @@ import type {
   CreateMirrorSessionRequest,
   MirrorICEConfig,
   MirrorSessionResponse,
+  MirrorSessionStatusOptions,
 } from "../types/mirror";
 import type { VscreenScope } from "../types/vscreen";
 import { parseWithFallback } from "./schema";
@@ -79,10 +80,11 @@ export function createVscreenLegacyApi(
     async getSession(viewer: {
       readonly sessionId: string;
       readonly viewerId: string;
-    }) {
+    }, options?: MirrorSessionStatusOptions) {
       return parseSession(
         await request(
-          `/mirror/sessions/${encodeURIComponent(viewer.sessionId)}`,
+          `/mirror/sessions/${encodeURIComponent(viewer.sessionId)}${options?.waitForAnswer ? "?wait_for_answer=1" : ""}`,
+          { signal: options?.signal },
         ),
         viewer,
       );

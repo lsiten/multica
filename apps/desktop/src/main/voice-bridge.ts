@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { writeFile, rename, rm } from "node:fs/promises";
 import { z } from "zod";
+import type { LocalVoiceStatus } from "@multica/core/platform";
 import { VoiceTranscriptionError } from "./voice-error";
 
 const MAX_AUDIO_BYTES = 512 * 1024;
@@ -13,13 +14,25 @@ const AudioRequest = z.object({
 export type VoiceBridgeAudio = { readonly mimeType: string; readonly bytes: Buffer; readonly language?: string };
 export type VoiceBridgeTranscribe = (audio: VoiceBridgeAudio, signal: AbortSignal) => Promise<string>;
 
-export async function startVoiceBridge(descriptorPath: string, transcribe: VoiceBridgeTranscribe) {
+export async function startVoiceBridge(
+  descriptorPath: string,
+  transcribe: VoiceBridgeTranscribe,
+  readStatus?: () => LocalVoiceStatus | { readonly phase: "busy" },
+) {
   const token = randomBytes(32).toString("hex");
   let active = false;
   const lifetime = new AbortController();
   const server = createServer(async (request, response) => {
     response.setHeader("Cache-Control", "no-store");
-    if (request.method !== "POST" || request.url !== "/transcribe" || request.headers.origin || request.headers.authorization !== `Bearer ${token}`) {
+    if (request.headers.origin || request.headers.authorization !== `Bearer ${token}`) {
+      response.writeHead(403).end(); return;
+    }
+    if (request.method === "GET" && request.url === "/status" && readStatus) {
+      response.setHeader("Content-Type", "application/json");
+      response.end(JSON.stringify(active ? { phase: "busy" } : readStatus()));
+      return;
+    }
+    if (request.method !== "POST" || request.url !== "/transcribe") {
       response.writeHead(403).end(); return;
     }
     if (active) { response.writeHead(429).end(); return; }
@@ -63,7 +76,7 @@ export async function startVoiceBridge(descriptorPath: string, transcribe: Voice
   if (!address || typeof address === "string") throw new Error("Voice bridge address unavailable");
   const temporaryPath = `${descriptorPath}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temporaryPath, JSON.stringify({ url: `http://127.0.0.1:${address.port}/transcribe`, token }), { mode: 0o600 });
+    await writeFile(temporaryPath, JSON.stringify({ url: `http://127.0.0.1:${address.port}/transcribe`, token, status_v1: readStatus !== undefined }), { mode: 0o600 });
     await rename(temporaryPath, descriptorPath);
   } catch (error) {
     server.close();

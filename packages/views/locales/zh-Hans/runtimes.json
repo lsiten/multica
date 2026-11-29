@@ -1,4 +1,25 @@
 {
+  "task_preview": {
+    "waiting_for_device": "正在等待测试设备",
+    "scenario_step": "第 {{index}}／{{total}} 步 · {{action}}",
+    "sandbox_desktop": "正在操作 Linux 沙箱",
+    "screenshot_time": "{{time}} 的截图",
+    "follow": "跟随智能体",
+    "clicking": "正在点击控件",
+    "typing": "正在输入文字",
+    "inspecting": "正在检查界面",
+    "scrolling": "正在滚动",
+    "web": "正在检查网页",
+    "device": "正在运行设备测试",
+    "open": "查看操作",
+    "source": "选择预览",
+    "expand": "放大预览",
+    "shrink": "缩小预览",
+    "close": "关闭预览",
+    "unavailable": "预览不可用",
+    "connecting": "正在连接...",
+    "desktop": "智能体桌面"
+  },
   "actions": {
     "rename_issue": "Rename issue",
     "status": "Status",

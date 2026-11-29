@@ -43,6 +43,7 @@ import {
   View,
 } from "react-native";
 import { router, useFocusEffect, useIsFocused, useLocalSearchParams } from "expo-router";
+import { useMobileChatTaskPreviews } from "@/components/issue/task-operation-preview";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   Agent,
@@ -230,6 +231,7 @@ export default function ChatTab() {
   const isArchived = activeSession?.status === "archived";
   const runtimeBound =
     currentAgent !== null && isAgentRuntimeBound(currentAgent);
+  useMobileChatTaskPreviews(wsId, activeSessionId, visibleMessages, pendingTask, activeSession?.title);
   const sending = !!pendingTask?.task_id;
 
   // ── Drafts ─────────────────────────────────────────────────────────────
@@ -548,6 +550,9 @@ export default function ChatTab() {
         right={
           <ChatSessionActions
             showMore={!!activeSession}
+            filesSession={wsSlug && activeSession?.workspace_id === wsId
+              ? { workspace: wsSlug, sessionId: activeSession.id }
+              : undefined}
             onMorePress={handleDeleteActive}
             onNewPress={handleNewChat}
           />

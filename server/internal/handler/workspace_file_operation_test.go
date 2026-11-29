@@ -24,17 +24,18 @@ func TestFileOperationForwardingRequiresAuthoritativeReceipts(t *testing.T) {
 	for index, tc := range []struct {
 		name              string
 		rejected, unknown bool
-		wantCode          string
+		wantCode, reason  string
 		page              string
 		wantStatus        int
 	}{
-		{"known refusal", true, false, "workspace_file_operation_rejected", "", http.StatusConflict},
-		{"unknown effects", true, true, "", "", http.StatusConflict},
-		{"unclassified error", false, false, "", "", http.StatusConflict},
-		{"matching receipt", false, false, "", `{"kind":"file_operation","command_id":"create-note","operation":"create_file","path":"note.md","directory":false}`, http.StatusOK},
-		{"unadmitted receipt", false, false, "", `{"kind":"file_operation","command_id":"create-note","operation_id":"forged-admission","operation":"create_file","path":"note.md","directory":false}`, http.StatusBadGateway},
-		{"unknown effects with completed page", false, true, "", `{"kind":"file_operation","command_id":"create-note","operation":"create_file","path":"note.md","directory":false}`, http.StatusBadGateway},
-		{"no effects with completed page", true, false, "", `{"kind":"file_operation","command_id":"create-note","operation":"create_file","path":"note.md","directory":false}`, http.StatusBadGateway},
+		{"known refusal", true, false, "workspace_file_operation_rejected", "", "", http.StatusConflict},
+		{"occupied destination", true, false, "workspace_file_operation_rejected", "destination_exists", "", http.StatusConflict},
+		{"unknown effects", true, true, "", "", "", http.StatusConflict},
+		{"unclassified error", false, false, "", "", "", http.StatusConflict},
+		{"matching receipt", false, false, "", "", `{"kind":"file_operation","command_id":"create-note","operation":"create_file","path":"note.md","directory":false}`, http.StatusOK},
+		{"unadmitted receipt", false, false, "", "", `{"kind":"file_operation","command_id":"create-note","operation_id":"forged-admission","operation":"create_file","path":"note.md","directory":false}`, http.StatusBadGateway},
+		{"unknown effects with completed page", false, true, "", "", `{"kind":"file_operation","command_id":"create-note","operation":"create_file","path":"note.md","directory":false}`, http.StatusBadGateway},
+		{"no effects with completed page", true, false, "", "", `{"kind":"file_operation","command_id":"create-note","operation":"create_file","path":"note.md","directory":false}`, http.StatusBadGateway},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := fmt.Sprintf("/fixture/files/%d", index)
@@ -56,7 +57,7 @@ func TestFileOperationForwardingRequiresAuthoritativeReceipts(t *testing.T) {
 						return
 					case <-ticker.C:
 					}
-					command := testHandler.localReviewRelay.claim(testWorkspaceID, runtime)
+					command := testHandler.localReviewRelay.claim(testWorkspaceID, runtime).Command
 					if command == nil {
 						continue
 					}
@@ -69,6 +70,7 @@ func TestFileOperationForwardingRequiresAuthoritativeReceipts(t *testing.T) {
 						continue
 					}
 					result := protocol.LocalReviewResult{ClaimToken: command.ClaimToken, Page: []byte(tc.page), FileOperationRejected: tc.rejected, EffectsUnknown: tc.unknown}
+					result.FileOperationDestinationExists = tc.reason != "" || tc.unknown
 					if tc.page == "" {
 						result.Error = "fixture refusal"
 					} else if tc.name != "unadmitted receipt" {
@@ -91,18 +93,26 @@ func TestFileOperationForwardingRequiresAuthoritativeReceipts(t *testing.T) {
 				}
 			}()
 			var response struct {
-				Code string `json:"code"`
+				Code   string `json:"code"`
+				Reason string `json:"reason"`
 			}
 			testutil.Call(t, testHandler.ForwardLocalReview, request).Want(tc.wantStatus).JSON(&response)
 			<-done
 			if response.Code != tc.wantCode {
 				t.Fatalf("refusal code %q, want %q", response.Code, tc.wantCode)
 			}
-			if tc.name == "matching receipt" {
+			if response.Reason != tc.reason {
+				t.Fatalf("refusal reason %q, want %q", response.Reason, tc.reason)
+			}
+			if tc.name == "matching receipt" || tc.reason != "" {
 				replay := withChatTestWorkspaceCtx(t, newRequest(http.MethodPost, "/execute", protocol.LocalReviewCommand{TaskID: task, RuntimeID: runtime, Path: root, Action: "file_operation", CommandID: "create-note", FileOperation: &protocol.WorkspaceFileOperation{Kind: protocol.WorkspaceCreateFile, Path: "note.md"}}))
 				replayContext, cancelReplay := context.WithTimeout(replay.Context(), 2*time.Second)
 				defer cancelReplay()
-				testutil.Call(t, testHandler.ForwardLocalReview, replay.WithContext(replayContext)).Want(http.StatusOK)
+				response.Reason = ""
+				testutil.Call(t, testHandler.ForwardLocalReview, replay.WithContext(replayContext)).Want(tc.wantStatus).JSON(&response)
+				if response.Reason != tc.reason {
+					t.Fatalf("replayed refusal reason %q, want %q", response.Reason, tc.reason)
+				}
 				if replayContext.Err() != nil {
 					t.Fatal("completed replay waited for an offline runtime")
 				}

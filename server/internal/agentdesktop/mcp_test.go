@@ -23,7 +23,7 @@ func TestForwardClientMessagesRejectsUnapprovedHighRiskCall(t *testing.T) {
 	var output, child bytes.Buffer
 	approver := &approvalStub{err: errApprovalDenied}
 
-	err := forwardClientMessages(context.Background(), input, &output, &child, approver, false)
+	err := forwardClientMessages(context.Background(), input, &output, &child, approver, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestForwardClientMessagesForwardsApprovedHighRiskCall(t *testing.T) {
 	request := `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"desktop_clipboard_clear","arguments":{}}}`
 	var output, child bytes.Buffer
 
-	err := forwardClientMessages(context.Background(), strings.NewReader(request+"\n"), &output, &child, &approvalStub{}, false)
+	err := forwardClientMessages(context.Background(), strings.NewReader(request+"\n"), &output, &child, &approvalStub{}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestForwardClientMessagesKeepsObservationDirect(t *testing.T) {
 	var output, child bytes.Buffer
 	approver := &approvalStub{err: errors.New("must not be called")}
 
-	err := forwardClientMessages(context.Background(), strings.NewReader(request+"\n"), &output, &child, approver, false)
+	err := forwardClientMessages(context.Background(), strings.NewReader(request+"\n"), &output, &child, approver, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

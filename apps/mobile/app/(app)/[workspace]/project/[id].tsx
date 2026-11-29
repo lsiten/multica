@@ -242,6 +242,13 @@ export default function ProjectDetail() {
           />
           <ProjectResourcesSection
             projectId={id}
+            onOpenDirectory={(resourceId) => {
+              if (wsSlug)
+                router.push({
+                  pathname: "/[workspace]/project/[id]/files/[resourceId]",
+                  params: { workspace: wsSlug, id, resourceId },
+                });
+            }}
             onAdd={() => {
               if (wsSlug)
                 router.push({

@@ -1,12 +1,6 @@
 /**
- * Project resources section. Read-mostly list of typed external pointers
- * (today: GitHub repos). Tap a row to open the URL in the system browser.
- * Long-press for delete (Pressable's onLongPress).
- *
- * Schema-tolerant by design — `resource_ref` is typed `unknown` in the
- * mobile schema (server may extend the shape per resource_type). We narrow
- * via `getRepoUrl()` only when the dispatch knows the type, so a future
- * resource_type renders as a generic row with the label instead of crashing.
+ * GitHub rows open the system browser. Local directory rows open the native
+ * file browser. Long-press detaches a resource.
  */
 import { ActivityIndicator, Alert, Linking, Pressable, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
@@ -17,6 +11,7 @@ import type {
 } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
 import { projectResourcesOptions } from "@/data/queries/projects";
+import { projectDirectoryReference } from "@/data/project-directory";
 import { useDeleteProjectResource } from "@/data/mutations/projects";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { useColorScheme } from "@/lib/use-color-scheme";
@@ -26,9 +21,10 @@ import { useT } from "@/lib/i18n";
 interface Props {
   projectId: string;
   onAdd: () => void;
+  onOpenDirectory: (resourceId: string) => void;
 }
 
-export function ProjectResourcesSection({ projectId, onAdd }: Props) {
+export function ProjectResourcesSection({ projectId, onAdd, onOpenDirectory }: Props) {
   const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const { t } = useT("projects");
   const { data: resources, isLoading } = useQuery(
@@ -36,6 +32,10 @@ export function ProjectResourcesSection({ projectId, onAdd }: Props) {
   );
 
   const onOpen = async (resource: ProjectResource) => {
+    if (resource.resource_type === "local_directory") {
+      onOpenDirectory(resource.id);
+      return;
+    }
     const url = getResourceUrl(resource);
     if (!url) return;
     const canOpen = await Linking.canOpenURL(url);
@@ -86,12 +86,17 @@ function ResourceRow({
 }) {
   const { colorScheme } = useColorScheme();
   const { t } = useT("projects");
+  const directory = projectDirectoryReference(resource);
+  const description = resource.resource_type === "local_directory"
+    ? directory?.local_path ?? t("resources.local_directory")
+    : describeResource(resource);
+  const label = resource.label || directory?.label;
   const remove = useDeleteProjectResource(resource.project_id);
   const onLongPress = () => {
     if (remove.isPending) return;
     Alert.alert(
       t("resources.detach_title"),
-      describeResource(resource),
+      description,
       [
         { text: t("common:actions.cancel"), style: "cancel" },
         {
@@ -106,6 +111,7 @@ function ResourceRow({
     <Pressable
       onPress={onPress}
       onLongPress={onLongPress}
+      accessibilityRole="button"
       disabled={remove.isPending}
       accessibilityState={{ disabled: remove.isPending, busy: remove.isPending }}
       delayLongPress={400}
@@ -122,11 +128,11 @@ function ResourceRow({
       )}
       <View className="flex-1">
         <Text className="text-sm text-foreground" numberOfLines={1}>
-          {resource.label ?? describeResource(resource)}
+          {label || description}
         </Text>
-        {resource.label ? (
+        {label ? (
           <Text className="text-xs text-muted-foreground" numberOfLines={1}>
-            {describeResource(resource)}
+            {description}
           </Text>
         ) : null}
         {/* Its own line rather than appended to the URL: a custom label already
@@ -151,6 +157,7 @@ function ResourceRow({
 
 function iconFor(type: string): keyof typeof Ionicons.glyphMap {
   if (type === "github_repo") return "logo-github";
+  if (type === "local_directory") return "folder-outline";
   return "link-outline";
 }
 

@@ -23,6 +23,7 @@
   "kind": "Type",
   "service": "Service application",
   "composition": "Composition",
+  "tunnel_state": "Túnel de la aplicación",
   "unknown": "Unknown",
   "actor_types": {
     "member": "Miembro",

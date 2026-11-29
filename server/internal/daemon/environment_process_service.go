@@ -121,10 +121,22 @@ func RunEnvironmentService(ctx context.Context, b runtimeproc.Bootstrap) error {
 	defer lock.Close()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	d := &Daemon{environmentServiceOwner: true, envRootBusyWait: 15 * time.Second, cfg: Config{ServerBaseURL: b.Identity.Scope.Backend, DaemonID: b.Identity.Scope.DaemonID, Profile: b.Identity.Scope.Profile}, logger: logger, workspaces: map[string]*workspaceState{}, runtimeIndex: map[string]Runtime{}, localPathLocks: NewLocalPathLocker(), activeStores: map[string]int{}, deletingStores: map[string]bool{}, activeEnvRoots: map[string]int{}, deletingEnvRoots: map[string]bool{}}
+	ownerRoot := filepath.Dir(runtimeproc.RecordPath(b.Root, b.Identity.Scope))
+	d.workspaceHandoffReceipts.root = filepath.Join(ownerRoot, "handoff-receipts")
+	d.workspaceReceiveOwner = b.Identity.InstanceID
+	d.workspaceReceiveJournal.staging = workspaceHandoffReceipts{root: filepath.Join(ownerRoot, "receive-staging"), keepFor: -1, maxBytes: 128 << 10}
+	d.workspaceReceiveJournal.publication = workspaceHandoffReceipts{root: filepath.Join(ownerRoot, "receive-publication"), keepFor: -1}
+	d.workspaceAtomicMoveProofs.root = filepath.Join(ownerRoot, "atomic-move-proofs")
+	d.workspaceAtomicMoveProofs.keepFor = 7 * 24 * time.Hour
+	d.workspaceGitHandoffStageRoot = filepath.Join(ownerRoot, workspaceGitHandoffStagingDir)
+	if err := reclaimWorkspaceGitHandoffStaging(d.workspaceGitHandoffStageRoot); err != nil {
+		logger.Warn("workspace Git handoff staging cleanup failed", "error", err)
+	}
 	d.activeStoresCond = sync.NewCond(&d.activeStoresMu)
 	d.activeEnvRootsCond = sync.NewCond(&d.activeEnvRootsMu)
 	life, cancel := context.WithCancel(ctx)
 	defer cancel()
+	d.rootCtx = life
 	owner := &environmentProcessService{bootstrap: b, daemon: d, life: life, cancel: cancel}
 	defer owner.shutdown(context.Background())
 	service, err := runtimeproc.NewService(runtimeproc.Config{Bootstrap: b, DetachMutations: true, ReconcileMutation: owner.reconcileMutation, Capabilities: []string{"environment.bind", "environment.local", "cache.sync", "cache.coauthor", "cache.checkout", "physical.prepare", "physical.recover_handoff", "physical.begin_task", "physical.root_confirm", "physical.root_claim", "physical.select", "physical.attach", "physical.abort", "physical.finish_begin", "physical_finish_confirm", "physical.verify_completion", "application.source", "review.run", "environment.operation", "environment.gc", "worktree-delivery.ack"}, ConcurrentCapabilities: []string{"physical_finish_confirm"}, ReadCapabilities: []string{"cache.lookup", "environment.inventory", "worktree-delivery.receipts", "review.read", "environment.command", "environment.mutation_scope"}, Handler: owner.mutate, ReadHandler: owner.read, Shutdown: owner.shutdown})
@@ -242,10 +254,11 @@ func (s *environmentProcessService) bind(binding environmentProcessBinding) erro
 	// both read the maps, so ordering them after the map assignment closes the
 	// partial-initialization window for both.
 	if firstBind && s.life != nil {
-		s.workers.Add(3)
+		s.workers.Add(4)
 		go func() { defer s.workers.Done(); s.daemon.gcLoop(s.life) }()
 		go func() { defer s.workers.Done(); s.daemon.environments.run(s.life) }()
 		go func() { defer s.workers.Done(); s.daemon.environmentRecycleLoop(s.life) }()
+		go func() { defer s.workers.Done(); s.daemon.workspaceReceiveReclaimLoop(s.life) }()
 	}
 	return nil
 }

@@ -90,11 +90,12 @@ describe("useRealtimeSync — ws instance change", () => {
 
   it.each(["session-1", undefined])("refreshes the completed run's document bodies for session %s without invalidating other sessions", async (chatSessionId) => {
     const ws = createMockWs();
-    const fileKey = ["chat-workspace-file-content", "ws-1", "session-1", "file-1", "task-1"];
-    const otherFileKey = ["chat-workspace-file-content", "ws-1", "session-2", "file-2", "task-2"];
+    const fileKey = ["chat-workspace-file-content", "ws-1", { accountId: "user-1", sessionId: "session-1", documentId: "file-1" }, { task_id: "task-1" }];
+    const otherFileKey = ["chat-workspace-file-content", "ws-1", { accountId: "user-1", sessionId: "session-2", documentId: "file-2" }, { task_id: "task-2" }];
+    const registeredKey = ["chat-workspace-file-content", "ws-1", { accountId: "user-1" }, { task_id: "", project_resource_id: "registered" }];
     const currentKey = documentContentVersionKeys.current("ws-1", { kind: "issue", id: "issue-1" });
     const listKey = documentContentVersionKeys.list("ws-1", { kind: "issue", id: "issue-1" });
-    for (const key of [fileKey, otherFileKey, currentKey, listKey]) qc.setQueryData(key, "old body");
+    for (const key of [fileKey, otherFileKey, registeredKey, currentKey, listKey]) qc.setQueryData(key, "old body");
     const observer = new QueryObserver(qc, { queryKey: fileKey, queryFn: async () => "new body", staleTime: Infinity });
     const unsubscribe = observer.subscribe(() => {});
     renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
@@ -106,6 +107,7 @@ describe("useRealtimeSync — ws instance change", () => {
     expect(qc.getQueryState(currentKey)?.isInvalidated).toBe(true);
     expect(qc.getQueryState(listKey)?.isInvalidated).toBe(true);
     expect(qc.getQueryState(otherFileKey)?.isInvalidated).toBe(false);
+    expect(qc.getQueryState(registeredKey)?.isInvalidated).toBe(false);
   });
 
   it.each(["issue", "attachment"] as const)("refreshes only the committed %s document from a metadata event", async (kind) => {

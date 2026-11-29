@@ -17,12 +17,12 @@ export const vscreenKeys = {
     [...vscreenKeys.all(scope), "agent-desktop"] as const,
 };
 
-export function vscreenSourcesOptions(scope: VscreenScope) {
+export function vscreenSourcesOptions(scope: VscreenScope, pickerOpen = false) {
   return queryOptions({
     queryKey: vscreenKeys.sources(scope),
     queryFn: ({ signal }) => getApi().vscreen(scope).getSources(signal),
     staleTime: 0,
-    refetchInterval: 5_000,
+    refetchInterval: pickerOpen ? 5_000 : false,
     retry: false,
   });
 }

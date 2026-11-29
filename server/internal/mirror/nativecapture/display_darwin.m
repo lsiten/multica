@@ -3,6 +3,29 @@
 #import "display.h"
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#include <stdatomic.h>
+
+// The low bit marks a pending change. The remaining bits invalidate snapshots.
+static _Atomic(uint64_t) displayState;
+
+static void displayChanged(CGDirectDisplayID display,
+                           CGDisplayChangeSummaryFlags flags, void *info) {
+  uint64_t state = atomic_load(&displayState);
+  uint64_t pending = (flags & kCGDisplayBeginConfigurationFlag) != 0;
+  while (!atomic_compare_exchange_weak(&displayState, &state,
+                                       ((state & ~UINT64_C(1)) + 2) | pending)) {
+  }
+}
+
+int mmr_start_display_monitor(void) {
+  return CGDisplayRegisterReconfigurationCallback(displayChanged, NULL);
+}
+
+void mmr_stop_display_monitor(void) {
+  CGDisplayRemoveReconfigurationCallback(displayChanged, NULL);
+}
+
+uint64_t mmr_display_state(void) { return atomic_load(&displayState); }
 
 static int readDisplay(uint32_t display, MMRDisplay *out) {
   if (!CGDisplayIsOnline(display))

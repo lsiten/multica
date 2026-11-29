@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
@@ -51,7 +52,7 @@ func (h *Handler) resolveMirrorSource(
 func (h *Handler) configureMirrorGrant(w http.ResponseWriter, r *http.Request, rt db.AgentRuntime, req createMirrorSessionRequest, payload *protocol.MirrorOfferPayload) (string, bool) {
 	managed := runtimeHasCapability(rt.Metadata, protocol.DaemonCapabilityMirrorViewerGrantV1)
 	if !managed {
-		if req.ProtocolVersion > 1 || req.Source != nil || req.Transport != "" || req.SourceGeneration != "" {
+		if req.ProtocolVersion > 1 || req.Source != nil || req.Transport != "" || req.SourceGeneration != "" || req.TaskID != "" {
 			writeMirrorReason(w, http.StatusNotImplemented, "upgrade_required")
 			return "", false
 		}
@@ -70,7 +71,7 @@ func (h *Handler) configureMirrorGrant(w http.ResponseWriter, r *http.Request, r
 		writeMirrorReason(w, http.StatusBadRequest, "invalid_mirror_protocol")
 		return "", false
 	}
-	if req.ProtocolVersion != 2 && (req.Source != nil || req.Transport != "" || req.SourceGeneration != "") {
+	if req.ProtocolVersion != 2 && (req.Source != nil || req.Transport != "" || req.SourceGeneration != "" || req.TaskID != "") {
 		writeMirrorReason(w, http.StatusBadRequest, "invalid_mirror_protocol")
 		return "", false
 	}
@@ -114,7 +115,7 @@ func (h *Handler) configureMirrorGrant(w http.ResponseWriter, r *http.Request, r
 		expiry = credential.ExpiresAt
 	}
 	grant := protocol.MirrorViewerGrant{GrantID: uuid.NewString(), SessionID: payload.SessionID, WorkspaceID: payload.WorkspaceID, RuntimeID: payload.RuntimeID, UserID: payload.UserID, ViewerID: payload.ViewerID, NativeEpoch: selected.NativeEpoch, Source: selected.Source, SourceGeneration: selected.Generation, ExpiresAt: expiry}
-	record := mirror.ViewerGrantRecord{Grant: grant, DaemonID: payload.DaemonID, DaemonGeneration: catalog.DaemonGeneration, CredentialHash: credential.Hash, CredentialKind: credential.Kind, CredentialExpiry: credential.ExpiresAt, Legacy: req.ProtocolVersion != 2}
+	record := mirror.ViewerGrantRecord{Grant: grant, TaskID: req.TaskID, DaemonID: payload.DaemonID, DaemonGeneration: catalog.DaemonGeneration, CredentialHash: credential.Hash, CredentialKind: credential.Kind, CredentialExpiry: credential.ExpiresAt, Legacy: req.ProtocolVersion != 2}
 	if err := h.refreshViewerCredential(r.Context(), &record); err != nil {
 		writeMirrorReason(w, http.StatusForbidden, "viewer_revoked")
 		return "", false
@@ -157,7 +158,15 @@ func (h *Handler) RenewMirrorSession(w http.ResponseWriter, r *http.Request) {
 	}
 	renewed, err := h.renewViewerGrant(r.Context(), record)
 	if err != nil {
+		if viewerGrantCheckInterrupted(err) {
+			writeMirrorError(w, err)
+			return
+		}
 		h.revokeViewerGrant(record)
+		if errors.Is(err, errMirrorControlReplaced) {
+			writeMirrorReason(w, http.StatusConflict, "transport")
+			return
+		}
 		writeMirrorReason(w, http.StatusForbidden, "viewer_revoked")
 		return
 	}

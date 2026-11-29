@@ -18,7 +18,7 @@ func TestReviewStatusChecksCredentialRuntimeAndClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claim := testHandler.localReviewRelay.claim(testWorkspaceID, runtime)
+	claim := testHandler.localReviewRelay.claim(testWorkspaceID, runtime).Command
 	if claim == nil {
 		t.Fatal("missing claim")
 	}

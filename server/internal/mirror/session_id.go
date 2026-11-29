@@ -46,9 +46,6 @@ func (s *SessionStore) MetadataByID(ctx context.Context, sessionID string) (Sess
 	}
 	now := s.clock.Now()
 	if s.deleteExpiredLocked(sessionID, now) {
-		if stored.metadata.State != SessionStateClosed {
-			stored.metadata.State = SessionStateExpired
-		}
 		return SessionMetadata{}, ErrSessionExpired
 	}
 	if stored.metadata.State == SessionStateExpired {

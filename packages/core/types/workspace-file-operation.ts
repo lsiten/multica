@@ -6,8 +6,14 @@ export const workspaceFileOperationsCapabilitySchema = z.object({
   workspace_file_selection_supported: z.boolean().optional().catch(false),
 });
 
+export const workspaceFileOperationRejectionSchema = z.object({
+  code: z.enum(["workspace_file_operation_rejected", "workspace_file_unavailable", "workspace_file_directory_busy", "workspace_file_directory_changed"]),
+  reason: z.literal("destination_exists").optional().catch(undefined),
+});
+
 const PROTECTED_PARTS = new Set([".git", ".multica", ".task_owner", ".task_lock", ".review-runtime.json", ".local-review-cache"]);
-const operationPath = z.string().min(1).max(4096).refine((value) => !value.startsWith("/") && !/[\\\0:]/.test(value) && value.split("/").every((part) => !!part && part !== "." && part !== ".." && !/[. ]$/.test(part) && !PROTECTED_PARTS.has(part.toLowerCase())), "A relative working path is required");
+export const workspaceOperationPathSchema = z.string().min(1).max(4096).refine((value) => !value.startsWith("/") && !/[\\\0:]/.test(value) && value.split("/").every((part) => !!part && part !== "." && part !== ".." && !/[. ]$/.test(part) && !PROTECTED_PARTS.has(part.toLowerCase())), "A relative working path is required");
+const operationPath = workspaceOperationPathSchema;
 const createFileSchema = z.object({ kind: z.literal("create_file"), path: operationPath, content: z.string().refine((value) => new TextEncoder().encode(value).length <= 256 * 1024).optional() }).strict();
 const createDirectorySchema = z.object({ kind: z.literal("create_directory"), path: operationPath }).strict();
 export const workspaceFileCreationSchema = z.discriminatedUnion("kind", [createFileSchema, createDirectorySchema]);
@@ -44,10 +50,18 @@ export function parseWorkspaceTrashPage(input: { readonly path: string; readonly
   return page;
 }
 
-export function parseWorkspaceFileOperationResult(input: { readonly command_id?: string; readonly file_operation?: WorkspaceFileOperation }, raw: unknown): WorkspaceFileOperationResult {
+export function parseWorkspaceFileOperationResult(input: { readonly command_id?: string; readonly file_operation?: WorkspaceFileOperation; readonly project_resource_id?: string }, raw: unknown): WorkspaceFileOperationResult {
   const result = parseWithFallback<WorkspaceFileOperationResult | null>(raw, resultSchema, null, { endpoint: "POST /api/local-reviews/execute" });
   const operation = input.file_operation;
   if (!result || !operation || result.command_id !== input.command_id || result.operation !== operation.kind || result.path !== operation.path) throw new Error("File operation receipt does not match the request");
+  if (input.project_resource_id) {
+    if (!result.operation_id || !result.directory_id || result.directory_revision === undefined || !result.file_id) {
+      throw new Error("Project file operation receipt is missing its resource identity");
+    }
+    if ((operation.kind === "move" || operation.kind === "trash") && result.file_id !== operation.expected_file_id) {
+      throw new Error("Project file operation receipt identifies another file");
+    }
+  }
   let destination: string | undefined;
   let recovery: string | undefined;
   switch (operation.kind) {
@@ -64,4 +78,30 @@ export function parseWorkspaceFileOperationResult(input: { readonly command_id?:
   }
   if (result.destination !== destination || result.recovery_id !== recovery) throw new Error("File operation receipt identifies another file");
   return result;
+}
+
+function rootPath(path: string) {
+  return path.replaceAll("\\", "/").replace(/\/+$/, "") || "/";
+}
+
+function absolutePath(root: string, relative?: string) {
+  const directory = rootPath(root);
+  return relative ? directory.replace(/\/$/, "") + "/" + relative : directory;
+}
+
+type WorkspacePath = { readonly root: string; readonly relative?: string };
+
+function containsPath(parent: string, child: string) {
+  return parent === child || child.startsWith(parent === "/" ? parent : `${parent}/`);
+}
+
+export function workspacePathContains(parent: WorkspacePath, child: WorkspacePath) {
+  return containsPath(rootPath(absolutePath(parent.root, parent.relative)), rootPath(absolutePath(child.root, child.relative)));
+}
+
+// Match overlapping filesystem paths without treating a shared name prefix as a directory boundary.
+export function workspacePathsOverlap(first: WorkspacePath, second: WorkspacePath) {
+  const a = rootPath(absolutePath(first.root, first.relative));
+  const b = rootPath(absolutePath(second.root, second.relative));
+  return containsPath(a, b) || containsPath(b, a);
 }

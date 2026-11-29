@@ -3,9 +3,9 @@ package handler
 import (
 	"context"
 	"errors"
-	"github.com/jackc/pgx/v5"
 	"path"
 
+	"github.com/jackc/pgx/v5"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -40,37 +40,48 @@ func checkWorkspaceFileRead(ctx context.Context, q *db.Queries, directory worksp
 }
 
 func (h *Handler) captureWorkspaceFileRead(ctx context.Context, directory workspaceFileDirectory) (workspaceFileDirectory, error) {
+	directory, _, err := h.captureWorkspaceFileIdentity(ctx, directory, false)
+	return directory, err
+}
+
+func (h *Handler) captureWorkspaceHandoffSource(ctx context.Context, directory workspaceFileDirectory) (workspaceFileDirectory, bool, error) {
+	return h.captureWorkspaceFileIdentity(ctx, directory, true)
+}
+
+func (h *Handler) captureWorkspaceFileIdentity(ctx context.Context, directory workspaceFileDirectory, allowDirectory bool) (workspaceFileDirectory, bool, error) {
+	isDirectory := false
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
-		return directory, err
+		return directory, false, err
 	}
 	defer tx.Rollback(ctx)
 	q := h.Queries.WithTx(tx)
 	host, err := lockWorkspaceFileHost(ctx, q, directory)
 	if err != nil {
-		return directory, err
+		return directory, false, err
 	}
 	if err := checkWorkspaceFileRead(ctx, q, directory, host.Revision); err != nil {
-		return directory, err
+		return directory, false, err
 	}
 	if directory.expectedFileID != "" {
 		file, err := q.GetWorkspaceFileResource(ctx, db.GetWorkspaceFileResourceParams{WorkspaceID: directory.workspaceID, DirectoryKey: directory.key, ID: parseUUID(directory.expectedFileID)})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return directory, errWorkspaceFileUnavailable
+			return directory, false, errWorkspaceFileUnavailable
 		}
 		if err != nil {
-			return directory, err
+			return directory, false, err
 		}
-		if file.State != "active" || file.Directory {
-			return directory, errWorkspaceFileUnavailable
+		if file.State != "active" || file.Directory && !allowDirectory {
+			return directory, false, errWorkspaceFileUnavailable
 		}
 		directory.binding.RelativePath = file.RelativePath
+		isDirectory = file.Directory
 	} else if directory.binding.RelativePath != "" {
 		directory.identityAmbiguous, err = q.WorkspaceFilePathWasPublished(ctx, db.WorkspaceFilePathWasPublishedParams{WorkspaceID: directory.workspaceID, HostKey: directory.hostKey, AbsolutePath: path.Join(directory.root, directory.binding.RelativePath)})
 		if err != nil {
-			return directory, err
+			return directory, false, err
 		}
 	}
 	directory.readRevision = &host.Revision
-	return directory, tx.Commit(ctx)
+	return directory, isDirectory, tx.Commit(ctx)
 }

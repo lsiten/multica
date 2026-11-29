@@ -135,6 +135,7 @@ export interface MirrorViewerGrant {
 
 export interface VscreenMirrorRequest {
   readonly viewerId: string;
+  readonly taskId?: string;
   readonly offer: { readonly type: "offer"; readonly sdp: string };
   readonly binding: MirrorSourceBinding;
   readonly videoProfile?: MirrorVideoProfile;
@@ -181,6 +182,7 @@ export interface VscreenMirrorSession {
 /** The immutable session epoch and PTS describe video, never input proof. */
 export interface VscreenVideoMetadata {
   readonly type: "mirror:video-meta";
+  readonly playbackProbe?: true;
   readonly sourceBinding: MirrorSourceBinding;
   readonly geometryRevision: number;
   /** Nanoseconds can exceed JS integer precision; this value is diagnostic only. */

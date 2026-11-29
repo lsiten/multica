@@ -109,7 +109,7 @@ func TestWorkspaceFilePagesReplaceForgedIdentitiesAndKeepOpaqueMetadata(t *testi
 	}
 	result := protocol.LocalReviewResult{Page: page}
 
-	if err := testHandler.addWorkspaceFileIdentities(t.Context(), directory, "workspace_files", ".", &result); err != nil {
+	if err := testHandler.addWorkspaceFileIdentities(t.Context(), directory, protocol.LocalReviewCommand{Action: "workspace_files", RelativePath: "."}, &result); err != nil {
 		t.Fatal(err)
 	}
 

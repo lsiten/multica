@@ -270,6 +270,17 @@
     "error": "未知错误"
   },
   "runs": {
+    "e2e_reports": {
+      "skipped": "已跳过",
+      "step_kind": { "launch": "启动应用", "open": "打开页面", "click": "点击", "fill": "输入文字", "assert_text": "检查可见文本" },
+      "title": "E2E 报告",
+      "empty": "暂无已保存的报告",
+      "passed": "已通过",
+      "failed": "未通过",
+      "error": "发生错误",
+      "unknown": "未知",
+      "screenshot": "E2E 截图"
+    },
     "active": "进行中",
     "past": "历史",
     "title": "智能体运行",

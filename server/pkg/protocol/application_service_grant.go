@@ -11,12 +11,22 @@ import (
 const ApplicationServiceGrantCapability = "application-service-grants-v1"
 
 // ApplicationServiceGrantRequest rotates credential authority with an explicit CAS.
-// Both same-instance renewal and instance replacement advance generation; old
-// sockets close and in-flight application requests must not be blindly replayed.
+// Issuance advances generation. Routine expiry extension uses the renewal
+// request, which cannot change the grant's identity or operations.
 type ApplicationServiceGrantRequest struct {
 	ServiceInstanceID  string   `json:"service_instance_id"`
 	ExpectedGeneration int64    `json:"expected_generation"`
 	Operations         []string `json:"operations"`
+}
+
+type RenewApplicationServiceGrantRequest struct {
+	ServiceInstanceID string `json:"service_instance_id"`
+	Generation        int64  `json:"generation"`
+	Token             string `json:"token"`
+}
+
+type RenewApplicationServiceGrantResponse struct {
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // ApplicationServiceGrantState contains no secret and supports lost-issuance-ACK recovery.

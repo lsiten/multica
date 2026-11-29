@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"strings"
@@ -33,6 +34,43 @@ type peerClaims struct {
 	jwt.RegisteredClaims
 }
 
+type peerReply struct {
+	Ready bool   `json:"ready"`
+	Error string `json:"error,omitempty"`
+}
+
+func peerOpenFailure(err error) peerReply {
+	var reason string
+	switch {
+	case errors.Is(err, ErrOriginUnavailable):
+		reason = "origin_unreachable"
+	case errors.Is(err, ErrOverloaded):
+		reason = "overloaded"
+	case errors.Is(err, ErrAttachTimeout):
+		reason = "attach_timeout"
+	case errors.Is(err, ErrStreamRejected):
+		reason = "stream_rejected"
+	default:
+		reason = "offline"
+	}
+	return peerReply{Error: reason}
+}
+
+func (r peerReply) openError() error {
+	switch r.Error {
+	case "origin_unreachable":
+		return ErrOriginUnavailable
+	case "overloaded":
+		return ErrOverloaded
+	case "attach_timeout":
+		return ErrAttachTimeout
+	case "stream_rejected":
+		return ErrStreamRejected
+	default:
+		return ErrOffline
+	}
+}
+
 func (c *cluster) connectPeer(ctx context.Context, origin string, request peerRequest) (*Stream, error) {
 	raw, err := json.Marshal(request)
 	if err != nil {
@@ -52,17 +90,28 @@ func (c *cluster) connectPeer(ctx context.Context, origin string, request peerRe
 	if err != nil {
 		return nil, ErrOffline
 	}
+	stop := context.AfterFunc(ctx, func() { connection.Close() })
+	defer stop()
 	if err := connection.WriteMessage(websocket.TextMessage, raw); err != nil {
 		connection.Close()
 		return nil, err
 	}
 	connection.SetReadDeadline(time.Now().Add(15 * time.Second))
-	var reply struct {
-		Ready bool `json:"ready"`
-	}
-	if err := connection.ReadJSON(&reply); err != nil || !reply.Ready {
+	var reply peerReply
+	if err := connection.ReadJSON(&reply); err != nil {
 		connection.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, ErrOffline
+	}
+	if !reply.Ready {
+		connection.Close()
+		return nil, reply.openError()
+	}
+	if !stop() {
+		connection.Close()
+		return nil, ctx.Err()
 	}
 	connection.SetReadDeadline(time.Time{})
 	return NewStream(connection, nil), nil
@@ -108,13 +157,15 @@ func (h *Hub) ServePeer(w http.ResponseWriter, r *http.Request) {
 			connection.Close()
 			return
 		}
-		local, err := h.openLocal(r.Context(), request.Request)
+		local, err := h.openLocal(r.Context(), request.Request, "")
 		if err != nil {
+			connection.SetWriteDeadline(time.Now().Add(time.Second))
+			connection.WriteJSON(peerOpenFailure(err))
 			connection.Close()
 			return
 		}
 		defer local.Close()
-		if err := connection.WriteJSON(map[string]bool{"ready": true}); err != nil {
+		if err := connection.WriteJSON(peerReply{Ready: true}); err != nil {
 			connection.Close()
 			return
 		}
@@ -122,7 +173,7 @@ func (h *Hub) ServePeer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "attach":
-		if err := connection.WriteJSON(map[string]bool{"ready": true}); err != nil {
+		if err := connection.WriteJSON(peerReply{Ready: true}); err != nil {
 			connection.Close()
 			return
 		}
@@ -203,7 +254,7 @@ func (h *Hub) remoteOpen(ctx context.Context, request protocol.ApplicationTunnel
 		return nil, err
 	}
 	if current.Origin == h.cluster.origin {
-		return h.openLocal(ctx, request)
+		return h.openLocal(ctx, request, current.Epoch)
 	}
 	return h.cluster.connectPeer(ctx, current.Origin, peerRequest{Mode: "open", RuntimeID: request.RuntimeID, WorkspaceID: request.WorkspaceID, Request: request})
 }

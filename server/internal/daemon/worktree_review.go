@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/daemon/localreview"
@@ -51,19 +50,20 @@ func (d *Daemon) resolveReviewRoot(ctx context.Context, request worktreeReviewRe
 }
 
 func (d *Daemon) resolveBoundReviewDirectory(ctx context.Context, request worktreeReviewRequest, path string) (string, string, error) {
-	report, err := ScanDiskUsage(d.cfg.WorkspacesRoot, d.cfg.GCArtifactPatterns)
+	identity := execenv.EnvRootOwner{WorkspaceID: request.WorkspaceID, TaskID: request.TaskID}
+	candidates, err := execenv.TaskRootCandidates(ctx, d.cfg.WorkspacesRoot, identity)
 	if err != nil {
 		return "", "", err
 	}
-	for _, entry := range report.Tasks {
-		if ctx.Err() != nil {
-			return "", "", ctx.Err()
+	for _, root := range candidates {
+		if err := ctx.Err(); err != nil {
+			return "", "", err
 		}
-		owner, err := d.gcTaskDirOwner(entry.Path)
+		owner, err := d.gcTaskDirOwner(root)
 		if err != nil || owner.TaskID != request.TaskID || owner.WorkspaceID != request.WorkspaceID {
 			continue
 		}
-		binding, err := execenv.ReadReviewDirectory(entry.Path)
+		binding, err := execenv.ReadReviewDirectory(root)
 		if err != nil || binding.TaskID != owner.TaskID || binding.WorkspaceID != owner.WorkspaceID || !filepath.IsAbs(binding.Path) {
 			continue
 		}
@@ -72,13 +72,13 @@ func (d *Daemon) resolveBoundReviewDirectory(ctx context.Context, request worktr
 			continue
 		}
 		if binding.SourcePath == request.Path && binding.Commit != "" && binding.Branch != "" {
-			return canonical, entry.Path, nil
+			return canonical, root, nil
 		}
 		rel, err := filepath.Rel(canonical, path)
 		if err != nil || !filepath.IsLocal(rel) {
 			continue
 		}
-		return path, entry.Path, nil
+		return path, root, nil
 	}
 	archive := execenv.ReviewArchivePath(d.cfg.WorkspacesRoot, request.WorkspaceID, request.TaskID)
 	binding, err := execenv.ReadReviewDirectory(archive)
@@ -131,6 +131,10 @@ func (d *Daemon) reviewOperationHandler(forwarded bool) http.HandlerFunc {
 			http.Error(w, "invalid checkout read request", http.StatusBadRequest)
 			return
 		}
+		if !isReadReviewAction(request.Action) && request.Action != "edit" && request.Action != "merge_edit" && request.Action != "file_operation" {
+			http.Error(w, "unknown review action", http.StatusBadRequest)
+			return
+		}
 		if !forwarded && !isReadReviewAction(request.Action) && request.RuntimeID == "" {
 			http.Error(w, "runtime identity required for local decisions", http.StatusForbidden)
 			return
@@ -160,11 +164,16 @@ func (d *Daemon) reviewOperationHandler(forwarded bool) http.HandlerFunc {
 				return
 			}
 		}
+		localShallowDirectory := !forwarded && request.Action == "workspace_files" && request.Recursive != nil && !*request.Recursive
 		if !forwarded {
 			directoryTask, err := d.reviewDirectoryTask(r.Context(), request)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusForbidden)
 				return
+			}
+			if localShallowDirectory && request.RuntimeID != "" {
+				caller := workspaceDirectoryCaller{actorID: "local-runtime:" + request.RuntimeID, runtimeID: request.RuntimeID, taskID: request.TaskID}
+				r = r.WithContext(context.WithValue(r.Context(), workspaceDirectoryCallerKey{}, caller))
 			}
 			request.TaskID = directoryTask
 		}
@@ -187,40 +196,24 @@ func (d *Daemon) reviewOperationHandler(forwarded bool) http.HandlerFunc {
 			}
 			request.ActorID = "local-runtime:" + request.RuntimeID
 		}
-		if !forwarded && request.Action == "merge" {
-			if result, recovered := d.recoverRemoteMerge(r.Context(), request, ""); recovered {
-				if result.Error != "" {
-					http.Error(w, result.Error, http.StatusConflict)
-					return
-				}
-				if len(result.Page) > 0 {
-					w.Header().Set("Content-Type", "application/json")
-					if err := json.NewEncoder(w).Encode(result.Page); err != nil {
-						d.logger.Debug("local review recovery response interrupted", "error", err)
-					}
-					return
-				}
-				var response worktreeReviewResponse
-				if json.Unmarshal(result.Snapshot, &response.Snapshot) != nil || json.Unmarshal(result.Review, &response.Review) != nil {
-					http.Error(w, "cannot decode recovered review", http.StatusInternalServerError)
-					return
-				}
-				w.Header().Set("Content-Type", "application/json")
-				if err := json.NewEncoder(w).Encode(response); err != nil {
-					d.logger.Debug("local review recovery response interrupted", "error", err)
-				}
+		if gate := reviewRequestGate(request.Action, request.Recursive, request.SnapshotID); gate != nil {
+			if err := gate.Lock(r.Context()); err != nil {
+				http.Error(w, err.Error(), http.StatusRequestTimeout)
 				return
 			}
+			defer gate.Unlock()
 		}
-		if err := localReviewOperations.Lock(r.Context()); err != nil {
-			http.Error(w, err.Error(), http.StatusRequestTimeout)
-			return
-		}
-		defer localReviewOperations.Unlock()
 		path, root, err := d.resolveReviewRoot(r.Context(), request)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
+		}
+		if request.Action == "file_operation" && request.FileOperation != nil && request.FileOperation.ExpectedSHA256 != "" {
+			path, err = verifiedWorkspaceHandoffTrashPath(path, root, request.Path)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
+			}
 		}
 		if request.Scope == "checkout" {
 			checkout, err := d.checkoutReviewScope(r.Context(), pagedReviewContext{request: request, path: path, root: root})
@@ -230,15 +223,17 @@ func (d *Daemon) reviewOperationHandler(forwarded bool) http.HandlerFunc {
 			}
 			path, root = checkout.path, checkout.root
 		}
-		actorName := ""
 		if isPagedReviewRead(request.Action) {
 			d.pagedReviewRead(w, r, pagedReviewContext{request: request, path: path, root: root})
 			return
 		}
 		if request.Action == "branches" {
-			branches, branchErr := localreview.Branches(r.Context(), path)
+			var branches []string
+			var branchErr error
 			if request.Scope == "checkout" {
 				branches, branchErr = localreview.CheckoutReferences(r.Context(), path)
+			} else {
+				branches, branchErr = localreview.Branches(r.Context(), path)
 			}
 			if branchErr != nil {
 				http.Error(w, branchErr.Error(), http.StatusConflict)
@@ -262,7 +257,6 @@ func (d *Daemon) reviewOperationHandler(forwarded bool) http.HandlerFunc {
 				return
 			}
 			request.ActorID = "local-runtime:" + request.RuntimeID
-			actorName = "Local runtime owner"
 		}
 		if request.Action != "" && request.Action != "read" {
 			release, ok := d.reserveEnvRootForGC(root)
@@ -315,20 +309,8 @@ func (d *Daemon) reviewOperationHandler(forwarded bool) http.HandlerFunc {
 			}
 			defer unlock()
 		}
-		if protocol.IsLocalIndexMutation(request.Action) {
-			d.localIndexMutation(w, r, pagedReviewContext{request: request, path: path, root: root})
-			return
-		}
-		if request.Action == "merge_selected" {
-			d.selectedReviewMutation(w, r, pagedReviewContext{request: request, path: path, root: root})
-			return
-		}
 		if request.Action == "edit" || request.Action == "merge_edit" {
 			d.reviewEdit(w, r, pagedReviewContext{request: request, path: path, root: root})
-			return
-		}
-		if request.VersionID != "" && !isReadReviewAction(request.Action) {
-			d.pagedReviewDecision(w, r, pagedReviewDecisionContext{pagedReviewContext: pagedReviewContext{request: request, path: path, root: root}, actorName: actorName})
 			return
 		}
 		var snapshot localreview.Snapshot
@@ -346,93 +328,6 @@ func (d *Daemon) reviewOperationHandler(forwarded bool) http.HandlerFunc {
 		if err != nil {
 			http.Error(w, "cannot read review record", http.StatusInternalServerError)
 			return
-		}
-		if request.CommandID != "" && request.Action != "" && request.Action != "read" {
-			for _, event := range record.Events {
-				if event.CommandID != request.CommandID {
-					continue
-				}
-				if event.Kind != request.Action || event.SnapshotID != request.SnapshotID || event.Comment != request.Comment || event.ActorID != request.ActorID {
-					http.Error(w, "operation ID already used with different review data", http.StatusConflict)
-					return
-				}
-				request.Action = "read"
-				break
-			}
-		}
-		if request.Action != "" && request.Action != "read" {
-			if record.State == "merged" && record.SourceHead == snapshot.Head && !snapshot.Dirty {
-				http.Error(w, "this source revision is already merged", http.StatusConflict)
-				return
-			}
-			if snapshot.ID != request.SnapshotID {
-				http.Error(w, "changes have moved; reload and review again", http.StatusConflict)
-				return
-			}
-			if snapshot.Head == "" {
-				http.Error(w, "select a repository before reviewing", http.StatusConflict)
-				return
-			}
-			if record.SnapshotID != snapshot.ID {
-				record = localreview.Record{State: "draft", Events: record.Events}
-			}
-			record.SnapshotID, record.SourceHead = snapshot.ID, snapshot.Head
-			switch request.Action {
-			case "submit":
-				record.State = "open"
-			case "approve":
-				record.State = "approved"
-			case "request_changes":
-				record.State = "changes_requested"
-			case "merge":
-				if record.State != "approved" {
-					http.Error(w, "approve this snapshot before merging", http.StatusConflict)
-					return
-				}
-				if d.localPathLocks != nil {
-					target, e := localreview.TargetWorktree(r.Context(), snapshot.Path, snapshot.Target)
-					if e != nil {
-						http.Error(w, "cannot inspect target checkout", http.StatusConflict)
-						return
-					}
-					paths := []string{snapshot.Path}
-					if target != "" {
-						paths = append(paths, target)
-					}
-					unlockPaths, available := d.localPathLocks.guardReviewPaths(paths)
-					if !available {
-						http.Error(w, "another task is using the source or target repository", http.StatusConflict)
-						return
-					}
-					defer unlockPaths()
-				}
-				commit, e := localreview.MergePrepared(r.Context(), snapshot, func(commit string) error {
-					record.PreparedCommit, record.Snapshot = commit, &snapshot
-					record.CommandID = request.CommandID
-					record.PreparedRequest = &localreview.Event{
-						Kind: "merge", SnapshotID: snapshot.ID, CommandID: request.CommandID,
-						ActorID: request.ActorID, ActorName: actorName, Comment: request.Comment,
-						CreatedAt: time.Now().UTC(),
-					}
-					return localreview.SaveRecord(root, key, record)
-				})
-				if e != nil {
-					http.Error(w, e.Error(), http.StatusConflict)
-					return
-				}
-				record.State, record.MergedCommit = "merged", commit
-			default:
-				http.Error(w, "unknown review action", http.StatusBadRequest)
-				return
-			}
-			record.Comment = request.Comment
-			record.Events = append(record.Events, localreview.Event{
-				Kind: request.Action, SnapshotID: snapshot.ID, Comment: request.Comment, ActorID: request.ActorID, ActorName: actorName, CommandID: request.CommandID, CreatedAt: time.Now().UTC(),
-			})
-			if err := localreview.SaveRecord(root, key, record); err != nil {
-				http.Error(w, "review operation finished but record could not be saved; reload before retrying", http.StatusInternalServerError)
-				return
-			}
 		}
 		if record.SnapshotID != snapshot.ID && !(record.State == "merged" && record.SourceHead == snapshot.Head && !snapshot.Dirty) {
 			record = localreview.Record{SnapshotID: snapshot.ID, State: "draft", Events: record.Events}

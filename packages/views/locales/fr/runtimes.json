@@ -1,4 +1,25 @@
 {
+  "task_preview": {
+    "waiting_for_device": "En attente d’un appareil de test",
+    "scenario_step": "Étape {{index}} sur {{total}} · {{action}}",
+    "sandbox_desktop": "Exécution dans le bac à sable Linux",
+    "screenshot_time": "Capture à {{time}}",
+    "follow": "Suivre l’activité",
+    "clicking": "Clic sur une commande",
+    "typing": "Saisie de texte",
+    "inspecting": "Inspection de l’interface",
+    "scrolling": "Défilement",
+    "web": "Vérification de la page web",
+    "device": "Test en cours sur l’appareil",
+    "open": "Voir l’activité",
+    "source": "Choisir l’aperçu",
+    "expand": "Agrandir l’aperçu",
+    "shrink": "Réduire l’aperçu",
+    "close": "Fermer l’aperçu",
+    "unavailable": "Aperçu indisponible",
+    "connecting": "Connexion…",
+    "desktop": "Bureau de l’agent"
+  },
   "actions": {
     "rename_issue": "Rename issue",
     "status": "Status",

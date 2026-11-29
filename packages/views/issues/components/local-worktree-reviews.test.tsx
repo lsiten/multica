@@ -30,6 +30,7 @@ describe("remote worktree entry points", () => {
     expect(screen.queryByText(/\/remote\/worktree-a/)).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: "查看 Git 变更" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "查看 Git 变更" }));
+    fireEvent.click(await screen.findByRole("button", { name: "entry.ts" }));
     expect(await screen.findByText("+task-b-change")).toBeInTheDocument();
     expect(screen.getByRole("dialog")).toHaveTextContent("/remote/worktree-b");
   });
@@ -42,6 +43,7 @@ describe("remote worktree entry points", () => {
     if (!first) throw new Error("MR entry missing");
     await waitFor(() => expect(first).toBeEnabled());
     fireEvent.click(first);
+    fireEvent.click(await screen.findByRole("button", { name: "entry.ts" }));
     expect(await screen.findByText("+task-a-change")).toBeInTheDocument();
   });
 });

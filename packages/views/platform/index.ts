@@ -9,7 +9,6 @@ export {
   type WindowTitleBar,
 } from "./window-title-bar";
 export { openExternal } from "./open-external";
-export { canOpenLocalPath, openLocalPath } from "./open-local-path";
 export {
   isDesktopShell,
   pickDirectory,

@@ -18,6 +18,12 @@ export interface DocumentTextLocation {
   readonly offset: number;
   readonly text: string;
   readonly line: number;
+  readonly window?: {
+    readonly revision: string;
+    readonly byteOffset: number;
+    readonly matchOffset: number;
+    readonly column: number;
+  };
 }
 
 export interface DocumentRef {

@@ -23,6 +23,7 @@
   "kind": "유형",
   "service": "서비스 애플리케이션",
   "composition": "복합 애플리케이션",
+  "tunnel_state": "앱 터널",
   "unknown": "알 수 없음",
   "actor_types": {
     "member": "멤버",

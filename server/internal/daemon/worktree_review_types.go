@@ -13,8 +13,10 @@ type worktreeReviewRequest struct {
 	ProjectResourceID string                           `json:"project_resource_id,omitempty"`
 	GitScope          string                           `json:"git_scope,omitempty"`
 	CommitSHA         string                           `json:"commit_sha,omitempty"`
+	GitMetadataOnly   bool                             `json:"git_metadata_only,omitempty"`
 	Scope             string                           `json:"scope,omitempty"`
 	IndexID           string                           `json:"index_id,omitempty"`
+	IndexSide         protocol.LocalReviewIndexSide    `json:"index_side,omitempty"`
 	Branch            string                           `json:"branch,omitempty"`
 	Head              string                           `json:"head,omitempty"`
 	Message           string                           `json:"message,omitempty"`

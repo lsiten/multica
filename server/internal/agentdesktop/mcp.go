@@ -40,11 +40,19 @@ func forwardClientMessages(
 	childInput io.Writer,
 	approver desktopApprover,
 	headed bool,
+	mux *deviceToolMux,
 ) error {
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 64<<10), maxMCPMessageBytes)
 	for scanner.Scan() {
 		line := append([]byte(nil), scanner.Bytes()...)
+		handled, err := mux.forwardClientRequest(ctx, output, line)
+		if err != nil {
+			return err
+		}
+		if handled {
+			continue
+		}
 		request, ok := parseToolCall(line)
 		if ok {
 			requirement := approvalForToolCall(request.Params.Name, request.Params.Arguments)

@@ -191,6 +191,7 @@ uint32_t vs_capture_live_count(void) {return atomic_load(&liveCaptures);}
       for (SCWindow *window in content.windows) if ([ids containsObject:@(window.windowID)]) [windows addObject:window];
       if (windows.count != ids.count) { status = 3; dispatch_semaphore_signal(ready); return; }
       SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:windows];
+      [self->_encoder disableFrameReplay];
       [self->_stream updateContentFilter:filter completionHandler:^(NSError *updateError) {
         @synchronized(guard) { status = updateError ? 7 : 0; }
         dispatch_semaphore_signal(ready);

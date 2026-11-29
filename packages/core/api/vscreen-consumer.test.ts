@@ -88,6 +88,42 @@ describe("Vscreen viewer consumer boundary", () => {
     expect(result?.videoQuality).toBeUndefined();
     expect(result?.id).toBe("session-1");
   });
+  it.each([
+    { label: "an owned closure", state: "closed", user: scope.accountId, expected: "closed" },
+    { label: "another viewer's closure", state: "closed", user: "other-user", expected: null },
+    { label: "an answer without a grant", state: "answered", user: scope.accountId, expected: null },
+  ])("scopes the wait response for $label", async ({ state, user, expected }) => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ ...session, state, user_id: user, viewer_grant: undefined })),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const result = await new ApiClient(scope.backendIdentity).vscreen(scope)
+      .getMirrorSession(viewer(), { waitForAnswer: true });
+    expect(result?.state ?? null).toBe(expected);
+    expect(result?.answer).toBeUndefined();
+    expect(new URL(String(fetch.mock.calls[0]?.[0])).searchParams.get("wait_for_answer")).toBe("1");
+  });
+  it.each([
+    { viewerId: "viewer-1", state: "answered", grant: grantWire, expected: { state: "answered" } },
+    { viewerId: "viewer-1", state: "answered", grant: undefined, expected: null },
+    { viewerId: "foreign-viewer", state: "closed", grant: undefined, expected: null },
+    { viewerId: "viewer-1", state: "failed", grant: undefined, expected: { state: "failed", failureReason: "source_gone" } },
+  ])("scopes playback status for $viewerId in state $state", async ({ viewerId, state, grant, expected }) => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({
+      id: session.id, workspace_id: scope.workspaceId, runtime_id: scope.runtimeId,
+      user_id: scope.accountId, viewer_id: viewerId, state, viewer_grant: grant,
+      ...(state === "failed" && { failure_reason: "source_gone" }),
+    }));
+    vi.stubGlobal("fetch", fetch);
+
+    const result = await new ApiClient(scope.backendIdentity).vscreen(scope).getMirrorPlaybackStatus(viewer());
+
+    if (expected) expect(result).toMatchObject(expected);
+    else expect(result).toBeNull();
+    const query = new URL(String(fetch.mock.calls[0]?.[0])).searchParams;
+    expect(query.get("status_only")).toBe("1");
+    expect(query.get("wait_for_answer")).toBe("1");
+  });
   it("rejects an impossible H264 quality when the response exceeds the negotiated level", () => {
     // Given / When
     const result = parseVscreenMirrorSession(
@@ -201,20 +237,17 @@ describe("Legacy viewer scope", () => {
   });
   it("rejects a foreign legacy viewer response when the account changes", async () => {
     // Given
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn<typeof globalThis.fetch>()
-        .mockResolvedValue(
-          new Response(JSON.stringify({ ...session, user_id: "other" })),
-        ),
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ ...session, user_id: "other" })),
     );
+    vi.stubGlobal("fetch", fetch);
     // When
     const result = await new ApiClient(scope.backendIdentity)
       .vscreen(scope)
-      .legacy.getSession({ sessionId: "session-1", viewerId: "viewer-1" });
+      .legacy.getSession({ sessionId: "session-1", viewerId: "viewer-1" }, { waitForAnswer: true });
     // Then
     expect(result.id).toBe("");
+    expect(new URL(String(fetch.mock.calls[0]?.[0])).searchParams.get("wait_for_answer")).toBe("1");
   });
   it("invalidates captured v1 requests when the active account is replaced", async () => {
     // Given

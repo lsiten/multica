@@ -17,12 +17,14 @@ export function selectAdaptiveVideoProfile(input: {
   const loss = input.packetLossPercent ?? null;
   const fps = input.framesPerSecond ?? null;
   const target = input.targetFramesPerSecond ?? null;
+  // A still screen may produce no new frames while the transport stays healthy.
+  const decodingRatio = fps !== null && fps > 0 && target !== null && target > 0 ? fps / target : null;
   if (loss !== null && loss >= 8) return "saver";
-  if (fps !== null && fps < 10) return "saver";
+  if (decodingRatio !== null && decodingRatio < 1 / 3) return "saver";
   if (
     (rtt !== null && rtt > 180) ||
     (loss !== null && loss >= 3) ||
-    (fps !== null && fps < 18)
+    (decodingRatio !== null && decodingRatio < 0.6)
   ) {
     return "smooth";
   }
@@ -30,9 +32,8 @@ export function selectAdaptiveVideoProfile(input: {
     rtt !== null &&
     rtt <= 70 &&
     (loss === null || loss < 0.5) &&
-    fps !== null &&
-    target !== null &&
-    fps >= target * 0.95
+    decodingRatio !== null &&
+    decodingRatio >= 0.95
   ) {
     return "clear";
   }

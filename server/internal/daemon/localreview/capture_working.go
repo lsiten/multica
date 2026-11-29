@@ -12,6 +12,7 @@ import (
 type WorkingVersionRequest struct {
 	Path, Target string
 	indexBase    string
+	indexPath    string
 }
 
 // CaptureWorking pins the raw bytes the reviewer sees, including unstaged and
@@ -40,12 +41,12 @@ func (s *BlobStore) CaptureWorking(ctx context.Context, request WorkingVersionRe
 		header.Base, header.IndexTree = request.indexBase, request.indexBase
 	}
 	repository := header.Repository
-	status, err := git(ctx, repository, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	status, err := gitWithHandoffExcluded(ctx, repository, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil {
 		return version, err
 	}
 	header.Dirty = status != ""
-	raw, err := git(ctx, repository, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--no-ext-diff", "--no-textconv", header.Base, "--")
+	raw, err := gitWithHandoffPathspec(ctx, repository, request.indexPath, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--no-ext-diff", "--no-textconv", header.Base)
 	if err != nil {
 		return version, err
 	}
@@ -53,14 +54,14 @@ func (s *BlobStore) CaptureWorking(ctx context.Context, request WorkingVersionRe
 	if err != nil {
 		return version, err
 	}
-	stats, err := git(ctx, repository, "diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", header.Base, "--")
+	stats, err := gitWithHandoffPathspec(ctx, repository, request.indexPath, "diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", header.Base)
 	if err != nil {
 		return version, err
 	}
 	if err := applyVersionStats(files, stats); err != nil {
 		return version, err
 	}
-	untracked, err := git(ctx, repository, "ls-files", "--others", "--exclude-standard", "-z")
+	untracked, err := gitWithHandoffPathspec(ctx, repository, request.indexPath, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return version, err
 	}
@@ -91,6 +92,9 @@ func (s *BlobStore) CaptureWorking(ctx context.Context, request WorkingVersionRe
 	}
 	if len(files) > maxVersionFiles {
 		return version, ErrInvalidReviewVersion
+	}
+	if request.indexPath != "" && (len(files) != 1 || files[0].Path != request.indexPath) {
+		return version, ErrSnapshotContentChanged
 	}
 	root, err := os.OpenRoot(repository)
 	if err != nil {
@@ -126,7 +130,7 @@ func (s *BlobStore) CaptureWorking(ctx context.Context, request WorkingVersionRe
 			}
 		}
 	}
-	after, err := git(ctx, repository, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	after, err := gitWithHandoffExcluded(ctx, repository, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil {
 		return version, err
 	}

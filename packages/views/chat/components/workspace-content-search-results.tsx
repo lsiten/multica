@@ -13,7 +13,7 @@ export function WorkspaceContentSearchStatus({ search }: { readonly search: Cont
     <p role="status" className="flex items-center gap-2">{search.isFetching && <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />}{t(($) => $.doc_file_list.content_scanned, { count: search.scannedFiles })}</p>
     {search.isError ? <div role="alert">
       <p className="text-destructive">{t(($) => $.doc_file_list.search_failed)}</p>
-      <Button type="button" variant="outline" size="sm" onClick={() => void (search.data ? search.fetchNextPage() : search.refetch())}>{t(($) => $.doc_file_list.retry)}</Button>
+      <Button type="button" variant="outline" size="sm" onClick={() => void search.refetch()}>{t(($) => $.doc_file_list.retry)}</Button>
     </div> : search.hasNextPage && <Button type="button" variant="outline" size="sm" disabled={search.isFetching} onClick={() => void search.fetchNextPage()}>{t(($) => $.doc_file_list.continue_search)}</Button>}
     {!!search.failedFiles.length && <div role="alert">
       <p>{t(($) => $.doc_file_list.content_unreadable, { count: search.failedFiles.length })}</p>

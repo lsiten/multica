@@ -256,6 +256,22 @@ Sur la page de détail du runtime, ouvrez le menu d’actions et choisissez la s
 
 Le miroir d’écran du runtime est en lecture seule. Le spectateur peut choisir un écran physique ou système et regarder une vidéo H.264 en direct ; il ne peut pas envoyer d’entrée pointeur ou clavier, demander une prise en main, sélectionner une fenêtre d’application ni rendre le contrôle à une exécution.
 
+Si le runtime continue de produire des images mais que la première image ne s’affiche pas ou que la lecture se fige, le visualiseur demande une image clé sur la connexion en cours. Si la vidéo ne reprend pas, il se reconnecte. Une brève coupure réseau peut se résorber sur la même connexion. Si le renouvellement est temporairement inaccessible, le visualiseur réessaie tant que l’autorisation actuelle est valide. La qualité automatique change après plusieurs mesures concordantes. Le visualiseur continue la lecture en cours jusqu’à la première image dans la nouvelle qualité. La liste des écrans est actualisée à l’ouverture du sélecteur et tant qu’il reste ouvert.
+
+Quand la lecture vidéo est brièvement interrompue, le visualiseur laisse à la connexion le temps de se rétablir. Si elle revient, il demande une nouvelle image clé sur la même connexion.
+
+Si la connexion est brièvement signalée comme interrompue alors que de nouvelles images arrivent, le visualiseur conserve la session en cours. Si le canal de contrôle se ferme de façon inattendue, le visualiseur vérifie la session avant de se reconnecter. Il arrête les reconnexions automatiques si la perte d’accès est confirmée. Si le visualiseur est hors ligne, il attend le retour de la connexion avant d’ouvrir le miroir ou de s’y reconnecter. Si l’autorisation de visualisation est toujours valide au retour de la connexion, le visualiseur reprend le renouvellement dans la même session. Si l’autorisation expire pendant la reprise, le visualiseur demande une nouvelle session et le serveur vérifie à nouveau l’accès à l’écran. Si le runtime rétablit sa connexion de contrôle et que l’accès au même écran reste autorisé, le visualiseur ouvre automatiquement une nouvelle session.
+
+Avant le début de la lecture, si la recherche de la réponse de négociation échoue temporairement, le visualiseur réessaie sur la même session jusqu’à la fin du délai de négociation.
+
+Si le navigateur prend en charge les rappels d’images vidéo, le visualiseur attend que le navigateur soumette la première image à la composition avant d’indiquer la lecture en direct. Le délai de la première image démarre quand la page devient visible. Si la connexion se coupe brièvement avant la première image, le visualiseur attend son rétablissement, puis relance le délai.
+
+Dans l’aperçu des tâches de l’application mobile, une interruption de la lecture confirmée peut déclencher une tentative de reconnexion automatique. Une nouvelle reconnexion automatique est possible 10 secondes après l’affichage de la première image sur la nouvelle connexion. Si l’application est hors ligne, elle attend le retour de la connexion. Si l’autorisation de visionnage est encore valide, l’application la renouvelle sur la connexion existante. La perte d’accès ferme l’aperçu. Quand l’écran reste immobile, l’application vérifie que la connexion en cours répond avant de se reconnecter.
+
+Dans les aperçus de tâches sur mobile, sur le Web et dans Desktop, un échec temporaire de la vérification de la tâche laisse la diffusion en cours connectée tant que l’autorisation de visionnage reste valide. Une perte d’accès confirmée ferme l’aperçu.
+
+Dans le diagnostic du miroir, la valeur `relay` dans le champ Route indique que la connexion WebRTC sélectionnée utilise un relais TURN côté visualiseur ou côté runtime. Un tiret indique que le navigateur ne fournit pas encore assez d’informations sur la paire sélectionnée.
+
 Multica ne crée plus d’écran virtuel pour les agents. Les actions de bureau passent uniquement par la version figée `agent-desktop`. Un agent ne reçoit ces outils que si l’exécution possède un rattachement de source miroir authentifié et que le daemon annonce `agent-desktop-v1`. Si le fournisseur, la session graphique, les autorisations ou l’installation à version figée sont indisponibles, l’exécution échoue explicitement au lieu de lancer une autre implémentation graphique.
 
 ### Autorisations
@@ -428,3 +444,89 @@ Si le problème persiste, consultez [Dépannage](/troubleshooting).
 - [Installer les outils de codage IA](/install-agent-runtime) — installer et vérifier un outil de codage IA pris en charge.
 - [Comparatif des outils de codage IA](/providers) — comparer les modèles, la reprise de session, MCP et la prise en charge des skills.
 - [Exécutions](/tasks) — file d'attente, arrêt et relances.
+
+## Tests en bac à sable et appareils [#sandbox-tests]
+
+Ouvrez **Paramètres → Environnements d’exécution → Transcription vocale** pour vérifier la connexion et le moteur du runtime sélectionné. La vérification ne lance aucun enregistrement. Après avoir configuré un moteur en ligne de commande, vérifiez la transcription.
+
+Ouvrez **Paramètres → Environnements d’exécution** pour configurer les tests et voir les appareils signalés par les runtimes de l’espace. Un moteur Docker local disponible permet de préparer et de démarrer OpenSandbox. Si le runtime démarre avant Docker, il vérifie à nouveau la disponibilité du moteur. En cas de dépendance manquante, confirmez **Installer et activer**. macOS utilise un profil Colima dédié. Debian et Ubuntu utilisent Docker Engine si le démon a les droits d’administration. Vous pouvez aussi connecter un service OpenSandbox distant et une image compatible.
+
+OpenSandbox démarre le runner E2E pour chaque test. Les tests web sont limités aux origines autorisées par le propriétaire du runtime. Les tests natifs passent par Multica en HTTPS puis par Appium sur l’interface de bouclage de l’hôte. Configurez le pilote de la plateforme avant d’autoriser les tests. Les appareils déconnectés conservent leur dernière heure de connexion. Les droits limitent les utilisateurs, les applications et les actions. La sélection automatique et la confirmation à chaque usage sont configurables.
+
+Dans **Paramètres → Environnements d’exécution**, sélectionnez le runtime de l’appareil et ouvrez **Environnement de pilotage des appareils**. La détection indique l’état des pilotes, des outils de plateforme et de la connexion au bac à sable. Confirmez l’installation d’Agent Desktop, d’Agent Device, des outils de plateforme Android, du runtime du simulateur iOS ou d’un pilote Appium si le composant manque. Multica réutilise les outils compatibles et installe Node.js dans le profil si nécessaire. Le service Appium géré écoute uniquement sur l’interface de bouclage. Installez et initialisez Xcode sur le Mac avant de télécharger le runtime du simulateur iOS. Configurez le SDK Android et Java pour les tests natifs Android.
+
+Les agents utilisent l’entrée `multica-device` de la tâche pour piloter un bureau associé, les applications mobiles autorisées et lancer des tests en bac à sable. Les opérations mobiles et les tests natifs E2E partagent les autorisations et les réservations.
+
+Pendant que la tâche est active, l’outil attend sur plusieurs requêtes et réessaie à la libération d’une réservation. Pour le pilotage mobile, activez la capture si l’appareil autorise les captures d’écran afin d’afficher les images actualisées de l’application dans l’aperçu de la tâche ou de la conversation.
+
+Installez le [pilote Appium](https://appium.io/docs/en/latest/ecosystem/drivers/) correspondant sur l’hôte de test. Utilisez Mac2 sur macOS, WinCore sur Windows, UiAutomator2 avec ADB pour Android et XCUITest sur un Mac pour iOS. ADB peut aussi détecter une instance [ReDroid](https://github.com/remote-android/redroid-doc) configurée séparément. Si vous gérez Appium séparément, démarrez-le avec `appium --address 127.0.0.1 --port 4723`. Installez l’application à tester sur l’appareil.
+
+Depuis une tâche active d’agent, utilisez `multica e2e web <url> <texte-visible>` ou `multica e2e device <plateforme> <id-app> <texte-visible>`. Les options `--device`, `--tap-text` et `--screenshot` ciblent un appareil, actionnent un contrôle et enregistrent une capture autorisée. `multica e2e reports <id-tâche>` liste les rapports. Ajoutez l’identifiant du rapport pour lire les éléments de preuve, ou ouvrez **Rapports E2E** dans les détails de l’exécution. `multica sandbox run -- <commande>` exécute une commande dans un bac à sable temporaire.
+
+Si des appareils autorisés sont enregistrés mais qu’aucun n’est disponible, la requête en cours attend jusqu’à 90 secondes. Elle reprend dès qu’un appareil admissible se libère. Annuler l’exécution interrompt l’attente. Les enregistrements d’un même appareil Apple ou simulateur dans un espace de travail partagent une réservation. Les runtimes d’un même hôte partagent aussi les réservations d’un même poste de travail ou appareil Android.
+
+### Scénarios Web
+
+Enregistrez le scénario dans un fichier JSON et exécutez `multica e2e web-scenario <fichier.json>` depuis une tâche active. La version 1 exécute jusqu’à huit étapes dans l’ordre. `fill` utilise le libellé exact du champ, et `click` ou `assert_text` utilisent le texte visible exact. Ajoutez au moins une assertion et utilisez des données de test. L’aperçu affiche l’étape en cours. Le rapport indique l’échec, les étapes ignorées et la capture disponible.
+
+```json
+{
+  "target_url": "https://example.test/orders",
+  "scenario": {
+    "version": 1,
+    "steps": [
+      { "kind": "fill", "target": "Order name", "value": "Test order" },
+      { "kind": "click", "target": "Save" },
+      { "kind": "assert_text", "target": "Order saved" }
+    ]
+  }
+}
+```
+
+### Scénarios natifs
+
+Exécutez `multica e2e device-scenario <fichier.json>` depuis une tâche active avec un appareil autorisé. La version 1 exécute les actions `click` et `assert_text` dans l’ordre. La dernière étape doit vérifier un texte visible. `capture: true` demande une capture du contrôle final si elle est autorisée.
+
+```json
+{
+  "platform": "macos",
+  "application": "com.example.orders",
+  "capture": true,
+  "scenario": {
+    "version": 1,
+    "steps": [
+      { "kind": "click", "target": "Save" },
+      { "kind": "assert_text", "target": "Order saved" }
+    ]
+  }
+}
+```
+
+### Exécuter une suite
+
+Enregistrez les scénarios dans une suite de version 1 et exécutez `multica e2e suite <fichier.json>`. Les cas s’exécutent par défaut dans l’ordre du fichier avec des rapports séparés. Utilisez `--case <id>` pour relancer un cas. Une confirmation d’appareil suspend les cas suivants. Après validation, relancez ce cas et choisissez les cas restants.
+Utilisez `--parallel 2` pour les cas indépendants. Les résultats gardent l’ordre du fichier. Les cas qui partagent un appareil attendent sa réservation. Si un cas nécessite une confirmation, les cas déjà lancés peuvent se terminer avant l’arrêt de la suite.
+
+```json
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "orders-web",
+      "web": {
+        "target_url": "https://example.test/orders",
+        "scenario": {
+          "version": 1,
+          "steps": [{ "kind": "assert_text", "target": "Orders" }]
+        }
+      }
+    }
+  ]
+}
+```
+
+### Aperçu de l’activité de l’agent
+
+Ouvrez une tâche ou une discussion qui y renvoie pour afficher l’aperçu si l’exécution dispose d’une source et que vous avez l’autorisation de la voir. Fermer l’aperçu laisse l’exécution active. Le bouton de suivi de l’activité permet de rouvrir l’aperçu.
+
+Un bureau distant associé peut être diffusé en direct. Les tests de navigateur OpenSandbox et les commandes graphiques Linux affichent des captures d’écran à intervalles réguliers. Utilisez `multica sandbox run --desktop -- <command>` pour créer un écran Linux isolé. Les tests natifs peuvent afficher une capture à la demande si la politique de l’appareil l’autorise. Les rapports E2E enregistrés restent accessibles dans l’historique de la tâche.

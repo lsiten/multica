@@ -8,6 +8,9 @@ import { renderWithI18n } from "../../test/i18n";
 import { CodeReviewContextSection } from "./code-review-context-section";
 import { readLocalIndex } from "../../platform/local-review-pages";
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (select: (state: { user: { id: string } }) => unknown) => select({ user: { id: "viewer" } }),
+}));
 vi.mock("@multica/core/api", () => ({ api: { listTasksByIssue: vi.fn() } }));
 vi.mock("../../platform/local-review-pages", () => ({ readReviewRepositories: async (input: { path: string }) => ({ repositories: [input.path] }), readGitBranches: async () => ({ branches: ["main"] }), readLocalIndex: vi.fn() }));
 const task: AgentTask = {
@@ -40,7 +43,7 @@ it("deduplicates shared directories while preserving runtime ownership", async (
   fireEvent.change(selector, { target: { value: "remote" } });
   fireEvent.click(screen.getByRole("button", { name: "View Git changes" }));
   expect(await within(screen.getByRole("dialog")).findByText("runtime-2")).toBeInTheDocument();
-  expect(readLocalIndex).toHaveBeenCalledWith(expect.objectContaining({ task_id: "remote", runtime_id: "runtime-2", path: task.work_dir, scope: "checkout" }), expect.any(AbortSignal));
+  expect(readLocalIndex).toHaveBeenCalledWith(expect.objectContaining({ task_id: "remote", runtime_id: "runtime-2", path: task.work_dir, scope: "checkout" }), expect.any(AbortSignal), { waitForGitPeer: true });
   expect(screen.getByRole("button", { name: "Uncommitted" })).toHaveAttribute("aria-pressed", "true");
 });
 it("keeps the stored workspace path rather than substituting an archive", async () => {

@@ -23,6 +23,7 @@
   "kind": "種類",
   "service": "サービスアプリケーション",
   "composition": "複合アプリケーション",
+  "tunnel_state": "アプリトンネル",
   "unknown": "不明",
   "actor_types": {
     "member": "メンバー",

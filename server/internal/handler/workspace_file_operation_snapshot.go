@@ -29,9 +29,13 @@ func workspaceFileWithin(file, root string) bool {
 }
 
 func snapshotWorkspaceFiles(ctx context.Context, q *db.Queries, directory workspaceFileDirectory, operation protocol.WorkspaceFileOperation) ([]workspaceFileSnapshot, error) {
+	return snapshotWorkspaceFilesForTarget(ctx, q, directory, directory.root, operation)
+}
+
+func snapshotWorkspaceFilesForTarget(ctx context.Context, q *db.Queries, directory workspaceFileDirectory, targetRoot string, operation protocol.WorkspaceFileOperation) ([]workspaceFileSnapshot, error) {
 	snapshots := []workspaceFileSnapshot{}
 	source := path.Join(directory.root, operation.Path)
-	destination := path.Join(directory.root, operation.Destination)
+	destination := path.Join(targetRoot, operation.Destination)
 	after := pgtype.UUID{Valid: true}
 	for {
 		rows, err := q.ListWorkspaceFileHostResources(ctx, db.ListWorkspaceFileHostResourcesParams{WorkspaceID: directory.workspaceID, RuntimeOwnerID: directory.runtime.OwnerID, DaemonID: directory.runtime.DaemonID.String, RuntimeID: directory.runtime.ID, AfterID: after})

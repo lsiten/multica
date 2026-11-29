@@ -44,6 +44,11 @@ export interface MirrorSessionResponse extends MirrorSession {
   viewer_grant?: MirrorViewerGrant;
 }
 
+export interface MirrorSessionStatusOptions {
+  readonly signal?: AbortSignal;
+  readonly waitForAnswer?: boolean;
+}
+
 export interface CreateMirrorSessionRequest {
   viewer_id: string;
   offer: MirrorSessionDescription;

@@ -181,6 +181,8 @@ Les déploiements situés derrière un proxy inverse doivent lister les plages d
 
 Les limites de débit d'authentification nécessitent `REDIS_URL` ; sans cette variable, le journal de démarrage indique que la limitation de débit d'authentification est désactivée. Les limites d'invitation fonctionnent quand même sans Redis, dans la mémoire locale du processus, et deviennent partagées entre les réplicas lorsque Redis est configuré. Si le Redis configuré devient temporairement indisponible, la limitation de débit d'authentification laisse passer les requêtes (fail open), tandis que la création d'invitations renvoie une erreur `503` réessayable au lieu d'envoyer des e-mails sans protection.
 
+Lorsque les réplicas de l’API partagent Redis, le runtime peut utiliser un autre réplica que celui du client pour la signalisation pair à pair, les reçus de transfert et les recherches d’identité de fichier. Les entrées Redis expirent rapidement. Le contenu des fichiers et les bundles Git transmis en pair à pair circulent entre les points de terminaison. La première page du dossier, l’historique Git et les listes de dépôts et de branches peuvent aussi passer entre réplicas pendant la connexion du pair. Seuls les champs de métadonnées de ces réponses entrent dans Redis.
+
 ## Intégrations externes
 
 | Intégration | Variable | Description |
@@ -200,7 +202,7 @@ Les limites de débit d'authentification nécessitent `REDIS_URL` ; sans cette v
 | Git auto-hébergé | `MULTICA_VCS_SECRET_KEY` | Clé de chiffrement de 32 octets, encodée en Base64 (`openssl rand -base64 32`) ; sans elle, la fonctionnalité est entièrement indisponible |
 | Plugins | `MULTICA_PLUGIN_SECRET_KEY` | Clé de 32 octets, encodée en Base64, pour les secrets stockés et les URL de lancement de surface chiffrées |
 | Plugins | `MULTICA_PLUGIN_SURFACE_ORIGIN` | Origine navigateur dédiée, sans cookies, routée vers ce backend ; doit différer des origines de l'application et de l'API, et préserver `Host` |
-| Applications | `MULTICA_APPLICATION_ORIGIN` | Origin de base dédié aux applications, distinct des origins app/API/plugins. Configurer DNS/TLS génériques vers le backend en conservant `Host` et les mises à niveau WebSocket. HTTPS obligatoire hors localhost ; vide désactive l’accès distant. |
+| Applications | `MULTICA_APPLICATION_ORIGIN` | Origin de base dédié aux applications, distinct des origins app/API/plugins. Configurer DNS/TLS génériques vers le backend en conservant `Host` et les mises à niveau WebSocket. HTTPS obligatoire hors localhost. Si vide, les applications utilisent `/app/<id>` sur `MULTICA_PUBLIC_URL`. |
 | Applications | `MULTICA_APPLICATION_PEER_ORIGIN` | Origin HTTP(S) interne unique de cette réplique, directement accessible aux autres répliques avec WebSocket. Requiert `REDIS_URL` et un `JWT_SECRET` partagé ; utiliser une adresse de nœud, pas l’équilibreur public. |
 | Plugins | `MULTICA_PLUGIN_API_URL` | URL de base complète et versionnée de la Plugin Public API, comme `https://plugin-api.example.com/v1` ; se rabat sur `MULTICA_PUBLIC_URL` + `/v1` |
 | Plugins | `MULTICA_PLUGIN_DIR` | Répertoire absolu facultatif utilisé pour publier des bundles de plugins locaux pendant le développement |

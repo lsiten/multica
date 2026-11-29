@@ -63,7 +63,7 @@ func TestEnvironmentForwardUsesOwningRuntimeRelayWithoutCloudPaths(t *testing.T)
 	defer ticker.Stop()
 	var command *protocol.LocalReviewCommand
 	for command == nil {
-		command = testHandler.localReviewRelay.claim(testWorkspaceID, runtime)
+		command = testHandler.localReviewRelay.claim(testWorkspaceID, runtime).Command
 		if command != nil {
 			break
 		}

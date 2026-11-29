@@ -4,6 +4,7 @@ import type { PagedReviewInput } from "@multica/core/types/local-review-pages";
 import { readWorkspaceContentSearchBatch, type ContentSearchCursor } from "./workspace-content-search";
 import { WORKSPACE_DIRECTORY_READ_TIMEOUT_MS } from "./workspace-directory-query";
 import { useDebouncedValue } from "../../common/use-debounced-value";
+import type { WorkspaceReviewPeerScope } from "../../platform/workspace-review-peers";
 
 const INITIAL_CURSOR: ContentSearchCursor = { directories: { path: ".", offset: 0 }, files: [] };
 
@@ -12,17 +13,18 @@ export function useWorkspaceContentSearch(input: {
   readonly directoryKey: QueryKey;
   readonly term: string;
   readonly enabled: boolean;
+  readonly peer?: WorkspaceReviewPeerScope;
 }) {
   const client = useQueryClient();
   const settledTerm = useDebouncedValue(input.term, 250, input.enabled);
-  const queryKey = [...input.directoryKey, "content-search", input.term];
+  const queryKey = [...input.directoryKey, "content-search", input.term, input.peer ? "peer" : "legacy"];
   const key = JSON.stringify(queryKey);
   const search = useInfiniteQuery({
     queryKey,
     initialPageParam: INITIAL_CURSOR,
     queryFn: ({ pageParam, signal }) => {
       if (!input.request) throw new Error("Workspace directory is unavailable");
-      return readWorkspaceContentSearchBatch({ request: input.request, term: input.term, cursor: pageParam }, AbortSignal.any([signal, AbortSignal.timeout(WORKSPACE_DIRECTORY_READ_TIMEOUT_MS)]));
+      return readWorkspaceContentSearchBatch({ request: input.request, term: input.term, cursor: pageParam, peer: input.peer }, AbortSignal.any([signal, AbortSignal.timeout(WORKSPACE_DIRECTORY_READ_TIMEOUT_MS)]));
     },
     getNextPageParam: (page) => page.next,
     enabled: input.enabled && !!input.request && !!input.term && input.term === settledTerm,

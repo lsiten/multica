@@ -1,14 +1,14 @@
 import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { PagedReviewInput } from "@multica/core/types/local-review-pages";
-import type { ReviewManifest } from "@multica/core/types/local-review-pages";
+import type { ReviewVersionIdentity } from "@multica/core/types/local-review-pages";
 import { Button } from "@multica/ui/components/ui/button";
 import { readReviewContent } from "../../platform/local-review-pages";
 import { useT } from "../../i18n";
 import { LocalReviewError } from "./local-review-error";
 import type { LocalReviewFileNavigation } from "./local-review-file-browser";
 
-export function LocalReviewContent({ request, manifest, filePath, onBack, navigation }: { request: Omit<PagedReviewInput, "action">; manifest: ReviewManifest; filePath: string; onBack: () => void; navigation: LocalReviewFileNavigation }) {
+export function LocalReviewContent({ request, manifest, filePath, onBack, navigation }: { request: Omit<PagedReviewInput, "action">; manifest: ReviewVersionIdentity; filePath: string; onBack: () => void; navigation: LocalReviewFileNavigation }) {
   const { t } = useT("issues");
   const errorId = useId();
   const [side, setSide] = useState<"old" | "new">("new");

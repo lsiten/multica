@@ -121,11 +121,11 @@ func init() {
 }
 
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == runtimeproc.Entrypoint {
+	if len(os.Args) == 2 && (os.Args[1] == runtimeproc.Entrypoint || os.Args[1] == runtimeproc.ManagedEntrypoint) {
 		runtime.UnlockOSThread()
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
-		if err := runRuntimeService(ctx); err != nil {
+		if err := runRuntimeServiceFromStdin(ctx, os.Args[1]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -178,11 +178,18 @@ func main() {
 	}
 }
 
-func runRuntimeService(ctx context.Context) error {
+func runRuntimeServiceFromStdin(ctx context.Context, entrypoint string) error {
+	if entrypoint == runtimeproc.ManagedEntrypoint {
+		return runtimeproc.RunManaged(ctx, os.Stdin, version+"/"+commit, runRuntimeService)
+	}
 	bootstrap, err := runtimeproc.ReadBootstrap(os.Stdin, version+"/"+commit)
 	if err != nil {
 		return err
 	}
+	return runRuntimeService(ctx, bootstrap)
+}
+
+func runRuntimeService(ctx context.Context, bootstrap runtimeproc.Bootstrap) error {
 	switch bootstrap.Identity.Scope.Service {
 	case "ai":
 		return modelservice.Run(ctx, bootstrap)

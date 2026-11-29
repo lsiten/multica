@@ -43,8 +43,7 @@ func (s *SessionStore) CloseForDaemon(
 		}
 		switch stored.metadata.State {
 		case SessionStateOffered, SessionStateAnswered:
-			stored.metadata.State = SessionStateClosed
-			stored.clearSignalingData()
+			stored.close()
 			closed++
 		case SessionStateFailed, SessionStateClosed, SessionStateExpired:
 			// Terminal records retain no SDP and are removed by the TTL janitor.
@@ -79,8 +78,7 @@ func (s *SessionStore) CloseViewer(
 		}
 		switch stored.metadata.State {
 		case SessionStateOffered, SessionStateAnswered:
-			stored.metadata.State = SessionStateClosed
-			stored.clearSignalingData()
+			stored.close()
 			return true, nil
 		case SessionStateFailed, SessionStateClosed, SessionStateExpired:
 			return false, nil
@@ -101,16 +99,13 @@ func (s *SessionStore) PurgeExpired(ctx context.Context) (int, error) {
 }
 
 func (s *SessionStore) purgeExpiredLocked(now time.Time) int {
-	expiredIDs := make([]string, 0)
-	for id, stored := range s.items {
-		if !now.Before(stored.metadata.ExpiresAt) {
-			expiredIDs = append(expiredIDs, id)
+	expired := 0
+	for id := range s.items {
+		if s.deleteExpiredLocked(id, now) {
+			expired++
 		}
 	}
-	for _, id := range expiredIDs {
-		delete(s.items, id)
-	}
-	return len(expiredIDs)
+	return expired
 }
 
 func (s *SessionStore) deleteExpiredLocked(sessionID string, now time.Time) bool {
@@ -118,6 +113,8 @@ func (s *SessionStore) deleteExpiredLocked(sessionID string, now time.Time) bool
 	if !ok || now.Before(stored.metadata.ExpiresAt) {
 		return false
 	}
+	stored.clearSignalingData()
+	stored.notifyStateChange()
 	delete(s.items, sessionID)
 	return true
 }

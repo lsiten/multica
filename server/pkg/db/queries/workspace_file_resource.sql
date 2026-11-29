@@ -70,3 +70,7 @@ WHERE note.workspace_id = sqlc.arg('workspace_id')
         AND binding.id::text = sqlc.arg('owner_id')::text
     )
   );
+
+-- name: GetWorkspaceFileActivePath :one
+SELECT * FROM workspace_file_resource
+WHERE workspace_id = $1 AND directory_key = $2 AND path_key = $3 AND state = 'active';

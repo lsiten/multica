@@ -1,8 +1,8 @@
 "use client";
 
 import { AlertTriangle, Check, X, GitCompare, Loader2, Pencil, MessageSquareQuote, MessageSquarePlus, Code2, Eye } from "@multica/ui/icons";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   useDocModeStore,
@@ -29,6 +29,8 @@ import { DocumentDockTitle } from "./document-dock-title";
 import { DocumentOutline } from "./document-outline";
 import { useDocumentReadingPosition } from "./use-document-reading-position";
 import { useWorkspaceFileDocumentIdentity } from "./use-workspace-file-document-identity";
+import { useWorkspaceFileFullContent } from "./use-workspace-file-full-content";
+import { WorkspaceDownloadButton } from "./workspace-download-button";
 import { WorkspaceSearchSource } from "./workspace-search-source";
 import type { DocumentRef, DocumentTextLocation } from "@multica/core/chat";
 import { useDocSelectionBubble } from "./document-selection-bubble";
@@ -43,9 +45,15 @@ import { useLocale, useT } from "../../i18n";
 import { useNavigationGuard } from "../../navigation";
 import { confirmNavigation } from "../../platform/navigation-confirmation";
 import { requestReviewPage } from "../../platform/local-review-pages";
+import { readWarmWorkspaceFilePreview } from "../../platform/workspace-review-metadata";
+import { WORKSPACE_REVIEW_PREVIEW_LIMIT } from "../../platform/workspace-review-peer-channel";
 import { saveWorkspaceFileDocument } from "./save-workspace-file-document";
-import { canOpenLocalPath, openLocalPath } from "../../platform";
+import { WorkspaceDownloadError } from "../../platform/workspace-download";
 import { api } from "@multica/core/api";
+import { WORKSPACE_ITEM_CAPABILITY, WORKSPACE_REVIEW_PEER_CAPABILITY, WORKSPACE_REVIEW_PREVIEW_CAPABILITY, WORKSPACE_REVIEW_PREVIEW_RANGES_CAPABILITY } from "@multica/core/api/workspace-item";
+import { useWorkspaceRuntimeCatalog } from "../../platform/use-workspace-runtime-catalog";
+import { useLocalDaemonStatus } from "../../platform/use-local-daemon-status";
+import { selectRegisteredDownloadRuntime, type WorkspaceDownloadSource } from "@multica/core/api/workspace-download";
 import { useAuthStore } from "@multica/core/auth";
 import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
 import { Alert, AlertDescription } from "@multica/ui/components/ui/alert";
@@ -75,23 +83,6 @@ import {
 // of hooks.
 const EMPTY_DOC = { kind: "issue" as const, id: "" };
 
-function fileContentText(value: unknown): string | null {
-  if (!value || typeof value !== "object" || !("content" in value)) return null;
-  const content = value.content;
-  if (!content || typeof content !== "object" || !("text" in content) || typeof content.text !== "string") return null;
-  return content.text;
-}
-
-function isOfficePath(path: string): boolean {
-  return /\.(docx?|xlsx?|pptx?|odt|ods|odp|pages|numbers|key)$/i.test(path);
-}
-
-function localFilePath(root: string, relativePath: string): string | null {
-  const normalized = relativePath.replaceAll("\\", "/").replace(/^\.\//, "");
-  if (!normalized || normalized.startsWith("/") || normalized.split("/").some((part) => part === "..")) return null;
-  return `${root.replace(/[\\/]+$/, "")}/${normalized}`;
-}
-
 function documentCounts(content: string): {
   readonly words: number;
   readonly characters: number;
@@ -105,6 +96,7 @@ function documentCounts(content: string): {
 
 export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string; sessionId: string; onAddToChat?: (input: DocumentReferenceInput) => void }) {
   const { t } = useT("chat");
+  const queryClient = useQueryClient();
   const doc = useDocModeStore(selectActiveDocument(sessionId));
   const requestedLocation = useDocModeStore((state) => state.locationBySession[sessionId]);
   const clearLocation = useDocModeStore((state) => state.clearLocation);
@@ -136,9 +128,6 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
   const [workspaceEditBase, setWorkspaceEditBase] = useState("");
   const [workspaceSaveError, setWorkspaceSaveError] = useState<string | null>(null);
   const [workspaceSaving, setWorkspaceSaving] = useState(false);
-  const [workspaceFullContent, setWorkspaceFullContent] = useState<string | null>(null);
-  const [workspaceFullLoading, setWorkspaceFullLoading] = useState(false);
-  const [workspaceFullError, setWorkspaceFullError] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
   const [mergeChoices, setMergeChoices] = useState<Readonly<Record<string, "local" | "remote">>>({});
   const [mergeSaving, setMergeSaving] = useState(false);
@@ -176,9 +165,6 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
     setWorkspaceEdited(draft?.kind === "workspace_file" ? draft.content : "");
     setWorkspaceEditBase(draft?.kind === "workspace_file" ? draft.baseContent : "");
     setWorkspaceSaveError(null);
-    setWorkspaceFullContent(null);
-    setWorkspaceFullLoading(false);
-    setWorkspaceFullError(false);
     setConflictOpen(false);
     setMergeChoices({});
     setMergeError(false);
@@ -273,78 +259,132 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
       : null,
     [doc?.kind, doc?.fileId, doc?.taskId, doc?.projectResourceId, doc?.relativePath, workspacePath, workspaceRuntimeId, wsId],
   );
+  const workspaceFileKey = useMemo(
+    () => [wsId, { accountId: user?.id, sessionId, documentSessionId: doc?.sessionId, documentId: doc?.id }, workspaceRequest] as const,
+    [wsId, user?.id, sessionId, doc?.sessionId, doc?.id, workspaceRequest],
+  );
+  const previewKeyFor = useCallback((request: typeof workspaceRequest) => {
+    const [workspace, documentContext] = workspaceFileKey;
+    const context = documentContext.accountId && request?.project_resource_id && request.file_id
+      ? { accountId: documentContext.accountId }
+      : documentContext;
+    return ["chat-workspace-file-content", workspace, context, request] as const;
+  }, [workspaceFileKey]);
+  const workspacePreviewPrefix = useMemo(() => previewKeyFor(workspaceRequest), [previewKeyFor, workspaceRequest]);
+  const searchLocation = requestedLocation?.documentKey === documentDraftId ? requestedLocation : undefined;
+  const searchWindow = searchLocation?.window;
+  const previewEnd = searchLocation ? searchLocation.offset + searchLocation.text.length : undefined;
+  const workspacePreviewKey = [...workspacePreviewPrefix, searchWindow ?? previewEnd] as const;
+  const activeWorkspaceFileKey = useRef<typeof workspaceFileKey | null>(null);
+  useLayoutEffect(() => {
+    activeWorkspaceFileKey.current = workspaceFileKey;
+    return () => { activeWorkspaceFileKey.current = null; };
+  }, [workspaceFileKey]);
+  const { runtimes, pending: runtimeMetadataPending } = useWorkspaceRuntimeCatalog(wsId, !!workspaceRequest && !!user && !searchWindow);
+  const runtime = runtimes?.find(({ id }) => id === workspaceRuntimeId);
+  const daemon = useLocalDaemonStatus();
+  const taskDirectory = !!workspaceRequest?.task_id && !workspaceRequest.project_resource_id;
+  const preferLocal = taskDirectory && daemon.running && !!daemon.daemonId && runtime?.daemon_id === daemon.daemonId;
+  const runtimeCapabilities = runtime?.metadata.capabilities;
+  const canUseWarmPreview = runtime?.status === "online" && Array.isArray(runtimeCapabilities) &&
+    runtimeCapabilities.includes(WORKSPACE_REVIEW_PREVIEW_CAPABILITY) && runtimeCapabilities.includes(WORKSPACE_ITEM_CAPABILITY);
+  const registeredDownload = doc?.projectResourceId && user?.id && workspaceRuntimeId
+    ? { userId: user.id, workspaceId: wsId, runtimeId: workspaceRuntimeId, daemonId: projectDirectory?.daemon_id }
+    : undefined;
+  const peerDownloadRuntimeId = (registeredDownload && selectRegisteredDownloadRuntime(
+    registeredDownload, runtimes, { revision: true },
+  )) ?? (Array.isArray(runtimeCapabilities) && runtimeCapabilities.includes("workspace-transfer-download-v1") ? workspaceRuntimeId : undefined);
   const workspaceContent = useQuery({
-    queryKey: [
-      "chat-workspace-file-content",
-      wsId,
-      doc?.sessionId,
-      doc?.id,
-      doc?.fileId,
-      doc?.taskId,
-      doc?.projectResourceId,
-      workspaceRuntimeId,
-      workspacePath,
-      doc?.relativePath,
-    ],
-    queryFn: ({ signal }) =>
-      workspaceRequest
-        ? requestReviewPage(workspaceRequest, signal)
-        : Promise.reject(new Error("workspace file reference is incomplete")),
-    enabled: !!workspaceRequest,
+    queryKey: workspacePreviewKey,
+    meta: { workspaceDirectory: workspaceRequest },
+    queryFn: async ({ signal }) => {
+      // Let a same-commit observer remount cancel the first read before it reaches the runtime.
+      await Promise.resolve();
+      signal.throwIfAborted();
+      if (!workspaceRequest) throw new Error("workspace file reference is incomplete");
+      const selection = {
+        workspaceId: wsId, runtimeId: workspaceRequest.runtime_id, taskId: workspaceRequest.task_id || undefined,
+        projectResourceId: workspaceRequest.project_resource_id, root: workspaceRequest.path,
+        path: workspaceRequest.relative_path, fileId: workspaceRequest.file_id, directoryId: doc?.directoryId, preferLocal,
+      };
+      if (searchWindow) {
+        const preview = await readWarmWorkspaceFilePreview({ ...selection, previewWindow: searchWindow, waitForPeer: true }, signal);
+        if (preview?.kind !== "preview") throw new Error("Workspace search preview is unavailable");
+        return preview.page;
+      }
+      const previewRange = previewEnd !== undefined && previewEnd <= workspaceRequest.limit && !preferLocal &&
+        Array.isArray(runtimeCapabilities) && runtimeCapabilities.includes(WORKSPACE_REVIEW_PREVIEW_RANGES_CAPABILITY)
+        ? { through: previewEnd, byteBudget: workspaceRequest.limit }
+        : undefined;
+      if (canUseWarmPreview && (previewRange || previewEnd === undefined || previewEnd <= WORKSPACE_REVIEW_PREVIEW_LIMIT)) {
+        const preview = await readWarmWorkspaceFilePreview({
+          ...selection, previewRange,
+          waitForPeer: runtimeCapabilities.includes(WORKSPACE_REVIEW_PEER_CAPABILITY),
+        }, signal, ({ file_id }) => {
+          if (!workspaceRequest.project_resource_id || workspaceRequest.file_id) return undefined;
+          const key = [...previewKeyFor({ ...workspaceRequest, file_id }), previewEnd];
+          if (queryClient.getQueryState(key)?.isInvalidated) return undefined;
+          const page = queryClient.getQueryData<Awaited<ReturnType<typeof requestReviewPage>>>(key);
+          return page && "content" in page && !("version_id" in page) &&
+            (previewEnd === undefined || !page.content.has_more || page.content.text.length >= previewEnd) ? page : undefined;
+        });
+        signal.throwIfAborted();
+        if (preview?.kind === "preview") {
+          const { page } = preview;
+          if (previewEnd === undefined || !page.content.has_more || page.content.text.length >= previewEnd) return page;
+          return requestReviewPage({ ...workspaceRequest, file_id: page.file_id, snapshot_id: page.content_revision }, signal);
+        }
+        if (preview?.kind === "identity") {
+          return requestReviewPage({ ...workspaceRequest, file_id: preview.fileId, snapshot_id: preview.revision }, signal);
+        }
+      }
+      return requestReviewPage(workspaceRequest, signal);
+    },
+    enabled: !!workspaceRequest && !runtimeMetadataPending && !(taskDirectory && canUseWarmPreview && daemon.checking),
     staleTime: 60_000,
+    retry: false,
   });
   const workspaceContentPage =
     workspaceRequest &&
-    !workspaceContent.isFetching &&
     workspaceContent.data &&
-    "path" in workspaceContent.data &&
-    (workspaceRequest.file_id ? "file_id" in workspaceContent.data && workspaceContent.data.file_id === workspaceRequest.file_id : workspaceContent.data.path === workspaceRequest.relative_path)
+    "content" in workspaceContent.data &&
+    !("version_id" in workspaceContent.data) &&
+    (workspaceRequest.file_id ? workspaceContent.data.file_id === workspaceRequest.file_id : workspaceContent.data.path === workspaceRequest.relative_path)
       ? workspaceContent.data
       : null;
-  useWorkspaceFileDocumentIdentity({ workspaceId: wsId, document: doc, page: workspaceContentPage, editing: workspaceEditing || workspaceSaving });
+  const rememberWorkspacePreview = useCallback((fileId: string | undefined, end: number | undefined) => {
+    if (!workspaceRequest || !workspaceContentPage) return;
+    if (queryClient.getQueryState([...workspacePreviewPrefix, searchWindow ?? previewEnd])?.isInvalidated) return;
+    const key = [...previewKeyFor({ ...workspaceRequest, file_id: fileId }), searchWindow ?? end];
+    const updatedAt = workspaceContent.dataUpdatedAt;
+    if ((queryClient.getQueryState(key)?.dataUpdatedAt ?? 0) < updatedAt) {
+      queryClient.setQueryData(key, workspaceContentPage, { updatedAt });
+    }
+  }, [previewEnd, previewKeyFor, queryClient, searchWindow, workspaceContent.dataUpdatedAt, workspaceContentPage, workspacePreviewPrefix, workspaceRequest]);
+  const seedIdentifiedPreview = useCallback((fileId: string) => {
+    rememberWorkspacePreview(fileId, previewEnd);
+  }, [rememberWorkspacePreview, previewEnd]);
+  useWorkspaceFileDocumentIdentity({ workspaceId: wsId, document: doc, page: workspaceContent.isFetching || workspaceContent.isError ? null : workspaceContentPage, editing: workspaceEditing || workspaceSaving, onWillAdopt: seedIdentifiedPreview });
   const workspaceIdentityAmbiguous = !doc?.fileId && workspaceContentPage && "file_identity_ambiguous" in workspaceContentPage && workspaceContentPage.file_identity_ambiguous === true;
+  const workspacePreview = workspaceIdentityAmbiguous ? null : workspaceContentPage;
+  const workspaceFullContent = useWorkspaceFileFullContent(workspaceFileKey, workspaceRequest, searchWindow ? null : workspacePreview, peerDownloadRuntimeId);
   const workspaceContentText =
-    workspaceContentPage &&
-    "content" in workspaceContentPage &&
-    !workspaceContentPage.content.has_more
-      ? fileContentText(workspaceContentPage)
+    !searchWindow && workspacePreview && !workspacePreview.content.has_more
+      ? workspacePreview.content.text
       : null;
-  const workspaceReadableContent = workspaceIdentityAmbiguous ? null : workspaceFullContent ?? workspaceContentText;
+  const workspaceReadableContent = workspaceContent.isFetching || workspaceContent.isError
+    ? null
+    : workspaceFullContent.data ?? workspaceContentText;
 
   const loadFullWorkspaceContent = useCallback(async () => {
-    if (!workspaceRequest || workspaceIdentityAmbiguous) return;
-    setWorkspaceFullLoading(true);
-    setWorkspaceFullError(false);
-    try {
-      const chunks: string[] = [];
-      let offset = 0;
-      for (;;) {
-        const page = await requestReviewPage({
-          ...workspaceRequest,
-          offset,
-          limit: 64 * 1024,
-        });
-        if (
-          !("content" in page) ||
-          (workspaceRequest.file_id ? !("file_id" in page) || page.file_id !== workspaceRequest.file_id : page.path !== workspaceRequest.relative_path)
-        ) {
-          throw new Error("workspace full-content response mismatch");
-        }
-        chunks.push(page.content.text);
-        if (!page.content.has_more) break;
-        if (page.content.next_offset <= offset || chunks.length >= 1024) {
-          throw new Error("workspace full-content pagination did not advance");
-        }
-        offset = page.content.next_offset;
-      }
-      setWorkspaceFullContent(chunks.join(""));
-    } catch (error) {
-      if (error instanceof Error) setWorkspaceFullError(true);
-      else throw error;
-    } finally {
-      setWorkspaceFullLoading(false);
+    if (workspaceFullContent.isError && !peerDownloadRuntimeId) {
+      const refreshed = await workspaceContent.refetch();
+      const next = refreshed.data;
+      if (activeWorkspaceFileKey.current !== workspaceFileKey || refreshed.isError || !next ||
+        !("content_revision" in next) || next.content_revision !== workspacePreview?.content_revision) return;
     }
-  }, [workspaceRequest, workspaceIdentityAmbiguous]);
+    await workspaceFullContent.refetch({ cancelRefetch: false });
+  }, [peerDownloadRuntimeId, workspaceContent, workspaceFileKey, workspaceFullContent, workspacePreview?.content_revision]);
 
   const openWorkspaceEdit = useCallback(() => {
     if (workspaceReadableContent === null) return;
@@ -384,6 +424,7 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
         edit_new: workspaceEdited,
       } });
       if (activeDocumentIdentity.current !== documentIdentity) return;
+      void queryClient.invalidateQueries({ queryKey: workspacePreviewPrefix, refetchType: "none" });
       if (result.kind === "conflict") {
         setWorkspaceSaveError("changed_reload");
         await workspaceContent.refetch();
@@ -403,7 +444,7 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
     } finally {
       setWorkspaceSaving(false);
     }
-  }, [doc, documentIdentity, workspacePath, workspaceRequest, workspaceRuntimeId, workspaceContent, workspaceEditBase, workspaceEdited, workspaceIdentityAmbiguous, workspaceSaving]);
+  }, [doc, documentIdentity, queryClient, workspacePreviewPrefix, workspacePath, workspaceRequest, workspaceRuntimeId, workspaceContent, workspaceEditBase, workspaceEdited, workspaceIdentityAmbiguous, workspaceSaving]);
 
   const openEdit = useCallback(() => {
     const revision = current.data?.owner_revision;
@@ -760,13 +801,31 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
   if (doc.kind === "workspace_file") {
     // The content query only fetches the first page; a truncated file reports
     // has_more, so surface the full size instead of silently cutting the text.
-    const fileContent =
-      !workspaceIdentityAmbiguous && workspaceContentPage && "content" in workspaceContentPage
-        ? workspaceContentPage.content
-        : null;
-    const officePath = doc.relativePath && workspacePath && isOfficePath(doc.relativePath)
-      ? localFilePath(workspacePath, doc.relativePath)
-      : null;
+    const fileContent = workspacePreview?.content;
+    const downloadRevision = workspacePreview?.file_id && workspacePreview.file_id === doc.fileId &&
+      !("file_identity_ambiguous" in workspacePreview && workspacePreview.file_identity_ambiguous)
+      ? workspacePreview.content_revision : undefined;
+    const downloadRuntimeId = (registeredDownload && selectRegisteredDownloadRuntime(registeredDownload, runtimes, {
+      item: !doc.fileId, revision: !doc.fileId || !!downloadRevision,
+    })) ?? workspaceRuntimeId;
+    const downloadScope = downloadRuntimeId ? (
+      doc.projectResourceId
+        ? workspacePath ? { runtime_id: downloadRuntimeId, project_resource_id: doc.projectResourceId, path: workspacePath } : null
+        : doc.taskId ? { runtime_id: downloadRuntimeId, task_id: doc.taskId, path: workspacePath } : null
+    ) : null;
+    const downloadSource: WorkspaceDownloadSource | null = doc.fileId && downloadScope ? { ...downloadScope, file_id: doc.fileId } : null;
+    const resolveDownloadSource = !downloadSource && downloadScope && workspaceRequest && !workspaceIdentityAmbiguous
+      ? async (signal: AbortSignal): Promise<WorkspaceDownloadSource> => {
+        const path = workspaceRequest.relative_path;
+        const item = await api.resolveWorkspaceItem(wsId, { ...downloadScope, relative_path: path }, signal);
+        if (item.directory || item.path !== path || (doc.directoryId && item.directory_id !== doc.directoryId)) {
+          throw new WorkspaceDownloadError("revision_changed");
+        }
+        if (!item.content_revision) throw new WorkspaceDownloadError("unavailable");
+        return { ...downloadScope, file_id: item.file_id, snapshot_id: item.content_revision };
+      }
+      : undefined;
+    const downloadName = (doc.relativePath ?? doc.label)?.split(/[\\/]/).pop() || "File";
     return (
       <div ref={sourceContainer} className="@container/document flex h-full flex-col min-h-0">
         <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
@@ -777,17 +836,19 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
             />
           </div>
         <div className="flex flex-wrap items-center gap-1">
-          {officePath && canOpenLocalPath() && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="gap-1.5"
-              onClick={() => { void openLocalPath(officePath); }}
-            >
-              <Pencil className="h-4 w-4" />
-              {t(($) => $.doc_mode.open_in_office)}
-            </Button>
-          )}
+          {user && <WorkspaceDownloadButton
+            key={JSON.stringify([wsId, user.id, documentIdentity, downloadScope, doc.fileId, doc.directoryId, doc.relativePath, downloadName])}
+            workspaceId={wsId}
+            source={downloadSource && downloadRevision ? { ...downloadSource, snapshot_id: downloadRevision } : downloadSource}
+            resolveSource={resolveDownloadSource}
+            filename={downloadName}
+            size={fileContent?.size}
+            onRevisionChanged={() => {
+              void queryClient.invalidateQueries({
+                queryKey: workspacePreviewPrefix, refetchType: "none",
+              });
+            }}
+          />}
           {workspaceReadableContent !== null && !doc.projectResourceId && (
             <Button variant={workspaceEditing ? "secondary" : "ghost"} size="sm" className="gap-1.5" onClick={openWorkspaceEdit} disabled={workspaceEditing}>
               <Pencil className="h-4 w-4" />
@@ -834,22 +895,23 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
         />
       ) : (
         <WorkspaceFileBody
-          location={requestedLocation?.documentKey === documentDraftId ? requestedLocation : undefined}
-          onClearLocation={() => clearLocation(sessionId)}
+          location={searchLocation}
+          onClearLocation={() => {
+            if (!workspaceContent.isFetching && !workspaceContent.isError) rememberWorkspacePreview(workspaceRequest?.file_id, undefined);
+            clearLocation(sessionId);
+          }}
           readingScope={readingScope}
           legacyReadingScope={legacyReadingScope}
-          loading={workspaceContent.isFetching || (!!doc.taskId && !sessionFiles && !workspacePath)}
+          loading={!workspacePreview && (runtimeMetadataPending || workspaceContent.isFetching || (!!doc.taskId && !sessionFiles && !workspacePath))}
           error={!!workspaceIdentityAmbiguous || workspaceContent.isError || !workspacePath || !workspaceRuntimeId}
           onRetry={() => { void workspaceContent.refetch(); }}
-          content={workspaceIdentityAmbiguous ? null : workspaceFullContent ?? fileContent?.text ?? null}
-          truncated={workspaceFullContent === null && (fileContent?.has_more ?? false)}
+          content={workspaceFullContent.data ?? fileContent?.text ?? null}
+          truncated={!searchWindow && workspaceFullContent.data === undefined && (fileContent?.has_more ?? false)}
           total={fileContent?.size ?? 0}
-          fullLoading={workspaceFullLoading}
-          fullError={workspaceFullError}
-          onLoadFull={() => void loadFullWorkspaceContent()}
-          onOpenExternal={workspacePath && doc.relativePath && canOpenLocalPath()
-            ? () => { void openLocalPath(localFilePath(workspacePath, doc.relativePath!) ?? workspacePath); }
-            : undefined}
+          fullLoading={workspaceFullContent.isFetching}
+          previewRefreshing={workspaceContent.isFetching}
+          fullError={workspaceFullContent.isError}
+          onLoadFull={workspacePreview?.content_revision ? () => void loadFullWorkspaceContent() : undefined}
           label={doc.relativePath ?? doc.label ?? "File"}
           path={doc.relativePath ?? doc.label ?? "File"}
           onAddToChat={onAddToChat ? (selection) => onAddToChat({ resource: doc, content: selection, state: "saved", extent: "selection" }) : undefined}
@@ -1215,9 +1277,9 @@ function WorkspaceFileBody({
   truncated,
   total,
   fullLoading,
+  previewRefreshing,
   fullError,
   onLoadFull,
-  onOpenExternal,
   label,
   onAddToChat,
   onAddComment,
@@ -1234,9 +1296,9 @@ function WorkspaceFileBody({
   truncated: boolean;
   total: number;
   fullLoading?: boolean;
+  previewRefreshing: boolean;
   fullError?: boolean;
   onLoadFull?: () => void;
-  onOpenExternal?: () => void;
   label: string;
   onAddToChat?: (selection: string) => void;
   onAddComment?: (anchor: DocumentCommentAnchor) => void;
@@ -1254,7 +1316,16 @@ function WorkspaceFileBody({
     return <div className="flex h-full items-center justify-center text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" /></div>;
   }
   if (error || content === null) {
-    return <div className="flex h-full flex-col items-center justify-center gap-3 text-muted-foreground"><p className="text-body">{label}</p><div className="flex flex-wrap items-center justify-center gap-2"><Button variant="outline" size="sm" onClick={onRetry}>{t(($) => $.doc_mode.retry)}</Button>{onOpenExternal && <Button variant="ghost" size="sm" onClick={onOpenExternal}>{t(($) => $.doc_mode.open_original)}</Button>}</div></div>;
+    if (location?.window) {
+      return <div className="flex h-full flex-col items-center justify-center gap-3 text-muted-foreground">
+        <p role="alert" className="text-body">{t(($) => $.doc_file_list.search_failed)}</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button variant="outline" size="sm" onClick={onRetry}>{t(($) => $.doc_mode.retry)}</Button>
+          <Button variant="ghost" size="sm" onClick={onClearLocation}>{t(($) => $.doc_mode.preview)}</Button>
+        </div>
+      </div>;
+    }
+    return <div className="flex h-full flex-col items-center justify-center gap-3 text-muted-foreground"><p className="text-body">{label}</p><Button variant="outline" size="sm" onClick={onRetry}>{t(($) => $.doc_mode.retry)}</Button></div>;
   }
   return (
     <div className="flex h-full flex-col min-h-0">
@@ -1280,12 +1351,12 @@ function WorkspaceFileBody({
         <div className="flex flex-wrap items-center justify-between gap-2 border-t px-6 py-2 text-caption text-muted-foreground">
           <span>{t(($) => $.doc_mode.truncated, { total: formatBytes(total) })}</span>
           {onLoadFull && (
-            <Button size="xs" variant="outline" disabled={fullLoading} onClick={onLoadFull}>
+            <Button size="xs" variant="outline" disabled={fullLoading || previewRefreshing} aria-busy={fullLoading} onClick={onLoadFull}>
               {fullLoading && <Loader2 className="animate-spin" aria-hidden="true" />}
               {t(($) => $.doc_mode.load_full_content)}
             </Button>
           )}
-          {onOpenExternal && <Button size="xs" variant="ghost" onClick={onOpenExternal}>{t(($) => $.doc_mode.open_original)}</Button>}
+          {!onLoadFull && <span>{t(($) => $.doc_mode.load_full_upgrade_required)}</span>}
           {fullError && <span role="alert" className="text-destructive">{t(($) => $.doc_mode.load_full_failed)}</span>}
         </div>
       )}

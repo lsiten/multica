@@ -46,6 +46,28 @@ Si le sous-dossier prévu contient déjà un autre dépôt ou des fichiers rési
 
 L'interface d'ajout d'un répertoire local n'existe que dans l'application de bureau, car les navigateurs ne peuvent pas sélectionner de dossiers sur votre ordinateur.
 
+Sur mobile, les pages déjà chargées peuvent être réutilisées quand vous passez d’un projet à une conversation associée qui ouvre le même dossier enregistré.
+
+Touchez un fichier pour afficher son aperçu. Si le runtime prend en charge les aperçus par pages, touchez **Charger plus** pour lire la suite, dans la limite de 64 Kio au total.
+
+Si la liste d’un dossier a expiré, l’application relit sa première page à la réouverture du dossier, au retour dans l’application ou à la reconnexion. Chargez la suite pour continuer.
+
+Sur mobile, les lectures Git de la même copie de travail peuvent aussi être réutilisées entre le projet et la conversation associée. L’application peut réutiliser la première page récente quand vous rouvrez une comparaison Git.
+
+Si le contenu d’un dossier change pendant le chargement de la page suivante, relancez le chargement pour lire la liste à jour depuis le début.
+
+Une opération sur un fichier actualise la première page des dossiers concernés. Chargez la suite pour continuer à parcourir la liste actualisée.
+
+Sur mobile, si le chemin d’origine est occupé, déplacez l’élément existant avant de restaurer le fichier ou le dossier.
+
+Les opérations sur les fichiers d’une copie de travail actualisent ses changements non commités. Sur mobile, les pages de l’historique des commits déjà ouvertes restent disponibles. Rechargez l’historique pour lire la première page à jour.
+
+Si une opération sur un fichier reste à confirmer, relancez-la depuis le dossier enregistré pour vérifier la commande initiale. Cette vérification reste possible après être passé à un autre environnement d’exécution qui vous appartient sur la même machine. Le serveur peut renvoyer un reçu enregistré lorsque l’environnement initial est hors ligne.
+
+Si la demande de fin de déplacement est interrompue, la vérification de son état permet de retrouver le résultat enregistré, même si un environnement d’exécution est hors ligne. Les deux environnements doivent être en ligne pour terminer un déplacement dont la source doit encore être mise à la corbeille. Si la boîte de dialogue est ouverte, le client vérifie une fois le reçu d’origine après sa reconnexion.
+
+Lorsque la destination indique la progression, l’application mobile affiche le nombre d’octets reçus et le total pour les transferts de fichiers et Git. Une fois tous les octets reçus, l’application attend la confirmation du résultat. Si le chemin de destination est déjà occupé, choisissez un autre chemin.
+
 <Callout type="warning">
 **Réservez cette option aux cas particuliers ; ne la choisissez pas par commodité.** `local_directory` existe pour les personnes qui n'ont pas d'autre choix, typiquement un projet de jeu dont le checkout pèse des dizaines de gigaoctets et qu'il est impossible de recloner à chaque exécution.
 

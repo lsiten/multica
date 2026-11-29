@@ -50,8 +50,8 @@ func TestProjectDirectoryRelayRejectsInvalidScopes(t *testing.T) {
 		{"subdirectory path", "workspace_files", "/bound/sub", runtime, "", http.StatusBadRequest},
 		{"wrong runtime", "workspace_files", "/bound", other, "", http.StatusNotFound},
 		{"mutation", "edit", "/bound", runtime, "", http.StatusForbidden},
-		{"file operation", "file_operation", "/bound", runtime, "", http.StatusForbidden},
-		{"recoverable files", "workspace_trash", "/bound", runtime, "", http.StatusForbidden},
+		{"missing file operation", "file_operation", "/bound", runtime, "", http.StatusBadRequest},
+		{"trash on unsupported runtime", "workspace_trash", "/bound", runtime, "", http.StatusConflict},
 		{"ambiguous scope", "workspace_files", "/bound", runtime, "task", http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -63,26 +63,36 @@ func TestProjectDirectoryRelayRejectsInvalidScopes(t *testing.T) {
 
 func TestProjectDirectoryAuthorizationRequiresOwningWorkspaceAndRuntime(t *testing.T) {
 	project := dbfx.Project(t, "resource read")
-	runtime := dbfx.Runtime(t, "resource read runtime", testutil.Cols{"daemon_id": "read-daemon", "runtime_mode": "local", "status": "online"})
+	runtime := dbfx.Runtime(t, "resource read runtime", testutil.Cols{
+		"daemon_id": "read-daemon", "runtime_mode": "local", "last_seen_at": testutil.Raw("now() - interval '1 minute'"),
+	})
+	preferred := dbfx.Runtime(t, "recent resource read runtime", testutil.Cols{"daemon_id": "read-daemon", "runtime_mode": "local", "provider": "codex"})
+	offline := dbfx.Runtime(t, "offline resource read runtime", testutil.Cols{"daemon_id": "read-daemon", "runtime_mode": "local", "provider": "pi", "status": "offline"})
 	resource := dbfx.Insert(t, "project_resource", testutil.Cols{"workspace_id": testWorkspaceID, "project_id": project, "resource_type": "local_directory", "resource_ref": `{"local_path":"/bound","daemon_id":"read-daemon"}`, "created_by": testUserID})
 	foreign := dbfx.Workspace(t, "foreign resource", "foreign-directory-scope")
 	dbfx.Member(t, foreign, testUserID, "member")
 	member := dbfx.User(t, "other reader", "directory-reader@example.test")
 	dbfx.Member(t, testWorkspaceID, member, "member")
+	otherOwner := dbfx.Runtime(t, "other owner runtime", testutil.Cols{"daemon_id": "read-daemon", "runtime_mode": "local", "provider": "other-provider", "owner_id": member})
+	otherWorkspace := dbfx.Runtime(t, "other workspace runtime", testutil.Cols{"daemon_id": "read-daemon", "runtime_mode": "local", "workspace_id": foreign})
 	for _, tc := range []struct {
-		name, user, workspace string
-		status                int
+		name, user, workspace, requested, expected string
+		status                                     int
 	}{
-		{"owner", testUserID, testWorkspaceID, http.StatusOK},
-		{"other owner", member, testWorkspaceID, http.StatusNotFound},
-		{"other workspace", testUserID, foreign, http.StatusNotFound},
+		{"explicit older runtime", testUserID, testWorkspaceID, runtime, runtime, http.StatusOK},
+		{"automatic default", testUserID, testWorkspaceID, "", preferred, http.StatusOK},
+		{"offline runtime", testUserID, testWorkspaceID, offline, "", http.StatusConflict},
+		{"other owner", member, testWorkspaceID, runtime, "", http.StatusNotFound},
+		{"other owners runtime", testUserID, testWorkspaceID, otherOwner, "", http.StatusNotFound},
+		{"other workspace", testUserID, foreign, runtime, "", http.StatusNotFound},
+		{"other workspaces runtime", testUserID, testWorkspaceID, otherWorkspace, "", http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := withWorkspaceCtx(t, newRequestAsUser(tc.user, http.MethodPost, "/execute", nil), tc.workspace)
 			handler := func(w http.ResponseWriter, r *http.Request) {
-				path, id, ok := testHandler.authorizeProjectDirectoryRead(w, r, tc.user, resource, runtime, "/bound")
+				path, id, ok := testHandler.authorizeProjectDirectoryRead(w, r, localReviewDirectoryInput{userID: tc.user, projectResourceID: resource, runtimeID: tc.requested, path: "/bound"})
 				if ok {
-					if path != "/bound" || id != runtime {
+					if path != "/bound" || id != tc.expected {
 						t.Errorf("incorrect authorized scope: %s %s", path, id)
 					}
 					w.WriteHeader(http.StatusOK)
@@ -157,7 +167,7 @@ func TestProjectDirectoryRelayPreservesShallowPaging(t *testing.T) {
 				return
 			case <-ticker.C:
 			}
-			command := testHandler.localReviewRelay.claim(testWorkspaceID, runtime)
+			command := testHandler.localReviewRelay.claim(testWorkspaceID, runtime).Command
 			if command == nil {
 				continue
 			}

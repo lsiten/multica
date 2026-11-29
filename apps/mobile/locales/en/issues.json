@@ -274,6 +274,17 @@
     "error": "Unknown error"
   },
   "runs": {
+    "e2e_reports": {
+      "skipped": "Skipped",
+      "step_kind": { "launch": "Launch app", "open": "Open page", "click": "Click", "fill": "Enter text", "assert_text": "Check visible text" },
+      "title": "E2E reports",
+      "empty": "No saved reports",
+      "passed": "Passed",
+      "failed": "Failed",
+      "error": "Error",
+      "unknown": "Unknown",
+      "screenshot": "E2E screenshot"
+    },
     "active": "Active",
     "past": "Past",
     "title": "Agent runs",

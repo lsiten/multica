@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"github.com/multica-ai/multica/server/internal/applicationgateway"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -39,8 +41,7 @@ func (c *Client) ApplicationServiceGrantState(ctx context.Context, runtimeID str
 }
 
 // IssueApplicationServiceGrant is called only by the parent control credential.
-// Renewal deliberately advances generation and requires data/control reconnect;
-// it must never cause an arbitrary in-flight application request to be replayed.
+// Issuance deliberately advances generation and requires a fresh connection.
 func (c *Client) IssueApplicationServiceGrant(ctx context.Context, runtimeID string, input protocol.ApplicationServiceGrantRequest) (protocol.ApplicationServiceGrantResponse, error) {
 	instance, err := uuid.Parse(input.ServiceInstanceID)
 	if err != nil {
@@ -58,6 +59,20 @@ func (c *Client) IssueApplicationServiceGrant(ctx context.Context, runtimeID str
 	return grant, nil
 }
 
+// RenewApplicationServiceGrant extends the existing secret without replacing the tunnel.
+func (c *Client) RenewApplicationServiceGrant(ctx context.Context, grant protocol.ApplicationServiceGrantResponse) (time.Time, error) {
+	var response protocol.RenewApplicationServiceGrantResponse
+	input := protocol.RenewApplicationServiceGrantRequest{ServiceInstanceID: grant.ServiceInstanceID, Generation: grant.Generation, Token: grant.Token}
+	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/application-service-grants/renew", grant.RuntimeID), input, &response)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !response.ExpiresAt.After(time.Now()) || response.ExpiresAt.Before(grant.ExpiresAt) {
+		return time.Time{}, errInvalidResponseBody
+	}
+	return response.ExpiresAt, nil
+}
+
 // RevokeApplicationServiceGrant withdraws only the named current service generation.
 func (c *Client) RevokeApplicationServiceGrant(ctx context.Context, runtimeID string, input protocol.RevokeApplicationServiceGrantRequest) error {
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/application-service-grants/revoke", runtimeID), input, nil)
@@ -68,6 +83,7 @@ func (c *Client) RevokeApplicationServiceGrant(ctx context.Context, runtimeID st
 type ApplicationServiceClient struct {
 	client *Client
 	grant  protocol.ApplicationServiceGrantResponse
+	expiry atomic.Int64
 }
 
 func validApplicationServiceGrant(grant protocol.ApplicationServiceGrantResponse) bool {
@@ -104,14 +120,20 @@ func NewApplicationServiceClient(baseURL, daemonID, serviceInstanceID string, gr
 	grant.Operations = slices.Clone(grant.Operations)
 	client := NewClient(baseURL)
 	client.SetToken(grant.Token)
-	return &ApplicationServiceClient{client: client, grant: grant}, nil
+	service := &ApplicationServiceClient{client: client, grant: grant}
+	service.expiry.Store(grant.ExpiresAt.UnixNano())
+	return service, nil
+}
+
+func (c *ApplicationServiceClient) expiresAt() time.Time {
+	return time.Unix(0, c.expiry.Load())
 }
 
 func (c *ApplicationServiceClient) allowed(operation string) error {
 	if !slices.Contains(c.grant.Operations, operation) {
 		return errors.New("application service operation is not granted")
 	}
-	if !c.grant.ExpiresAt.After(time.Now()) {
+	if !c.expiresAt().After(time.Now()) {
 		return errors.New("application service grant expired")
 	}
 	return nil
@@ -166,7 +188,15 @@ func (c *ApplicationServiceClient) Tunnel(ctx context.Context, kind string) (*we
 	if err := c.allowed("tunnel_" + kind); err != nil {
 		return nil, err
 	}
-	return c.client.connectApplicationTunnel(ctx, c.grant.RuntimeID, kind, c.grant.DaemonID)
+	connection, err := c.client.connectApplicationTunnel(ctx, c.grant.RuntimeID, kind, c.grant.DaemonID)
+	if err != nil {
+		return nil, err
+	}
+	if kind == "control" && connection.Subprotocol() != applicationgateway.MultiplexProtocol {
+		connection.Close()
+		return nil, errors.New("application gateway did not negotiate the multiplexed tunnel")
+	}
+	return connection, nil
 }
 
 // CloseIdleConnections releases HTTP transport resources when a grant is replaced.

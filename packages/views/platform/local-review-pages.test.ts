@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { readReviewFile, requestReviewPage } from "./local-review-pages";
 
-const api = vi.hoisted(() => ({ getConfig: vi.fn(), supportsPagedLocalMR: vi.fn(), executePagedLocalReview: vi.fn() }));
+const api = vi.hoisted(() => ({ getWorkspaceFileOperationCapabilities: vi.fn(), supportsPagedLocalMR: vi.fn(), executePagedLocalReview: vi.fn() }));
 vi.mock("@multica/core/api", () => ({ api }));
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 const id = "a".repeat(64);
@@ -11,14 +11,14 @@ const response = { version_id: id, path: "file.txt", preview: "text", page: { li
 
 it("refuses file writes when the relay server has not declared operation support", async () => {
   vi.stubGlobal("daemonAPI", {});
-  api.getConfig.mockResolvedValue({});
+  api.getWorkspaceFileOperationCapabilities.mockResolvedValue({});
   await expect(requestReviewPage({ task_id: "task", workspace_id: "ws", path: "/root", action: "file_operation", file_operation: { kind: "create_file", path: "new.md" }, command_id: "create-1" })).rejects.toThrow("workspace_file_operations_upgrade_required");
   expect(api.executePagedLocalReview).not.toHaveBeenCalled();
 });
 
 it("requires the caller to retain a stable file-operation ID before dispatch", async () => {
   await expect(requestReviewPage({ task_id: "task", workspace_id: "ws", path: "/root", action: "file_operation", file_operation: { kind: "trash", path: "old.md" } })).rejects.toThrow(/operation identity/);
-  expect(api.getConfig).not.toHaveBeenCalled();
+  expect(api.getWorkspaceFileOperationCapabilities).not.toHaveBeenCalled();
   expect(api.executePagedLocalReview).not.toHaveBeenCalled();
 });
 
@@ -26,7 +26,7 @@ it.each([undefined, false, "yes", true])("requires server selection checks befor
   const expected = "26d9d04d-5c45-40b6-bb58-c60e7d59433c";
   const selected = { task_id: "task", workspace_id: "ws", path: "/root", action: "file_operation", command_id: "move-selected", file_operation: { kind: "move", path: "old.md", destination: "new.md", expected_file_id: expected } } as const;
   const receipt = { kind: "file_operation", command_id: "move-selected", operation: "move", path: "old.md", destination: "new.md", file_id: expected, directory: false };
-  api.getConfig.mockResolvedValue({ workspace_file_operations_supported: true, workspace_file_selection_supported: supported });
+  api.getWorkspaceFileOperationCapabilities.mockResolvedValue({ workspace_file_operations_supported: true, workspace_file_selection_supported: supported });
   api.executePagedLocalReview.mockResolvedValue(receipt);
 
   const operation = requestReviewPage(selected);
@@ -41,7 +41,7 @@ it.each([undefined, false, "yes", true])("requires server selection checks befor
 it("authorizes filesystem mutations through the server even for the owning desktop runtime", async () => {
   const localRead = vi.fn();
   vi.stubGlobal("daemonAPI", { readLocalReviewPage: localRead });
-  api.getConfig.mockResolvedValue({ workspace_file_operations_supported: true });
+  api.getWorkspaceFileOperationCapabilities.mockResolvedValue({ workspace_file_operations_supported: true });
   const receipt = { kind: "file_operation", command_id: "create-1", operation: "create_file", path: "new.md", directory: false };
   api.executePagedLocalReview.mockResolvedValue(receipt);
   expect(await requestReviewPage({ task_id: "task", workspace_id: "ws", runtime_id: "runtime", path: "/root", action: "file_operation", command_id: "create-1", file_operation: { kind: "create_file", path: "new.md" } })).toEqual(receipt);
@@ -52,7 +52,7 @@ it("authorizes filesystem mutations through the server even for the owning deskt
 it("receives only server-authorized recovery entries instead of the physical daemon journal", async () => {
   const localRead = vi.fn().mockResolvedValue({ kind: "workspace_trash", path: "/repo", items: [{ path: "private.md", recovery_id: "another-context", directory: false }], next_offset: 1, has_more: false });
   vi.stubGlobal("daemonAPI", { readLocalReviewPage: localRead });
-  api.getConfig.mockResolvedValue({ workspace_file_operations_supported: true });
+  api.getWorkspaceFileOperationCapabilities.mockResolvedValue({ workspace_file_operations_supported: true });
   const filtered = { kind: "workspace_trash", path: "/repo", items: [], next_offset: 1, has_more: false };
   api.executePagedLocalReview.mockResolvedValue(filtered);
 

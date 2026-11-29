@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
+
+const captureKeyframeWait = time.Second
 
 // CaptureHub shares one encoder per exact source/configuration binding.
 type CaptureHub struct {
@@ -24,6 +27,13 @@ type captureEntry struct {
 	err         error
 	closing     bool
 	ready       chan struct{}
+	keyframe    *captureKeyframeRequest
+	keyframeBy  time.Time
+}
+
+type captureKeyframeRequest struct {
+	done chan struct{}
+	err  error
 }
 
 // CaptureSubscription has a bounded GOP-aware queue independent of other readers.
@@ -115,7 +125,7 @@ func (h *CaptureHub) Subscribe(ctx context.Context, source EncodedSource) (*Capt
 	entry.subscribers[sub] = true
 	sub.stop = context.AfterFunc(ctx, func() { _ = sub.Close() })
 	h.mu.Unlock()
-	if err := entry.stream.ForceKeyframe(); err != nil {
+	if err := h.requestKeyframe(ctx, entry); err != nil {
 		_ = sub.Close()
 		return nil, fmt.Errorf("mirror: request initial keyframe: %w", err)
 	}
@@ -154,31 +164,82 @@ func (h *CaptureHub) run(ctx context.Context, key string, e *captureEntry) {
 		sample.AnnexB = append([]byte(nil), sample.AnnexB...)
 		requestKeyframe := false
 		h.mu.Lock()
+		if sample.KeyFrame {
+			e.keyframeBy = time.Time{}
+		}
 		for s, waiting := range e.subscribers {
-			if waiting && !sample.KeyFrame {
+			if sample.KeyFrame {
+				// Start from the new decode point before sending any queued deltas.
+				drainSamples(s.queue)
+				s.queue <- sample
+				e.subscribers[s] = false
+				continue
+			}
+			if waiting {
 				continue
 			}
 			select {
 			case s.queue <- sample:
-				e.subscribers[s] = false
 			default:
 				drainSamples(s.queue)
 				e.subscribers[s] = true
-				if sample.KeyFrame {
-					s.queue <- sample
-					e.subscribers[s] = false
-				} else {
-					requestKeyframe = true
-				}
+				requestKeyframe = true
 			}
 		}
 		h.mu.Unlock()
 		if requestKeyframe {
-			if err := e.stream.ForceKeyframe(); err != nil {
+			if err := h.requestKeyframe(ctx, e); err != nil {
 				terminal = err
 				return
 			}
 		}
+	}
+}
+
+func (h *CaptureHub) requestKeyframe(ctx context.Context, entry *captureEntry) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		h.mu.Lock()
+		if entry.closing {
+			h.mu.Unlock()
+			return ErrViewerClosed
+		}
+		if pending := entry.keyframe; pending != nil {
+			awaitingFrame := !entry.keyframeBy.IsZero()
+			h.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-pending.done:
+				if awaitingFrame || pending.err != nil {
+					return pending.err
+				}
+				// The frame was already broadcast before this caller joined.
+				continue
+			}
+		}
+		now := time.Now()
+		if now.Before(entry.keyframeBy) {
+			h.mu.Unlock()
+			return nil
+		}
+		request := &captureKeyframeRequest{done: make(chan struct{})}
+		entry.keyframe = request
+		entry.keyframeBy = now.Add(captureKeyframeWait)
+		h.mu.Unlock()
+
+		err := entry.stream.ForceKeyframe()
+		h.mu.Lock()
+		entry.keyframe = nil
+		if err != nil {
+			entry.keyframeBy = time.Time{}
+		}
+		request.err = err
+		close(request.done)
+		h.mu.Unlock()
+		return err
 	}
 }
 
@@ -202,7 +263,9 @@ func (s *CaptureSubscription) Next(ctx context.Context) (EncodedSample, error) {
 }
 
 // ForceKeyframe forwards RTCP PLI/FIR to the shared encoder.
-func (s *CaptureSubscription) ForceKeyframe() error { return s.entry.stream.ForceKeyframe() }
+func (s *CaptureSubscription) ForceKeyframe() error {
+	return s.hub.requestKeyframe(context.Background(), s.entry)
+}
 
 // Close releases this reader only; the final reader synchronously joins capture.
 func (s *CaptureSubscription) Close() error {

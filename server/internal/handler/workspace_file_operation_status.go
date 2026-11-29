@@ -16,11 +16,22 @@ import (
 // A completed receipt is safe to replay; a pending dispatched command is kept
 // protected and never sent to another provider.
 func (h *Handler) tryServeWorkspaceFileOperationStatus(ctx context.Context, w http.ResponseWriter, workspaceID, actorID, commandID string, operation *protocol.WorkspaceFileOperation) (bool, error) {
-	if commandID == "" || operation == nil {
+	return h.serveWorkspaceFileOperationStatus(ctx, w, workspaceFileOperationReplay{
+		workspaceID: workspaceID, actorID: actorID, commandID: commandID, operation: operation,
+	})
+}
+
+type workspaceFileOperationReplay struct {
+	workspaceID, actorID, commandID, projectDirectoryKey string
+	operation                                            *protocol.WorkspaceFileOperation
+}
+
+func (h *Handler) serveWorkspaceFileOperationStatus(ctx context.Context, w http.ResponseWriter, input workspaceFileOperationReplay) (bool, error) {
+	if input.commandID == "" || input.operation == nil {
 		return false, nil
 	}
 	rows, err := h.Queries.ListWorkspaceFileOperationsByActorCommand(ctx, db.ListWorkspaceFileOperationsByActorCommandParams{
-		WorkspaceID: parseUUID(workspaceID), ActorID: parseUUID(actorID), CommandID: commandID,
+		WorkspaceID: parseUUID(input.workspaceID), ActorID: parseUUID(input.actorID), CommandID: input.commandID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) || len(rows) == 0 {
 		return false, nil
@@ -32,7 +43,18 @@ func (h *Handler) tryServeWorkspaceFileOperationStatus(ctx context.Context, w ht
 		return true, errWorkspaceFileCommandMismatch
 	}
 	record := rows[0]
-	payload, err := json.Marshal(*operation)
+	var binding DocumentCommentResource
+	if err := json.Unmarshal(record.BindingRef, &binding); err != nil {
+		return true, err
+	}
+	if binding.ProjectResourceID != "" {
+		if input.projectDirectoryKey == "" || input.projectDirectoryKey != record.DirectoryKey {
+			return true, errWorkspaceFileCommandMismatch
+		}
+	} else if input.projectDirectoryKey != "" {
+		return true, errWorkspaceFileCommandMismatch
+	}
+	payload, err := json.Marshal(*input.operation)
 	if err != nil {
 		return true, err
 	}

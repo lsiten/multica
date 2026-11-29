@@ -181,6 +181,8 @@ allowlist の正確な判定順序は[ログインとサインアップ](/auth-s
 
 認証レート制限には `REDIS_URL` が必要です。未設定の場合、起動ログに認証レート制限が無効であることが表示されます。招待制限は Redis なしでもプロセス内メモリで動作し、Redis を設定すると複数レプリカで割り当てを共有します。設定済みの Redis が一時的に利用できない場合、認証レート制限はフェイルオープンしますが、招待作成は保護なしでメールを送らず、再試行可能な `503` を返します。
 
+API レプリカが Redis を共有する場合、ランタイムはクライアントと異なるレプリカでピア接続のシグナリング、転送結果の報告、ファイル識別子の照会を処理できます。Redis のレコードは短時間で期限切れになります。ピア接続上のファイル内容と Git バンドルは端末間で転送されます。ピア接続の確立中も、初回のディレクトリ直下の一覧、Git 履歴、リポジトリ一覧、ブランチ一覧をレプリカ間で返せます。Redis に渡すのは、これらの応答のメタデータ項目だけです。
+
 ## 外部連携
 
 | 連携 | 変数 | 説明 |
@@ -200,7 +202,7 @@ allowlist の正確な判定順序は[ログインとサインアップ](/auth-s
 | セルフホスト Git | `MULTICA_VCS_SECRET_KEY` | base64 エンコードされた 32 バイトの暗号化キー（`openssl rand -base64 32`）。未設定の場合、この機能全体が利用できません |
 | Plugins | `MULTICA_PLUGIN_SECRET_KEY` | 保存済み secret と surface 起動 URL を暗号化する base64 形式の 32 バイト鍵 |
 | Plugins | `MULTICA_PLUGIN_SURFACE_ORIGIN` | バックエンドへルーティングする Cookie なしの専用 origin。app/API origin と分離し、`Host` を保持すること |
-| アプリケーション | `MULTICA_APPLICATION_ORIGIN` | app/API/plugin origin と分離したアプリ入口のベース origin。ワイルドカード DNS/TLS をバックエンドに向け、`Host` と WebSocket アップグレードを保持します。localhost 以外は HTTPS 必須。空欄ではリモートアクセスを無効にします。 |
+| アプリケーション | `MULTICA_APPLICATION_ORIGIN` | app/API/plugin origin と分離したアプリ入口のベース origin。ワイルドカード DNS/TLS をバックエンドに向け、`Host` と WebSocket アップグレードを保持します。localhost 以外は HTTPS が必要です。 `MULTICA_APPLICATION_ORIGIN` が空の場合は `MULTICA_PUBLIC_URL` の `/app/<ID>` を使用します。 |
 | アプリケーション | `MULTICA_APPLICATION_PEER_ORIGIN` | このバックエンド副本の専用内部 HTTP(S) origin。他の副本から直接接続でき、WebSocket をサポートする必要があります。`REDIS_URL` と共通の `JWT_SECRET` が必要です。公開ロードバランサーではなくノードのアドレスを指定します。 |
 | Plugins | `MULTICA_PLUGIN_API_URL` | バージョンを含む Plugin Public API の完全な Base URL（例: `https://plugin-api.example.com/v1`）。未設定時は `MULTICA_PUBLIC_URL` + `/v1` |
 | Plugins | `MULTICA_PLUGIN_DIR` | 開発時にローカル plugin bundle を公開するための任意の絶対ディレクトリ |

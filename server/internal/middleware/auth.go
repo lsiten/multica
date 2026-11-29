@@ -19,6 +19,18 @@ import (
 
 func uuidToString(u pgtype.UUID) string { return util.UUIDToString(u) }
 
+func writePATLookupError(w http.ResponseWriter, r *http.Request, err error, authPath string) {
+	switch {
+	case r.Context().Err() == context.Canceled && errors.Is(err, context.Canceled):
+		w.WriteHeader(StatusClientClosedRequest)
+	case errors.Is(err, pgx.ErrNoRows):
+		writeError(w, http.StatusUnauthorized, "invalid token")
+	default:
+		slog.Warn("personal access token lookup unavailable", "auth_path", authPath, "path", r.URL.Path, "error", err)
+		writeError(w, http.StatusServiceUnavailable, "token verifier unavailable")
+	}
+}
+
 func rejectTemporarilyDisabledUser(w http.ResponseWriter, r *http.Request, userID, email, authPath string) bool {
 	if !auth.IsTemporarilyDisabledUser(userID, email) {
 		return false
@@ -274,8 +286,7 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 				}
 				pat, err := queries.GetPersonalAccessTokenByHash(r.Context(), hash)
 				if err != nil {
-					slog.Warn("auth: invalid PAT", "path", r.URL.Path, "error", err)
-					http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
+					writePATLookupError(w, r, err, "client")
 					return
 				}
 

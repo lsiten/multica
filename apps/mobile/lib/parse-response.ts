@@ -13,6 +13,7 @@ import { type ZodType } from "zod";
 
 export interface ParseOptions {
   endpoint: string;
+  redactPayload?: boolean;
 }
 
 export function parseWithFallback<T>(
@@ -24,8 +25,10 @@ export function parseWithFallback<T>(
   const result = schema.safeParse(data);
   if (result.success) return result.data as T;
   console.warn(`[api] schema validation failed: ${opts.endpoint}`, {
-    issues: result.error.issues,
-    received: data,
+    issues: opts.redactPayload
+      ? result.error.issues.map(({ code, path }) => ({ code, path }))
+      : result.error.issues,
+    received: opts.redactPayload ? "[redacted]" : data,
   });
   return fallback;
 }

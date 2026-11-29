@@ -1,5 +1,4 @@
 import type { ReviewManifest } from "@multica/core/types/local-review-pages";
-import type { LocalIndexView } from "@multica/core/types/local-review-index";
 
 export type ReviewDiffLayout = "split" | "unified";
 export type ReviewFileFilter = "all" | "modified" | "added" | "deleted" | "conflicts";
@@ -19,15 +18,12 @@ export function parseReviewFileView(value: string | null): ReviewFileView {
   return value === "tree" ? "tree" : "list";
 }
 
-export type ReviewFileRow = ReviewManifest["page"]["files"][number] & {
-  readonly status?: string;
-  readonly indexFile?: LocalIndexView["status"]["files"][number];
-};
+export type ReviewFileRow = ReviewManifest["page"]["files"][number];
 
 export function reviewFileCode(file: ReviewFileRow): "M" | "A" | "D" | "R" | "U" {
-  if (file.indexFile?.conflicted || file.status === "conflicted") return "U";
-  if (file.indexFile?.untracked || file.status === "added" || file.status === "working_only") return "A";
-  if (file.status === "deleted" || file.indexFile?.working_code === "D" || file.indexFile?.index_code === "D") return "D";
+  if (file.status === "conflicted") return "U";
+  if (file.status === "added" || file.status === "untracked") return "A";
+  if (file.status === "deleted") return "D";
   if (file.old_path) return "R";
   return "M";
 }

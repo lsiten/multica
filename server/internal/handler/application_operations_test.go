@@ -79,6 +79,10 @@ func applicationTestClaim(t *testing.T, runtimeID string) []protocol.Application
 
 func applicationTestFinish(t *testing.T, runtimeID string, claim protocol.ApplicationClaim, state string) {
 	t.Helper()
+	testutil.Call(t, testHandler.CompleteRuntimeApplication, applicationCompletionRequest(runtimeID, claim, state)).Want(http.StatusOK)
+}
+
+func applicationCompletionRequest(runtimeID string, claim protocol.ApplicationClaim, state string) *http.Request {
 	observation := protocol.ApplicationObservation{InstanceID: claim.Command.InstanceID, Generation: claim.Command.Generation, Revision: claim.Command.Revision, ProcessState: "running", HealthState: "healthy"}
 	if claim.Command.Action == "stop" {
 		observation.ProcessState = "stopped"
@@ -89,8 +93,57 @@ func applicationTestFinish(t *testing.T, runtimeID string, claim protocol.Applic
 		observation.HealthState = "unhealthy"
 	}
 	request := squadScopeReq("", http.MethodPost, "/result", map[string]any{"daemon_id": applicationTestDaemonID, "result": protocol.ApplicationStepResult{ClaimToken: claim.ClaimToken, State: state, Error: map[string]string{"failed": "fixture startup failed"}[state], Observation: observation}}, map[string]string{"runtimeId": runtimeID, "stepId": claim.StepID})
-	request = request.WithContext(middleware.WithDaemonTokenOwnerID(middleware.WithDaemonContext(request.Context(), testWorkspaceID, applicationTestDaemonID), testUserID))
-	testutil.Call(t, testHandler.CompleteRuntimeApplication, request).Want(http.StatusOK)
+	return request.WithContext(middleware.WithDaemonTokenOwnerID(middleware.WithDaemonContext(request.Context(), testWorkspaceID, applicationTestDaemonID), testUserID))
+}
+
+type applicationPendingWorkCallback func(runtimeID, kind string)
+
+func (fn applicationPendingWorkCallback) NotifyPendingWork(runtimeID, kind string) {
+	fn(runtimeID, kind)
+}
+
+func TestApplicationCompletionWakesDependentRuntimeAfterCommit(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database unavailable")
+	}
+	projectID := dbfx.Project(t, "application wake after commit")
+	api := applicationTestCreate(t, projectID, "upstream", "service")
+	web := applicationTestCreate(t, projectID, "downstream", "service")
+	root := applicationTestCreate(t, projectID, "cross-runtime composition", "composition")
+	applicationTestOperationCleanup(t, root.ID)
+	setRelations := func(app *application.View, relations []application.Relation) {
+		t.Helper()
+		testutil.Call(t, testHandler.UpdateApplication, squadScopeReq("", http.MethodPatch, "/application", application.UpdateInput{Revision: app.Revision, Relations: &relations}, map[string]string{"id": app.ID})).Want(http.StatusOK).JSON(app)
+	}
+	setRelations(&web, []application.Relation{{Type: "depends_on", TargetID: api.ID, Condition: "healthy"}})
+	setRelations(&root, []application.Relation{{Type: "contains", TargetID: api.ID, Required: true}, {Type: "contains", TargetID: web.ID, Required: true}})
+	first := applicationTestRuntime(t)
+	second := dbfx.Runtime(t, "downstream application runtime", testutil.Cols{
+		"daemon_id": applicationTestDaemonID,
+		"provider":  "handler_test_downstream",
+		"metadata":  testutil.Raw(`'{"capabilities":["applications-v1"]}'::jsonb`),
+	})
+	input := application.OperationInput{Action: "start", Revision: root.Revision, RuntimeID: first, IdempotencyKey: "cross-runtime-wake", Placements: map[string]string{web.ID: second}}
+	testutil.Call(t, testHandler.EnqueueApplicationOperation, squadScopeReq("", http.MethodPost, "/operations", input, map[string]string{"id": root.ID})).Want(http.StatusAccepted)
+	firstClaims := applicationTestClaim(t, first)
+	if len(firstClaims) != 1 || firstClaims[0].Command.ApplicationID != api.ID || len(applicationTestClaim(t, second)) != 0 {
+		t.Fatal("unexpected application claims before prerequisite completion")
+	}
+
+	var claimsOnHint []protocol.ApplicationClaim
+	hints := 0
+	h := *testHandler
+	h.DaemonPendingWork = applicationPendingWorkCallback(func(runtimeID, kind string) {
+		hints++
+		if runtimeID != second || kind != protocol.PendingWorkKindApplication {
+			t.Fatalf("unexpected dependent hint: %s %s", runtimeID, kind)
+		}
+		claimsOnHint = applicationTestClaim(t, runtimeID)
+	})
+	testutil.Call(t, h.CompleteRuntimeApplication, applicationCompletionRequest(first, firstClaims[0], "completed")).Want(http.StatusOK)
+	if hints != 1 || len(claimsOnHint) != 1 || claimsOnHint[0].Command.ApplicationID != web.ID {
+		t.Fatalf("dependent was not claimable when notified: hints=%d claims=%+v", hints, claimsOnHint)
+	}
 }
 
 func applicationTestGetOperation(t *testing.T, appID, operationID string) application.OperationView {

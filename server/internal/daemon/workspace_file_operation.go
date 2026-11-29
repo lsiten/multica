@@ -17,6 +17,8 @@ var errWorkspaceFileRejected = errors.New("workspace file operation was rejected
 
 const workspaceFileEffectsUnknownHeader = "X-Multica-File-Effects-Unknown"
 const workspaceFileRejectedHeader = "X-Multica-File-Rejected"
+const workspaceFileDestinationExistsHeader = "X-Multica-File-Destination-Exists"
+const workspaceFileStorageDirectory = ".workspace-file-operations"
 
 func (d *Daemon) reviewFileOperation(w http.ResponseWriter, r *http.Request, scope pagedReviewContext) {
 	if scope.request.FileOperation == nil {
@@ -24,17 +26,20 @@ func (d *Daemon) reviewFileOperation(w http.ResponseWriter, r *http.Request, sco
 		return
 	}
 	if d.localPathLocks == nil {
+		markProjectFileOperationRejected(w, scope)
 		http.Error(w, "file operation locks unavailable", http.StatusConflict)
 		return
 	}
 	release, available := d.localPathLocks.guardReviewPaths([]string{scope.path})
 	if !available {
+		markProjectFileOperationRejected(w, scope)
 		http.Error(w, "another task is using this directory", http.StatusConflict)
 		return
 	}
 	defer release()
 	files, closeFiles, err := d.openWorkspaceFileScope(scope)
 	if err != nil {
+		markProjectFileOperationRejected(w, scope)
 		http.Error(w, "workspace directory unavailable", http.StatusConflict)
 		return
 	}
@@ -45,6 +50,11 @@ func (d *Daemon) reviewFileOperation(w http.ResponseWriter, r *http.Request, sco
 			w.Header().Set(workspaceFileEffectsUnknownHeader, "true")
 		} else if errors.Is(err, workspacefiles.ErrOperationRejected) {
 			w.Header().Set(workspaceFileRejectedHeader, "true")
+			if errors.Is(err, workspacefiles.ErrDestinationExists) {
+				w.Header().Set(workspaceFileDestinationExistsHeader, "true")
+				http.Error(w, workspacefiles.ErrDestinationExists.Error(), http.StatusConflict)
+				return
+			}
 		}
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
@@ -53,6 +63,12 @@ func (d *Daemon) reviewFileOperation(w http.ResponseWriter, r *http.Request, sco
 	w.Header().Set("Cache-Control", "no-store")
 	if err := json.NewEncoder(w).Encode(result); err != nil {
 		d.logger.Debug("workspace file operation response interrupted", "error", err)
+	}
+}
+
+func markProjectFileOperationRejected(w http.ResponseWriter, scope pagedReviewContext) {
+	if scope.projectFileRoot != nil {
+		w.Header().Set(workspaceFileRejectedHeader, "true")
 	}
 }
 
@@ -85,6 +101,14 @@ func (d *Daemon) openWorkspaceFileScope(scope pagedReviewContext) (workspacefile
 	if err != nil {
 		return workspacefiles.Scope{}, nil, err
 	}
+	if scope.projectFileRoot != nil {
+		opened, err := working.Stat(".")
+		if err != nil || !os.SameFile(scope.projectFileRoot, opened) ||
+			!workspaceLocalHandoffRootStillNamed(working, scope.path) {
+			working.Close()
+			return workspacefiles.Scope{}, nil, errProjectDirectoryUnavailable
+		}
+	}
 	cache, err := os.OpenRoot(d.cfg.WorkspacesRoot)
 	if err != nil {
 		working.Close()
@@ -106,5 +130,5 @@ func (d *Daemon) openWorkspaceFileScope(scope pagedReviewContext) (workspacefile
 
 func workspaceFileStorageNamespace(workspace, path string) string {
 	hash := sha256.Sum256([]byte(workspace + "\x00" + path))
-	return filepath.Join(".workspace-file-operations", hex.EncodeToString(hash[:]))
+	return filepath.Join(workspaceFileStorageDirectory, hex.EncodeToString(hash[:]))
 }

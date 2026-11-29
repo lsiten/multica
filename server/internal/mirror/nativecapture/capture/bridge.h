@@ -27,6 +27,7 @@ typedef struct {
   uint64_t dropped_input, dropped_output;
   int hardware, hardware_known, closed;
   char profile_level[7];
+  uint32_t pending_input;
 } VSStreamStats;
 int vs_capture_stats(uintptr_t handle, VSStreamStats *stats);
 int vs_capture_permission(void);

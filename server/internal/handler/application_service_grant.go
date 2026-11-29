@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -74,8 +75,7 @@ func (h *Handler) GetApplicationServiceGrantState(w http.ResponseWriter, r *http
 	writeJSON(w, http.StatusOK, state)
 }
 
-// IssueApplicationServiceGrant advances authority on every renewal or replacement.
-// Old credentials and sockets are not grandfathered across rotation.
+// IssueApplicationServiceGrant advances authority and invalidates existing credentials.
 func (h *Handler) IssueApplicationServiceGrant(w http.ResponseWriter, r *http.Request) {
 	runtime, ok := h.requireExecutionRuntime(w, r)
 	if !ok {
@@ -135,6 +135,55 @@ func (h *Handler) IssueApplicationServiceGrant(w http.ResponseWriter, r *http.Re
 		return
 	}
 	writeJSON(w, http.StatusOK, protocol.ApplicationServiceGrantResponse{ApplicationServiceGrantState: applicationServiceGrantState(authority), Token: token, Operations: input.Operations, ExpiresAt: expires})
+}
+
+// RenewApplicationServiceGrant extends only the live grant presented by its owner.
+func (h *Handler) RenewApplicationServiceGrant(w http.ResponseWriter, r *http.Request) {
+	runtime, ok := h.requireExecutionRuntime(w, r)
+	if !ok {
+		return
+	}
+	var input protocol.RenewApplicationServiceGrantRequest
+	if !decodeApplicationRequest(w, r, &input) {
+		return
+	}
+	instance, ok := parseUUIDOrBadRequest(w, input.ServiceInstanceID, "service_instance_id")
+	if !ok {
+		return
+	}
+	if input.Generation < 1 || !strings.HasPrefix(input.Token, "mps_") || len(input.Token) != 68 {
+		writeError(w, http.StatusBadRequest, "invalid application service renewal")
+		return
+	}
+	tx, q, owner, ok := h.beginApplicationServiceParent(w, r, runtime)
+	if !ok {
+		return
+	}
+	defer tx.Rollback(r.Context())
+	tokenHash := auth.HashToken(input.Token)
+	grant, err := q.GetApplicationServiceGrant(r.Context(), tokenHash)
+	if err != nil {
+		writeApplicationServiceCredentialError(w, err)
+		return
+	}
+	if grant.RuntimeID != runtime.ID || grant.WorkspaceID != runtime.WorkspaceID ||
+		grant.DaemonID != runtime.DaemonID.String || grant.OwnerID != owner.OwnerID || grant.MemberID != owner.MemberID ||
+		grant.ServiceInstanceID != instance || grant.Generation != input.Generation {
+		writeApplicationServiceCredentialError(w, nil)
+		return
+	}
+	expires, err := q.RenewApplicationServiceGrant(r.Context(), db.RenewApplicationServiceGrantParams{
+		TokenHash: tokenHash, RuntimeID: runtime.ID, Generation: input.Generation,
+		ExpiresAt: pgtype.Timestamptz{Time: time.Now().UTC().Add(applicationServiceGrantTTL), Valid: true},
+	})
+	if err != nil {
+		writeApplicationServiceCredentialError(w, err)
+		return
+	}
+	if !commitExecutionCallback(w, r, tx) {
+		return
+	}
+	writeJSON(w, http.StatusOK, protocol.RenewApplicationServiceGrantResponse{ExpiresAt: expires.Time})
 }
 
 // RevokeApplicationServiceGrant is idempotent for the named generation only.

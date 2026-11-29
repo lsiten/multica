@@ -42,6 +42,34 @@ For a managed repository, the agent starts in the task working directory. `multi
 
 If the repository's target subdirectory already contains another repository or leftover files and checkout reports a path conflict, run `multica repo checkout` from a different directory inside the same task working directory. Keep the original directory until you've checked whether it contains work you need.
 
+## Browse a local directory on mobile
+
+Open the project in the mobile app and tap a linked local directory under **Resources**. Sign in as the owner of the runtime linked to that directory and make sure the runtime is online. Open folders to browse their entries, and tap a file to preview its text. If the runtime supports paged previews, tap **Load more** to read the next part, up to 64 KiB total. At the folder root, open **Source Control** to view recent commits or branches.
+
+The mobile app can reuse the loaded directory pages when you switch between a project and a linked chat that opens the same registered folder.
+
+When you reopen a folder, return to the app, or reconnect, the app rechecks the first page if its listing has expired. Choose **Load more** for the remaining entries.
+
+The project and linked chat can also reuse Git data for the same checkout. When you reopen a Git comparison on mobile, the app can reuse its recent first page.
+
+If a folder changes while you load more entries, retry to read the updated list from the beginning.
+
+A completed file operation refreshes the first page of the affected folders. Load more to continue from the updated list.
+
+In **Source Control → Recent commits**, choose **Send commit**. Select the registered source repository and a checkout of the same repository on another supported runtime you own. Confirm the destination’s current HEAD. The handoff fails if it changes before the isolated ref is created. Once the destination verifies the transfer, the app shows the isolated Git reference.
+
+On supported runtimes, use **New** to create an empty file or folder. Use a row’s action menu to move or rename it within the registered folder, or move it to **Trash**. Open **Trash** and choose **Restore** to put an item back. If the original path is occupied on mobile, move the existing item before restoring.
+
+Use **Copy to project** to copy a file or supported folder directly between runtimes. Choose a registered destination folder and enter a relative path. For a regular file or supported folder, **Move to project** copies first. Choose **Finish move** after the copy is confirmed to send the source item to **Trash**. If the destination path is occupied, choose a different path.
+
+File operations inside a checkout refresh the uncommitted changes for that checkout. On mobile, the commit-history pages you already opened remain available. Choose **Reload history** to read the latest first page.
+
+If a file operation is unconfirmed, retry it from the registered folder to check the original command. You can check it after switching to another runtime you own on the same machine. An offline runtime can still have a completed receipt on the server.
+
+If the finish request is interrupted, checking its status can recover the recorded move result while a runtime is offline. Both runtimes must be online to finish a move that still needs to send its source to Trash. With the dialog open, the client checks the original receipt once after it reconnects.
+
+When the destination reports progress, the mobile app shows the received and total bytes for file and Git handoffs. After all bytes arrive, the app waits for the destination to confirm the result.
+
 ## Add a local directory
 
 The UI for adding a local directory is Desktop-only, because browsers cannot pick folders on your computer.

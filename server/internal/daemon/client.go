@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/agentdesktop"
 	"github.com/multica-ai/multica/server/internal/daemon/localenv"
+	"github.com/multica-ai/multica/server/internal/daemon/workspacefiles"
 	"github.com/multica-ai/multica/server/internal/mirror"
 	"github.com/multica-ai/multica/server/pkg/agent"
 	"github.com/multica-ai/multica/server/pkg/httptransport"
@@ -117,12 +119,16 @@ func isRuntimeNotFoundError(err error) bool {
 
 // Client handles HTTP communication with the Multica server daemon API.
 type Client struct {
-	taskReportQueue func(terminalTaskReport) error
-	managedVscreen  bool
-	baseURL         string
-	token           string
-	tokenMu         sync.RWMutex
-	client          *http.Client
+	localReviewInstanceToken   string
+	taskReportQueue            func(terminalTaskReport) error
+	managedVscreen             bool
+	managedWorkspaceReviewPeer bool
+	managedWorkspaceGitHandoff bool
+	managedWorkspaceFiles      bool
+	baseURL                    string
+	token                      string
+	tokenMu                    sync.RWMutex
+	client                     *http.Client
 
 	// bundleClient downloads skill bundles. Unlike client it carries no fixed
 	// Timeout: bundles can be large and slow on jittery links, so the caller
@@ -149,11 +155,12 @@ type Client struct {
 // NewClient creates a new daemon API client.
 func NewClient(baseURL string) *Client {
 	return &Client{
-		baseURL:      baseURL,
-		client:       &http.Client{Timeout: 30 * time.Second, Transport: httptransport.CloneDefault()},
-		bundleClient: &http.Client{Transport: httptransport.CloneDefault()},
-		platform:     "daemon",
-		os:           normalizeGOOS(runtime.GOOS),
+		localReviewInstanceToken: rand.Text(),
+		baseURL:                  baseURL,
+		client:                   &http.Client{Timeout: 30 * time.Second, Transport: httptransport.CloneDefault()},
+		bundleClient:             &http.Client{Transport: httptransport.CloneDefault()},
+		platform:                 "daemon",
+		os:                       normalizeGOOS(runtime.GOOS),
 	}
 }
 
@@ -205,6 +212,25 @@ func (c *Client) setIdentityHeaders(req *http.Request) {
 		req.Header.Set("X-Client-OS", c.os)
 	}
 	capabilities := daemonHTTPClientCapabilities()
+	if c.managedWorkspaceGitHandoff {
+		capabilities += "," + protocol.DaemonCapabilityWorkspaceGitHandoffV1
+		capabilities += "," + protocol.DaemonCapabilityWorkspaceGitHandoffAffinityV1
+		if !workspacefiles.SupportsHandoff() {
+			capabilities += "," + protocol.DaemonCapabilityWorkspaceHandoffWindowV1
+		}
+	}
+	if c.managedWorkspaceReviewPeer {
+		capabilities += "," + protocol.DaemonCapabilityWorkspaceReviewPeerV1
+		capabilities += "," + protocol.DaemonCapabilityWorkspaceReviewPeerAffinityV1
+		if workspacefiles.SupportsHandoff() {
+			capabilities += "," + protocol.DaemonCapabilityWorkspaceReviewPreviewV1 + "," + protocol.DaemonCapabilityWorkspaceReviewPreviewRangesV1
+			capabilities += "," + protocol.DaemonCapabilityWorkspaceReviewSearchV1
+		}
+	}
+	if c.managedWorkspaceFiles && workspacefiles.SupportsHandoff() {
+		capabilities += "," + protocol.DaemonCapabilityProjectWorkspaceFileOperationsV1 + "," + protocol.DaemonCapabilityWorkspaceItemV1 + "," + protocol.DaemonCapabilityWorkspaceFolderHandoffV1 + "," + protocol.DaemonCapabilityWorkspaceVerifiedFolderMoveV1
+		capabilities += "," + protocol.DaemonCapabilityProjectWorkspaceFileAdmittedWritesV1
+	}
 	if c.managedVscreen {
 		if managed := managedMirrorCapabilities(); len(managed) > 0 {
 			capabilities += "," + strings.Join(managed, ",")
@@ -235,10 +261,16 @@ func daemonCommonCapabilities() []string {
 	capabilities := []string{
 		protocol.DaemonCapabilityVoiceTranscriptionV1,
 		protocol.DaemonCapabilityVoiceLocaleV1,
+		protocol.DaemonCapabilityVoiceStatusV1,
 		protocol.DaemonCapabilityForceRecheckV1,
 		protocol.DaemonCapabilitySkillBundlesV1,
 		protocol.DaemonCapabilityCoalescedCommentsV1,
 		protocol.DaemonCapabilityLocalWorktreeV1,
+		protocol.DaemonCapabilityWorkspaceTransferDownloadV1,
+		protocol.DaemonCapabilityWorkspaceTransferDownloadLeaseV1,
+		protocol.DaemonCapabilityWorkspaceTransferDownloadRevisionV1,
+		protocol.DaemonCapabilityWorkspaceTransferDownloadResumeV1,
+		protocol.DaemonCapabilityWorkspaceTransferDownloadAffinityV1,
 		protocol.DaemonCapabilitySourceContextQuickCreateV1,
 		protocol.DaemonCapabilityRPCV1,
 		protocol.DaemonCapabilityPlatformSkillV1,
@@ -254,6 +286,16 @@ func daemonCommonCapabilities() []string {
 	}
 	if mirror.NativeCaptureSupported() {
 		capabilities = append(capabilities, protocol.DaemonCapabilityScreenMirrorV1)
+	}
+	if workspacefiles.SupportsHandoff() {
+		capabilities = append(capabilities, protocol.DaemonCapabilityWorkspaceTransferReceiveV1)
+		capabilities = append(capabilities, protocol.DaemonCapabilityWorkspaceTransferHandoffAffinityV1)
+		capabilities = append(capabilities, protocol.DaemonCapabilityWorkspaceTransferRestartReclaimV1)
+		capabilities = append(capabilities, protocol.DaemonCapabilityWorkspaceHandoffWindowV1)
+		capabilities = append(capabilities, protocol.DaemonCapabilityWorkspaceVerifiedMoveV1)
+		capabilities = append(capabilities, protocol.DaemonCapabilityWorkspaceLocalHandoffV1)
+		capabilities = append(capabilities, protocol.DaemonCapabilityWorkspaceLocalAtomicMoveV1)
+		capabilities = append(capabilities, protocol.DaemonCapabilityWorkspaceLocalMoveProofV1)
 	}
 	if agentdesktop.Ready() {
 		capabilities = append(capabilities, protocol.DaemonCapabilityAgentDesktopV1)

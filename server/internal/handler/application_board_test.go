@@ -39,6 +39,18 @@ func TestApplicationBoardProjectsRealStateAndProtectsPrivateRuntimeControl(t *te
 	if !found || board.Summary.Compositions < 1 || board.Summary.Running < 1 {
 		t.Fatalf("board projection: %+v", board.Summary)
 	}
+	endpointFound := false
+	for _, endpoint := range board.Endpoints {
+		if endpoint.InstanceID == claim.Command.InstanceID {
+			endpointFound = true
+			if endpoint.State != "published" || endpoint.TunnelState != "offline" {
+				t.Fatalf("published endpoint on runtime without a tunnel: %+v", endpoint)
+			}
+		}
+	}
+	if !endpointFound {
+		t.Fatal("published endpoint missing from board")
+	}
 	memberID := createPlainMember(t, "application-board-reader@multica.test")
 	testutil.Call(t, testHandler.GetApplicationBoard, squadScopeReq(memberID, http.MethodGet, "/applications/board", nil, nil)).Want(http.StatusOK).JSON(&board)
 	for _, instance := range board.Instances {

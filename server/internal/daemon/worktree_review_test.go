@@ -74,7 +74,12 @@ func TestLocalReviewReadsPinnedDeliveryAfterWorktreeRemoval(t *testing.T) {
 
 func TestLocalReviewExternalDirectoryRequiresPreparedBinding(t *testing.T) {
 	d := worktreeTestDaemon(t)
-	root := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "task1", &execenv.GCMeta{LocalDirectory: true})
+	root := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "review-task1", &execenv.GCMeta{LocalDirectory: true})
+	workspaceDir := filepath.Join(d.cfg.WorkspacesRoot, "project-ws1")
+	if err := os.Rename(filepath.Dir(root), workspaceDir); err != nil {
+		t.Fatal(err)
+	}
+	root = filepath.Join(workspaceDir, filepath.Base(root))
 	repo := createWorktreeTestRepo(t)
 	request := worktreeReviewRequest{WorkspaceID: "ws1", TaskID: "task1", Path: repo, Target: "main"}
 	if _, _, err := d.resolveReviewRoot(context.Background(), request); err == nil {

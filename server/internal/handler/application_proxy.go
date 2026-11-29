@@ -14,8 +14,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/application"
+	"github.com/multica-ai/multica/server/internal/applicationgateway"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/daemon/applicationhost"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -67,13 +69,15 @@ func (h *Handler) ApplicationHostBoundary(next http.Handler) http.Handler {
 				restPath = "/" + segments[1]
 			}
 		}
-		endpoint, err := h.Queries.GetPublishedApplicationEndpoint(r.Context(), endpointID)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
+		started := time.Now()
+		gatewayMetrics := h.ApplicationGatewayMetrics
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		if restPath == "/.__multica/launch" {
+			endpoint, err := h.Queries.GetPublishedApplicationEndpoint(r.Context(), endpointID)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
 			h.consumeApplicationLaunch(w, r, origin, dedicated, endpoint)
 			return
 		}
@@ -81,17 +85,29 @@ func (h *Handler) ApplicationHostBoundary(next http.Handler) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		claims, allowed := h.applicationAccessAllowed(r, origin, endpoint)
-		if !allowed {
+		claims, claimsErr := h.applicationAccessClaims(r, origin)
+		access := applicationProxyAccessParams(endpointID, claims)
+		state, err := h.Queries.GetPublishedApplicationProxyState(r.Context(), access)
+		if err != nil {
+			gatewayMetrics.ObserveStage("authorize", "endpoint_unavailable", time.Since(started))
+			http.NotFound(w, r)
+			return
+		}
+		endpoint := state.ApplicationEndpoint
+		if claimsErr != nil || !applicationAccessMatches(claims, endpoint) || !h.applicationProxyStateAllows(r.Context(), state, access.UserID, claims) {
+			gatewayMetrics.ObserveStage("authorize", "denied", time.Since(started))
 			http.Error(w, "open this application from Multica to sign in", http.StatusUnauthorized)
 			return
 		}
-		instance, err := h.Queries.GetApplicationInstance(r.Context(), db.GetApplicationInstanceParams{ID: endpoint.InstanceID, WorkspaceID: endpoint.WorkspaceID})
-		if err != nil || instance.DesiredState != "running" || instance.ProcessState != "running" || instance.Generation != instance.ObservedGeneration || instance.Revision != instance.ObservedRevision {
+		if !state.InstanceRunning {
+			gatewayMetrics.ObserveStage("authorize", "instance_unavailable", time.Since(started))
 			http.Error(w, "application service is not running", http.StatusServiceUnavailable)
 			return
 		}
-		proxyCtx, cancel := context.WithCancel(r.Context())
+		gatewayMetrics.ObserveStage("authorize", "ok", time.Since(started))
+		finishRequest := gatewayMetrics.BeginRequest()
+		defer finishRequest()
+		proxyCtx, cancel := context.WithDeadline(r.Context(), claims.ExpiresAt.Time)
 		defer cancel()
 		watchDone := make(chan struct{})
 		go func() {
@@ -103,18 +119,14 @@ func (h *Handler) ApplicationHostBoundary(next http.Handler) http.Handler {
 				case <-proxyCtx.Done():
 					return
 				case <-ticker.C:
-					current, err := h.Queries.GetPublishedApplicationEndpoint(proxyCtx, endpoint.ID)
-					if err != nil || current.Revision != endpoint.Revision || claims.ExpiresAt == nil || time.Now().After(claims.ExpiresAt.Time) {
+					current, err := h.Queries.GetPublishedApplicationProxyState(proxyCtx, access)
+					if errors.Is(err, pgx.ErrNoRows) || err == nil && current.ApplicationEndpoint.Revision != endpoint.Revision {
 						h.ApplicationGateway.Revoke(uuidToString(endpoint.ID))
 						cancel()
 						return
 					}
-					if _, allowed := h.applicationAccessAllowed(r.WithContext(proxyCtx), origin, current); !allowed {
-						cancel()
-						return
-					}
-					observed, err := h.Queries.GetApplicationInstance(proxyCtx, db.GetApplicationInstanceParams{ID: instance.ID, WorkspaceID: instance.WorkspaceID})
-					if err != nil || observed.DesiredState != "running" || observed.ProcessState != "running" || observed.Generation != instance.Generation || observed.Generation != observed.ObservedGeneration {
+					if err != nil || !current.InstanceRunning || current.InstanceGeneration != state.InstanceGeneration ||
+						!h.applicationProxyStateAllows(proxyCtx, current, access.UserID, claims) {
 						cancel()
 						return
 					}
@@ -122,9 +134,12 @@ func (h *Handler) ApplicationHostBoundary(next http.Handler) http.Handler {
 			}
 		}()
 		defer func() { cancel(); <-watchDone }()
-		request := protocol.ApplicationTunnelRequest{EndpointID: uuidToString(endpoint.ID), InstanceID: uuidToString(instance.ID), WorkspaceID: uuidToString(instance.WorkspaceID), RuntimeID: uuidToString(instance.RuntimeID), Generation: instance.Generation, Kind: "service", Port: int(endpoint.Port)}
+		request := protocol.ApplicationTunnelRequest{EndpointID: uuidToString(endpoint.ID), InstanceID: uuidToString(endpoint.InstanceID), WorkspaceID: uuidToString(endpoint.WorkspaceID), RuntimeID: uuidToString(state.RuntimeID), Generation: state.InstanceGeneration, Kind: "service", Port: int(endpoint.Port)}
 		transport := &http.Transport{DisableKeepAlives: true, ResponseHeaderTimeout: 30 * time.Second, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			return h.ApplicationGateway.Open(ctx, request)
+			dialStarted := time.Now()
+			connection, err := h.ApplicationGateway.Open(ctx, request)
+			gatewayMetrics.ObserveStage("attach", applicationGatewayOutcome(err), time.Since(dialStarted))
+			return connection, err
 		}}
 		defer transport.CloseIdleConnections()
 		proxy := httputil.ReverseProxy{Transport: transport, FlushInterval: -1, Rewrite: func(proxy *httputil.ProxyRequest) {
@@ -154,6 +169,7 @@ func (h *Handler) ApplicationHostBoundary(next http.Handler) http.Handler {
 				}
 			}
 		}, ModifyResponse: func(response *http.Response) error {
+			gatewayMetrics.ObserveStage("response_headers", "ok", time.Since(started))
 			cookies := response.Cookies()
 			response.Header.Del("Set-Cookie")
 			for _, cookie := range cookies {
@@ -165,7 +181,19 @@ func (h *Handler) ApplicationHostBoundary(next http.Handler) http.Handler {
 			}
 			return nil
 		}, ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			http.Error(w, "application runtime is unavailable", http.StatusBadGateway)
+			gatewayMetrics.ObserveStage("response_headers", applicationGatewayOutcome(err), time.Since(started))
+			switch {
+			case errors.Is(err, applicationgateway.ErrOriginUnavailable):
+				http.Error(w, "application service port is unreachable on the runtime", http.StatusBadGateway)
+			case errors.Is(err, applicationgateway.ErrOverloaded):
+				http.Error(w, "application runtime stream capacity exhausted", http.StatusServiceUnavailable)
+			case errors.Is(err, applicationgateway.ErrOffline):
+				http.Error(w, "application runtime data channel is offline", http.StatusServiceUnavailable)
+			case errors.Is(err, applicationgateway.ErrAttachTimeout):
+				http.Error(w, "application runtime did not establish a data stream in time", http.StatusGatewayTimeout)
+			default:
+				http.Error(w, "application runtime is unavailable", http.StatusBadGateway)
+			}
 		}}
 		if r.ProtoMajor == 1 && r.Body != nil && r.Body != http.NoBody {
 			if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
@@ -175,6 +203,29 @@ func (h *Handler) ApplicationHostBoundary(next http.Handler) http.Handler {
 		}
 		proxy.ServeHTTP(w, r.WithContext(proxyCtx))
 	})
+}
+
+func applicationGatewayOutcome(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, applicationgateway.ErrOffline):
+		return "offline"
+	case errors.Is(err, applicationgateway.ErrOverloaded):
+		return "overloaded"
+	case errors.Is(err, applicationgateway.ErrAttachTimeout):
+		return "attach_timeout"
+	case errors.Is(err, applicationgateway.ErrOriginUnavailable):
+		return "origin_unreachable"
+	case errors.Is(err, applicationgateway.ErrStreamRejected):
+		return "stream_rejected"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline"
+	default:
+		return "error"
+	}
 }
 
 func applicationManagementAuthorization(header string) bool {

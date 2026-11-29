@@ -140,6 +140,62 @@ Deleting a conversation cannot be undone and stops any runs in it that haven't f
 - [Search, shortcuts, and preferences](/shortcuts) — open chat, search, and move between pages from the keyboard.
 - [Providers matrix](/providers) — session and model capabilities per AI coding tool.
 
+## Download a workspace file
+
+In the chat file panel on web or desktop, open a file and choose **Download file**. The download uses the file saved on the runtime, including for binary files. The runtime must be online and support direct transfers. Choose **Cancel download** to stop the transfer. If you cancel while offline, the app discards the partial file immediately and tries to notify the original sender when the same sign-in reconnects before the download authorization expires. A registered folder can download through another compatible runtime you own on the same machine.
+
+If a file you selected is no longer available, refresh its folder and select it again.
+
+If the preview identifies a file revision, the download uses that revision. Reopen the preview if the file has changed. The runtime must support confirming the selected revision before the download starts. When the directory provides only metadata and the file has no text preview, choosing **Download file** confirms the selected file and revision before sending its contents.
+
+For files over 64 MiB, a compatible browser or desktop client and runtime can stream the transfer to disk. Choose a save location when prompted.
+
+On supported runtimes, an in-progress download ends if you lose access to the file.
+
+If the connection used to renew download access fails temporarily, the transfer can continue while the current grant is valid. While the client is offline, renewal waits for connectivity to return. If access is denied or the grant expires, the download stops and discards the partial file.
+
+If the connection drops during a download, supported clients and runtimes can reconnect and continue from the last complete part after confirming that the source file has not changed. Keep the download open while it reconnects.
+
+## Browse project files on mobile
+
+In the mobile app, tap the folder icon in the chat header to open **Files**. Choose a linked project when prompted, then open a registered folder. You must be signed in as the owner of the folder’s online runtime. Tap a file to preview its text. If the runtime supports paged previews, tap **Load more** to read the next part, up to 64 KiB total. At the folder root, open **Source Control** to see recent commits or branches. Use **Load more commits** to continue the same history. Tap a commit or branch to see which files changed, then tap a file to read its patch. Open **Uncommitted** to inspect staged and unstaged files.
+
+When you reopen a folder, return to the app, or reconnect, the app rechecks the first page if its listing has expired. Choose **Load more** for the remaining entries.
+
+When you reopen a Git comparison in a linked project folder on mobile, the app can reuse its recent first page.
+
+In **Source Control → Recent commits**, choose **Send commit**. Select the registered source repository and a checkout of the same repository on another supported runtime you own. Confirm the destination’s current HEAD. Once the destination verifies the transfer, the app shows the isolated Git reference.
+
+On supported runtimes, use **New** to create an empty file or folder. Use a row’s action menu to move or rename it within the registered folder, or move it to **Trash**. Open **Trash** and choose **Restore** to put an item back. If the original path is occupied on mobile, move the existing item before restoring.
+
+Use **Copy to project** to copy a file or supported folder directly between runtimes. Choose a registered destination folder and enter a relative path. **Move to project** moves items directly when the runtime supports it and both folders share a filesystem. If a copy is needed, confirm the move after the copy to send the source item to **Trash**.
+
+To download a file on a supported runtime, open it and tap **Download file**. Keep the app open during the transfer. Once the download is verified, tap **Save or share**. Downloads support files up to 256 MiB. If the preview identifies a file revision, the download uses that revision. If the file changes on the runtime, reopen the preview before downloading again. The runtime must support confirming the selected revision before the download starts.
+
+File operations inside a checkout refresh the uncommitted changes for that checkout. On mobile, the commit-history pages you already opened remain available. Choose **Reload history** to read the latest first page.
+
+If a file operation is unconfirmed, retry it from the registered folder to check the original command. You can check it after switching to another runtime you own on the same machine. An offline runtime can still have a completed receipt on the server.
+
+When the destination reports progress, the mobile app shows the received and total bytes for file and Git handoffs. After all bytes arrive, the app waits for the destination to confirm the result.
+
+## Manage files in a project folder
+
+Select a registered project folder in the chat file panel. When your runtime supports file operations for that folder, use **New** to create a file or folder. Use the file actions menu to **Move or rename** within the folder or **Move to trash**. To recover an item, open **Trash** and choose **Restore**. Enter paths relative to the registered folder. To edit file contents, use your runtime's editor. If the destination path is occupied, enter a different path.
+
+In the Web or desktop chat file panel, choose **Text contents** to search within the selected folder. Supported runtimes search the first 64 KiB of each text file and send up to three matching lines per file with short excerpts. Opening a result reads up to 4 KiB near the match.
+
+On web and desktop, chats linked to the same registered folder can reuse its loaded pages. When a directory listing needs a refresh, only its first page is checked again. Choose **Load more** to continue. An active peer connection can supply the root listing and its next pages. If renewal temporarily fails, the same connection can still serve directory and Git reads until its current authorization expires.
+
+## Copy or move files to a project
+
+In the chat file panel on web or desktop, open the file actions menu and choose **Copy to project**. Select a project, a registered folder on your runtime, and a destination path relative to that folder. The parent folder must already exist. If the destination path is occupied, choose a different path. The source stays in place and existing destination files are preserved. You can copy folders on the same machine or between machines when both runtimes support folder transfers. For a registered source folder, Multica can use another compatible runtime on the same machine that you own. When the destination runtime reports byte progress, the dialog shows how much data it has received. The copy is confirmed after the destination verifies and publishes it. For copies between machines, select **Cancel copy** to request cancellation. If the result is unconfirmed, check its status before starting another copy.
+
+Choose **Move to project** for a regular file or a supported folder. A direct move on the same filesystem places the original item in the destination. When the runtime needs to copy first, confirm the move after the copy. The source then goes to **Trash**, where you can restore it. If you close the dialog during the copy, reopen the same item’s **Move to project** action to finish. If you leave the Files panel during the current app session, reopen the same item’s action to check the original transfer. To finish a move after returning, confirm it in the dialog.
+
+If the finish request is interrupted, checking its status can recover the recorded move result while a runtime is offline. Both runtimes must be online to finish a move that still needs to send its source to Trash. With the dialog open, the client checks the original receipt once after it reconnects.
+
+While a file or Git handoff is in progress, the open dialog automatically retries temporary status errors on the same handoff. Regular status checks pause while your client or the destination runtime is offline. When your client reconnects, the open dialog checks the same handoff once, even if the destination runtime is still offline. If the result is still unconfirmed, check its status from the dialog. On mobile, status checks pause in the background. When you return to the app with the dialog still open, it checks the active handoff once when your client is online, even if the destination runtime is offline. If the server asks you to wait before the next status check, reconnecting, reopening the dialog or checking manually still waits until the requested time. If the destination runtime restarts after saving the completion receipt, checking the original handoff can recover its result. For Git, the destination can also confirm publication from the original reference update if the restart happened before the receipt was saved. For files and folders, the destination can also confirm publication if its filesystem can identify the original entry at the destination. If the receiver restarts during a file, folder, or Git transfer, checking the original handoff can clear its incomplete staging and report the failure.
+
 ## Workspace Git
 
 The file panel's Git changes view reads the selected directory on its runtime. It has three scopes:
@@ -150,6 +206,14 @@ The file panel's Git changes view reads the selected directory on its runtime. I
 | Branch diff | The current branch compared with the selected target branch |
 | Commits | Commit history and the changes in a selected commit |
 
+Select a changed file to load its diff in any of these scopes.
+
+Web and desktop reuse recent Git metadata when you switch tabs or reopen the panel. Select **Refresh** to read the latest changes.
+
+Commit history stays fixed while you load more commits. Select **Refresh** to see newer commits.
+
 Runs that use the same directory show the same current Git state. Choosing an older run does not restore a past checkout or filter changes to that run. The runtime must be online, and the source directory and repository must still be accessible. Reconnect or restore access before refreshing; an unavailable source is not an empty diff.
 
-This view is read-only. The former local MR workflow and its submit, approve, request-changes, merge, stage, unstage, and commit actions are retired. Use your Git tools for writes. Ordinary file operations and issue acceptance remain separate and are unaffected.
+In **Commits**, choose a commit and select **Send commit** to hand it off from a registered project directory. Select the registered source repository, a destination project with the same repository, and a checkout on another supported runtime you own. The checkout’s current HEAD is the base. If it changes before the isolated ref is created, the handoff fails. When the destination reports progress, the dialog shows the received bundle bytes. After the destination confirms receipt, Multica shows the isolated Git ref. The source and destination keep their current branches and working files. After a confirmed failure or cancellation, you can send again from the same dialog. Review the refreshed destination HEAD before resending. If the result is unconfirmed, check the existing handoff status. Reopen **Send commit** for the same commit during the current app session to check the original handoff. After a successful handoff, choose **Send to another checkout** to select another destination.
+
+The Git comparisons are read-only. The former local MR workflow and its submit, approve, request-changes, merge, stage, unstage, and commit actions are retired. Use your Git tools for writes. Ordinary file operations and issue acceptance remain separate and are unaffected.

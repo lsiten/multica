@@ -10,6 +10,7 @@ import (
 // ViewerGrantRecord retains no credentials or media; it is independent of SDP expiry.
 type ViewerGrantRecord struct {
 	Grant            protocol.MirrorViewerGrant
+	TaskID           string
 	DaemonID         string
 	DaemonGeneration string
 	CredentialHash   string

@@ -9,10 +9,21 @@ import (
 )
 
 type CheckoutRequest struct {
-	Path   string
-	Scope  string
-	Target string
-	Commit string
+	Path         string
+	Scope        string
+	Target       string
+	Commit       string
+	MetadataOnly bool
+}
+
+var errNotCheckoutRoot = errors.New("select the repository root")
+
+func requireCheckoutRoot(ctx context.Context, path string) error {
+	root, err := trimmed(ctx, path, "rev-parse", "--show-toplevel")
+	if err != nil || root != path {
+		return errNotCheckoutRoot
+	}
+	return nil
 }
 
 // CheckoutReferences lists only refs already present; it never contacts a remote.
@@ -35,9 +46,8 @@ func (s *BlobStore) CaptureCheckout(ctx context.Context, request CheckoutRequest
 	if err != nil {
 		return ReviewVersion{}, err
 	}
-	root, err := trimmed(ctx, path, "rev-parse", "--show-toplevel")
-	if err != nil || root != path {
-		return ReviewVersion{}, errors.New("select the repository root")
+	if err := requireCheckoutRoot(ctx, path); err != nil {
+		return ReviewVersion{}, err
 	}
 	head, err := trimmed(ctx, path, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
@@ -97,5 +107,33 @@ func (s *BlobStore) CaptureCheckout(ctx context.Context, request CheckoutRequest
 	default:
 		return ReviewVersion{}, errors.New("invalid Git comparison scope")
 	}
+	if request.MetadataOnly {
+		version, err := readCommittedMetadata(ctx, header)
+		for i := range version.Files {
+			if file := &version.Files[i]; file.OldMode == "160000" || file.NewMode == "160000" {
+				file.Preview = "unsupported"
+			}
+		}
+		return version, err
+	}
 	return s.captureCommittedHeader(ctx, header)
+}
+
+func (s *BlobStore) captureCheckoutFile(ctx context.Context, parent ReviewVersion, path string) (ReviewVersion, error) {
+	if !parent.Header.Committed || parent.Header.Dirty || parent.Header.IndexTree != "" {
+		return ReviewVersion{}, ErrInvalidReviewVersion
+	}
+	index := slices.IndexFunc(parent.Files, func(file VersionFile) bool { return file.Path == path })
+	if index < 0 {
+		return ReviewVersion{}, ErrInvalidReviewVersion
+	}
+	if err := requireCheckoutRoot(ctx, parent.Header.Repository); err != nil {
+		return ReviewVersion{}, err
+	}
+	file := parent.Files[index]
+	if err := s.captureCommittedFile(ctx, parent.Header.Repository, &file); err != nil {
+		return ReviewVersion{}, err
+	}
+	parent.Files = []VersionFile{file}
+	return parent, nil
 }

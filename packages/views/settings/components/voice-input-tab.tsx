@@ -24,6 +24,7 @@ import {
 import { SegmentedToggle } from "../../common/segmented-toggle";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { AppLink, useOptionalNavigation } from "../../navigation";
+import { useLocalVoice } from "../../platform";
 import { useLocale, useT } from "../../i18n";
 import { useVoiceModels, VoiceModelRows, voiceInputSupported } from "../../voice";
 import { settingsHref } from "./settings-navigation";
@@ -43,6 +44,7 @@ export function VoiceInputTab() {
   const { t } = useT("settings");
   const engineAvailable = useVoiceModels()?.engineAvailable;
   const enabled = useVoiceSettingsStore((state) => state.enabled);
+  const { adapter, status } = useLocalVoice();
   return (
     <SettingsTab
       title={t(($) => $.page.tabs.voice_input)}
@@ -52,6 +54,16 @@ export function VoiceInputTab() {
       <SettingsSection>
         <SettingsCard>
           <EnabledRow />
+          {adapter && status && <SettingsRow label={t(($) => $.voice_readiness.local)}>
+            <div className="flex items-center gap-2" role="status">
+              <span>{t(($) => $.voice_readiness.status[status.phase])}
+                {status.phase === "downloading" ? ` · ${status.percent}%` : ""}
+              </span>
+              {status.phase === "failed" && <Button variant="outline" size="xs" onClick={adapter.retry}>
+                {t(($) => $.voice_readiness.retry)}
+              </Button>}
+            </div>
+          </SettingsRow>}
         </SettingsCard>
       </SettingsSection>
       {enabled && (

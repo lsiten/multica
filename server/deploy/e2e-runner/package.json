@@ -1,0 +1,9 @@
+{
+  "name": "multica-e2e-runner-image",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@e2e-dev/web": "0.16.1",
+    "e2e": "0.24.0"
+  }
+}

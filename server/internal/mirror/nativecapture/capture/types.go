@@ -76,6 +76,7 @@ func Open(ctx context.Context, config Config) (*Stream, error) {
 // Stats reports actual bounded-buffer occupancy and the selected VideoToolbox implementation.
 type Stats struct {
 	RetainedInput        uint32 `json:"retained_input"`
+	PendingInput         uint32 `json:"-"`
 	InFlight             uint32 `json:"in_flight"`
 	QueuedSamples        uint32 `json:"queued_samples"`
 	PeakInFlight         uint32 `json:"peak_in_flight"`

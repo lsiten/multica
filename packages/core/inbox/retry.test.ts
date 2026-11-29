@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { ApiError, parseRetryAfter } from "../api/client";
+import { ApiError } from "../api/client";
+import { parseRetryAfter } from "../api/retry-after";
 import { INBOX_TRANSIENT_RETRIES, inboxQueryRetry, inboxQueryRetryDelay, isTransientInboxError } from "./retry";
 
 const status = (code: number, retryAfterMs?: number) => new ApiError("failed", code, "", undefined, retryAfterMs);

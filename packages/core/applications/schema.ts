@@ -88,6 +88,7 @@ export const applicationEndpointSchema = z.object({
   port: z.number().int().positive().max(65535), entry_path: z.string().default("/"),
   visibility: z.enum(["workspace", "private", "unknown"]).catch("unknown"),
   state: z.enum(["published", "unpublished", "unknown"]).catch("unknown"),
+  tunnel_state: z.enum(["online", "offline", "unknown"]).catch("unknown"),
   revision: z.number().int().positive(), can_manage: z.boolean().default(false),
 });
 

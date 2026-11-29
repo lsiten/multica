@@ -1,4 +1,4 @@
-import { fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MirrorVideo } from "./mirror-video";
 beforeEach(() => vi.stubGlobal("MediaStream", class {}));
@@ -42,6 +42,52 @@ describe("MirrorVideo first frame", () => {
     // When
     fireEvent.loadedData(video);
     // Then
-    expect(onFrame).toHaveBeenCalledOnce();
+    expect(onFrame).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it("waits for the current stream's compositor callback when available", () => {
+    const prototype = HTMLVideoElement.prototype;
+    const requestDescriptor = Object.getOwnPropertyDescriptor(prototype, "requestVideoFrameCallback");
+    const cancelDescriptor = Object.getOwnPropertyDescriptor(prototype, "cancelVideoFrameCallback");
+    const callbacks: Array<() => void> = [];
+    const request = vi.fn((callback: () => void) => callbacks.push(callback));
+    const cancel = vi.fn();
+    Object.defineProperties(prototype, {
+      requestVideoFrameCallback: { configurable: true, value: request },
+      cancelVideoFrameCallback: { configurable: true, value: cancel },
+    });
+    const report = vi.fn();
+    const replacementReport = vi.fn();
+    const { container, rerender, unmount } = render(
+      <MirrorVideo stream={new MediaStream()} label="Viewer" ready={false} onFrame={report} />,
+    );
+    try {
+      const video = container.querySelector("video");
+      if (!video) throw new Error("Video element missing");
+      Object.defineProperty(video, "readyState", { value: 2 });
+      Object.defineProperty(video, "videoWidth", { value: 640 });
+      fireEvent.loadedData(video);
+      expect(report).not.toHaveBeenCalled();
+
+      rerender(<MirrorVideo stream={new MediaStream()} label="Viewer" ready={false} onFrame={replacementReport} />);
+      expect(cancel).toHaveBeenCalledWith(1);
+      act(() => callbacks[0]?.());
+      expect(report).not.toHaveBeenCalled();
+      expect(replacementReport).not.toHaveBeenCalled();
+      act(() => callbacks[1]?.());
+      expect(replacementReport).toHaveBeenCalledExactlyOnceWith(true);
+      act(() => callbacks[2]?.());
+      expect(replacementReport).toHaveBeenCalledTimes(2);
+      unmount();
+      expect(cancel).toHaveBeenLastCalledWith(4);
+      act(() => callbacks[3]?.());
+      expect(replacementReport).toHaveBeenCalledTimes(2);
+    } finally {
+      unmount();
+      if (requestDescriptor) Object.defineProperty(prototype, "requestVideoFrameCallback", requestDescriptor);
+      else Reflect.deleteProperty(prototype, "requestVideoFrameCallback");
+      if (cancelDescriptor) Object.defineProperty(prototype, "cancelVideoFrameCallback", cancelDescriptor);
+      else Reflect.deleteProperty(prototype, "cancelVideoFrameCallback");
+    }
   });
 });

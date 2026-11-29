@@ -185,6 +185,25 @@ describe("useRuntimeMirrorSession", () => {
     unmount();
     expect(mocks.closeSession).toHaveBeenCalledTimes(1);
   });
+
+  it("uses one waiting request and aborts it when the legacy viewer closes", async () => {
+    mocks.createSession.mockResolvedValue(session({}));
+    const pending = Promise.withResolvers<MirrorSessionResponse>();
+    mocks.getSession.mockReturnValue(pending.promise);
+    const { unmount } = renderSession();
+    const peer = await waitForPeer();
+    await completeIceGathering(peer);
+
+    await waitFor(() => expect(mocks.getSession).toHaveBeenCalledExactlyOnceWith(
+      "runtime-1", "session-1", { waitForAnswer: true, signal: expect.any(AbortSignal) },
+    ));
+    const signal = mocks.getSession.mock.calls[0]?.[2]?.signal;
+    unmount();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => pending.resolve(session({ state: "answered", answer: { type: "answer", sdp: "late-answer" } })));
+    expect(peer.setRemoteDescription).not.toHaveBeenCalled();
+    expect(mocks.closeSession).toHaveBeenCalledTimes(1);
+  });
 });
 
 

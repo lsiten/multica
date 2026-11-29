@@ -1,5 +1,31 @@
-import type { HumanRequest, HumanRequestAnswer } from "@multica/core/types";
 import { HumanRequestSchema } from "@multica/core/human-requests/schema";
+import { parseRetryAfter } from "@multica/core/api/retry-after";
+import { matchesWorkspaceDownloadResume, workspaceDownloadOfferSchema, type WorkspaceDownloadOffer, type WorkspaceDownloadSignal } from "@multica/core/api/workspace-download";
+import { WorkspaceItemContractError, workspaceItemRequestSchema, workspaceItemSchema, type WorkspaceItem, type WorkspaceItemRequest } from "@multica/core/api/workspace-item";
+import {
+  workspaceReviewPeerAnswerSchema,
+  workspaceReviewPeerLeaseSchema,
+  workspaceReviewPeerHttpRequest,
+  workspaceReviewPeerRequestSchema,
+  type WorkspaceReviewPeerAnswer,
+  type WorkspaceReviewPeerLease,
+  type WorkspaceReviewPeerRequest,
+} from "@multica/core/api/workspace-review-peer";
+import { z, type ZodType } from "zod";
+import { taskOperationPreviewSchema, type TaskOperationPreview } from "@multica/core/types/task-operation-preview";
+import { parseE2EReport, parseE2EReportSummaries } from "@multica/core/types/e2e-report";
+import { parseMirrorViewerGrant, parseVscreenMirrorPlaybackStatus, parseVscreenMirrorSession } from "@multica/core/api/vscreen-mirror";
+import type { TaskMirrorPlaybackStatus } from "./task-mirror-liveness";
+import type { VscreenMirrorRequest, VscreenScope, VscreenViewerSession } from "@multica/core/types/vscreen";
+import {
+  parsePagedReviewResponse,
+  type PagedReviewResponse,
+} from "@multica/core/types/local-review-pages";
+import {
+  projectDirectoryReviewRequest,
+  type ProjectDirectoryRequest,
+  type ProjectDirectorySource,
+} from "@/data/project-directory";
 /**
  * Mobile-owned fetch wrapper. Mirrors the surface area of
  * packages/core/api/client.ts that mobile actually uses, but lives in
@@ -22,6 +48,7 @@ import type {
   ChatMessage,
   ChatPendingTask,
   ChatSession,
+  ChatSessionFilesResponse,
   Comment,
   CreateIssueRequest,
   CreateLabelRequest,
@@ -51,6 +78,8 @@ import type {
   ListIssueStatusesResponse,
   SendChatMessageResponse,
   ContinueChatTaskResponse,
+  HumanRequest,
+  HumanRequestAnswer,
   Squad,
   NotificationPreferenceResponse,
   NotificationPreferences,
@@ -65,6 +94,8 @@ import type {
 } from "@multica/core/types";
 import {
   AppConfigSchema,
+  MirrorICEConfigSchema,
+  ChatSessionFilesResponseSchema,
   EMPTY_APP_CONFIG,
   EMPTY_REFRESH_SESSION_RESPONSE,
   RefreshSessionResponseSchema,
@@ -81,6 +112,21 @@ import type {
   AppConfigResponse,
   RefreshSessionResponse,
 } from "@multica/core/api/schemas";
+import type { ChatFilesScope } from "@/data/chat-files";
+import { workspaceFileOperationsCapabilitySchema } from "@multica/core/types/workspace-file-operation";
+import {
+  workspaceHandoffRequestSchema,
+  workspaceHandoffStatusSchema,
+  workspaceHandoffMoveStatusSchema,
+  type WorkspaceHandoffRequest,
+  type WorkspaceHandoffStatus,
+} from "@multica/core/types/workspace-handoff";
+import {
+  workspaceGitHandoffRequestSchema,
+  workspaceGitHandoffStatusSchema,
+  type WorkspaceGitHandoffRequest,
+  type WorkspaceGitHandoffStatus,
+} from "@multica/core/types/workspace-git-handoff";
 import {
   ActiveTasksResponseSchema,
   AgentListSchema,
@@ -138,7 +184,6 @@ import {
   UserSchema,
   WorkspaceListSchema,
 } from "./schemas";
-import type { ZodType } from "zod";
 import { getCurrentSlug } from "./workspace-store";
 import { currentSessionEpoch, sessionEpochChanged } from "./session-epoch";
 import { parseWithFallback } from "@/lib/parse-response";
@@ -187,15 +232,33 @@ const MAX_FILE_SIZE = 100 * 1024 * 1024;
  *  pull-to-refresh spinner never going away). 30s is generous for any
  *  reasonable Multica payload size on cellular. */
 const FETCH_TIMEOUT_MS = 30_000;
+const workspaceHandoffEndpoint = "/api/local-reviews/workspace-handoffs";
+const gitHandoffEndpoint = "/api/local-reviews/git-handoffs";
+
+export type WorkspaceHandoffCommand =
+  | { readonly action: "start"; readonly request: WorkspaceHandoffRequest; readonly intent?: "move" }
+  | { readonly action: "status" | "cancel" | "complete"; readonly id: string };
+
+export type GitHandoffCommand =
+  | { readonly action: "start"; readonly request: WorkspaceGitHandoffRequest }
+  | { readonly action: "status" | "cancel"; readonly id: string };
+// Avoid logging malformed relay payloads that may contain file content.
+const projectDirectoryEnvelopeSchema = z.object({
+  page: z.unknown().optional(),
+  branches: z.unknown().optional(),
+}).nullable().catch(null);
 
 export class ApiError extends Error {
   readonly status: number;
   readonly body?: unknown;
-  constructor(message: string, status: number, body?: unknown) {
+  readonly retryAfterMs?: number;
+
+  constructor(message: string, status: number, body?: unknown, retryAfterMs?: number) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.body = body;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -244,7 +307,7 @@ class ApiClient {
 
   private async fetch<T>(
     path: string,
-    init: RequestInit & { signal?: AbortSignal } = {},
+    { passiveAuth, ...init }: RequestInit & { signal?: AbortSignal; passiveAuth?: boolean } = {},
   ): Promise<T> {
     const rid = createRequestId();
     const start = Date.now();
@@ -266,7 +329,7 @@ class ApiClient {
     // Backend middleware (server/internal/middleware/workspace.go) resolves
     // slug → ws UUID and gates membership. Mirrors packages/core/api/client.ts.
     const slug = getCurrentSlug();
-    if (slug && !headers["X-Workspace-Slug"]) {
+    if (slug && headers["X-Workspace-Slug"] === undefined) {
       headers["X-Workspace-Slug"] = slug;
     }
 
@@ -294,22 +357,53 @@ class ApiClient {
 
     console.log(`[api] → ${method} ${path}`, { rid });
 
-    let res: Response;
     try {
-      res = await fetch(`${API_URL}${path}`, {
+      const res = await fetch(`${API_URL}${path}`, {
         ...init,
         signal: controller.signal,
         headers,
       });
+
+      const duration = Date.now() - start;
+      if (!res.ok) {
+        // 401 sign-out hook: invoke once, let the platform layer (auth-store)
+        // clear the token + navigate. Subsequent requests in flight will also
+        // 401 and re-enter here, so the callback must be idempotent.
+        if (res.status === 401 && !passiveAuth) this.handleUnauthorized(credentialUsed, sessionEpoch);
+
+        let body: unknown;
+        try {
+          body = await res.json();
+        } catch (err) {
+          if (controller.signal.aborted) throw err;
+          body = undefined;
+        }
+        const message =
+          (body && typeof body === "object" && "message" in body
+            ? String((body as { message: unknown }).message)
+            : null) ?? `${res.status} ${res.statusText}`;
+
+        const level = res.status === 404 ? "warn" : "error";
+        console[level](`[api] ← ${res.status} ${path}`, {
+          rid,
+          duration: `${duration}ms`,
+          error: message,
+        });
+
+        throw new ApiError(message, res.status, body, parseRetryAfter(res.headers.get("Retry-After")));
+      }
+
+      console.log(`[api] ← ${res.status} ${path}`, {
+        rid,
+        duration: `${duration}ms`,
+      });
+
+      if (res.status === 204) return undefined as T;
+      // Expo fetch resolves on headers. Keep cancellation wired through the body.
+      return (await res.json()) as T;
     } catch (err) {
-      clearTimeout(timeoutId);
-      callerSignal?.removeEventListener("abort", onCallerAbort);
       // Re-throw with a clearer message if this was our own timeout abort.
-      if (
-        err instanceof Error &&
-        err.name === "AbortError" &&
-        !callerSignal?.aborted
-      ) {
+      if (controller.signal.aborted && !callerSignal?.aborted) {
         const duration = Date.now() - start;
         console.warn(`[api] ← TIMEOUT ${path}`, {
           rid,
@@ -322,45 +416,10 @@ class ApiClient {
         );
       }
       throw err;
+    } finally {
+      clearTimeout(timeoutId);
+      callerSignal?.removeEventListener("abort", onCallerAbort);
     }
-    clearTimeout(timeoutId);
-    callerSignal?.removeEventListener("abort", onCallerAbort);
-    const duration = Date.now() - start;
-
-    if (!res.ok) {
-      // 401 sign-out hook: invoke once, let the platform layer (auth-store)
-      // clear the token + navigate. Subsequent requests in flight will also
-      // 401 and re-enter here, so the callback must be idempotent.
-      if (res.status === 401) this.handleUnauthorized(credentialUsed, sessionEpoch);
-
-      let body: unknown;
-      try {
-        body = await res.json();
-      } catch {
-        body = undefined;
-      }
-      const message =
-        (body && typeof body === "object" && "message" in body
-          ? String((body as { message: unknown }).message)
-          : null) ?? `${res.status} ${res.statusText}`;
-
-      const level = res.status === 404 ? "warn" : "error";
-      console[level](`[api] ← ${res.status} ${path}`, {
-        rid,
-        duration: `${duration}ms`,
-        error: message,
-      });
-
-      throw new ApiError(message, res.status, body);
-    }
-
-    console.log(`[api] ← ${res.status} ${path}`, {
-      rid,
-      duration: `${duration}ms`,
-    });
-
-    if (res.status === 204) return undefined as T;
-    return (await res.json()) as T;
   }
 
   /**
@@ -382,11 +441,12 @@ class ApiClient {
     path: string,
     schema: ZodType,
     fallback: T,
-    opts?: { signal?: AbortSignal; endpoint?: string },
+    opts?: { signal?: AbortSignal; endpoint?: string; headers?: Record<string, string>; redactPayload?: boolean; passiveAuth?: boolean },
   ): Promise<T> {
-    const raw = await this.fetch<unknown>(path, { signal: opts?.signal });
+    const raw = await this.fetch<unknown>(path, { signal: opts?.signal, headers: opts?.headers, passiveAuth: opts?.passiveAuth });
     return parseWithFallback(raw, schema, fallback, {
       endpoint: opts?.endpoint ?? path,
+      redactPayload: opts?.redactPayload,
     });
   }
 
@@ -399,7 +459,7 @@ class ApiClient {
     schema: ZodType,
     fallback: T,
     init: RequestInit,
-    opts?: { signal?: AbortSignal; endpoint?: string },
+    opts?: { signal?: AbortSignal; endpoint?: string; redactPayload?: boolean; passiveAuth?: boolean },
   ): Promise<T> {
     // `opts.signal` wins if both are passed, but absent opts.signal does
     // NOT clear init.signal — important because forgetting `?? init.signal`
@@ -408,9 +468,11 @@ class ApiClient {
     const raw = await this.fetch<unknown>(path, {
       ...init,
       signal: opts?.signal ?? init.signal ?? undefined,
+      passiveAuth: opts?.passiveAuth,
     });
     return parseWithFallback(raw, schema, fallback, {
       endpoint: opts?.endpoint ?? `${init.method ?? "GET"} ${path}`,
+      redactPayload: opts?.redactPayload,
     });
   }
 
@@ -481,6 +543,12 @@ class ApiClient {
       AppConfigSchema,
       EMPTY_APP_CONFIG,
       { ...opts, endpoint: "getConfig" },
+    );
+  }
+
+  getProjectFileCapabilities(signal: AbortSignal) {
+    return this.fetchValidated<z.infer<typeof workspaceFileOperationsCapabilitySchema>>(
+      "/api/config", workspaceFileOperationsCapabilitySchema, {}, { signal },
     );
   }
 
@@ -1127,7 +1195,229 @@ class ApiClient {
     await this.fetch<void>(`/api/projects/${id}`, { method: "DELETE" });
   }
 
+  // --- Task previews and reports ---
+  getTaskOperationPreview(workspaceId: string, taskId: string, frame: boolean, signal?: AbortSignal) {
+    const suffix = frame ? "?frame=1" : "";
+    return this.fetchValidated<TaskOperationPreview | null>(
+      `/api/tasks/${encodeURIComponent(taskId)}/operation-preview${suffix}`,
+      taskOperationPreviewSchema.nullish(), null,
+      { signal, passiveAuth: true, redactPayload: true, headers: { "X-Workspace-ID": workspaceId, "X-Workspace-Slug": "" } },
+    );
+  }
+
+  taskPreviewMirror(scope: VscreenScope) {
+    const root = `/api/runtimes/${encodeURIComponent(scope.runtimeId)}/mirror/sessions`;
+    const headers = { "X-Workspace-ID": scope.workspaceId, "X-Workspace-Slug": "" };
+    const request = (path: string, method: "GET" | "POST" | "DELETE", signal?: AbortSignal, body?: string) =>
+      this.fetch<unknown>(`${root}${path}`, { method, headers, signal, body, passiveAuth: true });
+    return {
+      open: async (input: VscreenMirrorRequest & { readonly taskId: string }, signal: AbortSignal) => {
+        const raw = await request("", "POST", signal, JSON.stringify({
+          task_id: input.taskId, viewer_id: input.viewerId, offer: input.offer,
+          protocol_version: 2, transport: "video", source_generation: input.binding.generation, video_profile: "saver",
+          source: { kind: input.binding.source.kind, source_id: input.binding.source.sourceId },
+        }));
+        if (!z.object({ task_id: z.literal(input.taskId) }).safeParse(raw).success) return null;
+        return parseVscreenMirrorSession(raw, scope, input);
+      },
+      read: async (viewer: VscreenViewerSession, signal: AbortSignal) => parseVscreenMirrorSession(
+        await request(`/${encodeURIComponent(viewer.sessionId)}?wait_for_answer=1`, "GET", signal), scope, viewer,
+      ),
+      playbackStatus: async (viewer: VscreenViewerSession, signal: AbortSignal): Promise<TaskMirrorPlaybackStatus> => {
+        try {
+          const value = await request(`/${encodeURIComponent(viewer.sessionId)}?wait_for_answer=1&status_only=1`, "GET", signal);
+          const status = parseVscreenMirrorPlaybackStatus(value, scope, viewer);
+          if (status?.state === "closed" || status?.state === "expired") return "terminal";
+          if (status?.state === "failed") return status.failureReason && status.failureReason !== "transport" ? "terminal" : "transport_failed";
+          return "unknown";
+        } catch (error) {
+          if (error instanceof ApiError && [401, 403, 404, 410].includes(error.status)) return "terminal";
+          if (error instanceof ApiError && error.status === 409 && z.object({
+            reason: z.enum(["viewer_revoked", "source_gone", "source_invalidated"]),
+          }).safeParse(error.body).success) return "terminal";
+          throw error;
+        }
+      },
+      renew: async (viewer: VscreenViewerSession, signal: AbortSignal) => parseMirrorViewerGrant(
+        await request(`/${encodeURIComponent(viewer.sessionId)}/renew`, "POST", signal), scope, viewer,
+      ),
+      close: async (viewer: VscreenViewerSession) => {
+        await request(`/${encodeURIComponent(viewer.sessionId)}?viewer_id=${encodeURIComponent(viewer.viewerId)}`, "DELETE");
+      },
+    };
+  }
+
+  async listE2EReports(workspaceId: string, taskId: string, signal?: AbortSignal) {
+    return parseE2EReportSummaries(await this.fetch<unknown>(`/api/e2e/tasks/${encodeURIComponent(taskId)}/reports`, {
+      signal, passiveAuth: true, headers: { "X-Workspace-ID": workspaceId, "X-Workspace-Slug": "" },
+    }));
+  }
+
+  async getE2EReport(workspaceId: string, taskId: string, reportId: string, signal?: AbortSignal) {
+    return parseE2EReport(await this.fetch<unknown>(`/api/e2e/tasks/${encodeURIComponent(taskId)}/reports/${encodeURIComponent(reportId)}`, {
+      signal, passiveAuth: true, headers: { "X-Workspace-ID": workspaceId, "X-Workspace-Slug": "" },
+    }));
+  }
+
   // --- Project resources ---
+  getWorkspacePeerICE(scope: { readonly workspaceId: string; readonly runtimeId: string }, signal: AbortSignal) {
+    return this.fetchValidated<z.infer<typeof MirrorICEConfigSchema> | null>(
+      `/api/runtimes/${encodeURIComponent(scope.runtimeId)}/mirror/config`,
+      MirrorICEConfigSchema,
+      null,
+      { signal, passiveAuth: true, redactPayload: true, headers: { "X-Workspace-ID": scope.workspaceId, "X-Workspace-Slug": "" } },
+    );
+  }
+
+  async signalWorkspaceReviewPeer(
+    workspaceId: string,
+    input: WorkspaceReviewPeerRequest,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceReviewPeerAnswer | WorkspaceReviewPeerLease | null> {
+    const parsed = workspaceReviewPeerRequestSchema.safeParse(input);
+    if (!parsed.success) return null;
+    const request = parsed.data;
+    const { endpoint, body } = workspaceReviewPeerHttpRequest(request);
+    const init = {
+      method: "POST", body: JSON.stringify(body), signal,
+      headers: { "X-Workspace-ID": workspaceId, "X-Workspace-Slug": "" },
+    };
+    if (request.action === "close") {
+      await this.fetch<void>(endpoint, { ...init, passiveAuth: true });
+      return null;
+    }
+    const schema = request.action === "offer" ? workspaceReviewPeerAnswerSchema : workspaceReviewPeerLeaseSchema;
+    const lease = await this.fetchValidatedWith<WorkspaceReviewPeerAnswer | WorkspaceReviewPeerLease | null>(
+      endpoint, schema, null, init, { passiveAuth: true, redactPayload: true },
+    );
+    if (!lease || Date.parse(lease.expires_at) <= Date.now() ||
+      (request.action === "refresh" && (lease.session_id !== request.session_id || lease.relay_instance !== request.relay_instance))) return null;
+    return lease;
+  }
+
+  async resolveWorkspaceItem(workspaceId: string, input: WorkspaceItemRequest, signal?: AbortSignal): Promise<WorkspaceItem> {
+    const parsed = workspaceItemRequestSchema.safeParse(input);
+    if (!parsed.success) throw new WorkspaceItemContractError();
+    const epoch = currentSessionEpoch();
+    const item = await this.fetchValidatedWith<WorkspaceItem | null>(
+      "/api/local-reviews/workspace-item", workspaceItemSchema, null, {
+        method: "POST",
+        headers: { "X-Workspace-ID": workspaceId, "X-Workspace-Slug": "" },
+        body: JSON.stringify(parsed.data),
+        signal,
+      }, { redactPayload: true },
+    );
+    if (signal?.aborted || sessionEpochChanged(epoch)) throw new Error("Workspace file selection expired");
+    if (!item || item.path !== parsed.data.relative_path) throw new WorkspaceItemContractError();
+    return item;
+  }
+
+  async signalWorkspaceDownload(workspaceId: string, input: WorkspaceDownloadSignal & { action: "offer" }, signal?: AbortSignal): Promise<WorkspaceDownloadOffer>;
+  async signalWorkspaceDownload(workspaceId: string, input: WorkspaceDownloadSignal & { action: "answer" | "cancel" | "renew" }, signal?: AbortSignal): Promise<void>;
+  async signalWorkspaceDownload(workspaceId: string, input: WorkspaceDownloadSignal, signal?: AbortSignal): Promise<WorkspaceDownloadOffer | void> {
+    const path = "/api/local-reviews/workspace-downloads";
+    const request = {
+      method: "POST",
+      headers: { "X-Workspace-ID": workspaceId, "X-Workspace-Slug": "" },
+      body: JSON.stringify(input),
+      signal,
+    };
+    if (input.action === "offer") {
+      const offer = await this.fetchValidatedWith<WorkspaceDownloadOffer | null>(
+        `${path}?lease=1&windowed=1`, workspaceDownloadOfferSchema, null, request, { redactPayload: true },
+      );
+      if (!offer || !matchesWorkspaceDownloadResume(offer, input.resume)) throw new Error("Invalid workspace download offer");
+      return offer;
+    }
+    const receipt = await this.fetch<unknown>(path, request);
+    if (receipt !== undefined) throw new Error("Invalid workspace download signal response");
+  }
+
+  async workspaceGitHandoff(
+    workspaceId: string,
+    command: GitHandoffCommand,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceGitHandoffStatus | null> {
+    const id = command.action === "start" ? command.request.id : command.id;
+    const itemPath = `${gitHandoffEndpoint}/${encodeURIComponent(id)}`;
+    const headers = { "X-Workspace-Slug": "", "X-Workspace-ID": workspaceId };
+    const schema = workspaceGitHandoffStatusSchema.nullable().catch(null);
+    const receipt = command.action === "status"
+      ? await this.fetchValidated<WorkspaceGitHandoffStatus | null>(itemPath, schema, null, { headers, signal })
+      : await this.fetchValidatedWith<WorkspaceGitHandoffStatus | null>(
+        command.action === "start" ? gitHandoffEndpoint : itemPath,
+        schema, null, {
+          headers, signal,
+          method: command.action === "start" ? "POST" : "DELETE",
+          body: command.action === "start" ? JSON.stringify(workspaceGitHandoffRequestSchema.parse(command.request)) : undefined,
+        },
+      );
+    return receipt?.id === id ? receipt : null;
+  }
+
+  async workspaceHandoff(
+    workspaceId: string,
+    command: WorkspaceHandoffCommand,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceHandoffStatus | null> {
+    const id = command.action === "start" ? command.request.id : command.id;
+    const complete = command.action === "complete";
+    const schema = (complete ? workspaceHandoffMoveStatusSchema : workspaceHandoffStatusSchema).nullable().catch(null);
+    const itemPath = `${workspaceHandoffEndpoint}/${encodeURIComponent(id)}`;
+    const headers = { "X-Workspace-ID": workspaceId, "X-Workspace-Slug": "" };
+    const startPath = command.action === "start" && command.intent === "move" ? `${workspaceHandoffEndpoint}?intent=move` : workspaceHandoffEndpoint;
+    try {
+      const receipt = command.action === "status"
+        ? await this.fetchValidated<WorkspaceHandoffStatus | null>(itemPath, schema, null, { signal, headers })
+        : await this.fetchValidatedWith<WorkspaceHandoffStatus | null>(
+          command.action === "start" ? startPath : complete ? `${itemPath}/complete-move` : itemPath,
+          schema,
+          null,
+          {
+            method: command.action === "cancel" ? "DELETE" : "POST",
+            body: command.action === "start" ? JSON.stringify(workspaceHandoffRequestSchema.parse(command.request)) : undefined,
+            headers,
+            signal,
+          },
+        );
+      return receipt?.id === id && (!complete || receipt.state !== "copied") ? receipt : null;
+    } catch (error) {
+      if (!complete || !(error instanceof ApiError) || error.status !== 409) throw error;
+      const receipt = schema.parse(error.body);
+      if (receipt?.id === id && receipt.state === "copied") return receipt;
+      throw error;
+    }
+  }
+
+  async executeProjectDirectory(
+    source: ProjectDirectorySource,
+    read: ProjectDirectoryRequest,
+    signal?: AbortSignal,
+  ): Promise<PagedReviewResponse | null> {
+    const request = projectDirectoryReviewRequest(source, read);
+    const workspaceIdHeader = read.action === "file_operation" || read.action === "workspace_trash";
+    const response = await this.fetchValidatedWith<z.infer<typeof projectDirectoryEnvelopeSchema>>(
+      "/api/local-reviews/execute",
+      projectDirectoryEnvelopeSchema,
+      null,
+      {
+        method: "POST",
+        headers: workspaceIdHeader
+          ? { "X-Workspace-Slug": "", "X-Workspace-ID": source.workspaceId }
+          : { "X-Workspace-Slug": source.workspaceSlug },
+        body: JSON.stringify(request),
+        signal,
+      },
+    );
+    if (!response) return null;
+    try {
+      return parsePagedReviewResponse(request, response.page ?? response);
+    } catch (error) {
+      if (error instanceof Error) return null;
+      throw error;
+    }
+  }
+
   async listProjectResources(
     projectId: string,
     opts?: { signal?: AbortSignal },
@@ -1168,6 +1458,20 @@ class ApiClient {
   }
 
   // --- Chat ---
+  listChatFiles(
+    scope: ChatFilesScope,
+    signal: AbortSignal,
+  ): Promise<ChatSessionFilesResponse | null> {
+    const query = new URLSearchParams({ include_attachments: "false" });
+    if (scope.projectId) query.set("selected_project_id", scope.projectId);
+    return this.fetchValidated<ChatSessionFilesResponse | null>(
+      `/api/chat/sessions/${encodeURIComponent(scope.sessionId)}/files?${query}`,
+      ChatSessionFilesResponseSchema.nullable().catch(null),
+      null,
+      { signal, headers: { "X-Workspace-Slug": scope.workspaceSlug }, endpoint: "GET /api/chat/sessions/:id/files" },
+    );
+  }
+
   // Mirrors the surface area of packages/core/api/client.ts chat methods.
   // v1 omits getChatSession + updateChatSession (rename) — see the v1 cut
   // list in /Users/qingnaiyuan/.claude/plans/plan-velvety-puddle.md.

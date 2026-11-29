@@ -8,10 +8,10 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@multica/ui/components/ui/dialog";
 import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
-import { useWorkspaceFileOperationStore, workspaceFileOperationScope, type WorkspaceFileOperationContext } from "@multica/core/chat";
+import { findPendingWorkspaceFileOperation, useWorkspaceFileOperationStore, type WorkspaceFileOperationContext } from "@multica/core/chat";
 import { workspaceFileCreationSchema, type WorkspaceFileOperationResult } from "@multica/core/types/workspace-file-operation";
 import { useT } from "../../i18n";
-import { useWorkspaceFileOperation } from "./use-workspace-file-operation";
+import { isWorkspaceFileDestinationConflict, useWorkspaceFileOperation } from "./use-workspace-file-operation";
 
 export function WorkspaceFileCreate({ context, supported, onCreated }: {
   readonly context: WorkspaceFileOperationContext;
@@ -19,9 +19,8 @@ export function WorkspaceFileCreate({ context, supported, onCreated }: {
   readonly onCreated: (result: WorkspaceFileOperationResult) => void;
 }) {
   const { t } = useT("chat");
-  const capability = useQuery(workspaceFileOperationCapabilitiesOptions());
-  const scope = workspaceFileOperationScope(context);
-  const current = useWorkspaceFileOperationStore((state) => state.pending[scope]);
+  const capability = useQuery({ ...workspaceFileOperationCapabilitiesOptions(), enabled: supported });
+  const current = useWorkspaceFileOperationStore((state) => findPendingWorkspaceFileOperation(state.pending, context));
   const pending = current?.operation;
   const creation = pending?.kind === "create_file" || pending?.kind === "create_directory" ? pending : undefined;
   const [open, setOpen] = useState(false);
@@ -51,7 +50,7 @@ export function WorkspaceFileCreate({ context, supported, onCreated }: {
   return <Dialog open={open} onOpenChange={(next, details) => {
     if (mutation.isPending) { details.cancel(); return; }
     if (next) {
-      const current = useWorkspaceFileOperationStore.getState().pending[scope];
+      const current = findPendingWorkspaceFileOperation(useWorkspaceFileOperationStore.getState().pending, context);
       if (current?.operation.kind === "create_file" || current?.operation.kind === "create_directory") { setPath(current.operation.path); setKind(current.operation.kind); }
       mutation.reset();
     }
@@ -78,7 +77,8 @@ export function WorkspaceFileCreate({ context, supported, onCreated }: {
         </div>
         {pending && !mutation.isPending && <p role="status" className="text-body text-muted-foreground">{t(($) => $.file_creation.unconfirmed)}</p>}
         {mutation.error instanceof Error && <div role="alert" className="space-y-1">
-          <p className="text-body text-destructive">{t(($) => $.file_creation.failed)}</p>
+          <p className="text-body text-destructive">{t(($) => isWorkspaceFileDestinationConflict(mutation.error)
+            ? $.workspace_handoff.destination_exists : $.file_creation.failed)}</p>
           <details className="text-caption text-muted-foreground"><summary className="cursor-pointer">{t(($) => $.doc_file_list.error_details)}</summary><p className="break-words">{mutation.error.message}</p></details>
         </div>}
         <DialogFooter>

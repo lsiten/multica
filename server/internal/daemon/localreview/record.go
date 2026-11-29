@@ -12,18 +12,18 @@ import (
 
 // Record persists decisions outside the checkout, so review metadata never enters a diff.
 type Record struct {
-	IndexOperation  *IndexOperationReceipt `json:"index_operation,omitempty"`
-	SnapshotID      string                 `json:"snapshot_id"`
-	VersionID       string                 `json:"version_id,omitempty"`
-	State           string                 `json:"state"`
-	Comment         string                 `json:"comment"`
-	MergedCommit    string                 `json:"merged_commit"`
-	SourceHead      string                 `json:"source_head"`
-	PreparedCommit  string                 `json:"prepared_commit,omitempty"`
-	PreparedRequest *Event                 `json:"prepared_request,omitempty"`
-	CommandID       string                 `json:"command_id,omitempty"`
-	Snapshot        *Snapshot              `json:"snapshot,omitempty"`
-	Events          []Event                `json:"events,omitempty"`
+	IndexOperation  json.RawMessage `json:"index_operation,omitempty"`
+	SnapshotID      string          `json:"snapshot_id"`
+	VersionID       string          `json:"version_id,omitempty"`
+	State           string          `json:"state"`
+	Comment         string          `json:"comment"`
+	MergedCommit    string          `json:"merged_commit"`
+	SourceHead      string          `json:"source_head"`
+	PreparedCommit  string          `json:"prepared_commit,omitempty"`
+	PreparedRequest *Event          `json:"prepared_request,omitempty"`
+	CommandID       string          `json:"command_id,omitempty"`
+	Snapshot        *Snapshot       `json:"snapshot,omitempty"`
+	Events          []Event         `json:"events,omitempty"`
 }
 
 // Event preserves decisions on the owning runtime even after the diff changes.

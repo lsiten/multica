@@ -85,7 +85,8 @@ func TestWorkspaceDirectoryPagingSkipsPrivateAndEscapingEntries(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "空目录"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	page, err := readWorkspaceDirectoryPage(t.Context(), root, root, 0, 1)
+	var cache workspaceDirectoryCache
+	page, err := cache.readPage(t.Context(), workspaceDirectoryLocation{root: root, relative: "."}, workspaceDirectoryBounds{limit: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

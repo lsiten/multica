@@ -28,16 +28,50 @@ func (w *localReviewCapture) Write(data []byte) (int, error) {
 }
 
 // runRemoteReview reuses the same task ownership and filesystem locks as local IPC.
-// Decisions arrive through authenticated forwarding, but approval state is
-// checked and persisted by the owning runtime rather than inferred from merge.
 func (d *Daemon) runRemoteReview(ctx context.Context, command protocol.LocalReviewCommand) protocol.LocalReviewResult {
 	result := protocol.LocalReviewResult{ClaimToken: command.ClaimToken}
 	if d.findRuntime(command.RuntimeID) == nil {
 		result.Error = "runtime is no longer registered here"
+		result.FileOperationRejected = command.Action == protocol.WorkspaceLocalHandoffCopy
 		return result
 	}
 	if protocol.IsRetiredLocalReviewAction(command.Action) {
 		result.Error = protocol.LocalReviewWritesRetired
+		return result
+	}
+	if command.Action == protocol.WorkspaceItemAction && (command.Environment != nil || (!d.environmentServiceOwner && !d.environmentProcessMode())) {
+		result.Error = "workspace item requires the managed environment service"
+		return result
+	}
+	if (command.Action == protocol.WorkspaceLocalHandoffCopy || command.Action == protocol.WorkspaceLocalHandoffRecoverMove) &&
+		(command.Environment != nil || (!d.environmentServiceOwner && !d.environmentProcessMode())) {
+		result.Error = "local workspace copy requires the managed environment service"
+		result.FileOperationRejected = true
+		return result
+	}
+	if protocol.IsWorkspaceGitHandoffAction(command.Action) {
+		if command.Environment != nil || (!d.environmentServiceOwner && !d.environmentProcessMode()) {
+			result.Error = "Git handoff requires the managed environment service"
+			return result
+		}
+	} else if command.WorkspaceGitHandoff != nil {
+		result.Error = errWorkspaceGitHandoffCommand.Error()
+		return result
+	}
+	if (protocol.IsWorkspaceTransferReceiveAction(command.Action) || protocol.IsWorkspaceFolderHandoffSourceAction(command.Action)) &&
+		(command.Environment != nil || (!d.environmentServiceOwner && !d.environmentProcessMode())) {
+		result.Error = "workspace receive requires the managed environment service"
+		return result
+	}
+	if protocol.IsWorkspaceReviewPeerAction(command.Action) && (command.Environment != nil || (!d.environmentServiceOwner && !d.environmentProcessMode())) {
+		result.Error = "workspace review peer requires the managed environment service"
+		return result
+	}
+	verifiedTrash := command.Action == protocol.WorkspaceVerifiedHandoffTrash || command.Action == protocol.WorkspaceVerifiedFolderHandoffTrash
+	if (verifiedTrash && (command.Environment != nil || !validVerifiedWorkspaceHandoffTrash(command))) ||
+		(!verifiedTrash && command.FileOperation != nil && command.FileOperation.ExpectedDirectory) {
+		result.Error = "invalid admitted workspace handoff trash"
+		result.FileOperationRejected = true
 		return result
 	}
 	if command.Action == "environment" || command.Environment != nil {
@@ -45,6 +79,7 @@ func (d *Daemon) runRemoteReview(ctx context.Context, command protocol.LocalRevi
 	}
 	if (command.Action == "file_operation" || command.FileOperationID != "") && !d.environmentServiceOwner && !d.environmentProcessMode() {
 		result.Error = "file operations require the managed environment service"
+		result.FileOperationRejected = command.Action == "file_operation" && command.ProjectResourceID != ""
 		return result
 	}
 	// Delegate the physical (Git/filesystem) review work to the owned environment
@@ -56,23 +91,59 @@ func (d *Daemon) runRemoteReview(ctx context.Context, command protocol.LocalRevi
 	if !d.environmentServiceOwner && d.environmentProcessMode() {
 		client, err := d.ensureEnvironmentProcess(ctx)
 		if err != nil {
+			if command.Action == protocol.WorkspaceLocalHandoffCopy {
+				result.Error = "local workspace copy environment service unavailable"
+				result.FileOperationRejected = true
+				return result
+			}
 			result.Error = err.Error()
+			result.FileOperationRejected = command.Action == "file_operation" && command.ProjectResourceID != ""
 			return result
 		}
 		routed, err := client.routeReviewToChild(ctx, command)
 		if err != nil {
+			if command.Action == protocol.WorkspaceLocalHandoffCopy {
+				result.Error = "local workspace copy could not be confirmed"
+				result.EffectsUnknown = true
+				return result
+			}
 			result.Error = err.Error()
 			return result
 		}
 		return routed
 	}
+	if command.Action == protocol.WorkspaceItemAction {
+		return d.runWorkspaceItem(ctx, command)
+	}
+	if command.Action == protocol.WorkspaceLocalHandoffCopy || command.Action == protocol.WorkspaceLocalHandoffRecoverMove {
+		return d.runWorkspaceLocalHandoff(ctx, command)
+	}
+	if protocol.IsWorkspaceGitHandoffAction(command.Action) {
+		return d.runWorkspaceGitHandoff(ctx, command)
+	}
+	if protocol.IsWorkspaceTransferReceiveAction(command.Action) {
+		return d.runWorkspaceReceive(ctx, command)
+	}
+	if protocol.IsWorkspaceTransferAction(command.Action) {
+		return d.runWorkspaceDownload(ctx, command)
+	}
+	if protocol.IsWorkspaceReviewPeerAction(command.Action) {
+		return d.runWorkspaceReviewPeer(ctx, command)
+	}
+	if verifiedTrash {
+		command.Action = "file_operation"
+	}
 	if command.ProjectResourceID != "" {
+		if protocol.IsProjectWorkspaceFileOperation(command.Action) {
+			return d.runProjectWorkspaceFileOperation(ctx, command)
+		}
 		return d.runProjectDirectoryRead(ctx, command)
 	}
 	input := worktreeReviewRequest{TaskID: command.TaskID, WorkspaceID: command.WorkspaceID, Path: command.Path, Target: command.Target, SnapshotID: command.SnapshotID, Scope: command.Scope, Action: "read"}
 	input.VersionID, input.FilePath, input.RelativePath, input.Offset, input.Limit = command.VersionID, command.FilePath, command.RelativePath, command.Offset, command.Limit
 	input.Recursive = command.Recursive
 	input.GitScope, input.CommitSHA = command.GitScope, command.CommitSHA
+	input.GitMetadataOnly = command.GitMetadataOnly
 	if command.Scope == "checkout" {
 		input.RuntimeID = command.RuntimeID
 	}
@@ -80,6 +151,7 @@ func (d *Daemon) runRemoteReview(ctx context.Context, command protocol.LocalRevi
 	input.FileOperationID = command.FileOperationID
 	input.FileID = command.FileID
 	input.Side = command.Side
+	input.IndexSide = command.IndexSide
 	input.IndexID, input.Branch, input.Head, input.Message, input.Paths = command.IndexID, command.Branch, command.Head, command.Message, command.Paths
 	input.CommandID = command.ID
 	if command.CommandID != "" {
@@ -106,6 +178,10 @@ func (d *Daemon) runRemoteReview(ctx context.Context, command protocol.LocalRevi
 		if err != nil {
 			return worktreeReviewResponse{}, err
 		}
+		if action == "workspace_files" && input.Recursive != nil && !*input.Recursive {
+			caller := workspaceDirectoryCaller{actorID: command.ActorID, runtimeID: command.RuntimeID, taskID: command.TaskID}
+			req = req.WithContext(context.WithValue(req.Context(), workspaceDirectoryCallerKey{}, caller))
+		}
 		req.Header.Set("Authorization", "Bearer "+d.client.Token())
 		req.Header.Set("X-Multica-Profile", d.cfg.Profile)
 		w := &localReviewCapture{header: http.Header{}, status: http.StatusOK}
@@ -115,11 +191,12 @@ func (d *Daemon) runRemoteReview(ctx context.Context, command protocol.LocalRevi
 				return worktreeReviewResponse{}, errors.Join(errWorkspaceFileEffectsUnknown, fmt.Errorf("%s", w.body.String()))
 			}
 			if w.header.Get(workspaceFileRejectedHeader) == "true" {
+				result.FileOperationDestinationExists = w.header.Get(workspaceFileDestinationExistsHeader) == "true"
 				return worktreeReviewResponse{}, errors.Join(errWorkspaceFileRejected, fmt.Errorf("%s", w.body.String()))
 			}
 			return worktreeReviewResponse{}, fmt.Errorf("%s", w.body.String())
 		}
-		if isPagedReviewRead(action) || protocol.IsLocalIndexMutation(action) || action == "file_operation" || input.VersionID != "" {
+		if isPagedReviewRead(action) || action == "file_operation" || input.VersionID != "" {
 			page = append(json.RawMessage{}, w.body.Bytes()...)
 			return worktreeReviewResponse{}, nil
 		}
@@ -170,7 +247,7 @@ func (d *Daemon) runRemoteReview(ctx context.Context, command protocol.LocalRevi
 		result.Branches = response.Branches
 		return result
 	}
-	if isPagedReviewRead(command.Action) || protocol.IsLocalIndexMutation(command.Action) || command.Action == "file_operation" || input.VersionID != "" {
+	if isPagedReviewRead(command.Action) || command.Action == "file_operation" || input.VersionID != "" {
 		result.Page = page
 		var view pagedReviewManifest
 		if json.Unmarshal(page, &view) == nil {
@@ -191,50 +268,24 @@ func (d *Daemon) runRemoteReview(ctx context.Context, command protocol.LocalRevi
 	return result
 }
 
-// localReviewLoop claims transient forwarding requests. The runtime owns durable
-// review records; the server retains responses only while a caller is waiting.
-func (d *Daemon) localReviewLoop(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	for {
+func (d *Daemon) reportLocalReview(ctx context.Context, path, commandID string, result protocol.LocalReviewResult) {
+	for attempt := range 5 {
+		err := d.client.postJSON(ctx, path, result, nil)
+		var requestErr *requestError
+		// The relay has discarded the claim, so retrying cannot acknowledge it.
+		if err == nil || (errors.As(err, &requestErr) && requestErr.StatusCode == http.StatusGone) {
+			return
+		}
+		if attempt == 4 {
+			d.logger.Warn("local review result unacknowledged", "command_id", commandID)
+			return
+		}
+		timer := time.NewTimer(localReviewPollInterval)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
-		}
-		for _, runtimeID := range d.allRuntimeIDs() {
-			var claim protocol.LocalReviewClaim
-			path := "/api/daemon/runtimes/" + runtimeID + "/local-reviews/relay/claim"
-			if err := d.client.postJSON(ctx, path, struct{}{}, &claim); err != nil {
-				continue
-			}
-			if claim.Command == nil {
-				continue
-			}
-			command := *claim.Command
-			if command.RuntimeID != runtimeID {
-				d.logger.Warn("local review command runtime mismatch")
-				continue
-			}
-			result, report := d.runClaimedReview(ctx, command)
-			if !report {
-				continue
-			}
-			resultPath := "/api/daemon/runtimes/" + runtimeID + "/local-reviews/relay/" + command.ID + "/result"
-			for attempt := 0; attempt < 5; attempt++ {
-				if err := d.client.postJSON(ctx, resultPath, result, nil); err == nil {
-					break
-				}
-				if attempt == 4 {
-					d.logger.Warn("local review result unacknowledged", "command_id", command.ID)
-					break
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-				}
-			}
+		case <-timer.C:
 		}
 	}
 }

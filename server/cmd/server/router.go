@@ -104,6 +104,7 @@ var corsAllowedHeaders = []string{
 // rename from quietly switching the signal off (MUL-5492).
 var corsExposedHeaders = []string{
 	"ETag",
+	"Retry-After",
 	"X-Request-ID",
 	handler.HeaderCommentsTruncated,
 	handler.HeaderTimelineTruncated,
@@ -243,10 +244,11 @@ func NewRouter(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus, analytics
 }
 
 type RouterOptions struct {
-	InboxReadMetrics    *obsmetrics.InboxReadMetrics
-	HTTPMetrics         *obsmetrics.HTTPMetrics
-	BusinessMetrics     *obsmetrics.BusinessMetrics
-	ChannelLeaseMetrics *obsmetrics.ChannelLeaseMetrics
+	InboxReadMetrics          *obsmetrics.InboxReadMetrics
+	HTTPMetrics               *obsmetrics.HTTPMetrics
+	BusinessMetrics           *obsmetrics.BusinessMetrics
+	ApplicationGatewayMetrics *obsmetrics.ApplicationGatewayMetrics
+	ChannelLeaseMetrics       *obsmetrics.ChannelLeaseMetrics
 	// ChannelLeaseRedis is a dedicated non-blocking Redis client/pool. It is
 	// required only when CHANNEL_WS_LEASE_BACKEND=redis.
 	ChannelLeaseRedis redis.UniversalClient
@@ -497,6 +499,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	invitationRateLimits.Recipient.Limit = envNonNegativeInt("RATE_LIMIT_INVITATION_RECIPIENT_24H", invitationRateLimits.Recipient.Limit)
 	h.InvitationRateLimiters = handler.NewMemoryInvitationRateLimiters(invitationRateLimits)
 	h.Metrics = opts.BusinessMetrics
+	h.ApplicationGatewayMetrics = opts.ApplicationGatewayMetrics
+	if opts.ApplicationGatewayMetrics != nil {
+		h.ApplicationGateway.ObserveStages(opts.ApplicationGatewayMetrics.ObserveStage)
+	}
 	h.InboxReads.Metrics = opts.InboxReadMetrics
 	h.FeatureFlags = opts.FeatureFlags
 	collabClient, err := collab.NewClient(os.Getenv("COLLAB_INTERNAL_URL"), os.Getenv("COLLAB_SECRET"))
@@ -571,6 +577,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		}
 	}
 	if rdb != nil {
+		h.UseSharedWorkspaceSignals(rdb)
 		h.UpdateStore = handler.NewRedisUpdateStore(rdb)
 		h.ModelListStore = handler.NewRedisModelListStore(rdb)
 		h.ModelCatalogCache = handler.NewRedisModelCatalogCache(rdb)
@@ -1783,6 +1790,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Apps MCP gateway (MUL-8516). Outside the Auth group: a run presents its
 	// task-scoped bearer token, verified by the gateway itself.
 	r.Post("/api/apps/mcp", h.AppsGateway)
+	r.Post("/api/e2e/device-bridge/{workspaceId}/{deviceId}/{leaseId}", h.BridgeTestDeviceAction)
 	r.Post("/api/apps/mcp/{app}", h.AppsRemoteGateway)
 	// Remote MCP app OAuth callback (MUL-9792). Public for the same reason
 	// as the Composio callback; the sealed state identifies the handshake.
@@ -1795,6 +1803,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/register", h.DaemonRegister)
 		r.Post("/deregister", h.DaemonDeregister)
 		r.Post("/heartbeat", h.DaemonHeartbeat)
+		r.Post("/runtimes/{runtimeId}/test-device-discovery", h.ReportTestDeviceDiscovery)
 		r.Get("/ws", h.DaemonWebSocket)
 		r.Get("/workspaces", h.ListDaemonWorkspaces)
 		r.Get("/workspaces/{workspaceId}/repos", h.GetDaemonWorkspaceRepos)
@@ -1811,6 +1820,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/runtimes/{runtimeId}/tasks/claim", h.ClaimTaskByRuntime)
 		r.Get("/runtimes/{runtimeId}/application-service-grants", h.GetApplicationServiceGrantState)
 		r.Post("/runtimes/{runtimeId}/application-service-grants", h.IssueApplicationServiceGrant)
+		r.Post("/runtimes/{runtimeId}/application-service-grants/renew", h.RenewApplicationServiceGrant)
 		r.Post("/runtimes/{runtimeId}/application-service-grants/revoke", h.RevokeApplicationServiceGrant)
 		r.Post("/runtimes/{runtimeId}/applications/claim", h.ClaimRuntimeApplications)
 		r.Get("/runtimes/{runtimeId}/applications/tunnel/control", h.ConnectApplicationControl)
@@ -1831,9 +1841,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/runtimes/{runtimeId}/models/{requestId}/result", h.ReportModelListResult)
 		r.Post("/runtimes/{runtimeId}/local-skills/{requestId}/result", h.ReportLocalSkillListResult)
 		r.Post("/runtimes/{runtimeId}/local-reviews/relay/claim", h.ClaimLocalReviewRelay)
+		r.Post("/runtimes/{runtimeId}/local-reviews/relay/claim-file-reads", h.ClaimLocalReviewFileRead)
 		r.Get("/runtimes/{runtimeId}/tasks/{taskId}/review-binding", h.GetLocalReviewRuntimeBinding)
 		r.Get("/tasks/{taskId}/review-binding", h.DiscoverLocalReviewRuntimeBinding)
 		r.Post("/runtimes/{runtimeId}/local-reviews/relay/{commandId}/result", h.ReportLocalReviewRelay)
+		r.Post("/runtimes/{runtimeId}/local-reviews/relay/{commandId}/preview", h.ReportSandboxPreviewFrame)
 		r.Post("/runtimes/{runtimeId}/local-reviews/relay/{commandId}/status", h.LocalReviewRelayStatus)
 		r.Post("/runtimes/{runtimeId}/local-skills/import/{requestId}/result", h.ReportLocalSkillImportResult)
 		r.Post("/runtimes/{runtimeId}/environment-commands/claim", h.ClaimEnvironmentCommands)
@@ -3077,9 +3089,22 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Route("/api/local-reviews", func(r chi.Router) {
 				r.Use(handler.RequireHumanActor)
 				r.Post("/execute", h.ForwardLocalReview)
+				r.Post("/workspace-downloads", h.SignalWorkspaceDownload)
+				r.Post("/workspace-peer", h.SignalWorkspaceReviewPeer)
+				r.Post("/workspace-item", h.ResolveWorkspaceItem)
+				h.MountWorkspaceHandoffRoutes(r)
+				h.MountWorkspaceGitHandoffRoutes(r)
 				r.Get("/worktrees", h.ListLocalReviewWorktrees)
 			})
 			r.With(handler.RequireHumanActor).Post("/api/runtimes/{runtimeId}/environments/execute", h.ForwardRuntimeEnvironment)
+			h.MountTestDeviceRoutes(r)
+			r.Post("/api/e2e/web", h.RunWebE2E)
+			r.Post("/api/sandbox/run", h.ExecuteTaskSandbox)
+			r.Post("/api/e2e/device", h.RunDeviceE2E)
+			r.Post("/api/e2e/device/mobile", h.OperateTestDevice)
+			r.Get("/api/e2e/tasks/{taskId}/reports", h.ListTaskE2EReports)
+			r.With(handler.RequireHumanActor).Get("/api/tasks/{taskId}/operation-preview", h.GetTaskOperationPreview)
+			r.Get("/api/e2e/tasks/{taskId}/reports/{reportId}", h.GetTaskE2EReport)
 
 			r.Route("/api/notification-preferences", func(r chi.Router) {
 				r.Get("/", h.GetNotificationPreferences)

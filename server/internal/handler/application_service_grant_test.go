@@ -46,6 +46,7 @@ func applicationServiceTestRouter(h *Handler) http.Handler {
 		r.Use(middleware.DaemonAuth(h.Queries, nil, nil, nil))
 		r.Get("/runtimes/{runtimeId}/application-service-grants", h.GetApplicationServiceGrantState)
 		r.Post("/runtimes/{runtimeId}/application-service-grants", h.IssueApplicationServiceGrant)
+		r.Post("/runtimes/{runtimeId}/application-service-grants/renew", h.RenewApplicationServiceGrant)
 		r.Post("/runtimes/{runtimeId}/application-service-grants/revoke", h.RevokeApplicationServiceGrant)
 		r.Post("/runtimes/{runtimeId}/applications/claim", h.ClaimRuntimeApplications)
 		r.Post("/runtimes/{runtimeId}/applications/sync", h.SyncRuntimeApplications)

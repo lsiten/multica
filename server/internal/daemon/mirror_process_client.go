@@ -106,13 +106,8 @@ func (d *Daemon) ensureMirrorProcess(ctx context.Context) (*mirrorProcessClient,
 	if err != nil {
 		return nil, err
 	}
-	// Retire a dead prior owner FIRST, before the fail-closed reconcile below.
-	// A crashed (non-stopped) record must not permanently block this start, and
-	// the reconcile below returns on a non-stopped record, so it would leave a
-	// crashed owner unretired. A live owner is never retired (the owner.lock is
-	// the final gate), so this is safe even if the liveness pre-check is wrong.
-	if err = d.crashDetectAndReconcile(ctx, root, identity.Scope, "mirror"); err != nil {
-		d.logger.Warn("mirror crash-detection reconcile skipped; start proceeds", "error", err)
+	if err = d.reconcileManagedRuntime(ctx, root, identity.Scope); err != nil {
+		return nil, err
 	}
 	// Fail closed if a stopped owner still has pending unconfirmed work.
 	if err = reconcileStoppedMirror(ctx, root, identity.Scope); err != nil {
@@ -130,7 +125,7 @@ func (d *Daemon) ensureMirrorProcess(ctx context.Context) (*mirrorProcessClient,
 	}
 	// Normal daemon shutdown drains this owned process before returning. Unknown
 	// records never trigger a second owner or an in-process fallback.
-	process, err := runtimeproc.Start(context.Background(), runtimeproc.LaunchConfig{Executable: executable, SHA256: hex.EncodeToString(hash.Sum(nil)), Environment: environment, Bootstrap: bootstrap, StartupTimeout: 15 * time.Second})
+	process, err := runtimeproc.Start(context.Background(), runtimeproc.LaunchConfig{Executable: executable, SHA256: hex.EncodeToString(hash.Sum(nil)), Environment: environment, Bootstrap: bootstrap, StartupTimeout: 15 * time.Second, FollowParent: true})
 	if err != nil {
 		return nil, err
 	}
@@ -171,6 +166,14 @@ func (c *mirrorProcessClient) mutation(ctx context.Context, operation string, in
 	case c.gate <- struct{}{}:
 	}
 	defer func() { <-c.gate }()
+	if operation == "mirror.bind" {
+		c.mu.Lock()
+		current := input.Binding != nil && c.generation == input.Binding.Generation && c.enqueue != nil
+		c.mu.Unlock()
+		if !current {
+			return errors.New("mirror binding no longer has a current control connection")
+		}
+	}
 	if c.uncertain != nil {
 		return c.uncertain
 	}
@@ -348,8 +351,26 @@ func (c *mirrorProcessClient) bridgeRequest(ctx context.Context, path string, in
 }
 func (c *mirrorProcessClient) readEvents(ctx context.Context) {
 	defer close(c.done)
+	ctx, stop := context.WithCancel(ctx)
+	var recovery <-chan error
+	defer func() {
+		stop()
+		if recovery != nil {
+			<-recovery
+		}
+	}()
 	failures := 0
 	for {
+		select {
+		case err := <-recovery:
+			recovery = nil
+			if err == nil {
+				failures = 0
+			} else {
+				failures++
+			}
+		default:
+		}
 		c.mu.Lock()
 		generation := c.generation
 		renew := c.enqueue != nil
@@ -363,11 +384,19 @@ func (c *mirrorProcessClient) readEvents(ctx context.Context) {
 		}
 		if err != nil {
 			c.mu.Lock()
-			transition := c.binding
+			transition := c.binding || c.generation != generation || (renew && c.enqueue == nil)
 			c.mu.Unlock()
-			if status == 409 && transition {
+			switch {
+			case status == http.StatusConflict && transition:
 				failures = 0
-			} else {
+			case status == http.StatusConflict && renew:
+				if recovery == nil && failures < 3 {
+					result := make(chan error, 1)
+					recovery = result
+					// Binding can replay active viewers through this event reader.
+					go func(generation uint64) { result <- c.rebindMirrorEvents(ctx, generation) }(generation)
+				}
+			default:
 				failures++
 			}
 			if failures >= 3 {
@@ -397,6 +426,16 @@ func (c *mirrorProcessClient) readEvents(ctx context.Context) {
 		_, _ = c.bridgeRequest(answer, "/reply", reply, nil)
 		finish()
 	}
+}
+
+func (c *mirrorProcessClient) rebindMirrorEvents(ctx context.Context, generation uint64) error {
+	binding, err := c.daemon.mirrorConnectionBinding(mirrorConnectionGeneration(generation))
+	if err != nil {
+		return err
+	}
+	recovery, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return c.mutation(recovery, "mirror.bind", mirrorProcessRequest{Binding: &binding}, nil)
 }
 func (c *mirrorProcessClient) handleEvent(ctx context.Context, event mirrorBridgeEvent) mirrorBridgeReply {
 	reply := mirrorBridgeReply{InstanceID: c.identity.InstanceID, ID: event.ID, Generation: event.Generation}

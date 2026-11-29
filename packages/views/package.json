@@ -115,6 +115,7 @@
     "@hocuspocus/provider": "catalog:",
     "@multica/core": "workspace:*",
     "@multica/ui": "workspace:*",
+    "@noble/hashes": "catalog:",
     "@tanstack/react-virtual": "catalog:",
     "@tiptap/core": "3.31.3",
     "@tiptap/extension-code-block-lowlight": "3.31.3",

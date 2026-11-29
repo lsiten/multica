@@ -42,6 +42,39 @@ func (s *environmentProcessService) reviewRequest(ctx context.Context, request r
 	if err := decodeEnvironmentPayload(request.Payload, &command); err != nil {
 		return environmentOperationResult(nil, err)
 	}
+	if command.Action == protocol.WorkspaceItemAction && (request.Operation != "review.read" || command.Environment != nil) {
+		return environmentOperationResult(nil, errors.New("workspace item requires transient review routing"))
+	}
+	if command.Action == protocol.WorkspaceLocalHandoffCopy {
+		if request.Operation != "review.run" || command.Environment != nil {
+			return environmentOperationResult(nil, errWorkspaceLocalHandoffInvalid)
+		}
+		return s.reviewRunResult(ctx, request, command)
+	}
+	if command.Action == protocol.WorkspaceLocalHandoffRecoverMove {
+		if request.Operation != "review.read" || command.Environment != nil {
+			return environmentOperationResult(nil, errWorkspaceLocalHandoffInvalid)
+		}
+		result := s.daemon.runRemoteReview(ctx, command)
+		return environmentOperationResult(&reviewRunResponse{Result: &result}, nil)
+	}
+	if protocol.IsWorkspaceTransferAction(command.Action) || protocol.IsWorkspaceGitHandoffAction(command.Action) {
+		if request.Operation != "review.read" || command.Environment != nil {
+			return environmentOperationResult(nil, errors.New("transfer requires transient review routing"))
+		}
+		result := s.daemon.runRemoteReview(ctx, command)
+		return environmentOperationResult(&reviewRunResponse{Result: &result}, nil)
+	}
+	if protocol.IsWorkspaceReviewPeerAction(command.Action) {
+		if request.Operation != "review.read" || command.Environment != nil {
+			return environmentOperationResult(nil, errors.New("workspace review peer requires transient review routing"))
+		}
+		if !s.daemon.environmentRuntimeOwnedHere(environmentOperationScope{WorkspaceID: command.WorkspaceID, RuntimeID: command.RuntimeID}) {
+			return environmentOperationResult(nil, errors.New("review runtime is not owned"))
+		}
+		result := s.daemon.runRemoteReview(ctx, command)
+		return environmentOperationResult(&reviewRunResponse{Result: &result}, nil)
+	}
 	if request.Operation == "review.read" && !localReviewReadOnly(command) {
 		return environmentOperationResult(nil, errors.New("review read requires a read-only action"))
 	}
@@ -88,7 +121,7 @@ func (s *environmentProcessService) encodeReviewRunResult(request runtimeproc.Re
 // Neither path falls back to a local Git operation.
 func (c *environmentProcessClient) routeReviewToChild(ctx context.Context, command protocol.LocalReviewCommand) (protocol.LocalReviewResult, error) {
 	var response reviewRunResponse
-	if localReviewReadOnly(command) {
+	if localReviewReadOnly(command) || protocol.IsWorkspaceTransferAction(command.Action) || protocol.IsWorkspaceReviewPeerAction(command.Action) || protocol.IsWorkspaceGitHandoffAction(command.Action) {
 		encoded, err := json.Marshal(command)
 		if err != nil {
 			return protocol.LocalReviewResult{}, err

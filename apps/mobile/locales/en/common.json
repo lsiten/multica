@@ -1,4 +1,24 @@
 {
+  "task_preview": {
+    "waiting_for_device": "Waiting for a test device",
+    "scenario_step": "Step {{index}} of {{total}} · {{action}}",
+    "clicking": "Clicking a control",
+    "typing": "Entering text",
+    "inspecting": "Inspecting the interface",
+    "scrolling": "Scrolling",
+    "sandbox_desktop": "Running in the Linux sandbox",
+    "screenshot_time": "Screenshot at {{time}}",
+    "unavailable": "Preview unavailable",
+    "retry": "Reconnect preview",
+    "connecting": "Connecting…",
+    "open": "View agent activity",
+    "close": "Close preview",
+    "expand": "Resize preview",
+    "switch_source": "Switch source",
+    "desktop": "Agent desktop",
+    "web": "Checking the web page",
+    "device": "Running a device test"
+  },
   "actions": {
     "add": "Add",
     "back": "Back",

@@ -42,3 +42,13 @@ func listDisplays() ([]Display, error) {
 func supported() bool { return C.mmr_supported() != 0 }
 func runLoop()        { C.mmr_run() }
 func stopLoop()       { C.mmr_stop() }
+
+func startDisplayMonitor() error {
+	if C.mmr_start_display_monitor() != 0 {
+		return ErrUnavailable
+	}
+	return nil
+}
+
+func stopDisplayMonitor()        { C.mmr_stop_display_monitor() }
+func nativeDisplayState() uint64 { return uint64(C.mmr_display_state()) }

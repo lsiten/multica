@@ -60,6 +60,11 @@ describe("worktree management", () => {
     });
     mount();
     fireEvent.click(await screen.findByRole("button", { name: /查看 Git 变更/ }));
+    const file = await screen.findByRole("button", { name: "entry.ts" });
+    expect(readLocalReviewPage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ action: "file" }), expect.anything(),
+    );
+    fireEvent.click(file);
     expect(await screen.findByText("+manager-change")).toBeInTheDocument();
     expect(readLocalReviewPage).toHaveBeenCalledWith(expect.objectContaining({ task_id: "task-id", workspace_id: "ws", runtime_id: "runtime", path: "/repo/worktree" }), expect.any(String));
     expect(cleanupWorktrees).not.toHaveBeenCalled();

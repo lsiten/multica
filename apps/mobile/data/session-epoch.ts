@@ -20,6 +20,7 @@
  * the API client's 401 handler.
  */
 let epoch = 0;
+const listeners = new Set<() => void>();
 
 /** Read the current epoch. Capture this BEFORE the first await. */
 export function currentSessionEpoch(): number {
@@ -34,6 +35,12 @@ export function currentSessionEpoch(): number {
  */
 export function invalidateSessionEpoch(): void {
   epoch++;
+  for (const listener of listeners) listener();
+}
+
+export function subscribeSessionEpoch(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
 }
 
 /** True when the session has been invalidated or replaced since `at`. */

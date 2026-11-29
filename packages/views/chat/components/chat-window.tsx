@@ -56,6 +56,7 @@ import { useChatInputFocus } from "./use-chat-input-focus";
 import { useChatRunControls } from "./use-chat-run-controls";
 import { ChatComposer } from "./chat-composer";
 import { useChatReferences } from "./use-chat-references";
+import { useChatTaskPreviews } from "./use-chat-task-previews";
 import { useChatMessageActions } from "./use-chat-message-actions";
 import { useMessageSourceNavigation } from "./use-message-source-navigation";
 import { useChatAnnotations } from "./use-chat-annotations";
@@ -171,6 +172,7 @@ export function ChatWindow() {
     enabled: !c.isSessionArchived && !c.isAgentArchived && !c.isAgentAccessRevoked && c.isAgentRuntimeBound && !c.noAgent,
   });
   const controls = useChatRunControls(c);
+  useChatTaskPreviews(c.wsId, isOpen ? c.activeSessionId : null, c.messages, c.pendingTask, c.currentSession?.title);
   const messageActions = useChatMessageActions(c);
   const openMessageReference = useMessageSourceNavigation(wsId, (session, messageId) => {
     c.handleSelectSession(session);

@@ -12,13 +12,14 @@ import (
 
 // Stream adapts binary WebSocket messages to a byte stream for HTTP and TCP forwarding.
 type Stream struct {
-	connection *websocket.Conn
-	reader     io.Reader
-	readMu     sync.Mutex
-	writeMu    sync.Mutex
-	closeOnce  sync.Once
-	onClose    func()
-	done       chan struct{}
+	connection   *websocket.Conn
+	reader       io.Reader
+	readMu       sync.Mutex
+	writeMu      sync.Mutex
+	closeOnce    sync.Once
+	onClose      func()
+	done         chan struct{}
+	writeTimeout time.Duration
 }
 
 // NewStream preserves backpressure by writing bounded frames without an unbounded queue.
@@ -56,6 +57,11 @@ func (s *Stream) Read(buffer []byte) (int, error) {
 func (s *Stream) Write(buffer []byte) (int, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if s.writeTimeout != 0 {
+		if err := s.connection.SetWriteDeadline(time.Now().Add(s.writeTimeout)); err != nil {
+			return 0, err
+		}
+	}
 	count := 0
 	for len(buffer) > 0 {
 		amount := min(len(buffer), 32<<10)

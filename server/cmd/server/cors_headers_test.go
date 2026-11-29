@@ -37,7 +37,7 @@ func TestRouterCORSContract(t *testing.T) {
 		}
 	})
 
-	t.Run("browser can read truncation signals", func(t *testing.T) {
+	t.Run("browser can read truncation and backoff signals", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/health", nil)
 		req.Header.Set("Origin", origin)
 		rec := httptest.NewRecorder()
@@ -45,6 +45,7 @@ func TestRouterCORSContract(t *testing.T) {
 		router.ServeHTTP(rec, req)
 
 		for _, want := range []string{
+			"Retry-After",
 			handler.HeaderCommentsTruncated,
 			handler.HeaderTimelineTruncated,
 			handler.HeaderActiveRunsTruncated,

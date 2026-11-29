@@ -11,6 +11,7 @@ type peerCloseOptions struct {
 	fromCallback     bool
 	onlyUnattached   bool
 	includeCommitted bool
+	viewerRevoked    bool
 }
 
 func (m *RuntimeMirror) removePeer(viewerID string, peer *mirrorPeer, fromCallback bool) error {
@@ -62,6 +63,7 @@ func (m *RuntimeMirror) closePeer(viewerID string, peer *mirrorPeer, opts peerCl
 		peer.attachTimer.Stop()
 	}
 	detach := peer.detach
+	video := peer.video
 	stopNegotiationCleanup := peer.stopNegotiationCleanup
 	peer.detach = nil
 	peer.stopNegotiationCleanup = nil
@@ -71,7 +73,11 @@ func (m *RuntimeMirror) closePeer(viewerID string, peer *mirrorPeer, opts peerCl
 	}
 
 	peer.closeOnce.Do(func() {
-		if closeErr := peer.pc.Close(); closeErr != nil {
+		var stopErr error
+		if opts.viewerRevoked && video != nil {
+			stopErr = stopRevokedVideo(video)
+		}
+		if closeErr := errors.Join(stopErr, peer.pc.Close()); closeErr != nil {
 			peer.mu.Lock()
 			peer.closeErr = fmt.Errorf("mirror: close viewer %q: %w", viewerID, closeErr)
 			peer.mu.Unlock()

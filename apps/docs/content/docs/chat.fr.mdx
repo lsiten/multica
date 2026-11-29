@@ -140,6 +140,58 @@ La suppression d'une conversation est irréversible et arrête toutes les exécu
 - [Recherche, raccourcis et préférences](/shortcuts) — ouvrir la discussion, rechercher et changer de page au clavier.
 - [Matrice des fournisseurs](/providers) — capacités de session et de modèle de chaque outil de codage IA.
 
+## Télécharger un fichier de l’espace de travail
+
+Dans le panneau de fichiers de la discussion, sur le Web ou dans l’application de bureau, ouvrez un fichier et choisissez **Télécharger le fichier**. Le téléchargement récupère le fichier enregistré dans le runtime, y compris les fichiers binaires. Le runtime doit être en ligne et prendre en charge les transferts directs. Pour arrêter le transfert, choisissez **Annuler le téléchargement**. Si vous annulez hors ligne, l’application supprime immédiatement le fichier partiel. Elle tente d’avertir l’émetteur d’origine si la même session se reconnecte avant l’expiration de l’autorisation de téléchargement. Un dossier enregistré peut utiliser un autre environnement d’exécution compatible qui vous appartient sur la même machine pour le téléchargement.
+
+Si le fichier sélectionné n’est plus disponible, actualisez son dossier et sélectionnez-le de nouveau.
+
+Si l’aperçu identifie une version du fichier, le téléchargement utilise cette version. Si le fichier a changé, ouvrez de nouveau l’aperçu. Le runtime doit pouvoir confirmer la version choisie avant le début du téléchargement. Si la liste du dossier fournit uniquement des métadonnées et que le fichier n’a pas d’aperçu texte, **Télécharger le fichier** confirme le fichier sélectionné et sa révision avant le transfert.
+
+Pour les fichiers de plus de 64 Mio, un client et un runtime compatibles permettent l’écriture directe sur le disque. Choisissez un emplacement lorsque le client vous le demande.
+
+Sur les runtimes compatibles, le téléchargement s’arrête si vous perdez l’accès au fichier en cours de transfert.
+
+Si le renouvellement de l’accès au téléchargement est temporairement indisponible, le transfert peut se poursuivre tant que l’autorisation actuelle reste valide. Lorsque le client est hors ligne, le renouvellement attend le retour de la connexion. Si l’accès est refusé ou si l’autorisation expire, le téléchargement s’arrête et le fichier partiel est supprimé.
+
+Si la connexion est interrompue pendant un téléchargement, les clients et runtimes compatibles peuvent se reconnecter et reprendre à partir du dernier segment reçu en entier après avoir vérifié que le fichier source est intact. Laissez le téléchargement ouvert pendant la reconnexion.
+
+## Parcourir les fichiers de projet sur mobile
+
+Dans l’en-tête de la discussion, touchez l’icône de dossier pour ouvrir **Fichiers**. Sélectionnez un projet associé et un dossier enregistré sur un environnement en ligne dont vous êtes propriétaire. Touchez un fichier pour afficher son aperçu. Si le runtime prend en charge les aperçus par pages, touchez **Charger plus** pour lire la suite, dans la limite de 64 Kio au total. À la racine du dossier, ouvrez **Contrôle de code source** pour consulter l’historique, les branches et les modifications non validées. Utilisez **Charger plus de commits** pour continuer dans le même historique. Touchez un commit ou une branche pour voir les fichiers modifiés, puis un fichier pour consulter ses différences.
+
+Si la liste d’un dossier a expiré, l’application relit sa première page à la réouverture du dossier, au retour dans l’application ou à la reconnexion. Chargez la suite pour continuer.
+
+Lorsque vous rouvrez sur mobile une comparaison Git dans un dossier de projet associé, l’application peut réutiliser la première page récemment chargée.
+
+Ouvrez le fichier et touchez **Télécharger le fichier** pour le recevoir depuis un environnement compatible. Gardez l’application au premier plan pendant le transfert. Après vérification du téléchargement, touchez **Enregistrer ou partager**. La taille maximale est de 256 Mio. Si l’aperçu identifie une version du fichier, le téléchargement utilise cette version. Si le fichier a changé sur le runtime, ouvrez de nouveau l’aperçu avant de le télécharger. Le runtime doit pouvoir confirmer la version choisie avant le début du téléchargement.
+
+Sur mobile, si le chemin d’origine est occupé, déplacez l’élément existant avant de restaurer le fichier ou le dossier.
+
+Les opérations sur les fichiers d’une copie de travail actualisent ses changements non commités. Sur mobile, les pages de l’historique des commits déjà ouvertes restent disponibles. Rechargez l’historique pour lire la première page à jour.
+
+Si une opération sur un fichier reste à confirmer, relancez-la depuis le dossier enregistré pour vérifier la commande initiale. Cette vérification reste possible après être passé à un autre environnement d’exécution qui vous appartient sur la même machine. Le serveur peut renvoyer un reçu enregistré lorsque l’environnement initial est hors ligne.
+
+Lorsque la destination indique la progression, l’application mobile affiche le nombre d’octets reçus et le total pour les transferts de fichiers et Git. Une fois tous les octets reçus, l’application attend la confirmation du résultat.
+
+## Gérer les fichiers d’un dossier de projet
+
+Sélectionnez un dossier de projet enregistré dans le panneau des fichiers de la conversation. Si votre environnement d’exécution prend en charge les opérations sur ce dossier, utilisez **Nouveau** pour créer un fichier ou un dossier. Dans le menu d’actions du fichier, choisissez **Déplacer ou renommer** pour déplacer un élément dans le dossier enregistré, ou **Mettre à la corbeille**. Pour récupérer un élément, ouvrez la **Corbeille** et choisissez **Restaurer**. Saisissez des chemins relatifs au dossier enregistré. Pour modifier le contenu d’un fichier, utilisez l’éditeur de votre environnement d’exécution. Si le chemin de destination est occupé, saisissez un autre chemin.
+
+Dans le panneau des fichiers de la conversation sur le Web ou le bureau, choisissez **Contenu des fichiers** pour rechercher dans le dossier sélectionné. Les environnements d’exécution compatibles parcourent les 64 premiers Kio de chaque fichier texte et renvoient jusqu’à trois lignes correspondantes par fichier, avec de courts extraits. L’ouverture d’un résultat lit jusqu’à 4 Kio autour de la correspondance.
+
+Sur le Web et dans l’application de bureau, les conversations liées au même dossier enregistré peuvent réutiliser les pages déjà chargées. Lorsque la liste d’un dossier doit être actualisée, seule la première page est relue. Sélectionnez **Charger plus** pour continuer. Une connexion pair à pair active peut lire le dossier racine et ses pages suivantes. Si le renouvellement échoue temporairement, la connexion existante peut encore lire les dossiers et les données Git jusqu’à l’expiration de son autorisation.
+
+## Copier ou déplacer des fichiers vers un projet
+
+Sur le Web ou dans l’application de bureau, ouvrez le menu d’actions du fichier dans le panneau des fichiers de la conversation et choisissez **Copier vers un projet**. Sélectionnez un projet, un dossier enregistré sur votre environnement d’exécution, puis un chemin relatif à ce dossier. Le dossier parent doit déjà exister. Si le chemin de destination est déjà occupé, choisissez un autre chemin. Le fichier source et les fichiers présents à destination sont conservés. Vous pouvez copier des dossiers sur une même machine ou entre deux machines si les deux environnements d’exécution prennent en charge leur transfert. Si le dossier source est enregistré, Multica peut utiliser un autre environnement d’exécution compatible qui vous appartient sur la même machine. Quand l’environnement de destination indique la progression en octets, la boîte de dialogue affiche le volume reçu. La copie est confirmée après vérification et publication par la destination. Pour demander l’arrêt d’une copie entre deux machines, choisissez **Annuler la copie**. Si le résultat reste à confirmer, vérifiez son état avant de lancer une autre copie.
+
+Choisissez **Déplacer vers un projet** pour déplacer un fichier ordinaire ou un dossier pris en charge. Si le runtime prend en charge le déplacement direct sur le même système de fichiers, l’original passe directement à la destination. Si une copie est nécessaire, confirmez-la avant de terminer le déplacement. L’élément d’origine est placé dans la **Corbeille**, d’où vous pouvez le restaurer. Si vous fermez la boîte de dialogue pendant la copie, rouvrez la même action sur cet élément pour terminer. Si vous quittez le panneau des fichiers pendant la session en cours, rouvrez l’action du même élément pour consulter le transfert initial. À votre retour, confirmez la fin du déplacement dans la boîte de dialogue.
+
+Si la demande de fin de déplacement est interrompue, la vérification de son état permet de retrouver le résultat enregistré, même si un environnement d’exécution est hors ligne. Les deux environnements doivent être en ligne pour terminer un déplacement dont la source doit encore être mise à la corbeille. Si la boîte de dialogue est ouverte, le client vérifie une fois le reçu d’origine après sa reconnexion.
+
+Pendant un transfert de fichier ou Git, la boîte de dialogue réessaie automatiquement les vérifications d’état après une erreur temporaire, pour le même transfert. Les vérifications régulières sont suspendues si le client ou le runtime de destination est hors ligne. Lorsque le client se reconnecte, la boîte de dialogue ouverte vérifie une fois l’état du même transfert, même si le runtime de destination est toujours hors ligne. Si le résultat reste incertain, vérifiez son état dans la boîte de dialogue. Sur mobile, les vérifications sont suspendues en arrière-plan. Au retour dans l’application, si la boîte de dialogue est toujours ouverte et que le client est en ligne, elle vérifie une fois le transfert en cours, même si le runtime de destination est hors ligne. Si le serveur demande un délai avant la prochaine vérification, ce délai reste valable après une reconnexion, la réouverture de la boîte de dialogue ou une vérification manuelle. Si le runtime de destination redémarre après avoir enregistré la confirmation, vérifier le transfert d’origine permet de retrouver son résultat. Pour Git, le runtime de destination peut aussi confirmer la publication à partir de la mise à jour d’origine de la référence si le redémarrage a précédé l’enregistrement de la confirmation. Pour les fichiers et les dossiers, la publication peut aussi être confirmée si le système de fichiers identifie l’entrée d’origine à la destination. Si le runtime de destination redémarre pendant un transfert de fichier, de dossier ou de Git, la vérification du transfert d’origine peut nettoyer les données temporaires incomplètes et signaler l’échec.
+
 ## Git du répertoire de travail
 
 La vue des modifications Git du panneau de fichiers lit l’état actuel du répertoire sélectionné sur son environnement. Elle propose trois portées :
@@ -150,6 +202,14 @@ La vue des modifications Git du panneau de fichiers lit l’état actuel du rép
 | Différence de branche | Comparaison de la branche actuelle avec la branche cible sélectionnée |
 | Commits | Historique et modifications d’un commit sélectionné |
 
+Dans chacune de ces portées, sélectionnez un fichier modifié pour charger ses différences.
+
+Sur le Web et dans l’application de bureau, les métadonnées Git récentes sont réutilisées lorsque vous changez d’onglet ou rouvrez le panneau. Sélectionnez **Actualiser** pour lire les dernières modifications.
+
+L’historique reste stable pendant le chargement des commits précédents. Sélectionnez **Actualiser** pour voir les nouveaux commits.
+
 Les exécutions qui utilisent le même répertoire affichent le même état Git actuel. Choisir une ancienne exécution ne restaure pas un ancien répertoire et ne filtre pas les modifications par exécution. L’environnement doit être en ligne et le répertoire source ainsi que le dépôt doivent rester accessibles. Rétablissez la connexion ou l’accès avant d’actualiser ; une source indisponible ne signifie pas une différence vide.
 
-Cette vue est en lecture seule. L’ancien processus de MR locale et ses actions de soumission, d’approbation, de demande de modifications, de fusion, d’indexation, de désindexation et de commit Git sont retirés. Utilisez vos outils Git pour les écritures. Les opérations ordinaires sur les fichiers et l’acceptation des tâches restent distinctes et ne sont pas affectées.
+Sous **Commits**, sélectionnez un commit, puis **Envoyer le commit** pour le transférer depuis un répertoire de projet enregistré. Choisissez le dépôt source enregistré, un projet de destination qui enregistre le même dépôt et une copie de travail sur un autre environnement compatible dont vous êtes propriétaire. Le HEAD de cette copie sert de base. S’il change avant la création de la référence isolée, le transfert échoue. Si la destination fournit une progression, la boîte de dialogue affiche le nombre d’octets reçus. Après confirmation de la réception, Multica affiche la référence Git isolée. La source et la destination conservent leurs branches actuelles et leurs fichiers de travail. Après un échec ou une annulation confirmée, vous pouvez renvoyer le commit depuis la même boîte de dialogue. Vérifiez le HEAD actualisé de la destination avant le renvoi. Si le résultat reste incertain, consultez l’état du transfert initial. Pendant la session en cours, rouvrez **Envoyer le commit** pour le même commit afin de consulter l’état du transfert initial. Après un transfert réussi, choisissez **Envoyer vers une autre copie de travail** pour sélectionner une autre destination.
+
+Les comparaisons Git sont en lecture seule. L’ancien processus de MR locale et ses actions de soumission, d’approbation, de demande de modifications, de fusion, d’indexation, de désindexation et de commit Git sont retirés. Utilisez vos outils Git pour les écritures. Les opérations ordinaires sur les fichiers et l’acceptation des tâches restent distinctes et ne sont pas affectées.

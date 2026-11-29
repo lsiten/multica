@@ -1,5 +1,6 @@
 /**
- * Right-side actions for the Chat tab header. Two buttons:
+ * Right-side actions for the Chat tab header:
+ *   - Files: only when an active session exists.
  *   - ⋯ (session menu): only when an active session exists.
  *   - + (new chat): always shown.
  *
@@ -9,21 +10,34 @@
  */
 import { IconButton } from "@/components/ui/icon-button";
 import { useT } from "@/lib/i18n";
+import { router } from "expo-router";
 
 interface Props {
   showMore: boolean;
   onMorePress: () => void;
   onNewPress: () => void;
+  filesSession?: { readonly workspace: string; readonly sessionId: string };
 }
 
 export function ChatSessionActions({
   showMore,
   onMorePress,
   onNewPress,
+  filesSession,
 }: Props) {
   const { t } = useT("chat");
   return (
     <>
+      {filesSession && (
+        <IconButton
+          name="folder-outline"
+          accessibilityLabel={t("runtime_files.title")}
+          onPress={() => router.push({
+            pathname: "/[workspace]/chat-files/[sessionId]",
+            params: filesSession,
+          })}
+        />
+      )}
       {showMore ? (
         <IconButton
           name="ellipsis-horizontal"

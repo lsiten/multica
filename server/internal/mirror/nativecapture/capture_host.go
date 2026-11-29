@@ -36,12 +36,16 @@ type captureHost struct {
 	media       net.Conn
 	writeMu     sync.Mutex
 	mediaFailed atomic.Bool
+	displays    displayInventory
 	streams     map[string]*capturedStream
 	used        map[string]bool
 }
 
 func newCaptureHost(token [32]byte) *captureHost {
-	return &captureHost{token: token, streams: make(map[string]*capturedStream), used: make(map[string]bool)}
+	return &captureHost{
+		token: token, streams: make(map[string]*capturedStream), used: make(map[string]bool),
+		displays: displayInventory{state: nativeDisplayState, enumerate: listDisplays},
+	}
 }
 
 func (h *captureHost) start(request Request, sources []SourceDescriptor) (*CaptureDescriptor, error) {
@@ -146,7 +150,10 @@ func (h *captureHost) deliver(ctx context.Context, current *capturedStream) {
 			}
 			return
 		}
-		displays, err := listDisplays()
+		displays, err := h.displays.current()
+		if errors.Is(err, errDisplayReconfiguring) {
+			continue
+		}
 		if err != nil || !sourcePresent(displays, current.descriptor.Source) {
 			current.err = ErrUnavailable
 			return

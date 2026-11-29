@@ -96,9 +96,15 @@ func TestTrashAndRestoreRetainFilesAndRefuseAReplacement(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(path, "folder"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	_, err = Apply(context.Background(), root, request("restore-collision", protocol.WorkspaceFileOperation{Kind: protocol.WorkspaceRestore, Path: "folder", RecoveryID: result.RecoveryID}))
-	if !errors.Is(err, os.ErrExist) {
+	conflict := request("restore-collision", protocol.WorkspaceFileOperation{Kind: protocol.WorkspaceRestore, Path: "folder", RecoveryID: result.RecoveryID})
+	conflict.OperationID = "admitted-restore"
+	_, err = Apply(context.Background(), root, conflict)
+	if !errors.Is(err, os.ErrExist) || !errors.Is(err, ErrDestinationExists) {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	_, err = Apply(context.Background(), root, conflict)
+	if !errors.Is(err, ErrOperationRejected) || !errors.Is(err, ErrDestinationExists) {
+		t.Fatalf("replayed refusal lost its conflict reason: %v", err)
 	}
 	_, err = Apply(context.Background(), root, request("restore", protocol.WorkspaceFileOperation{Kind: protocol.WorkspaceRestore, Path: "restored", RecoveryID: result.RecoveryID}))
 	if err != nil {

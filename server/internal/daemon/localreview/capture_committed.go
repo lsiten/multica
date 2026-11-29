@@ -18,6 +18,22 @@ func (s *BlobStore) CaptureCommitted(ctx context.Context, request CommittedReque
 }
 
 func (s *BlobStore) captureCommittedHeader(ctx context.Context, header VersionHeader) (ReviewVersion, error) {
+	version, err := readCommittedMetadata(ctx, header)
+	if err != nil {
+		return version, err
+	}
+	for i := range version.Files {
+		if err := s.captureCommittedFile(ctx, header.Repository, &version.Files[i]); err != nil {
+			return version, err
+		}
+	}
+	if err := validateReviewVersion(version); err != nil {
+		return ReviewVersion{}, err
+	}
+	return version, nil
+}
+
+func readCommittedMetadata(ctx context.Context, header VersionHeader) (ReviewVersion, error) {
 	version := ReviewVersion{Format: 2, Files: []VersionFile{}, Header: header}
 	repository, base, head := header.Repository, header.Base, header.Head
 	raw, err := git(ctx, repository, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--no-ext-diff", "--no-textconv", base, head, "--")
@@ -35,45 +51,43 @@ func (s *BlobStore) captureCommittedHeader(ctx context.Context, header VersionHe
 	if err := applyVersionStats(files, stats); err != nil {
 		return version, err
 	}
-	for i := range files {
-		file := &files[i]
-		for _, side := range []struct {
-			oid, mode   string
-			destination **BlobRef
-			cached      *bool
-		}{{file.OldOID, file.OldMode, &file.Old, &file.OldCached}, {file.NewOID, file.NewMode, &file.New, &file.NewCached}} {
-			if side.mode == "000000" {
-				continue
-			}
-			if side.mode == "160000" {
-				file.Preview = "unsupported"
-				continue
-			}
-			blob, binary, err := s.captureObject(ctx, gitObjectRequest{Repository: repository, OID: side.oid})
-			if errors.Is(err, ErrSnapshotBlobTooLarge) || errors.Is(err, ErrSnapshotCacheFull) {
-				if file.Preview != "unsupported" {
-					file.Preview = "too_large"
-					if errors.Is(err, ErrSnapshotCacheFull) {
-						file.Preview = "uncached"
-					}
+	version.Files = files
+	return version, nil
+}
+
+func (s *BlobStore) captureCommittedFile(ctx context.Context, repository string, file *VersionFile) error {
+	for _, side := range []struct {
+		oid, mode   string
+		destination **BlobRef
+		cached      *bool
+	}{{file.OldOID, file.OldMode, &file.Old, &file.OldCached}, {file.NewOID, file.NewMode, &file.New, &file.NewCached}} {
+		if side.mode == "000000" {
+			continue
+		}
+		if side.mode == "160000" {
+			file.Preview = "unsupported"
+			continue
+		}
+		blob, binary, err := s.captureObject(ctx, gitObjectRequest{Repository: repository, OID: side.oid})
+		if errors.Is(err, ErrSnapshotBlobTooLarge) || errors.Is(err, ErrSnapshotCacheFull) {
+			if file.Preview != "unsupported" {
+				file.Preview = "too_large"
+				if errors.Is(err, ErrSnapshotCacheFull) {
+					file.Preview = "uncached"
 				}
-				continue
 			}
-			if err != nil {
-				return version, err
-			}
-			*side.destination = &blob
-			*side.cached = true
-			if binary && file.Preview == "text" {
-				file.Preview = "binary"
-			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		*side.destination = &blob
+		*side.cached = true
+		if binary && file.Preview == "text" {
+			file.Preview = "binary"
 		}
 	}
-	version.Files = files
-	if err := validateReviewVersion(version); err != nil {
-		return ReviewVersion{}, err
-	}
-	return version, nil
+	return nil
 }
 
 func parseRawVersionFiles(raw string) ([]VersionFile, error) {

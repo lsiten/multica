@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -12,6 +13,17 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
+
+func (h *Handler) applicationAccessAllowed(r *http.Request, origin *url.URL, endpoint db.ApplicationEndpoint) (applicationgateway.AccessClaims, bool) {
+	claims, err := h.applicationAccessClaims(r, origin)
+	if err != nil || !applicationAccessMatches(claims, endpoint) {
+		return claims, false
+	}
+	access := applicationProxyAccessParams(endpoint.ID, claims)
+	state, err := h.Queries.GetPublishedApplicationProxyState(r.Context(), access)
+	return claims, err == nil && applicationAccessMatches(claims, state.ApplicationEndpoint) &&
+		h.applicationProxyStateAllows(r.Context(), state, access.UserID, claims)
+}
 
 func applicationTestMemberID(t *testing.T, userID string) string {
 	t.Helper()

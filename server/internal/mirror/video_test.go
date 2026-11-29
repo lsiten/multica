@@ -14,6 +14,12 @@ func fixtureGrant(s EncodedSource) protocol.MirrorViewerGrant {
 }
 func videoOffer(t *testing.T, kind webrtc.RTPCodecType, onMessage ...func(webrtc.DataChannelMessage)) (*webrtc.PeerConnection, SessionDescription) {
 	t.Helper()
+	pc, offer, _ := videoOfferWithMetadata(t, kind, onMessage...)
+	return pc, offer
+}
+
+func videoOfferWithMetadata(t *testing.T, kind webrtc.RTPCodecType, onMessage ...func(webrtc.DataChannelMessage)) (*webrtc.PeerConnection, SessionDescription, *webrtc.DataChannel) {
+	t.Helper()
 	var pc *webrtc.PeerConnection
 	var err error
 	if kind == webrtc.RTPCodecTypeVideo {
@@ -28,8 +34,9 @@ func videoOffer(t *testing.T, kind webrtc.RTPCodecType, onMessage ...func(webrtc
 	if _, err := pc.AddTransceiverFromKind(kind, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
 		t.Fatal(err)
 	}
+	var channel *webrtc.DataChannel
 	if len(onMessage) > 0 {
-		channel, err := pc.CreateDataChannel("mirror-metadata", nil)
+		channel, err = pc.CreateDataChannel("mirror-metadata", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -48,7 +55,7 @@ func videoOffer(t *testing.T, kind webrtc.RTPCodecType, onMessage ...func(webrtc
 	case <-time.After(3 * time.Second):
 		t.Fatal("ICE gather timeout")
 	}
-	return pc, SessionDescriptionFromPion(*pc.LocalDescription())
+	return pc, SessionDescriptionFromPion(*pc.LocalDescription()), channel
 }
 func TestVideoRejectsAudioOnlyOffer(t *testing.T) {
 	m := NewRuntimeMirror(nil, time.Hour)

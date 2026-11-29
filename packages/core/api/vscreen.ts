@@ -8,9 +8,11 @@ import type {
 import { parseWithFallback } from "./schema";
 import { createVscreenLegacyApi } from "./vscreen-legacy";
 import { MirrorICEConfigSchema } from "./schemas";
-import type { MirrorICEConfig } from "../types/mirror";
+import { z } from "zod";
+import type { MirrorICEConfig, MirrorSessionStatusOptions } from "../types/mirror";
 import {
   parseMirrorViewerGrant,
+  parseVscreenMirrorPlaybackStatus,
   parseVscreenMirrorSession,
 } from "./vscreen-mirror";
 import {
@@ -174,6 +176,7 @@ export function createVscreenApi(
         method: "POST",
         body: JSON.stringify({
           viewer_id: input.viewerId,
+          task_id: input.taskId,
           offer: input.offer,
           protocol_version: 2,
           transport: "video",
@@ -185,29 +188,44 @@ export function createVscreenApi(
           video_profile: input.videoProfile,
         }),
       });
+      if (input.taskId) {
+        const scopeCheck = z.object({ task_id: z.literal(input.taskId) }).safeParse(raw);
+        if (!scopeCheck.success) return null;
+      }
       return parseVscreenMirrorSession(raw, identity, input);
     },
-    async getMirrorSession(viewer: VscreenViewerSession, signal?: AbortSignal) {
+    async getMirrorSession(
+      viewer: VscreenViewerSession,
+      options?: MirrorSessionStatusOptions,
+    ) {
       requireBinding(viewer.binding);
       return parseVscreenMirrorSession(
         await request(
-          `/mirror/sessions/${encodeURIComponent(viewer.sessionId)}`,
-          { signal },
+          `/mirror/sessions/${encodeURIComponent(viewer.sessionId)}${options?.waitForAnswer ? "?wait_for_answer=1" : ""}`,
+          { signal: options?.signal },
         ),
         identity,
         viewer,
       );
     },
-    async renewMirrorSession(viewer: VscreenViewerSession) {
+    async renewMirrorSession(viewer: VscreenViewerSession, signal?: AbortSignal) {
       requireBinding(viewer.binding);
       return parseMirrorViewerGrant(
         await request(
           `/mirror/sessions/${encodeURIComponent(viewer.sessionId)}/renew`,
-          { method: "POST" },
+          { method: "POST", signal },
         ),
         identity,
         viewer,
       );
+    },
+    async getMirrorPlaybackStatus(viewer: VscreenViewerSession, signal?: AbortSignal) {
+      requireBinding(viewer.binding);
+      const raw = await request(
+        `/mirror/sessions/${encodeURIComponent(viewer.sessionId)}?wait_for_answer=1&status_only=1`,
+        { signal },
+      );
+      return parseVscreenMirrorPlaybackStatus(raw, identity, viewer);
     },
     async closeMirrorSession(viewer: VscreenViewerSession) {
       requireBinding(viewer.binding);

@@ -29,6 +29,12 @@ func Launch(ctx context.Context, root string, scope runtimeproc.Scope, executabl
 	if err = runtimeproc.PrepareRoot(root); err != nil {
 		return nil, err
 	}
+	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+	err = runtimeproc.WaitForOwnerRelease(wait, root, scope)
+	cancel()
+	if err != nil {
+		return nil, err
+	}
 	executable, err = filepath.EvalSymlinks(executable)
 	if err != nil {
 		return nil, err
@@ -106,7 +112,7 @@ func Launch(ctx context.Context, root string, scope runtimeproc.Scope, executabl
 	// Never copy the parent environment wholesale; model engine subprocesses apply
 	// their own existing allowlist again before invoking Python.
 	environment := modelEnvironment()
-	process, err := runtimeproc.Start(ctx, runtimeproc.LaunchConfig{Executable: executable, SHA256: hex.EncodeToString(hash.Sum(nil)), Environment: environment, Bootstrap: bootstrap, StartupTimeout: 10 * time.Minute})
+	process, err := runtimeproc.Start(ctx, runtimeproc.LaunchConfig{Executable: executable, SHA256: hex.EncodeToString(hash.Sum(nil)), Environment: environment, Bootstrap: bootstrap, StartupTimeout: 10 * time.Minute, FollowParent: true})
 	if err != nil {
 		return nil, err
 	}

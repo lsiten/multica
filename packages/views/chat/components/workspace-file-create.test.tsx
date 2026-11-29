@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { ApiError } from "@multica/core/api";
-import { useWorkspaceFileOperationStore } from "@multica/core/chat";
+import { useWorkspaceFileOperationStore, type WorkspaceFileOperationContext } from "@multica/core/chat";
 import type { WorkspaceFileOperationResult } from "@multica/core/types/workspace-file-operation";
 import enChat from "../../locales/en/chat.json";
 import enCommon from "../../locales/en/common.json";
@@ -15,16 +15,16 @@ import { WorkspaceFileCreate } from "./workspace-file-create";
 vi.mock("../../platform/local-review-pages", () => ({ requestReviewPage: vi.fn() }));
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@multica/core/api")>(),
-  api: { getConfig: async () => ({ workspace_file_operations_supported: true }) },
+  api: { getWorkspaceFileOperationCapabilities: async () => ({ workspace_file_operations_supported: true }) },
 }));
 const context = { workspace_id: "workspace", runtime_id: "runtime", task_id: "task", path: "/work" };
 beforeEach(() => {
   vi.clearAllMocks();
   useWorkspaceFileOperationStore.setState({ pending: {} });
 });
-function mount(supported = true) {
+function mount(supported = true, binding: WorkspaceFileOperationContext = context) {
   const created = vi.fn();
-  render(<QueryClientProvider client={new QueryClient()}><I18nProvider locale="en" resources={{ en: { chat: enChat, common: enCommon } }}><WorkspaceFileCreate context={context} supported={supported} onCreated={created} /></I18nProvider></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><I18nProvider locale="en" resources={{ en: { chat: enChat, common: enCommon } }}><WorkspaceFileCreate context={binding} supported={supported} onCreated={created} /></I18nProvider></QueryClientProvider>);
   return created;
 }
 
@@ -36,6 +36,32 @@ it("retains the original pending creation when directory capability reads are un
 
   expect(screen.getByLabelText("Relative path")).toHaveValue("pending.md");
   expect(screen.getByLabelText("Relative path")).toBeDisabled();
+});
+
+it("resumes a registered directory's original creation after the browsing runtime changes", async () => {
+  const original = {
+    workspace_id: "workspace", runtime_id: "original-runtime", path: "/work",
+    project_resource_id: "registered", scope: "directory",
+  } as const;
+  const pending = useWorkspaceFileOperationStore.getState().prepare(original, { kind: "create_file", path: "pending.md" });
+  const receipt: WorkspaceFileOperationResult = {
+    kind: "file_operation", command_id: pending.commandId, operation: "create_file", path: "pending.md", directory: false,
+  };
+  vi.mocked(requestReviewPage).mockResolvedValueOnce(receipt);
+  const created = mount(true, { ...original, runtime_id: "browsing-runtime" });
+  const user = userEvent.setup();
+
+  await user.click(await screen.findByRole("button", { name: "Resume creation" }));
+  expect(screen.queryByRole("button", { name: "New" })).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Relative path")).toBeDisabled();
+  expect(screen.getByLabelText("Relative path")).toHaveValue("pending.md");
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+
+  await waitFor(() => expect(created).toHaveBeenCalledExactlyOnceWith(receipt));
+  expect(requestReviewPage).toHaveBeenCalledExactlyOnceWith({
+    ...original, action: "file_operation", command_id: pending.commandId, file_operation: pending.operation,
+  });
+  expect(useWorkspaceFileOperationStore.getState().pending).toEqual({});
 });
 
 it("keeps the form during admission and a lost response, then completes only after retry confirms creation", async () => {

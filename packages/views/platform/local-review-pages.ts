@@ -1,17 +1,18 @@
 import { assertLocalReviewActionSupported } from "@multica/core/types/local-review-retirement";
 import { api } from "@multica/core/api";
 import { createSafeId } from "@multica/core/utils";
-import { isLocalIndexAction } from "@multica/core/types/local-review-index";
-import { readWithCancellation } from "./local-review-cancellation";
-import { isPagedReviewDecision, pagedReviewRequestSchema, parsePagedReviewResponse, type PagedReviewInput } from "@multica/core/types/local-review-pages";
+import { readDesktopReviewPage } from "./local-review-ipc";
+import { isPagedReviewDecision, pagedReviewRequestSchema, type GitHistoryPage, type PagedReviewInput } from "@multica/core/types/local-review-pages";
 import { ApplyRuntimeFileEditRequestSchema, parseRuntimeFileEditResult, type ApplyRuntimeFileEditRequest } from "@multica/core/api/runtime-file-edit";
-import { workspaceFileOperationsCapabilitySchema } from "@multica/core/types/workspace-file-operation";
+import { readWarmGitReviewPage } from "./workspace-review-metadata";
 
 export class RuntimeFileEditUnconfirmedError extends Error {
   constructor() { super("File edit result is unconfirmed"); this.name = "RuntimeFileEditUnconfirmedError"; }
 }
 
-export async function requestReviewPage(input: PagedReviewInput, signal?: AbortSignal) {
+export type CheckoutReadOptions = { readonly waitForGitPeer?: boolean };
+
+export async function requestReviewPage(input: PagedReviewInput, signal?: AbortSignal, options?: CheckoutReadOptions) {
   assertLocalReviewActionSupported(input.action);
   signal?.throwIfAborted();
   const request = pagedReviewRequestSchema.parse(input.action !== "file_operation" && isPagedReviewDecision(input.action ?? "manifest")
@@ -19,36 +20,33 @@ export async function requestReviewPage(input: PagedReviewInput, signal?: AbortS
   // Filesystem reads also receive server-owned resource identities. Immutable
   // review snapshots and other owning-runtime reads may use local IPC.
   const serverFileAction = request.action === "file_operation" || request.action === "workspace_files" || request.action === "file_content" || request.action === "workspace_trash";
-  if (!request.project_resource_id && !serverFileAction && typeof window !== "undefined") {
-    const daemon: unknown = Reflect.get(window, "daemonAPI");
-    if (daemon && typeof daemon === "object" && "readLocalReviewPage" in daemon && typeof daemon.readLocalReviewPage === "function") {
-      const read = daemon.readLocalReviewPage.bind(daemon);
-      const response = await readWithCancellation((id) => read(request, id), daemon, isPagedReviewDecision(request.action) ? undefined : signal);
-      signal?.throwIfAborted();
-      if (response !== null) return parsePagedReviewResponse(request, response);
-    }
+  if (!request.project_resource_id && !serverFileAction && typeof window !== "undefined" && "daemonAPI" in window) {
+    const response = await readDesktopReviewPage(request, isPagedReviewDecision(request.action) ? undefined : signal);
+    signal?.throwIfAborted();
+    if (response !== null) return response;
   }
-  const index = isLocalIndexAction(request.action);
-  const selected = request.action === "merge_selected";
+  const metadata = await readWarmGitReviewPage(request, signal, options?.waitForGitPeer);
+  signal?.throwIfAborted();
+  if (metadata) return metadata;
+  const index = request.action === "index";
   const fileOperation = request.action === "file_operation" || request.action === "workspace_trash";
   const selectedFile = request.action === "file_operation" && request.file_operation && "expected_file_id" in request.file_operation && !!request.file_operation.expected_file_id;
-  const supported = await (fileOperation ? api.getConfig().then((config) => {
-    const capability = workspaceFileOperationsCapabilitySchema.parse(config);
+  const supported = await (fileOperation ? api.getWorkspaceFileOperationCapabilities(signal).then((capability) => {
     return capability.workspace_file_operations_supported === true && (!selectedFile || capability.workspace_file_selection_supported === true);
-  }) : selected ? api.supportsSelectedMerge() : index ? api.supportsLocalIndex(signal) : api.supportsPagedLocalMR(signal));
+  }) : index ? api.supportsLocalIndex(signal) : api.supportsPagedLocalMR(signal));
   signal?.throwIfAborted();
-  if (!supported) throw new Error(fileOperation ? "workspace_file_operations_upgrade_required" : selected ? "local_review_selected_merge_upgrade_required" : index ? "local_review_index_upgrade_required" : "local_review_paging_upgrade_required");
+  if (!supported) throw new Error(fileOperation ? "workspace_file_operations_upgrade_required" : index ? "local_review_index_upgrade_required" : "local_review_paging_upgrade_required");
   return api.executePagedLocalReview(request, signal);
 }
 
-export async function readReviewManifest(input: PagedReviewInput, signal?: AbortSignal) {
-  const response = await requestReviewPage(input, signal);
+export async function readReviewManifest(input: PagedReviewInput, signal?: AbortSignal, options?: CheckoutReadOptions) {
+  const response = await requestReviewPage(input, signal, options);
   if (!("header" in response)) throw new Error("Review manifest response expected");
   return response;
 }
 
-export async function readLocalIndex(input: PagedReviewInput, signal?: AbortSignal) {
-  const response = await requestReviewPage({ ...input, action: "index" }, signal);
+export async function readLocalIndex(input: PagedReviewInput, signal?: AbortSignal, options?: CheckoutReadOptions) {
+  const response = await requestReviewPage({ ...input, action: "index" }, signal, options);
   if (!("kind" in response) || response.kind !== "index") throw new Error("Index status response expected");
   return response;
 }
@@ -71,8 +69,8 @@ export async function applyReviewFileEdit(input: ApplyRuntimeFileEditRequest, si
   return result;
 }
 
-export async function readReviewFile(input: PagedReviewInput, signal?: AbortSignal) {
-  const response = await requestReviewPage({ ...input, action: "file" }, signal);
+export async function readReviewFile(input: PagedReviewInput, signal?: AbortSignal, options?: CheckoutReadOptions) {
+  const response = await requestReviewPage({ ...input, action: "file" }, signal, options);
   if (!("preview" in response)) throw new Error("Review file response expected");
   return response;
 }
@@ -83,8 +81,8 @@ export async function readReviewContext(input: PagedReviewInput, signal?: AbortS
   return response;
 }
 
-export async function readReviewRepositories(input: PagedReviewInput, signal?: AbortSignal) {
-  const response = await requestReviewPage({ ...input, action: "repositories" }, signal);
+export async function readReviewRepositories(input: PagedReviewInput, signal?: AbortSignal, options?: CheckoutReadOptions) {
+  const response = await requestReviewPage({ ...input, action: "repositories" }, signal, options);
   if (!("repositories" in response)) throw new Error("Review repositories expected");
   return response;
 }
@@ -113,18 +111,18 @@ export async function renewReviewLease(input: PagedReviewInput, signal?: AbortSi
   return response;
 }
 
-export async function readGitBranches(input: PagedReviewInput, signal?: AbortSignal) {
-  const response = await requestReviewPage({ ...input, scope: "checkout", action: "branches" }, signal);
+export async function readGitBranches(input: PagedReviewInput, signal?: AbortSignal, options?: CheckoutReadOptions) {
+  const response = await requestReviewPage({ ...input, scope: "checkout", action: "branches" }, signal, options);
   if (!("branches" in response)) throw new Error("Git branches response expected");
   return response;
 }
 
-export async function readGitManifest(input: PagedReviewInput, signal?: AbortSignal) {
-  return readReviewManifest({ ...input, scope: "checkout", action: "git_manifest" }, signal);
+export async function readGitManifest(input: PagedReviewInput, signal?: AbortSignal, options?: CheckoutReadOptions) {
+  return readReviewManifest({ ...input, scope: "checkout", action: "git_manifest" }, signal, options);
 }
 
-export async function readGitHistory(input: PagedReviewInput, signal?: AbortSignal) {
-  const response = await requestReviewPage({ ...input, scope: "checkout", action: "git_history" }, signal);
+export async function readGitHistory(input: PagedReviewInput, signal?: AbortSignal, options?: CheckoutReadOptions): Promise<GitHistoryPage> {
+  const response = await requestReviewPage({ ...input, scope: "checkout", action: "git_history" }, signal, options);
   if (!("commits" in response)) throw new Error("Git history response expected");
   return response;
 }

@@ -125,6 +125,16 @@ func (b *applicationProcessBackend) serve(w http.ResponseWriter, r *http.Request
 			w.WriteHeader(204)
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, "/renew") {
+			var input protocol.RenewApplicationServiceGrantRequest
+			if json.NewDecoder(r.Body).Decode(&input) != nil || input.Generation != b.grant.Generation || input.ServiceInstanceID != b.grant.ServiceInstanceID || input.Token != b.grant.Token || b.grant.Revoked {
+				http.Error(w, "stale", 409)
+				return
+			}
+			b.grant.ExpiresAt = time.Now().Add(15 * time.Minute)
+			_ = json.NewEncoder(w).Encode(protocol.RenewApplicationServiceGrantResponse{ExpiresAt: b.grant.ExpiresAt})
+			return
+		}
 		if r.Method == http.MethodGet {
 			state := b.grant.ApplicationServiceGrantState
 			state.Capability = protocol.ApplicationServiceGrantCapability
@@ -160,12 +170,12 @@ func (b *applicationProcessBackend) serve(w http.ResponseWriter, r *http.Request
 			b.dataConnections++
 		}
 		b.mu.Unlock()
-		connection, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		connection, err := (&websocket.Upgrader{Subprotocols: []string{applicationgateway.MultiplexProtocol}}).Upgrade(w, r, nil)
 		if err != nil {
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, "/control") {
-			_ = b.hub.Control(r.Context(), command.RuntimeID, connection)
+			_ = b.hub.MultiplexControl(r.Context(), command.RuntimeID, command.WorkspaceID, connection)
 			return
 		}
 		var attachment struct {
@@ -267,8 +277,8 @@ func TestApplicationProcessOwnsRealHostAndDirectTunnel(t *testing.T) {
 	backend.mu.Lock()
 	controls, data := backend.controlConnections, backend.dataConnections
 	backend.mu.Unlock()
-	if controls < 1 || data < 1 {
-		t.Fatal("no direct child data connection")
+	if controls != 1 || data != 0 {
+		t.Fatalf("child served the request with %d carriers and %d standalone data connections", controls, data)
 	}
 	if err = child.close(); err != nil {
 		t.Fatal(err)
@@ -315,7 +325,9 @@ func TestApplicationProcessRotationJoinsOldRuntimeAndPreservesHost(t *testing.T)
 	}
 	grants := child.grantSnapshot()
 	grant := grants[command.RuntimeID]
-	grant.ExpiresAt = time.Now().Add(time.Minute)
+	// An expired local grant must obtain fresh authority. Ordinary renewal is
+	// covered by the tests that keep an established stream across expiry.
+	grant.ExpiresAt = time.Now().Add(-time.Minute)
 	grants[command.RuntimeID] = grant
 	child.storeGrants(grants)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)

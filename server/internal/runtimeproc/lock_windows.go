@@ -4,9 +4,12 @@ package runtimeproc
 
 import (
 	"errors"
-	"golang.org/x/sys/windows"
 	"os"
+
+	"golang.org/x/sys/windows"
 )
+
+func ownerLockContended(err error) bool { return errors.Is(err, windows.ERROR_LOCK_VIOLATION) }
 
 func lockFile(path string) (*os.File, error) {
 	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {

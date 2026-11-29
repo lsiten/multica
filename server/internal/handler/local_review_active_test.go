@@ -13,7 +13,7 @@ func TestClaimedReviewBecomesInactiveAfterReaderDisconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claim := relay.claim("ws", "runtime")
+	claim := relay.claim("ws", "runtime").Command
 	if claim == nil {
 		t.Fatal("missing claim")
 	}

@@ -5,20 +5,27 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { VoiceTranscriptionError } from "./voice-error";
+import type { LocalVoiceStatus } from "@multica/core/platform";
 import { startVoiceBridge, type VoiceBridgeTranscribe } from "./voice-bridge";
 
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const close of cleanup.reverse()) await close(); cleanup.length = 0; });
-async function fixture(transcribe: VoiceBridgeTranscribe = async ({ bytes }) => bytes.toString("utf8")) {
+async function fixture(
+  transcribe: VoiceBridgeTranscribe = async ({ bytes }) => bytes.toString("utf8"),
+  readStatus?: () => LocalVoiceStatus,
+) {
   const directory = await mkdtemp(join(tmpdir(), "voice-bridge-"));
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
   const path = join(directory, "voice-bridge.json");
-  cleanup.push(await startVoiceBridge(path, transcribe));
+  cleanup.push(await startVoiceBridge(path, transcribe, readStatus));
   const descriptor = z.object({ url: z.string(), token: z.string() }).parse(JSON.parse(await readFile(path, "utf8")));
   const post = (headers: Record<string, string> = {}, body: unknown = { mime_type: "audio/mp4", audio_base64: Buffer.from("hello").toString("base64") }, signal?: AbortSignal) => fetch(descriptor.url, {
     method: "POST", headers: { Authorization: `Bearer ${descriptor.token}`, ...headers }, body: JSON.stringify(body), signal,
   });
-  return { path, post };
+  const status = (headers: Record<string, string> = {}) => fetch(new URL("/status", descriptor.url), {
+    headers: { Authorization: `Bearer ${descriptor.token}`, ...headers },
+  });
+  return { path, post, status };
 }
 
 it("publishes private discovery and transports bounded audio to transcription", async () => {
@@ -72,4 +79,14 @@ it.each(["en", "zh-Hans", "zh-Hant", "es", "fr", "ja", "ko", "ru"])("retains UI 
   const response = await f.post({}, { mime_type: "audio/mp4", audio_base64: "YQ==", language });
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ text: language });
+});
+
+it("reports model readiness through the authenticated status endpoint without recording", async () => {
+  let phase: LocalVoiceStatus = { phase: "downloading", percent: 42 };
+  const f = await fixture(async () => { throw new Error("status must not run inference"); }, () => phase);
+  expect((await f.status({ Origin: "https://untrusted.example" })).status).toBe(403);
+  expect((await f.status({ Authorization: "Bearer wrong" })).status).toBe(403);
+  expect(await (await f.status()).json()).toEqual({ phase: "downloading", percent: 42 });
+  phase = { phase: "ready" };
+  expect(await (await f.status()).json()).toEqual({ phase: "ready" });
 });

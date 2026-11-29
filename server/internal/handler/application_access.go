@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -220,47 +221,45 @@ func (h *Handler) consumeApplicationLaunch(w http.ResponseWriter, r *http.Reques
 	http.Redirect(w, r, strings.TrimRight(applicationAppBasePath(dedicated, uuidToString(endpoint.ID)), "/")+endpoint.EntryPath, http.StatusSeeOther)
 }
 
-func (h *Handler) applicationAccessAllowed(r *http.Request, origin *url.URL, endpoint db.ApplicationEndpoint) (applicationgateway.AccessClaims, bool) {
+func (h *Handler) applicationAccessClaims(r *http.Request, origin *url.URL) (applicationgateway.AccessClaims, error) {
 	var token string
 	if header := r.Header.Get("Authorization"); strings.HasPrefix(header, "Bearer mas_") {
 		token = strings.TrimPrefix(header, "Bearer mas_")
 	} else if cookie, err := r.Cookie(h.applicationSessionCookie(origin)); err == nil {
 		token = cookie.Value
 	}
-	claims, err := applicationgateway.ParseAccess(auth.JWTSecret(), token)
-	if err != nil || claims.EndpointID != uuidToString(endpoint.ID) || claims.WorkspaceID != uuidToString(endpoint.WorkspaceID) || claims.Revision != endpoint.Revision {
-		return claims, false
-	}
-	userID, err := parseApplicationAccessUser(claims.Subject)
-	if err != nil {
-		return claims, false
-	}
-	member, err := h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{UserID: userID, WorkspaceID: endpoint.WorkspaceID})
-	if err != nil || uuidToString(member.ID) != claims.MemberID || endpoint.Visibility == "private" && endpoint.PublishedBy != member.UserID {
-		return claims, false
-	}
-	if claims.SourceInstanceID != "" {
-		sourceID, err := parseApplicationAccessUser(claims.SourceInstanceID)
-		if err != nil {
-			return claims, false
-		}
-		source, err := h.Queries.GetApplicationInstance(r.Context(), db.GetApplicationInstanceParams{ID: sourceID, WorkspaceID: endpoint.WorkspaceID})
-		if err != nil || source.DesiredState != "running" || source.Generation != claims.SourceGeneration {
-			return claims, false
-		}
-		target, err := h.Queries.GetApplicationInstance(r.Context(), db.GetApplicationInstanceParams{ID: endpoint.InstanceID, WorkspaceID: endpoint.WorkspaceID})
-		if err != nil || target.DesiredState != "running" || target.Generation != claims.TargetGeneration || !h.applicationConnectionRuntimeAllowed(r.Context(), member, source, target) {
-			return claims, false
-		}
-	}
-	return claims, true
+	return applicationgateway.ParseAccess(auth.JWTSecret(), token)
 }
 
-func parseApplicationAccessUser(raw string) (pgtype.UUID, error) {
-	var user pgtype.UUID
-	err := user.Scan(raw)
-	if err != nil || !user.Valid {
-		return user, errors.New("invalid application access member")
+func applicationAccessMatches(claims applicationgateway.AccessClaims, endpoint db.ApplicationEndpoint) bool {
+	return claims.EndpointID == uuidToString(endpoint.ID) && claims.WorkspaceID == uuidToString(endpoint.WorkspaceID) && claims.Revision == endpoint.Revision
+}
+
+func applicationProxyAccessParams(endpointID pgtype.UUID, claims applicationgateway.AccessClaims) db.GetPublishedApplicationProxyStateParams {
+	return db.GetPublishedApplicationProxyStateParams{
+		EndpointID: endpointID,
+		UserID:     applicationAccessID(claims.Subject),
+		MemberID:   applicationAccessID(claims.MemberID),
+		SourceID:   applicationAccessID(claims.SourceInstanceID),
 	}
-	return user, nil
+}
+
+func (h *Handler) applicationProxyStateAllows(ctx context.Context, state db.GetPublishedApplicationProxyStateRow, userID pgtype.UUID, claims applicationgateway.AccessClaims) bool {
+	if !state.MemberAllowed {
+		return false
+	}
+	if claims.SourceInstanceID == "" {
+		return true
+	}
+	return state.SourceDesiredRunning && state.SourceGeneration == claims.SourceGeneration &&
+		state.InstanceDesiredRunning && state.InstanceGeneration == claims.TargetGeneration &&
+		h.applicationConnectionRuntimeAllowed(ctx, state.ApplicationEndpoint.WorkspaceID, userID, state.SourceRuntimeID, state.RuntimeID)
+}
+
+func applicationAccessID(raw string) pgtype.UUID {
+	var id pgtype.UUID
+	if err := id.Scan(raw); err != nil {
+		return pgtype.UUID{}
+	}
+	return id
 }

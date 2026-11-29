@@ -9,8 +9,10 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,8 +22,17 @@ import (
 )
 
 func TestApplicationDaemonTunnelTransfersHTTPWebSocketAndCancellation(t *testing.T) {
+	t.Run("standalone_baseline", func(t *testing.T) { verifyApplicationTunnel(t, false) })
+	t.Run("multiplexed", func(t *testing.T) { verifyApplicationTunnel(t, true) })
+}
+
+func verifyApplicationTunnel(t *testing.T, multiplexed bool) {
 	upgrader := websocket.Upgrader{}
+	if multiplexed {
+		upgrader.Subprotocols = []string{applicationgateway.MultiplexProtocol}
+	}
 	cancelled := make(chan struct{}, 1)
+	var dataUpgrades atomic.Int64
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/upload":
@@ -55,6 +66,8 @@ func TestApplicationDaemonTunnelTransfersHTTPWebSocketAndCancellation(t *testing
 					return
 				}
 			}
+		case "/probe":
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.NotFound(w, r)
 		}
@@ -71,7 +84,7 @@ func TestApplicationDaemonTunnelTransfersHTTPWebSocketAndCancellation(t *testing
 	hub := applicationgateway.NewHub()
 	var command protocol.ApplicationControlCommand
 	broker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer test-daemon-token" {
+		if r.Header.Get("Authorization") != "Bearer mps_fixture" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -80,11 +93,23 @@ func TestApplicationDaemonTunnelTransfersHTTPWebSocketAndCancellation(t *testing
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, "/control") {
+			if multiplexed {
+				if connection.Subprotocol() != applicationgateway.MultiplexProtocol {
+					t.Error("multiplexing was not negotiated")
+					connection.Close()
+					return
+				}
+				if err := hub.MultiplexControl(r.Context(), command.RuntimeID, command.WorkspaceID, connection); err != nil {
+					return
+				}
+				return
+			}
 			if err := hub.Control(r.Context(), command.RuntimeID, connection); err != nil {
 				return
 			}
 			return
 		}
+		dataUpgrades.Add(1)
 		var attachment struct {
 			StreamID string `json:"stream_id"`
 			Token    string `json:"token"`
@@ -103,7 +128,7 @@ func TestApplicationDaemonTunnelTransfersHTTPWebSocketAndCancellation(t *testing
 	command.Config.Mode = "external"
 	command.Config.Port = port
 	d.applicationCommands.Store(command.InstanceID, command)
-	d.client.token = "test-daemon-token"
+	d.client.token = "mps_fixture"
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	control, err := d.client.connectApplicationTunnel(ctx, command.RuntimeID, "control", d.cfg.DaemonID)
@@ -111,7 +136,13 @@ func TestApplicationDaemonTunnelTransfersHTTPWebSocketAndCancellation(t *testing
 		t.Fatal(err)
 	}
 	readerDone := make(chan error, 1)
-	go func() { readerDone <- d.readApplicationTunnel(ctx, command.RuntimeID, control) }()
+	go func() {
+		if multiplexed {
+			readerDone <- d.readMultiplexApplicationTunnel(ctx, command.RuntimeID, control)
+		} else {
+			readerDone <- d.readApplicationTunnel(ctx, command.RuntimeID, control)
+		}
+	}()
 	defer func() {
 		cancel()
 		control.Close()
@@ -137,6 +168,29 @@ func TestApplicationDaemonTunnelTransfersHTTPWebSocketAndCancellation(t *testing
 	}))
 	defer proxy.Close()
 	client := &http.Client{Timeout: 5 * time.Second}
+	const probes = 40
+	timings := make([]time.Duration, 0, probes)
+	for range probes {
+		started := time.Now()
+		response, err := client.Get(proxy.URL + "/probe")
+		timings = append(timings, time.Since(started))
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusNoContent {
+			t.Fatalf("probe response status=%d", response.StatusCode)
+		}
+	}
+	expectedUpgrades := int64(probes)
+	if multiplexed {
+		expectedUpgrades = 0
+	}
+	slices.Sort(timings)
+	t.Logf("loopback HTTP headers: requests=%d standalone_data_upgrades=%d p50=%s p95=%s", probes, dataUpgrades.Load(), timings[(probes-1)/2], timings[probes*95/100-1])
+	if actual := dataUpgrades.Load(); actual != expectedUpgrades {
+		t.Fatalf("standalone data upgrades=%d, want %d", actual, expectedUpgrades)
+	}
 	payload := bytes.Repeat([]byte("application upload/download\n"), 12000)
 	response, err := client.Post(proxy.URL+"/upload", "application/octet-stream", bytes.NewReader(payload))
 	if err != nil {

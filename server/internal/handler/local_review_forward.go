@@ -3,13 +3,13 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -28,6 +28,7 @@ func (h *Handler) ForwardLocalReview(w http.ResponseWriter, r *http.Request) {
 		FileOperation     *protocol.WorkspaceFileOperation `json:"file_operation,omitempty"`
 		FileID            string                           `json:"file_id,omitempty"`
 		IndexID           string                           `json:"index_id,omitempty"`
+		IndexSide         protocol.LocalReviewIndexSide    `json:"index_side,omitempty"`
 		Branch            string                           `json:"branch,omitempty"`
 		Head              string                           `json:"head,omitempty"`
 		Message           string                           `json:"message,omitempty"`
@@ -36,6 +37,7 @@ func (h *Handler) ForwardLocalReview(w http.ResponseWriter, r *http.Request) {
 		ProjectResourceID string                           `json:"project_resource_id,omitempty"`
 		GitScope          string                           `json:"git_scope,omitempty"`
 		CommitSHA         string                           `json:"commit_sha,omitempty"`
+		GitMetadataOnly   bool                             `json:"git_metadata_only,omitempty"`
 		Scope             string                           `json:"scope,omitempty"`
 		RuntimeID         string                           `json:"runtime_id,omitempty"`
 		Path              string                           `json:"path"`
@@ -59,6 +61,15 @@ func (h *Handler) ForwardLocalReview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid review request")
 		return
 	}
+	if input.Action == protocol.WorkspaceItemAction || input.Action == protocol.WorkspaceVerifiedHandoffTrash ||
+		input.Action == protocol.WorkspaceVerifiedFolderHandoffTrash || protocol.IsWorkspaceTransferAction(input.Action) || protocol.IsWorkspaceReviewPeerAction(input.Action) {
+		writeError(w, http.StatusBadRequest, "unknown review action")
+		return
+	}
+	if input.FileOperation != nil && input.FileOperation.ExpectedSHA256 != "" {
+		writeError(w, http.StatusBadRequest, "verified move requires a confirmed workspace handoff")
+		return
+	}
 	if protocol.IsRetiredLocalReviewAction(input.Action) {
 		writeError(w, http.StatusGone, protocol.LocalReviewWritesRetired)
 		return
@@ -79,6 +90,14 @@ func (h *Handler) ForwardLocalReview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "checkout scope is read only")
 		return
 	}
+	if !input.IndexSide.ValidFor(input.Scope, input.Action) {
+		writeError(w, http.StatusBadRequest, "invalid checkout index side")
+		return
+	}
+	if input.GitMetadataOnly && input.Action != "git_manifest" {
+		writeError(w, http.StatusBadRequest, "Git metadata requires a checkout comparison")
+		return
+	}
 	if input.Scope == "run" && input.TaskID == "" {
 		writeError(w, http.StatusBadRequest, "run review scope requires a task")
 		return
@@ -89,6 +108,11 @@ func (h *Handler) ForwardLocalReview(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.Scope == "version" && input.VersionID == "" {
 		writeError(w, http.StatusBadRequest, "version review scope requires a version")
+		return
+	}
+	if input.Action == "workspace_files" && input.SnapshotID != "" &&
+		(input.Recursive == nil || *input.Recursive || !protocol.ValidWorkspaceContentRevision(input.SnapshotID)) {
+		writeError(w, http.StatusBadRequest, "invalid workspace directory listing revision")
 		return
 	}
 	if input.FileID != "" {
@@ -103,14 +127,25 @@ func (h *Handler) ForwardLocalReview(w http.ResponseWriter, r *http.Request) {
 		input.FileID = uuidToString(id)
 	}
 	identityEdit := input.FileID != "" && (input.Action == "edit" || input.Action == "merge_edit")
-	if input.ProjectResourceID != "" && !protocol.IsProjectDirectoryRead(input.Action) {
-		writeError(w, http.StatusForbidden, "project directories are read only")
-		return
+	projectOperation := input.ProjectResourceID != "" && protocol.IsProjectWorkspaceFileOperation(input.Action)
+	if input.ProjectResourceID != "" {
+		if !protocol.IsProjectDirectoryRead(input.Action) && (!projectOperation || (input.Scope != "" && input.Scope != "directory")) {
+			writeError(w, http.StatusForbidden, "unsupported project directory action")
+			return
+		}
+		if projectOperation && input.RuntimeID == "" {
+			writeError(w, http.StatusBadRequest, "project file operation requires a runtime")
+			return
+		}
 	}
 	switch input.Action {
 	case "file_operation":
 		if input.FileOperation == nil || input.FileOperation.Validate() != nil || strings.TrimSpace(input.CommandID) == "" || len(input.CommandID) > 128 {
 			writeError(w, http.StatusBadRequest, "valid file operation and operation ID required")
+			return
+		}
+		if projectOperation && (input.FileOperation.Kind == protocol.WorkspaceMove || input.FileOperation.Kind == protocol.WorkspaceTrash) && input.FileOperation.ExpectedFileID == "" {
+			writeError(w, http.StatusBadRequest, "project move or trash requires the selected file identity")
 			return
 		}
 		if input.FileOperation.ExpectedFileID != "" {
@@ -130,7 +165,11 @@ func (h *Handler) ForwardLocalReview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "git_manifest":
-		if input.Scope != "checkout" || input.VersionID != "" || input.Offset < 0 || input.Limit < 0 || input.Limit > 500 || (input.GitScope != "branch" && input.GitScope != "commit") || (input.GitScope == "branch" && strings.TrimSpace(input.Target) == "") || (input.GitScope == "commit" && len(input.CommitSHA) != 40 && len(input.CommitSHA) != 64) {
+		initial := input.VersionID == "" && input.FilePath == "" && ((input.GitScope == "branch" && strings.TrimSpace(input.Target) != "") ||
+			(input.GitScope == "commit" && (len(input.CommitSHA) == 40 || len(input.CommitSHA) == 64)))
+		selected := len(input.VersionID) == 64 && input.FilePath != "" && len(input.FilePath) <= 4096 &&
+			input.Offset == 0 && input.GitScope == "" && input.CommitSHA == "" && !input.GitMetadataOnly
+		if input.Scope != "checkout" || input.Offset < 0 || input.Limit < 0 || input.Limit > 500 || (!initial && !selected) {
 			writeError(w, http.StatusBadRequest, "invalid Git comparison request")
 			return
 		}
@@ -160,7 +199,7 @@ func (h *Handler) ForwardLocalReview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "unknown review action")
 		return
 	}
-	if input.Action == "file_operation" {
+	if input.Action == "file_operation" && !projectOperation {
 		handled, statusErr := h.tryServeWorkspaceFileOperationStatus(r.Context(), w, ctxWorkspaceID(r.Context()), user, input.CommandID, input.FileOperation)
 		if statusErr != nil {
 			writeWorkspaceFileCoordinationError(w, statusErr)
@@ -170,108 +209,35 @@ func (h *Handler) ForwardLocalReview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var path, runtimeID, directoryRoot string
-	var fileProjectID string
-	var fileOwnerKind, fileOwnerID string
-	fileOperationsAllowed := false
-	if input.ProjectResourceID != "" {
-		var authorized bool
-		path, runtimeID, authorized = h.authorizeProjectDirectoryRead(w, r, user, input.ProjectResourceID, input.RuntimeID, input.Path)
-		if !authorized {
-			return
-		}
-		resource, err := h.Queries.GetProjectResourceInWorkspace(r.Context(), db.GetProjectResourceInWorkspaceParams{ID: parseUUID(input.ProjectResourceID), WorkspaceID: parseUUID(ctxWorkspaceID(r.Context()))})
-		if err != nil {
-			writeError(w, http.StatusNotFound, "project directory not found")
-			return
-		}
-		var ref localDirectoryRef
-		if json.Unmarshal(resource.ResourceRef, &ref) != nil {
-			writeError(w, http.StatusBadRequest, "invalid project directory")
-			return
-		}
-		directoryRoot = ref.LocalPath
-		if input.Scope != "checkout" && path != directoryRoot {
-			writeError(w, http.StatusBadRequest, "path must match the project directory")
-			return
-		}
-		fileProjectID = uuidToString(resource.ProjectID)
-		input.ProjectResourceID = uuidToString(resource.ID)
-		fileOwnerKind, fileOwnerID = "project_resource", input.ProjectResourceID
-	} else {
-		id, ok := parseUUIDOrBadRequest(w, input.TaskID, "task_id")
-		if !ok {
-			return
-		}
-		task, err := h.Queries.GetAgentTaskInWorkspace(r.Context(), db.GetAgentTaskInWorkspaceParams{ID: id, WorkspaceID: parseUUID(ctxWorkspaceID(r.Context()))})
-		if err != nil {
-			writeError(w, http.StatusNotFound, "task not found")
-			return
-		}
-		input.TaskID = uuidToString(task.ID)
-		runtime, _, ok := h.requireRuntimeReadAccess(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, uuidToString(task.RuntimeID))
-		if !ok {
-			return
-		}
-		if task.IssueID.Valid {
-			issue, ok := h.loadIssueForUser(w, r, uuidToString(task.IssueID))
-			if !ok {
-				return
-			}
-			fileProjectID = uuidToString(issue.ProjectID)
-		} else if uuidToString(runtime.OwnerID) != user {
-			writeError(w, http.StatusForbidden, "only the runtime owner can review this run")
-			return
-		}
-		if (input.Action == "workspace_trash" || input.Action == "file_operation" || input.Action == "edit" || input.Action == "merge_edit") && uuidToString(runtime.OwnerID) != user {
-			writeError(w, http.StatusForbidden, "only the runtime owner can edit files")
-			return
-		}
-		fileOperationsAllowed = uuidToString(runtime.OwnerID) == user
-		path = task.WorkDir.String
-		if path == "" {
-			writeError(w, http.StatusConflict, "task has not reported a worktree")
-			return
-		}
-		if input.Path != "" {
-			base := strings.TrimRight(strings.ReplaceAll(path, "\\", "/"), "/")
-			selected := strings.ReplaceAll(input.Path, "\\", "/")
-			if selected != base && !strings.HasPrefix(selected, base+"/") {
-				writeError(w, http.StatusBadRequest, "repository is outside task worktree")
-				return
-			}
-			path = input.Path
-		}
-
-		runtimeID = uuidToString(task.RuntimeID)
-		binding, ok := h.bindWorkspaceFileTaskOwner(w, r, documentCommentScope{userID: user, workspaceID: parseUUID(ctxWorkspaceID(r.Context()))}, task, DocumentCommentResource{Kind: "workspace_file", TaskID: input.TaskID, RuntimeID: runtimeID, WorkDir: path, ProjectID: fileProjectID})
-		if !ok {
-			return
-		}
-		fileOwnerKind, fileOwnerID, fileProjectID = binding.OwnerKind, binding.OwnerID, binding.ProjectID
+	source, ok := h.authorizeLocalReviewDirectory(w, r, localReviewDirectoryInput{
+		userID: user, taskID: input.TaskID, projectResourceID: input.ProjectResourceID,
+		runtimeID: input.RuntimeID, path: input.Path, scope: input.Scope, action: input.Action,
+		allowOfflineReceipt: projectOperation && input.Action == "file_operation",
+	})
+	if !ok {
+		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
 	command := protocol.LocalReviewCommand{
-		DirectoryRoot: directoryRoot, GitScope: input.GitScope, CommitSHA: input.CommitSHA,
+		DirectoryRoot: source.directoryRoot, GitScope: input.GitScope, CommitSHA: input.CommitSHA, GitMetadataOnly: input.GitMetadataOnly,
 		FileOperation: input.FileOperation,
 		FileID:        input.FileID,
-		WorkspaceID:   ctxWorkspaceID(r.Context()), RuntimeID: runtimeID,
-		ProjectResourceID: input.ProjectResourceID, Scope: input.Scope,
-		TaskID: input.TaskID, Path: path, Target: input.Target, Action: input.Action,
+		WorkspaceID:   ctxWorkspaceID(r.Context()), RuntimeID: source.binding.RuntimeID,
+		ProjectResourceID: source.binding.ProjectResourceID, Scope: input.Scope,
+		TaskID: source.binding.TaskID, Path: source.binding.WorkDir, Target: input.Target, Action: input.Action,
 		SnapshotID: input.SnapshotID, Comment: input.Comment, ActorID: user,
 		CommandID: input.CommandID,
 		VersionID: input.VersionID, FilePath: input.FilePath, Offset: input.Offset, Limit: input.Limit,
 		RelativePath: input.RelativePath, Recursive: input.Recursive,
 		Side:    input.Side,
-		IndexID: input.IndexID, Branch: input.Branch, Head: input.Head, Message: input.Message, Paths: input.Paths,
+		IndexID: input.IndexID, IndexSide: input.IndexSide, Branch: input.Branch, Head: input.Head, Message: input.Message, Paths: input.Paths,
 		EditBase: input.EditBase, EditNew: input.EditNew, EditBaseSHA: input.EditBaseSHA,
 	}
 	var directory workspaceFileDirectory
 	if input.Action == "workspace_files" || input.Action == "file_content" || input.Action == "workspace_trash" || input.Action == "file_operation" || identityEdit {
-		binding := DocumentCommentResource{Kind: "workspace_file", TaskID: input.TaskID, ProjectResourceID: input.ProjectResourceID, RuntimeID: runtimeID, WorkDir: path, ProjectID: fileProjectID, OwnerKind: fileOwnerKind, OwnerID: fileOwnerID}
 		var err error
-		directory, err = h.prepareWorkspaceFileDirectory(ctx, command, binding)
+		directory, err = h.prepareWorkspaceFileDirectory(ctx, command, source.binding)
 		if err != nil {
 			writeWorkspaceFileCoordinationError(w, err)
 			return
@@ -280,11 +246,18 @@ func (h *Handler) ForwardLocalReview(w http.ResponseWriter, r *http.Request) {
 			command.RelativePath = directory.binding.RelativePath
 		}
 	}
+	if command.ProjectResourceID != "" && (command.Action == "workspace_files" || projectOperation) {
+		allowed, handled := h.checkProjectWorkspaceFileRequest(ctx, w, projectWorkspaceFileRequest{command: command, source: source, directory: directory})
+		if handled {
+			return
+		}
+		source.fileOperationsAllowed = allowed
+	}
 	if input.Action == "file_operation" || identityEdit {
 		h.forwardWorkspaceFileOperation(w, r.WithContext(ctx), workspaceFileMutation{directory: directory, command: command})
 		return
 	}
-	exchange, err := h.localReviewRelay.enqueue(command)
+	exchange, err := h.enqueueLocalReview(ctx, command)
 	if err != nil {
 		writeError(w, http.StatusTooManyRequests, "local review relay busy")
 		return
@@ -295,17 +268,25 @@ func (h *Handler) ForwardLocalReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if result.Error != "" {
+		if input.Action == "workspace_files" && strings.TrimSpace(result.Error) == protocol.WorkspaceDirectoryListingChanged {
+			writeWorkspaceDirectoryListingChanged(w)
+			return
+		}
 		writeError(w, http.StatusConflict, result.Error)
 		return
 	}
-	if input.Action == "workspace_files" && !fileOperationsAllowed {
-		if err := restrictWorkspaceFileOperations(&result); err != nil {
+	if input.Action == "workspace_files" && (!source.fileOperationsAllowed || command.ProjectResourceID != "") {
+		if err := restrictWorkspaceFileOperations(&result, source.fileOperationsAllowed); err != nil {
 			writeError(w, http.StatusBadGateway, "invalid workspace directory response")
 			return
 		}
 	}
 	if input.Action == "workspace_files" || input.Action == "file_content" {
-		if err := h.addWorkspaceFileIdentities(ctx, directory, input.Action, command.RelativePath, &result); err != nil {
+		if err := h.addWorkspaceFileIdentities(ctx, directory, command, &result); err != nil {
+			if errors.Is(err, errWorkspaceDirectoryListingChanged) {
+				writeWorkspaceDirectoryListingChanged(w)
+				return
+			}
 			writeWorkspaceFileCoordinationError(w, err)
 			return
 		}
@@ -322,11 +303,46 @@ func (h *Handler) ForwardLocalReview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ClaimLocalReviewRelay(w http.ResponseWriter, r *http.Request) {
+	h.claimLocalReviewRelay(w, r, false)
+}
+
+func (h *Handler) ClaimLocalReviewFileRead(w http.ResponseWriter, r *http.Request) {
+	h.claimLocalReviewRelay(w, r, true)
+}
+
+func (h *Handler) claimLocalReviewRelay(w http.ResponseWriter, r *http.Request, fileReadsOnly bool) {
 	runtime, ok := h.localReviewRuntime(w, r)
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, protocol.LocalReviewClaim{Command: h.localReviewRelay.claim(uuidToString(runtime.WorkspaceID), uuidToString(runtime.ID))})
+	workspaceID, runtimeID := uuidToString(runtime.WorkspaceID), uuidToString(runtime.ID)
+	relay := h.localReviewRelay
+	var request protocol.LocalReviewClaimRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&request); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "invalid workspace signal claimant")
+		return
+	}
+	instance := protocol.LocalReviewInstance(request.InstanceToken)
+	if instance == "" && request.InstanceToken != "" {
+		writeError(w, http.StatusBadRequest, "invalid workspace signal claimant")
+		return
+	}
+	claim := relay.claimNext(workspaceID, runtimeID, instance, fileReadsOnly)
+	if relay.signals != nil {
+		if claim.Command != nil {
+			// A legacy command and a shared signal can coalesce into the same wake.
+			claim.HasMore = claim.HasMore || relay.signals.pending(r.Context(), workspaceID, runtimeID, instance)
+		} else if !claim.HasMore {
+			var err error
+			claim, err = relay.signals.claim(r.Context(), workspaceID, runtimeID, instance, fileReadsOnly)
+			if err != nil {
+				writeError(w, http.StatusServiceUnavailable, "workspace signaling is unavailable")
+				return
+			}
+		}
+	}
+	claim.BindPeerOffer(instance)
+	writeJSON(w, http.StatusOK, claim)
 }
 
 func (h *Handler) ReportLocalReviewRelay(w http.ResponseWriter, r *http.Request) {
@@ -339,7 +355,32 @@ func (h *Handler) ReportLocalReviewRelay(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid review result")
 		return
 	}
-	if !h.localReviewRelay.complete(uuidToString(runtime.WorkspaceID), uuidToString(runtime.ID), chi.URLParam(r, "commandId"), result) {
+	workspaceID, runtimeID := uuidToString(runtime.WorkspaceID), uuidToString(runtime.ID)
+	id := chi.URLParam(r, "commandId")
+	relay := h.localReviewRelay
+	durable, err := h.settleWorkspaceAtomicMoveReport(r.Context(), runtime, id, result)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "workspace move receipt could not be settled")
+		return
+	}
+	accepted := relay.complete(workspaceID, runtimeID, id, result)
+	if !accepted && relay.signals != nil {
+		var err error
+		if err := h.settleSharedWorkspaceFileReport(r.Context(), runtime, id, result); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "workspace file receipt could not be settled")
+			return
+		}
+		accepted, err = relay.signals.complete(r.Context(), workspaceID, runtimeID, id, result)
+		if !durable && errors.Is(err, errLocalReviewSignalSize) {
+			writeError(w, http.StatusBadRequest, "workspace signaling result exceeds size limit")
+			return
+		}
+		if !durable && err != nil {
+			writeError(w, http.StatusServiceUnavailable, "workspace signaling is unavailable")
+			return
+		}
+	}
+	if !accepted && !durable {
 		writeError(w, http.StatusGone, "review request expired or is not owned by runtime")
 		return
 	}

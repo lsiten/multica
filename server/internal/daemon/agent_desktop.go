@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/agentdesktop"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 var (
@@ -31,7 +33,7 @@ func (e *agentDesktopExecution) Close() {
 	e.once.Do(e.release)
 }
 
-func (d *Daemon) startTaskAgentDesktop(ctx context.Context, task Task, provider string) (json.RawMessage, *agentDesktopExecution, error) {
+func (d *Daemon) startTaskAgentDesktop(ctx context.Context, task Task, provider, deviceToolEndpoint string) (json.RawMessage, *agentDesktopExecution, error) {
 	if task.MirrorSource == nil {
 		return nil, nil, nil
 	}
@@ -40,7 +42,7 @@ func (d *Daemon) startTaskAgentDesktop(ctx context.Context, task Task, provider 
 	}
 	executable, err := agentdesktop.Resolve()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("check Agent Desktop in Settings → Runtime environments: %w", err)
 	}
 	if err = agentdesktop.Prepare(ctx, executable); err != nil {
 		return nil, nil, err
@@ -59,6 +61,7 @@ func (d *Daemon) startTaskAgentDesktop(ctx context.Context, task Task, provider 
 		RuntimeID:         task.RuntimeID,
 		Executable:        executable,
 		Headed:            d.cfg.AgentDesktopHeaded,
+		ToolEndpoint:      deviceToolEndpoint,
 	})
 	if err != nil {
 		lease.Close()
@@ -100,7 +103,7 @@ func (d *Daemon) acquireAgentDesktopLease(runtimeID, taskID string) (*agentDeskt
 	}}, nil
 }
 
-func mergeAgentDesktopMCP(base, overlay json.RawMessage) (json.RawMessage, error) {
+func mergeDeviceMCP(provider string, base, overlay json.RawMessage) (json.RawMessage, error) {
 	if len(overlay) == 0 {
 		return base, nil
 	}
@@ -118,8 +121,32 @@ func mergeAgentDesktopMCP(base, overlay json.RawMessage) (json.RawMessage, error
 			}
 		}
 		if _, exists := entries[agentdesktop.ServerName]; exists {
-			return nil, errors.New("reserved MCP name agent-desktop already configured")
+			return nil, errors.New("reserved MCP name multica-device already configured")
 		}
+	}
+	// Device admission can wait longer than the provider's default MCP deadline.
+	if provider == "codex" || provider == "opencode" {
+		var config struct {
+			Servers map[string]map[string]any `json:"mcpServers"`
+		}
+		if err := json.Unmarshal(overlay, &config); err != nil {
+			return nil, err
+		}
+		entry := config.Servers[agentdesktop.ServerName]
+		if entry == nil {
+			return nil, errors.New("missing device MCP server")
+		}
+		timeout := protocol.TestDeviceToolTimeout + 10*time.Second
+		if provider == "codex" {
+			entry["tool_timeout_sec"] = int(timeout.Seconds())
+		} else {
+			entry["timeout"] = timeout.Milliseconds()
+		}
+		encoded, err := json.Marshal(config)
+		if err != nil {
+			return nil, err
+		}
+		overlay = encoded
 	}
 	return mergeTaskRemoteMCPConfig(base, overlay)
 }
@@ -136,7 +163,7 @@ func providerSupportsAgentDesktop(provider string) bool {
 	}
 }
 
-const agentDesktopInstructions = "\nFor desktop work, use the agent-desktop MCP tools. Run desktop_skills_get with name \"desktop\" before the first action and with name \"platform\" for the current OS. Operate only through agent-desktop's snapshot/find/action/verify loop. Refs from desktop_snapshot go stale when the UI changes; take a fresh snapshot instead of repeating an uncertain action. Retry an action only when its error disposition says retry is safe. Do not use shell commands or another desktop automation implementation as a GUI fallback. Trace and screenshots stay local unless the user explicitly asks to attach them."
+const agentDesktopInstructions = "\nFor desktop work, use the desktop tools under the multica-device MCP server. Run desktop_skills_get with name \"desktop\" before the first action and with name \"platform\" for the current OS. Operate only through agent-desktop's snapshot/find/action/verify loop. Refs from desktop_snapshot go stale when the UI changes; take a fresh snapshot instead of repeating an uncertain action. Retry an action only when its error disposition says retry is safe. Do not use shell commands or another desktop automation implementation as a GUI fallback. Trace and screenshots stay local unless the user explicitly asks to attach them."
 
 func strictJSON(raw []byte, out any) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))

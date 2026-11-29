@@ -6,11 +6,19 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/mirror"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
+
+var errMirrorControlReplaced = errors.New("mirror control connection replaced")
+
+func viewerGrantCheckInterrupted(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, daemonws.ErrMirrorUnavailable) || errors.Is(err, daemonws.ErrMirrorCapacity)
+}
 
 func (h *Handler) validateViewerCredential(ctx context.Context, record mirror.ViewerGrantRecord) error {
 	return h.refreshViewerCredential(ctx, &record)
@@ -72,6 +80,9 @@ func (h *Handler) refreshViewerCredential(ctx context.Context, record *mirror.Vi
 	if !canUseRuntimeForAgent(member, rt) || !rt.DaemonID.Valid || rt.DaemonID.String != record.DaemonID || rt.Status != "online" {
 		return mirror.ErrSessionIdentityMismatch
 	}
+	if record.TaskID != "" {
+		return h.validateTaskMirrorAccess(ctx, member, rt, *record)
+	}
 	return nil
 }
 
@@ -79,11 +90,17 @@ func (h *Handler) renewViewerGrant(ctx context.Context, record mirror.ViewerGran
 	if err := h.refreshViewerCredential(ctx, &record); err != nil {
 		return mirror.ViewerGrantRecord{}, err
 	}
-	catalog, err := h.DaemonHub.QueryMirrorSources(ctx, record.Grant.WorkspaceID, record.Grant.RuntimeID, record.DaemonID)
+	catalog, err := h.DaemonHub.QueryMirrorSourcesForGeneration(ctx, record.Grant.WorkspaceID, record.Grant.RuntimeID, record.DaemonID, record.DaemonGeneration)
 	if err != nil {
+		if errors.Is(err, daemonws.ErrMirrorGenerationUnavailable) {
+			return mirror.ViewerGrantRecord{}, errMirrorControlReplaced
+		}
 		return mirror.ViewerGrantRecord{}, err
 	}
-	if catalog.DaemonGeneration != record.DaemonGeneration || catalog.Reason != "" {
+	if catalog.Reason == protocol.MirrorSourceNativeUnavailable {
+		return mirror.ViewerGrantRecord{}, daemonws.ErrMirrorUnavailable
+	}
+	if catalog.Reason != "" {
 		return mirror.ViewerGrantRecord{}, mirror.ErrSessionIdentityMismatch
 	}
 	found := false
@@ -95,6 +112,9 @@ func (h *Handler) renewViewerGrant(ctx context.Context, record mirror.ViewerGran
 	}
 	if !found {
 		return mirror.ViewerGrantRecord{}, mirror.ErrSessionIdentityMismatch
+	}
+	if catalog.DaemonGeneration != record.DaemonGeneration {
+		return mirror.ViewerGrantRecord{}, errMirrorControlReplaced
 	}
 	now := time.Now()
 	expiry := now.Add(30 * time.Second)
@@ -136,12 +156,14 @@ func (h *Handler) sweepViewerGrants(ctx context.Context) {
 			continue
 		}
 		checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err := h.validateViewerCredential(checkCtx, record)
-		if err == nil && record.Legacy && record.Active {
+		var err error
+		if record.Legacy && record.Active {
 			_, err = h.renewViewerGrant(checkCtx, record)
+		} else {
+			err = h.validateViewerCredential(checkCtx, record)
 		}
 		cancel()
-		if err != nil && !errors.Is(err, context.Canceled) {
+		if err != nil && !viewerGrantCheckInterrupted(err) {
 			h.revokeViewerGrant(record)
 		}
 	}

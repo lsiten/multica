@@ -9,11 +9,11 @@ import (
 )
 
 func TestPatchMemoBoundsReferences(t *testing.T) {
-	var memo patchMemo
-	for index := 0; index <= patchMemoCapacity; index++ {
+	var memo reviewMemo[patchMemoKey, BlobRef]
+	for index := 0; index <= reviewMemoCapacity; index++ {
 		memo.put(patchMemoKey{Root: fmt.Sprint(index)}, BlobRef{ID: "reference"})
 	}
-	if len(memo.entries) != patchMemoCapacity || len(memo.order) != patchMemoCapacity {
+	if len(memo.entries) != reviewMemoCapacity || len(memo.order) != reviewMemoCapacity {
 		t.Fatal("patch references exceeded capacity")
 	}
 	if _, exists := memo.get(patchMemoKey{Root: "0"}); exists {

@@ -3,20 +3,34 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-func (h *Handler) addWorkspaceFileIdentities(ctx context.Context, directory workspaceFileDirectory, action, relativePath string, result *protocol.LocalReviewResult) error {
+var errWorkspaceDirectoryListingChanged = errors.New(protocol.WorkspaceDirectoryListingChanged)
+
+func writeWorkspaceDirectoryListingChanged(w http.ResponseWriter) {
+	writeErrorCode(w, http.StatusConflict, "workspace_directory_listing_changed", protocol.WorkspaceDirectoryListingChanged)
+}
+
+func (h *Handler) addWorkspaceFileIdentities(ctx context.Context, directory workspaceFileDirectory, command protocol.LocalReviewCommand, result *protocol.LocalReviewResult) error {
 	var page map[string]json.RawMessage
 	if err := json.Unmarshal(result.Page, &page); err != nil || page == nil {
 		return errInvalidWorkspaceFileObservation
 	}
 	var entries []map[string]json.RawMessage
 	var observations []workspaceFileObservation
-	switch action {
+	switch command.Action {
 	case "workspace_files":
+		if command.SnapshotID != "" {
+			var revision string
+			if json.Unmarshal(page["listing_revision"], &revision) != nil || revision != command.SnapshotID {
+				return errWorkspaceDirectoryListingChanged
+			}
+		}
 		var root string
 		if json.Unmarshal(page["path"], &root) != nil || root != directory.binding.WorkDir || json.Unmarshal(page["entries"], &entries) != nil || len(entries) > 5000 {
 			return errInvalidWorkspaceFileObservation
@@ -30,10 +44,10 @@ func (h *Handler) addWorkspaceFileIdentities(ctx context.Context, directory work
 		}
 	case "file_content":
 		var selected string
-		if json.Unmarshal(page["path"], &selected) != nil || selected != relativePath {
+		if json.Unmarshal(page["path"], &selected) != nil || selected != command.RelativePath {
 			return errInvalidWorkspaceFileObservation
 		}
-		observations = []workspaceFileObservation{{Path: relativePath}}
+		observations = []workspaceFileObservation{{Path: command.RelativePath}}
 	default:
 		return fmt.Errorf("%w: unsupported observation action", errInvalidWorkspaceFileObservation)
 	}
@@ -52,7 +66,7 @@ func (h *Handler) addWorkspaceFileIdentities(ctx context.Context, directory work
 			return err
 		}
 	}
-	if action == "workspace_files" {
+	if command.Action == "workspace_files" {
 		for _, entry := range entries {
 			var selected string
 			if err := json.Unmarshal(entry["path"], &selected); err != nil {
@@ -73,7 +87,7 @@ func (h *Handler) addWorkspaceFileIdentities(ctx context.Context, directory work
 		if err != nil {
 			return err
 		}
-		if resource, ok := resources[relativePath]; ok {
+		if resource, ok := resources[command.RelativePath]; ok {
 			page["file_id"], err = json.Marshal(uuidToString(resource.ID))
 		}
 	}

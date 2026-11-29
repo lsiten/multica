@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/agentdesktop"
@@ -45,11 +46,15 @@ func TestStartTaskAgentDesktopInjectsOnlyAgentDesktop(t *testing.T) {
 		RuntimeID:    "runtime-1",
 		MirrorSource: &protocol.MirrorSourceBinding{},
 	}
-	raw, execution, err := d.startTaskAgentDesktop(t.Context(), task, "codex")
+	raw, execution, err := d.startTaskAgentDesktop(t.Context(), task, "codex", "http://127.0.0.1:32123/task-token")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer execution.Close()
+	raw, err = mergeDeviceMCP("codex", nil, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var document struct {
 		MCPServers map[string]json.RawMessage `json:"mcpServers"`
 	}
@@ -58,6 +63,10 @@ func TestStartTaskAgentDesktopInjectsOnlyAgentDesktop(t *testing.T) {
 	}
 	if len(document.MCPServers) != 1 || document.MCPServers[agentdesktop.ServerName] == nil {
 		t.Fatalf("unexpected MCP servers: %s", raw)
+	}
+	if !strings.Contains(string(document.MCPServers[agentdesktop.ServerName]), "--device-tool-url") ||
+		!strings.Contains(string(document.MCPServers[agentdesktop.ServerName]), `"tool_timeout_sec":9010`) {
+		t.Fatalf("missing task device endpoint or timeout: %s", raw)
 	}
 	if _, exists := document.MCPServers["multica-vscreen"]; exists {
 		t.Fatal("legacy desktop server was injected")
@@ -69,16 +78,16 @@ func TestAgentDesktopLeaseSerializesOneRuntime(t *testing.T) {
 	d := &Daemon{cfg: Config{NativeHostExecutable: "/opt/multica"}}
 	firstTask := Task{ID: "task-1", RuntimeID: "runtime-1", MirrorSource: &protocol.MirrorSourceBinding{}}
 	secondTask := Task{ID: "task-2", RuntimeID: "runtime-1", MirrorSource: &protocol.MirrorSourceBinding{}}
-	_, first, err := d.startTaskAgentDesktop(t.Context(), firstTask, "codex")
+	_, first, err := d.startTaskAgentDesktop(t.Context(), firstTask, "codex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer first.Close()
-	if _, _, err = d.startTaskAgentDesktop(t.Context(), secondTask, "codex"); err == nil {
+	if _, _, err = d.startTaskAgentDesktop(t.Context(), secondTask, "codex", ""); err == nil {
 		t.Fatal("second desktop task acquired the same runtime")
 	}
 	first.Close()
-	_, second, err := d.startTaskAgentDesktop(t.Context(), secondTask, "codex")
+	_, second, err := d.startTaskAgentDesktop(t.Context(), secondTask, "codex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +97,7 @@ func TestAgentDesktopLeaseSerializesOneRuntime(t *testing.T) {
 func TestAgentDesktopRejectsUnsupportedProvider(t *testing.T) {
 	d := &Daemon{cfg: Config{NativeHostExecutable: "/opt/multica"}}
 	task := Task{ID: "task-1", RuntimeID: "runtime-1", MirrorSource: &protocol.MirrorSourceBinding{}}
-	if _, _, err := d.startTaskAgentDesktop(t.Context(), task, "unknown"); err == nil {
+	if _, _, err := d.startTaskAgentDesktop(t.Context(), task, "unknown", ""); err == nil {
 		t.Fatal("unsupported provider accepted")
 	}
 }

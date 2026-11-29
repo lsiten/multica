@@ -1431,6 +1431,79 @@ func (q *Queries) GetPublishedApplicationEndpoint(ctx context.Context, id pgtype
 	return i, err
 }
 
+const getPublishedApplicationProxyState = `-- name: GetPublishedApplicationProxyState :one
+SELECT e.id, e.workspace_id, e.application_id, e.instance_id, e.port, e.entry_path, e.visibility, e.state, e.token_hash, e.published_by, e.revision, e.created_at, e.updated_at, i.runtime_id,
+ COALESCE(i.generation, 0)::bigint AS instance_generation,
+ COALESCE(i.desired_state='running', false)::boolean AS instance_desired_running,
+ COALESCE(i.desired_state='running' AND i.process_state='running'
+  AND i.generation=i.observed_generation AND i.revision=i.observed_revision, false)::boolean AS instance_running,
+ source.runtime_id AS source_runtime_id,
+ COALESCE(source.generation, 0)::bigint AS source_generation,
+ COALESCE(source.desired_state='running', false)::boolean AS source_desired_running,
+ EXISTS (
+  SELECT 1 FROM member m
+  WHERE m.workspace_id=e.workspace_id AND m.user_id=$1::uuid
+   AND m.id=$2::uuid AND (e.visibility<>'private' OR e.published_by=m.user_id)
+ ) AS member_allowed
+FROM application_endpoint e
+LEFT JOIN application_instance i ON i.id=e.instance_id AND i.workspace_id=e.workspace_id
+LEFT JOIN application_instance source ON source.id=$3::uuid AND source.workspace_id=e.workspace_id
+WHERE e.id=$4 AND e.state='published'
+`
+
+type GetPublishedApplicationProxyStateParams struct {
+	UserID     pgtype.UUID `json:"user_id"`
+	MemberID   pgtype.UUID `json:"member_id"`
+	SourceID   pgtype.UUID `json:"source_id"`
+	EndpointID pgtype.UUID `json:"endpoint_id"`
+}
+
+type GetPublishedApplicationProxyStateRow struct {
+	ApplicationEndpoint    ApplicationEndpoint `json:"application_endpoint"`
+	RuntimeID              pgtype.UUID         `json:"runtime_id"`
+	InstanceGeneration     int64               `json:"instance_generation"`
+	InstanceDesiredRunning bool                `json:"instance_desired_running"`
+	InstanceRunning        bool                `json:"instance_running"`
+	SourceRuntimeID        pgtype.UUID         `json:"source_runtime_id"`
+	SourceGeneration       int64               `json:"source_generation"`
+	SourceDesiredRunning   bool                `json:"source_desired_running"`
+	MemberAllowed          bool                `json:"member_allowed"`
+}
+
+func (q *Queries) GetPublishedApplicationProxyState(ctx context.Context, arg GetPublishedApplicationProxyStateParams) (GetPublishedApplicationProxyStateRow, error) {
+	row := q.db.QueryRow(ctx, getPublishedApplicationProxyState,
+		arg.UserID,
+		arg.MemberID,
+		arg.SourceID,
+		arg.EndpointID,
+	)
+	var i GetPublishedApplicationProxyStateRow
+	err := row.Scan(
+		&i.ApplicationEndpoint.ID,
+		&i.ApplicationEndpoint.WorkspaceID,
+		&i.ApplicationEndpoint.ApplicationID,
+		&i.ApplicationEndpoint.InstanceID,
+		&i.ApplicationEndpoint.Port,
+		&i.ApplicationEndpoint.EntryPath,
+		&i.ApplicationEndpoint.Visibility,
+		&i.ApplicationEndpoint.State,
+		&i.ApplicationEndpoint.TokenHash,
+		&i.ApplicationEndpoint.PublishedBy,
+		&i.ApplicationEndpoint.Revision,
+		&i.ApplicationEndpoint.CreatedAt,
+		&i.ApplicationEndpoint.UpdatedAt,
+		&i.RuntimeID,
+		&i.InstanceGeneration,
+		&i.InstanceDesiredRunning,
+		&i.InstanceRunning,
+		&i.SourceRuntimeID,
+		&i.SourceGeneration,
+		&i.SourceDesiredRunning,
+		&i.MemberAllowed,
+	)
+	return i, err
+}
+
 const insertApplicationOperationStep = `-- name: InsertApplicationOperationStep :one
 INSERT INTO application_operation_step(workspace_id,operation_id,instance_id,application_id,runtime_id,generation,wave,required,action,command)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id, workspace_id, operation_id, instance_id, application_id, runtime_id, generation, wave, required, action, command, state, error, claim_token, claimed_at, lease_until, completed_at
@@ -1565,6 +1638,55 @@ func (q *Queries) InsertApplicationRevision(ctx context.Context, arg InsertAppli
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listApplicationConnectionRuntimes = `-- name: ListApplicationConnectionRuntimes :many
+SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks FROM agent_runtime WHERE workspace_id=$1 AND id=ANY($2::uuid[])
+`
+
+type ListApplicationConnectionRuntimesParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	RuntimeIds  []pgtype.UUID `json:"runtime_ids"`
+}
+
+func (q *Queries) ListApplicationConnectionRuntimes(ctx context.Context, arg ListApplicationConnectionRuntimesParams) ([]AgentRuntime, error) {
+	rows, err := q.db.Query(ctx, listApplicationConnectionRuntimes, arg.WorkspaceID, arg.RuntimeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentRuntime{}
+	for rows.Next() {
+		var i AgentRuntime
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.DaemonID,
+			&i.Name,
+			&i.RuntimeMode,
+			&i.Provider,
+			&i.Status,
+			&i.DeviceInfo,
+			&i.Metadata,
+			&i.LastSeenAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.OwnerID,
+			&i.LegacyDaemonID,
+			&i.Visibility,
+			&i.ProfileID,
+			&i.CustomName,
+			&i.SharedWith,
+			&i.MaxConcurrentTasks,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listApplicationDeletionBlockers = `-- name: ListApplicationDeletionBlockers :many
@@ -2124,6 +2246,45 @@ func (q *Queries) ListExpiredApplicationOperations(ctx context.Context, arg List
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReadyApplicationOperationRuntimes = `-- name: ListReadyApplicationOperationRuntimes :many
+SELECT DISTINCT candidate.runtime_id
+FROM application_operation_step candidate
+JOIN application_operation operation ON operation.id=candidate.operation_id AND operation.workspace_id=candidate.workspace_id
+WHERE candidate.operation_id=$1 AND candidate.workspace_id=$2
+ AND operation.state IN ('queued','running','cancelling') AND operation.deadline_at>now()
+ AND candidate.state='queued' AND (candidate.lease_until IS NULL OR candidate.lease_until<now())
+ AND NOT EXISTS (
+  SELECT 1 FROM application_operation_step previous
+  WHERE previous.operation_id=candidate.operation_id AND previous.workspace_id=candidate.workspace_id
+   AND previous.wave<candidate.wave AND previous.state IN ('queued','running')
+ )
+`
+
+type ListReadyApplicationOperationRuntimesParams struct {
+	OperationID pgtype.UUID `json:"operation_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) ListReadyApplicationOperationRuntimes(ctx context.Context, arg ListReadyApplicationOperationRuntimesParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listReadyApplicationOperationRuntimes, arg.OperationID, arg.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var runtime_id pgtype.UUID
+		if err := rows.Scan(&runtime_id); err != nil {
+			return nil, err
+		}
+		items = append(items, runtime_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

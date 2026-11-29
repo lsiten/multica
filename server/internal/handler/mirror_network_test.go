@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/multica-ai/multica/server/internal/mirror"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
@@ -31,10 +33,9 @@ type mirrorNetworkWire struct {
 	} `json:"custom"`
 }
 
-func mirrorNetworkRequest(t *testing.T, method string, body any) *http.Request {
-	t.Helper()
-	req := newRequest(method, "/api/workspaces/"+testWorkspaceID+"/mirror/network", body)
-	return withURLParam(req, "id", testWorkspaceID)
+func mirrorNetworkRequest(workspaceID, method string, body any) *http.Request {
+	req := newRequest(method, "/api/workspaces/"+workspaceID+"/mirror/network", body)
+	return withURLParam(req, "id", workspaceID)
 }
 
 func mirrorNetworkTestHandler(t *testing.T) Handler {
@@ -49,13 +50,20 @@ func mirrorNetworkTestHandler(t *testing.T) Handler {
 	return h
 }
 
+func newMirrorNetworkTestWorkspace(t *testing.T) string {
+	t.Helper()
+	workspaceID := dbfx.Workspace(t, "mirror network", "mirror-network-"+uuid.NewString())
+	dbfx.Member(t, workspaceID, testUserID, "owner")
+	return workspaceID
+}
+
 func TestGetWorkspaceMirrorNetworkDefaults(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	var got mirrorNetworkWire
 	testutil.Call(t, testHandler.GetWorkspaceMirrorNetwork,
-		mirrorNetworkRequest(t, http.MethodGet, nil),
+		mirrorNetworkRequest(testWorkspaceID, http.MethodGet, nil),
 	).Want(http.StatusOK).JSON(&got)
 
 	if got.Mode != "builtin" {
@@ -71,15 +79,11 @@ func TestUpdateWorkspaceMirrorNetworkLifecycle(t *testing.T) {
 		t.Skip("database not available")
 	}
 	h := mirrorNetworkTestHandler(t)
-	t.Cleanup(func() {
-		testutil.Call(t, h.UpdateWorkspaceMirrorNetwork,
-			mirrorNetworkRequest(t, http.MethodPatch, map[string]any{"mode": "builtin"}),
-		).Want(http.StatusOK)
-	})
+	workspaceID := newMirrorNetworkTestWorkspace(t)
 
 	var disabled mirrorNetworkWire
 	testutil.Call(t, h.UpdateWorkspaceMirrorNetwork,
-		mirrorNetworkRequest(t, http.MethodPatch, map[string]any{"mode": "disabled"}),
+		mirrorNetworkRequest(workspaceID, http.MethodPatch, map[string]any{"mode": "disabled"}),
 	).Want(http.StatusOK).JSON(&disabled)
 	if disabled.Mode != "disabled" || disabled.Source != "disabled" || disabled.TURNConfigured {
 		t.Fatalf("disabled response = %+v", disabled)
@@ -87,7 +91,7 @@ func TestUpdateWorkspaceMirrorNetworkLifecycle(t *testing.T) {
 
 	// A STUN-only custom set is rejected: the collection must contain TURN.
 	testutil.Call(t, h.UpdateWorkspaceMirrorNetwork,
-		mirrorNetworkRequest(t, http.MethodPatch, map[string]any{
+		mirrorNetworkRequest(workspaceID, http.MethodPatch, map[string]any{
 			"mode": "custom",
 			"servers": []map[string]any{
 				{"urls": []string{"stun:stun.example.com:3478"}},
@@ -99,7 +103,7 @@ func TestUpdateWorkspaceMirrorNetworkLifecycle(t *testing.T) {
 	// never echoed back in plaintext.
 	var custom mirrorNetworkWire
 	testutil.Call(t, h.UpdateWorkspaceMirrorNetwork,
-		mirrorNetworkRequest(t, http.MethodPatch, map[string]any{
+		mirrorNetworkRequest(workspaceID, http.MethodPatch, map[string]any{
 			"mode":             "custom",
 			"transport_policy": "relay",
 			"servers": []map[string]any{
@@ -121,7 +125,7 @@ func TestUpdateWorkspaceMirrorNetworkLifecycle(t *testing.T) {
 
 	// Omitting credential preserves the stored secret; an empty string clears it.
 	testutil.Call(t, h.UpdateWorkspaceMirrorNetwork,
-		mirrorNetworkRequest(t, http.MethodPatch, map[string]any{
+		mirrorNetworkRequest(workspaceID, http.MethodPatch, map[string]any{
 			"mode": "custom",
 			"servers": []map[string]any{
 				{"urls": "turn:turn.example.com:3478?transport=udp", "username": "viewer"},
@@ -130,14 +134,14 @@ func TestUpdateWorkspaceMirrorNetworkLifecycle(t *testing.T) {
 	).Want(http.StatusOK)
 	var kept mirrorNetworkWire
 	testutil.Call(t, h.GetWorkspaceMirrorNetwork,
-		mirrorNetworkRequest(t, http.MethodGet, nil),
+		mirrorNetworkRequest(workspaceID, http.MethodGet, nil),
 	).Want(http.StatusOK).JSON(&kept)
 	if len(kept.Custom) != 1 || !kept.Custom[0].HasCredential {
 		t.Fatalf("credential was not preserved: %+v", kept.Custom)
 	}
 
 	testutil.Call(t, h.UpdateWorkspaceMirrorNetwork,
-		mirrorNetworkRequest(t, http.MethodPatch, map[string]any{
+		mirrorNetworkRequest(workspaceID, http.MethodPatch, map[string]any{
 			"mode": "custom",
 			"servers": []map[string]any{
 				{"urls": "turn:turn.example.com:3478?transport=udp", "username": "viewer", "credential": ""},
@@ -146,7 +150,7 @@ func TestUpdateWorkspaceMirrorNetworkLifecycle(t *testing.T) {
 	).Want(http.StatusOK)
 	var cleared mirrorNetworkWire
 	testutil.Call(t, h.GetWorkspaceMirrorNetwork,
-		mirrorNetworkRequest(t, http.MethodGet, nil),
+		mirrorNetworkRequest(workspaceID, http.MethodGet, nil),
 	).Want(http.StatusOK).JSON(&cleared)
 	if len(cleared.Custom) != 1 || cleared.Custom[0].HasCredential {
 		t.Fatalf("credential was not cleared: %+v", cleared.Custom)
@@ -165,7 +169,7 @@ func TestUpdateWorkspaceMirrorNetworkRejectsLockedDeployment(t *testing.T) {
 		TURNConfigured: true,
 	}
 	testutil.Call(t, h.UpdateWorkspaceMirrorNetwork,
-		mirrorNetworkRequest(t, http.MethodPatch, map[string]any{"mode": "disabled"}),
+		mirrorNetworkRequest(testWorkspaceID, http.MethodPatch, map[string]any{"mode": "disabled"}),
 	).Want(http.StatusConflict)
 }
 

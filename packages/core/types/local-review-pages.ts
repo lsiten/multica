@@ -22,9 +22,11 @@ export const pagedReviewRequestSchema = z.object({
   path: z.string().min(1).max(4096), target: z.string().max(250).default(""),
   action: z.enum(["git_history", "git_manifest", "branches", "workspace_trash", "file_operation", "merge_selected", "index", "stage", "unstage", "commit", "repositories", "versions", "manifest", "files", "file", "context", "content", "workspace_files", "file_content", "commits", "lease", "submit", "approve", "request_changes", "merge"]).default("manifest"),
   git_scope: z.enum(["branch", "commit"]).optional(),
+  git_metadata_only: z.boolean().optional(),
   commit_sha: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(),
   file_operation: workspaceFileOperationSchema.optional(),
-  index_id: digest.optional(), head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(), branch: z.string().max(250).optional(),
+  index_id: digest.optional(), index_side: z.enum(["overview", "staged", "unstaged"]).optional(),
+  head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(), branch: z.string().max(250).optional(),
   paths: z.array(z.string().min(1).max(4096)).max(10000).optional(), message: z.string().max(8000).optional(),
   version_id: digest.optional(), file_path: z.string().min(1).max(4096).optional(), relative_path: z.string().max(4096).optional(),
   file_id: z.string().uuid().optional(),
@@ -40,10 +42,29 @@ export const pagedReviewRequestSchema = z.object({
   if (request.scope === "version" && !request.version_id) context.addIssue({ code: "custom", message: "Version scope requires a review version" });
   const checkoutReads = ["git_history", "branches", "repositories", "git_manifest", "index", "files", "file", "context", "content", "commits", "lease"];
   if (request.scope === "checkout" && !checkoutReads.includes(request.action)) context.addIssue({ code: "custom", message: "Checkout scope is read-only" });
+  if (request.index_side && (request.action !== "index" || request.scope !== "checkout")) context.addIssue({ code: "custom", message: "Index side requires a checkout index read" });
+  if (request.index_side && request.file_path && (request.index_side === "overview" || !request.index_id || !request.head || !request.branch)) {
+    context.addIssue({ code: "custom", message: "Selected file snapshot requires its checkout index, HEAD and branch" });
+  }
   if (request.scope === "checkout" && request.action === "git_manifest" && request.git_scope === "branch" && !request.target.trim()) context.addIssue({ code: "custom", message: "Target branch required" });
   if (request.action === "git_history" && (request.scope !== "checkout" || request.limit > 100)) context.addIssue({ code: "custom", message: "Checkout history page required" });
-  if (request.action === "git_manifest" && (request.scope !== "checkout" || !request.git_scope || (request.git_scope === "commit" && !request.commit_sha) || request.version_id)) context.addIssue({ code: "custom", message: "Git comparison identity required" });
-  if (request.project_resource_id && !(request.scope === "checkout" && checkoutReads.includes(request.action)) && !["workspace_files", "file_content", "index", "lease"].includes(request.action)) context.addIssue({ code: "custom", message: "Project directory browsing is read-only" });
+  if (request.git_metadata_only && request.action !== "git_manifest") context.addIssue({ code: "custom", message: "Git metadata requires a checkout comparison" });
+  if (request.action === "git_manifest") {
+    const initial = !request.version_id && !request.file_path && (request.git_scope === "branch" && !!request.target.trim() ||
+      request.git_scope === "commit" && !!request.commit_sha);
+    const selected = !!request.version_id && !!request.file_path && request.offset === 0 && !request.git_scope && !request.commit_sha && !request.git_metadata_only;
+    if (request.scope !== "checkout" || (!initial && !selected)) context.addIssue({ code: "custom", message: "Git comparison identity required" });
+  }
+  const projectFileOperation = request.project_resource_id && (request.action === "file_operation" || request.action === "workspace_trash");
+  if (projectFileOperation) {
+    if (request.scope !== "directory" || !request.runtime_id) context.addIssue({ code: "custom", message: "Project file operations require a directory scope and runtime" });
+    const operation = request.file_operation;
+    if ((operation?.kind === "move" || operation?.kind === "trash") && !operation.expected_file_id) {
+      context.addIssue({ code: "custom", message: "Project file operations require a selected file identity" });
+    }
+  } else if (request.project_resource_id && !(request.scope === "checkout" && checkoutReads.includes(request.action)) && !["workspace_files", "file_content", "index", "lease"].includes(request.action)) {
+    context.addIssue({ code: "custom", message: "Action is unavailable for a project directory" });
+  }
   if (request.scope !== "checkout" && !(request.action === "git_manifest" && request.git_scope === "commit") && !["branches", "workspace_trash", "file_operation", "index", "repositories", "versions", "workspace_files", "file_content"].includes(request.action) && !request.target.trim()) context.addIssue({ code: "custom", message: "Target branch required" });
   if (!["git_history", "branches", "git_manifest", "workspace_trash", "file_operation", "index", "manifest", "repositories", "versions", "workspace_files", "file_content"].includes(request.action) && !request.version_id) context.addIssue({ code: "custom", message: "Review version required" });
   if (request.action === "file_operation" && (!request.file_operation || !request.command_id)) context.addIssue({ code: "custom", message: "File operation and operation identity required" });
@@ -72,7 +93,7 @@ export const reviewVersionHeaderSchema = z.object({
   head: z.string(), target_head: z.string(), base: z.string(), dirty: z.boolean(), committed: z.boolean(), commit_only: z.boolean().optional(),
 });
 export const reviewManifestSchema = z.object({
-  version_id: digest, runtime_id: z.string().optional(), header: reviewVersionHeaderSchema,
+  version_id: digest, parent_version_id: digest.optional(), git_metadata_only: z.literal(true).optional(), runtime_id: z.string().optional(), header: reviewVersionHeaderSchema,
   page: z.object({
     files: z.array(reviewVersionFileSchema).max(200), total_files: count, next_offset: count, has_more: z.boolean(),
     additions: count, deletions: count,
@@ -96,7 +117,8 @@ export const reviewFilePageSchema = z.object({
 
 export type PagedReviewInput = z.input<typeof pagedReviewRequestSchema>;
 export const reviewRepositoriesSchema = z.object({ repositories: z.array(z.string()).max(1000), runtime_id: z.string().optional() });
-export const gitHistorySchema = z.object({ commits: z.array(z.object({ sha: z.string(), subject: z.string() })).max(100), next_offset: count, has_more: z.boolean() });
+export const gitHistorySchema = z.object({ head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(), commits: z.array(z.object({ sha: z.string(), subject: z.string() })).max(100), next_offset: count, has_more: z.boolean() });
+export type GitHistoryPage = z.infer<typeof gitHistorySchema>;
 export const reviewCommitsSchema = z.object({ version_id: digest, runtime_id: z.string().optional(), commits: z.array(z.object({ sha: z.string(), subject: z.string() })).max(100), next_offset: count, has_more: z.boolean() });
 export const reviewVersionsSchema = z.object({ versions: z.array(z.object({ version_id: digest, header: reviewVersionHeaderSchema, updated_at: z.string().datetime() })).max(500) });
 export const reviewContentSchema = z.object({
@@ -109,27 +131,34 @@ export const workspaceFileListSchema = z.object({
   file_edit_identity_supported: z.boolean().optional().catch(false),
   directory_id: digest.optional(),
   directory_revision: count.optional(),
+  listing_revision: digest.optional(),
   path: z.string(),
-  entries: z.array(z.object({ path: z.string(), size: count, directory: z.boolean(), file_id: z.string().uuid().optional() })).max(5000),
+  entries: z.array(z.object({
+    path: z.string(), size: count, directory: z.boolean(), file_id: z.string().uuid().optional(),
+    modified_at_ms: z.int().optional().catch(undefined),
+  })).max(5000),
   truncated: z.boolean().default(false),
   recursive: z.boolean().optional(), next_offset: count.optional(), has_more: z.boolean().optional(),
 });
 export const workspaceFileContentSchema = z.object({
   file_id: z.string().uuid().optional(), directory_id: digest.optional(),
   directory_revision: count.optional(), file_identity_ambiguous: z.boolean().optional().catch(true),
+  content_revision: digest.optional(),
   path: z.string(),
   content: z.object({ text: z.string().max(262144), encoding: z.literal("utf8"), offset: count, next_offset: count, size: count, has_more: z.boolean() }),
 });
 export const reviewLeaseSchema = z.object({ version_id: digest, runtime_id: z.string().optional(), expires_at: z.string().datetime() });
 export type PagedReviewRequest = z.infer<typeof pagedReviewRequestSchema>;
 export type ReviewManifest = z.infer<typeof reviewManifestSchema>;
+export type ReviewVersionIdentity = Pick<ReviewManifest, "version_id"> & { readonly header: Pick<ReviewManifest["header"], "target"> };
 export type ReviewFilePage = z.infer<typeof reviewFilePageSchema>;
-export type PagedReviewResponse = z.infer<typeof gitHistorySchema> | z.infer<typeof localReviewBranchesSchema> | WorkspaceTrashPage | WorkspaceFileOperationResult | SelectedMergeResult | LocalIndexView | LocalIndexResult | ReviewManifest | ReviewFilePage | z.infer<typeof reviewRepositoriesSchema> | z.infer<typeof reviewVersionsSchema> | z.infer<typeof reviewCommitsSchema> | z.infer<typeof reviewContentSchema> | z.infer<typeof workspaceFileListSchema> | z.infer<typeof workspaceFileContentSchema> | z.infer<typeof reviewLeaseSchema>;
+export type PagedReviewResponse = GitHistoryPage | z.infer<typeof localReviewBranchesSchema> | WorkspaceTrashPage | WorkspaceFileOperationResult | SelectedMergeResult | LocalIndexView | LocalIndexResult | ReviewManifest | ReviewFilePage | z.infer<typeof reviewRepositoriesSchema> | z.infer<typeof reviewVersionsSchema> | z.infer<typeof reviewCommitsSchema> | z.infer<typeof reviewContentSchema> | z.infer<typeof workspaceFileListSchema> | z.infer<typeof workspaceFileContentSchema> | z.infer<typeof reviewLeaseSchema>;
 
 export function parsePagedReviewResponse(request: PagedReviewRequest, raw: unknown): PagedReviewResponse {
   if (request.action === "git_history") {
     const page = gitHistorySchema.parse(raw);
     if (page.next_offset !== request.offset + page.commits.length || (page.has_more && !page.commits.length)) throw new Error("Invalid Git history pagination");
+    if (request.head && page.head !== request.head) throw new Error("Git history snapshot mismatch");
     return page;
   }
   if (request.action === "branches") return localReviewBranchesSchema.parse(raw);
@@ -159,12 +188,14 @@ export function parsePagedReviewResponse(request: PagedReviewRequest, raw: unkno
   if (request.action === "workspace_files") {
     const result = workspaceFileListSchema.parse(raw);
     if (result.path !== request.path) throw new Error("Workspace file list identity mismatch");
+    if (request.snapshot_id && request.snapshot_id !== result.listing_revision) throw new Error("Directory changed. Refresh to continue.");
     if (result.recursive === false && (result.entries.length > request.limit || result.next_offset === undefined || result.has_more === undefined || result.next_offset - request.offset < result.entries.length || (result.has_more && (result.entries.length === 0 || result.next_offset <= request.offset)))) throw new Error("Invalid workspace directory pagination");
     return result;
   }
   if (request.action === "file_content") {
     const result = workspaceFileContentSchema.parse(raw);
     if (request.file_id ? result.file_id !== request.file_id : result.path !== request.relative_path) throw new Error("Workspace file identity mismatch");
+    if (request.snapshot_id && result.content_revision !== request.snapshot_id) throw new Error("Workspace file revision mismatch");
     const content = result.content;
     const bytes = content.next_offset - content.offset;
     if (content.offset !== request.offset || bytes < 0 || bytes > request.limit + 3 || content.next_offset > content.size || content.has_more !== (content.next_offset < content.size) || (content.has_more && bytes === 0)) throw new Error("Invalid workspace file pagination");
@@ -179,10 +210,14 @@ export function parsePagedReviewResponse(request: PagedReviewRequest, raw: unkno
     return result;
   }
   const response = request.action === "file" || request.action === "context" ? reviewFilePageSchema.parse(raw) : reviewManifestSchema.parse(raw);
-  if (request.version_id && response.version_id !== request.version_id) throw new Error("Review version mismatch");
+  const selectedGitFile = request.action === "git_manifest" && !!request.version_id;
+  if (request.version_id && !selectedGitFile && response.version_id !== request.version_id) throw new Error("Review version mismatch");
   if (request.runtime_id && response.runtime_id && request.runtime_id !== response.runtime_id) throw new Error("Review runtime mismatch");
   if ("header" in response) {
     if (request.action === "git_manifest" && (!response.header.committed || response.header.dirty || response.header.repository !== request.path || (request.git_scope === "commit" && (!response.header.commit_only || response.header.head !== request.commit_sha)))) throw new Error("Git comparison identity mismatch");
+    if (selectedGitFile ? response.parent_version_id !== request.version_id || response.page.total_files !== 1 || response.page.files[0]?.path !== request.file_path
+      : response.parent_version_id !== undefined) throw new Error("Git comparison file identity mismatch");
+    if (response.git_metadata_only && !request.git_metadata_only) throw new Error("Unexpected Git comparison metadata receipt");
     const page = response.page;
     const offset = isPagedReviewDecision(request.action) ? 0 : request.offset;
     if ((!(request.action === "git_manifest" && request.git_scope === "commit") && response.header.target !== request.target) || response.review.snapshot_id !== response.version_id) throw new Error("Review identity mismatch");

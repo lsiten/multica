@@ -29,9 +29,11 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { TimelineList } from "@/components/issue/timeline-list";
 import { AgentHeaderBadge } from "@/components/issue/agent-header-badge";
+import { useMobileTaskPreviews } from "@/components/issue/task-operation-preview";
 import { InlineCommentComposer } from "@/components/issue/inline-comment-composer";
 import {
   issueDetailOptions,
+  issueActiveTasksOptions,
   issueKeys,
   issueTimelineOptions,
 } from "@/data/queries/issues";
@@ -112,6 +114,8 @@ export default function IssueDetail() {
   const { t } = useT("issues");
   // A guest (MUL-9420) reads and comments: no editing, deleting, or agent runs.
   const guest = useIsGuest();
+  const activeTasks = useQuery({ ...issueActiveTasksOptions(wsId, id), enabled: !!wsId && !!id && !guest });
+  useMobileTaskPreviews(wsId, detail.data && !guest ? `issue:${detail.data.id}` : null, activeTasks.data ?? [], detail.data?.title);
 
   // Three-dot menu: Pin/Unpin / Copy link / Open on web (if web URL set) /
   // Delete. Mirrors apps/mobile/app/(app)/[workspace]/project/[id].tsx — same

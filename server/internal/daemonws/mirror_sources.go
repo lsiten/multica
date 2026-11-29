@@ -9,14 +9,34 @@ import (
 )
 
 var (
-	ErrMirrorUnavailable = errors.New("mirror: daemon unavailable")
-	ErrMirrorCapacity    = errors.New("mirror: request capacity reached")
+	ErrMirrorUnavailable           = errors.New("mirror: daemon unavailable")
+	ErrMirrorGenerationUnavailable = errors.New("mirror: owner connection unavailable")
+	ErrMirrorCapacity              = errors.New("mirror: request capacity reached")
 )
 
+type mirrorSourceLookupKey struct {
+	workspaceID, runtimeID string
+	connection             *client
+	pinned                 bool
+}
+
+type mirrorSourceLookup struct {
+	cancel  context.CancelFunc
+	done    chan struct{}
+	waiters int
+	raw     json.RawMessage
+	err     error
+}
+
 func (h *Hub) mirrorClientLocked(workspaceID, runtimeID, daemonID string) *client {
+	return h.mirrorClientForGenerationLocked(workspaceID, runtimeID, daemonID, "")
+}
+
+func (h *Hub) mirrorClientForGenerationLocked(workspaceID, runtimeID, daemonID, generation string) *client {
 	var newest *client
 	for c := range h.byRuntime[runtimeID] {
 		if c.identity.DaemonID == daemonID && c.identity.AllowsWorkspace(workspaceID) &&
+			(generation == "" || c.vscreenGeneration == generation) &&
 			c.allowsRuntime(runtimeID) && (newest == nil || c.registeredAt.After(newest.registeredAt)) {
 			newest = c
 		}
@@ -27,16 +47,18 @@ func (h *Hub) mirrorClientLocked(workspaceID, runtimeID, daemonID string) *clien
 // QueryMirrorSources waits at most five seconds for this runtime's current
 // daemon to report its authorized read-only display sources.
 func (h *Hub) QueryMirrorSources(ctx context.Context, workspaceID, runtimeID, daemonID string) (protocol.MirrorSourcesResult, error) {
-	raw, err := h.queryRuntime(ctx, runtimeQuery{
-		workspaceID: workspaceID,
-		runtimeID:   runtimeID,
-		daemonID:    daemonID,
-		event:       protocol.EventMirrorSourcesQuery,
-		resultEvent: protocol.EventMirrorSourcesResult,
-		payload: func(envelope protocol.RuntimeEnvelope) (json.RawMessage, error) {
-			return json.Marshal(protocol.MirrorSourcesQuery{RuntimeEnvelope: envelope})
-		},
-	})
+	return h.queryMirrorSources(ctx, workspaceID, runtimeID, daemonID, "")
+}
+
+func (h *Hub) QueryMirrorSourcesForGeneration(ctx context.Context, workspaceID, runtimeID, daemonID, generation string) (protocol.MirrorSourcesResult, error) {
+	if generation == "" {
+		return protocol.MirrorSourcesResult{}, ErrMirrorGenerationUnavailable
+	}
+	return h.queryMirrorSources(ctx, workspaceID, runtimeID, daemonID, generation)
+}
+
+func (h *Hub) queryMirrorSources(ctx context.Context, workspaceID, runtimeID, daemonID, generation string) (protocol.MirrorSourcesResult, error) {
+	raw, err := h.readMirrorSources(ctx, workspaceID, runtimeID, daemonID, generation)
 	if err != nil {
 		return protocol.MirrorSourcesResult{}, err
 	}
@@ -48,4 +70,72 @@ func (h *Hub) QueryMirrorSources(ctx context.Context, workspaceID, runtimeID, da
 		return protocol.MirrorSourcesResult{}, err
 	}
 	return result, nil
+}
+
+func (h *Hub) readMirrorSources(ctx context.Context, workspaceID, runtimeID, daemonID, generation string) (json.RawMessage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
+	connection := h.mirrorClientForGenerationLocked(workspaceID, runtimeID, daemonID, generation)
+	if connection == nil {
+		h.mu.Unlock()
+		if generation != "" {
+			return nil, ErrMirrorGenerationUnavailable
+		}
+		return nil, ErrMirrorUnavailable
+	}
+	key := mirrorSourceLookupKey{workspaceID: workspaceID, runtimeID: runtimeID, connection: connection, pinned: generation != ""}
+	lookup := h.mirrorSourceLookups[key]
+	if lookup == nil {
+		if len(h.mirrorSourceLookups) >= maxRuntimeQueries {
+			h.mu.Unlock()
+			return nil, ErrMirrorCapacity
+		}
+		if h.mirrorSourceLookups == nil {
+			h.mirrorSourceLookups = make(map[mirrorSourceLookupKey]*mirrorSourceLookup)
+		}
+		run, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		lookup = &mirrorSourceLookup{cancel: cancel, done: make(chan struct{})}
+		h.mirrorSourceLookups[key] = lookup
+		go h.runMirrorSourceLookup(run, key, lookup)
+	}
+	lookup.waiters++
+	h.mu.Unlock()
+
+	select {
+	case <-lookup.done:
+		return lookup.raw, lookup.err
+	case <-ctx.Done():
+		h.mu.Lock()
+		lookup.waiters--
+		if lookup.waiters == 0 && h.mirrorSourceLookups[key] == lookup {
+			delete(h.mirrorSourceLookups, key)
+			lookup.cancel()
+		}
+		h.mu.Unlock()
+		return nil, ctx.Err()
+	}
+}
+
+func (h *Hub) runMirrorSourceLookup(ctx context.Context, key mirrorSourceLookupKey, lookup *mirrorSourceLookup) {
+	defer lookup.cancel()
+	lookup.raw, lookup.err = h.queryRuntime(ctx, runtimeQuery{
+		workspaceID: key.workspaceID,
+		runtimeID:   key.runtimeID,
+		daemonID:    key.connection.identity.DaemonID,
+		connection:  key.connection,
+		pinned:      key.pinned,
+		event:       protocol.EventMirrorSourcesQuery,
+		resultEvent: protocol.EventMirrorSourcesResult,
+		payload: func(envelope protocol.RuntimeEnvelope) (json.RawMessage, error) {
+			return json.Marshal(protocol.MirrorSourcesQuery{RuntimeEnvelope: envelope})
+		},
+	})
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.mirrorSourceLookups[key] == lookup {
+		delete(h.mirrorSourceLookups, key)
+	}
+	close(lookup.done)
 }

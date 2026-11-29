@@ -84,7 +84,8 @@ func (q *Queries) CreateWorkspaceFileOperation(ctx context.Context, arg CreateWo
 }
 
 const deleteWorkspaceFileCoordinationForWorkspace = `-- name: DeleteWorkspaceFileCoordinationForWorkspace :exec
-WITH operations AS (DELETE FROM workspace_file_operation AS operation WHERE operation.workspace_id = $1)
+WITH operations AS (DELETE FROM workspace_file_operation AS operation WHERE operation.workspace_id = $1),
+     handoffs AS (DELETE FROM workspace_handoff AS handoff WHERE handoff.workspace_id = $1)
 DELETE FROM workspace_file_host_state AS host WHERE host.workspace_id = $1
 `
 

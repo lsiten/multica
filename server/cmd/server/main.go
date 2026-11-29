@@ -629,6 +629,7 @@ func main() {
 	var inboxReadMetrics *obsmetrics.InboxReadMetrics
 	var httpMetrics *obsmetrics.HTTPMetrics
 	var businessMetrics *obsmetrics.BusinessMetrics
+	var applicationGatewayMetrics *obsmetrics.ApplicationGatewayMetrics
 	var channelMediaMetrics *obsmetrics.ChannelMediaReconcilerMetrics
 	var channelLeaseMetrics *obsmetrics.ChannelLeaseMetrics
 	var wecomMetrics *obsmetrics.WecomMetrics
@@ -645,6 +646,7 @@ func main() {
 		inboxReadMetrics = metricsRegistry.InboxRead
 		httpMetrics = metricsRegistry.HTTP
 		businessMetrics = metricsRegistry.Business
+		applicationGatewayMetrics = metricsRegistry.ApplicationGateway
 		channelMediaMetrics = metricsRegistry.ChannelMedia
 		channelLeaseMetrics = metricsRegistry.ChannelLease
 		wecomMetrics = metricsRegistry.Wecom
@@ -690,20 +692,21 @@ func main() {
 	}
 
 	r, h := NewRouterWithOptions(pool, hub, bus, analyticsClient, storeRedis, RouterOptions{
-		InboxReadMetrics:    inboxReadMetrics,
-		HTTPMetrics:         httpMetrics,
-		BusinessMetrics:     businessMetrics,
-		ChannelLeaseMetrics: channelLeaseMetrics,
-		ChannelLeaseRedis:   channelLeaseRedis,
-		WecomMetrics:        wecomMetrics,
-		DaemonHub:           daemonHub,
-		DaemonWakeup:        daemonWakeup,
-		WecomSenders:        wecomSenders,
-		WecomRelayOutbound:  wecomRelayOutbound,
-		FeatureFlags:        flags,
-		HeartbeatScheduler:  heartbeatScheduler,
-		LLMMaxRetries:       llmMaxRetries,
-		LLMDisableThinking:  llmDisableThinking,
+		InboxReadMetrics:          inboxReadMetrics,
+		HTTPMetrics:               httpMetrics,
+		BusinessMetrics:           businessMetrics,
+		ApplicationGatewayMetrics: applicationGatewayMetrics,
+		ChannelLeaseMetrics:       channelLeaseMetrics,
+		ChannelLeaseRedis:         channelLeaseRedis,
+		WecomMetrics:              wecomMetrics,
+		DaemonHub:                 daemonHub,
+		DaemonWakeup:              daemonWakeup,
+		WecomSenders:              wecomSenders,
+		WecomRelayOutbound:        wecomRelayOutbound,
+		FeatureFlags:              flags,
+		HeartbeatScheduler:        heartbeatScheduler,
+		LLMMaxRetries:             llmMaxRetries,
+		LLMDisableThinking:        llmDisableThinking,
 	})
 	// member_delegation_day exists only for self-host telemetry; DO_NOT_TRACK
 	// stops writing it as well as sending the snapshot.
