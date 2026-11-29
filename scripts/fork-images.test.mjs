@@ -38,7 +38,7 @@ test("images build both architectures before publication", () => {
   }
   for (const build of builds) {
     const native = build["runs-on"].endsWith("-arm") ? "arm64" : "amd64";
-    assert.equal(build.qemu, build.arch !== native);
+    assert.equal(build.arch, native);
   }
 });
 
