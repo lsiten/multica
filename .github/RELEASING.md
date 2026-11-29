@@ -2,18 +2,30 @@
 
 ## lsiten/multica fork releases
 
-Push a new `vX.Y.Z` tag on the commit to release. `fork-images.yml` publishes
-the backend/web images, and `fork-desktop.yml` builds desktop installers from
-the same tag. Prerelease tags such as `vX.Y.Z-rc.1` create GitHub prereleases;
+Push a new `vX.Y.Z` tag on the commit to release. `fork-release.yml` starts
+the backend/web image and desktop installer workflows from the same tag.
+Prerelease tags such as `vX.Y.Z-rc.1` create GitHub prereleases;
 dirty tags are rejected. The upstream `release.yml` stays disabled for this fork.
 
-Both fork channels first call `ci.yml` from the caller commit with
+The release workflow calls `ci.yml` once from the tagged commit with
 `release_acceptance: true`. CI selects every validation scope and requires its
 frontend and backend aggregate gates to succeed. The acceptance script also
 checks that the checkout matches the caller's `GITHUB_SHA`, then emits
 `accepted_sha`. Release builds check out that immutable SHA. Failed, cancelled,
 skipped, missing, or path-filtered acceptance blocks the build and publication
 through their job dependencies.
+
+Re-run failed jobs on the original tag-triggered run to retry a publication,
+including promotion of the `latest` image tags. To build and publish just one
+channel from an existing tag, dispatch the workflow with its channel:
+
+```bash
+gh workflow run fork-release.yml --ref vX.Y.Z -f channel=desktop
+gh workflow run fork-release.yml --ref vX.Y.Z -f channel=images
+```
+
+Manual image releases publish version and SHA tags. Only tag-triggered runs
+promote `latest`, so rebuilding an older tag leaves the default images alone.
 
 The reusable call grants `contents: read` and `pull-requests: read`. Its workflow
 source comes from the same commit and its token permissions are bounded by the

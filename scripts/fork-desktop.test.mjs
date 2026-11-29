@@ -10,8 +10,8 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const workflow = readFileSync(join(root, ".github/workflows/fork-desktop.yml"), "utf8")
   .replaceAll("\r\n", "\n");
 
-function stepScript(name) {
-  const block = workflow.split(`      - name: ${name}\n`)[1]?.split("\n      - ")[0];
+function stepScript(name, source = workflow) {
+  const block = source.split(`      - name: ${name}\n`)[1]?.split("\n      - ")[0];
   assert.ok(block, `Missing workflow step: ${name}`);
   const match = block.match(/^        run: (.*)$/m);
   assert.ok(match, `Missing run command: ${name}`);
@@ -158,7 +158,7 @@ for (const [tag, accepted] of [["v1.2.3", true], ["v1.2.3-rc.1", true], ["v1.2.3
   test(`release tag validation ${tag}`, (t) => {
     const directory = fixtureDirectory(t);
     const output = join(directory, "tag-output");
-    const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", stepScript("Validate release tag")], {
+    const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", stepScript("Validate release tag", readFileSync(join(root, ".github/workflows/fork-release.yml"), "utf8").replaceAll("\r\n", "\n"))], {
       cwd: directory,
       encoding: "utf8",
       env: { ...process.env, RELEASE_TAG: tag, GITHUB_OUTPUT: output.replaceAll("\\", "/") },

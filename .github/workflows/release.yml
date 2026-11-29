@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   verify:
-    # The fork uses fork-images.yml and fork-desktop.yml for its releases.
+    # The fork uses fork-release.yml for its releases.
     # Skip this dependency root to avoid duplicate images and desktop releases.
     if: github.repository != 'lsiten/multica'
     runs-on: ubuntu-latest

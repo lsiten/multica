@@ -1,10 +1,14 @@
 name: Fork Images
 
 on:
-  push:
-    tags:
-      - "v*.*.*"
-      - "!v*-dirty*"
+  workflow_call:
+    inputs:
+      accepted_sha:
+        required: true
+        type: string
+      tag:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -14,34 +18,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify:
-    if: github.repository == 'lsiten/multica'
-    runs-on: ubuntu-latest
-    outputs:
-      tag: ${{ steps.version.outputs.tag }}
-    steps:
-      - name: Validate release tag
-        id: version
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ || "$RELEASE_TAG" == *-dirty* || ${#RELEASE_TAG} -gt 128 ]]; then
-            echo "::error::Expected vX.Y.Z or vX.Y.Z-prerelease, without a dirty suffix."
-            exit 1
-          fi
-          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
-
-  acceptance:
-    needs: verify
-    permissions:
-      contents: read
-      pull-requests: read
-    uses: ./.github/workflows/ci.yml
-    with:
-      release_acceptance: true
-
   build:
-    needs: [verify, acceptance]
+    if: github.repository == 'lsiten/multica' && inputs.accepted_sha == github.sha && github.ref_type == 'tag' && inputs.tag == github.ref_name
     permissions:
       contents: read
       packages: write
@@ -70,7 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.acceptance.outputs.accepted_sha }}
+          ref: ${{ inputs.accepted_sha }}
       - name: Check deployment contracts
         run: bash scripts/selfhost-source.test.sh
       - uses: docker/setup-qemu-action@v3
@@ -92,9 +70,9 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           pull: true
           build-args: |
-            VERSION=${{ needs.verify.outputs.tag }}
+            VERSION=${{ inputs.tag }}
             COMMIT=${{ github.sha }}
-            NEXT_PUBLIC_APP_VERSION=${{ needs.verify.outputs.tag }}
+            NEXT_PUBLIC_APP_VERSION=${{ inputs.tag }}
           labels: |
             org.opencontainers.image.source=https://github.com/lsiten/multica
             org.opencontainers.image.revision=${{ github.sha }}
@@ -115,7 +93,7 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [verify, build]
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -135,7 +113,8 @@ jobs:
       - name: Publish matching multi-architecture versions
         env:
           COMMIT_SHA: ${{ github.sha }}
-          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          PROMOTE_LATEST: ${{ github.event_name == 'push' }}
         run: |
           set -euo pipefail
           for image in backend web; do
@@ -152,7 +131,7 @@ jobs:
           done
           # Promote only after both versioned manifests exist. Deployments can
           # pin sha tags to avoid the brief window between channel updates.
-          if [[ "$RELEASE_TAG" != *-* ]]; then
+          if [[ "$PROMOTE_LATEST" == true && "$RELEASE_TAG" != *-* ]]; then
             for image in backend web; do
               docker buildx imagetools create \
                 -t "ghcr.io/lsiten/multica-${image}:latest" \

@@ -1,30 +1,74 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { parse } from "yaml";
 
-const workflow = readFileSync(".github/workflows/fork-images.yml", "utf8");
-assert.match(workflow, /push:\n    tags:\n      - "v\*\.\*\.\*"\n      - "!v\*-dirty\*"/);
-assert.doesNotMatch(workflow, /branches:|workflow_dispatch:/);
-assert.match(workflow, /build:\n    needs: \[verify, acceptance\]/);
-assert.match(workflow, /publish:\n    needs: \[verify, build\]/);
-assert.ok(workflow.includes("image: backend\n            arch: arm64\n            runs-on: ubuntu-latest\n            qemu: true"));
-assert.ok(workflow.includes("image: web\n            arch: arm64\n            runs-on: ubuntu-24.04-arm\n            qemu: false"));
-assert.ok(workflow.includes("uses: docker/setup-qemu-action@v3"));
-assert.ok(workflow.includes("if: matrix.qemu"));
-const validation = workflow.match(/id: version[\s\S]*?run: \|\n([\s\S]*?)\n\n/)[1]
-  .replace(/^          /gm, "");
-for (const [tag, expected] of [["v1.2.3", 0], ["v1.2.3-rc.1", 0], ["main", 1], ["v1.2", 1], ["v1.2.3-dirty", 1], ["v1.2.3;echo unsafe", 1]]) {
-  const result = spawnSync("bash", ["-c", validation], {
-    env: { ...process.env, RELEASE_TAG: tag, GITHUB_OUTPUT: "/dev/null" },
-    encoding: "utf8",
-  });
-  assert.equal(result.status, expected, `${tag}: ${result.stderr}`);
-}
-const publish = workflow.slice(workflow.indexOf("  publish:"));
-assert.ok(publish.includes(":${RELEASE_TAG}"));
-assert.ok(publish.includes('if [[ "$RELEASE_TAG" != *-* ]]'));
-assert.ok(publish.includes(":latest"));
-assert.ok(!workflow.includes("release-desktop"));
-const release = readFileSync(".github/workflows/release.yml", "utf8");
-assert.match(release, /verify:\n(?:    #[^\n]*\n)*    if: github.repository != 'lsiten\/multica'/);
-console.log("PASS: tag-only image build, version validation, stable promotion and no duplicate release");
+const readWorkflow = (name) => parse(readFileSync(`.github/workflows/${name}.yml`, "utf8"));
+const release = readWorkflow("fork-release");
+
+test("fork releases require the same full CI result for every selected channel", () => {
+  assert.deepEqual(release.on.push.tags, ["v*.*.*", "!v*-dirty*"]);
+  assert.deepEqual(release.on.workflow_dispatch.inputs.channel.options, ["all", "desktop", "images"]);
+  const validations = Object.entries(release.jobs).filter(([, job]) => job.uses === "./.github/workflows/ci.yml");
+  assert.equal(validations.length, 1);
+  const [[gate, validation]] = validations;
+  assert.equal(validation.with.release_acceptance, true);
+
+  for (const channel of ["desktop", "images"]) {
+    const launch = release.jobs[channel];
+    const workflow = readWorkflow(`fork-${channel}`);
+    assert.deepEqual(Object.keys(workflow.on), ["workflow_call"], `${channel} can bypass the shared gate`);
+    assert.ok(launch.needs.includes(gate), `${channel} can start without acceptance`);
+    assert.equal(launch.with.accepted_sha, `\${{ needs.${gate}.outputs.accepted_sha }}`);
+    assert.equal(launch["continue-on-error"], undefined);
+    assert.equal(workflow.jobs.publish.needs, "build");
+    const checkout = workflow.jobs.build.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+    assert.equal(checkout?.with.ref, "${{ inputs.accepted_sha }}");
+  }
+});
+
+test("images build both architectures before publication", () => {
+  const workflow = readWorkflow("fork-images");
+  const builds = workflow.jobs.build.strategy.matrix.include;
+  for (const image of ["backend", "web"]) {
+    assert.deepEqual(builds.filter((build) => build.image === image).map((build) => build.arch).sort(), ["amd64", "arm64"]);
+  }
+  for (const build of builds) {
+    const native = build["runs-on"].endsWith("-arm") ? "arm64" : "amd64";
+    assert.equal(build.qemu, build.arch !== native);
+  }
+});
+
+test("rebuilding an older tag publishes pinned manifests without moving latest", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "multica-image-release-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  for (const image of ["backend", "web"]) {
+    for (const arch of ["amd64", "arm64"]) {
+      const path = join(directory, `fork-${image}-${arch}`);
+      mkdirSync(path);
+      writeFileSync(join(path, "a".repeat(64)), "");
+    }
+  }
+  const recipe = readWorkflow("fork-images").jobs.publish.steps.find((step) => step.env?.PROMOTE_LATEST);
+  const script = recipe.run.replaceAll("/tmp/digests", "$DIGEST_FIXTURE");
+  for (const [tag, promote, publishesLatest] of [
+    ["v1.2.3", "false", false],
+    ["v1.2.3-rc.1", "true", false],
+    ["v1.2.3", "true", true],
+  ]) {
+    const result = spawnSync("bash", ["-c", `docker() { printf '%s\n' "$*"; }
+${script}`], {
+      env: { ...process.env, RELEASE_TAG: tag, PROMOTE_LATEST: promote, COMMIT_SHA: "b".repeat(40), GITHUB_STEP_SUMMARY: join(directory, "summary"), DIGEST_FIXTURE: directory },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    for (const image of ["backend", "web"]) {
+      assert.ok(result.stdout.includes(`multica-${image}:${tag}`));
+      assert.ok(result.stdout.includes(`multica-${image}:sha-${"b".repeat(40)}`));
+      assert.equal(result.stdout.includes(`multica-${image}:latest`), publishesLatest);
+    }
+  }
+});

@@ -149,8 +149,8 @@ Git 面板只读。本地 MR 入口以及提交评审、批准、要求修改、
 
 | 工作流 | 触发 | 产物 | 说明 |
 | --- | --- | --- | --- |
-| `fork-images.yml` | `v*.*.*` tag | GHCR `backend` / `web` 镜像 | 同提交全量 CI 通过后构建两种架构，backend arm64 使用 QEMU，web arm64 使用原生 runner。全部成功后发布版本与 `sha-<full>` manifest，稳定 tag 更新 `latest` |
-| `fork-desktop.yml` | `v*.*.*` tag + `workflow_dispatch` | DMG / ZIP / EXE / AppImage / DEB / RPM + 更新元数据 | 同提交全量 CI 通过后运行三平台矩阵，每平台 x64 + arm64 |
+| `fork-images.yml` | `fork-release.yml` 调用 | GHCR `backend` / `web` 镜像 | 同提交全量 CI 通过后构建两种架构，backend arm64 使用 QEMU，web arm64 使用原生 runner。全部成功后发布版本与 `sha-<full>` manifest，推送稳定 tag 时更新 `latest` |
+| `fork-desktop.yml` | `fork-release.yml` 调用 | DMG / ZIP / EXE / AppImage / DEB / RPM + 更新元数据 | 同提交全量 CI 通过后运行三平台矩阵，每平台 x64 + arm64 |
 | `release.yml`（上游） | — | — | `if: github.repository != 'lsiten/multica'`，在 fork 中整体跳过，避免重复发镜像与桌面产物 |
 
 ### 4.2 历史桌面产物快照（`v1.0.118`，24 个资产）
@@ -162,7 +162,7 @@ Git 面板只读。本地 MR 入口以及提交评审、批准、要求修改、
 | Linux | x86_64 / arm64 | `.AppImage`、`.deb`、`.rpm` |
 | 更新元数据 | — | `latest.yml`、`latest-mac.yml`、`latest-x64-mac.yml`、`latest-arm64.yml`、`latest-linux.yml`、`latest-linux-arm64.yml` |
 
-发布先调用同一提交的 `ci.yml` 并强制全量范围。`frontend` 和 `backend` 汇总检查通过、检出 SHA 校验一致后输出 `accepted_sha`，构建按该 SHA 检出。所有平台成功后，资产上传到 draft Release，再转为公开。上传失败保留可重试 draft，已公开版本的重复发布被拒绝。
+推送 tag 后，`fork-release.yml` 对同一提交调用一次全量 `ci.yml`，桌面和镜像通道共享验收结果。`frontend` 和 `backend` 汇总检查通过、检出 SHA 校验一致后输出 `accepted_sha`，构建按该 SHA 检出。所有平台成功后，资产上传到 draft Release，再转为公开。上传失败保留可重试 draft，已公开版本的重复发布被拒绝。
 
 现有 CI 的 `frontend-test` 已覆盖桌面包。本轮增加发布对该全量验收的依赖，并保留各平台打包检查。本地夹具验证 SHA 不匹配、验收不完整、tag、签名环境与发布资产边界，GitHub Actions 和真实安装升级仍需发布环境验收。
 
@@ -175,7 +175,7 @@ Git 面板只读。本地 MR 入口以及提交评审、批准、要求修改、
 ### 4.4 并发与重跑（fork 定制）
 
 - 并发组按 tag 隔离：`fork-desktop-release-${{ github.ref_name }}`，避免一个卡死的 run 阻塞后续所有发布。
-- 支持 `workflow_dispatch`（必须用 tag ref 派发），便于在不移动 tag 的情况下重跑。
+- 通过 `fork-release.yml` 的 `workflow_dispatch` 按 tag 选择桌面或镜像通道。镜像默认标签的发布失败时，重跑原 tag 推送触发的任务。
 - 历史记录中的 Release 保留集合为 `v1.0.118` / `v1.0.115` / `v1.0.114` + `v0.1.71` / `v0.1.70` / `v0.1.69`。
 
 ---
