@@ -67,10 +67,10 @@ func TestDaemonTokenReadCancellation(t *testing.T) {
 		want   int
 	}{
 		{"request and lookup cancelled", fmt.Errorf("lookup: %w", context.Canceled), true, 499},
-		{"independent lookup cancellation", context.Canceled, false, 401},
+		{"independent lookup cancellation", context.Canceled, false, http.StatusServiceUnavailable},
 		{"unknown token", pgx.ErrNoRows, false, 401},
 		{"unknown token with disconnect", pgx.ErrNoRows, true, 401},
-		{"lookup deadline with disconnect", context.DeadlineExceeded, true, 401},
+		{"lookup deadline with disconnect", context.DeadlineExceeded, true, http.StatusServiceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer
@@ -89,8 +89,8 @@ func TestDaemonTokenReadCancellation(t *testing.T) {
 				t.Fatal("failed token lookup reached the next handler")
 			}))
 			assertRequestCancellationStatus(t, guard.ServeHTTP, req.WithContext(ctx), tc.want)
-			if warned := strings.Contains(logs.String(), "daemon_auth: invalid PAT"); warned != (tc.want == http.StatusUnauthorized) {
-				t.Fatalf("invalid PAT warning = %t for status %d", warned, tc.want)
+			if warned := strings.Contains(logs.String(), "personal access token lookup unavailable"); warned != (tc.want == http.StatusServiceUnavailable) {
+				t.Fatalf("PAT lookup unavailable warning = %t for status %d", warned, tc.want)
 			}
 		})
 	}
