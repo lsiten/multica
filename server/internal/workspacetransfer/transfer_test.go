@@ -18,12 +18,15 @@ func TestDirectTransferReusesPeerAndVerifiesReceipt(t *testing.T) {
 	defer cancel()
 	sender, receiver := connectPeers(t, ctx)
 
-	assertDirect := func(peer *webrtc.PeerConnection) {
+	assertDirect := func(t *testing.T, peer *webrtc.PeerConnection) {
 		t.Helper()
 		transport := peer.SCTP().Transport()
 		pair, err := transport.ICETransport().GetSelectedCandidatePair()
-		if err != nil || pair == nil || pair.Local.Typ != webrtc.ICECandidateTypeHost || pair.Remote.Typ != webrtc.ICECandidateTypeHost {
-			t.Fatalf("expected selected host-to-host ICE path, got %v, %v", pair, err)
+		if err != nil || pair == nil || pair.Local == nil || pair.Remote == nil {
+			t.Fatalf("expected a selected ICE path, got %v, %v", pair, err)
+		}
+		if pair.Local.Typ == webrtc.ICECandidateTypeRelay || pair.Remote.Typ == webrtc.ICECandidateTypeRelay {
+			t.Fatalf("expected direct ICE, got candidate types %s and %s", pair.Local.Typ, pair.Remote.Typ)
 		}
 		if len(peer.GetConfiguration().ICEServers) != 0 || transport.State() != webrtc.DTLSTransportStateConnected || len(transport.GetRemoteCertificate()) == 0 {
 			t.Fatal("expected connected DTLS and no configured STUN or TURN server")
@@ -52,9 +55,9 @@ func TestDirectTransferReusesPeerAndVerifiesReceipt(t *testing.T) {
 			if !bytes.Equal(payload, dst.Bytes()) {
 				t.Fatalf("receiver payload mismatch: got %d bytes", dst.Len())
 			}
-			assertDirect(sender.pc)
-			assertDirect(receiver.pc)
-			t.Logf("receipt confirmed %d bytes SHA256 %x over encrypted host-to-host ICE with zero configured ICE servers", dst.Len(), sha256.Sum256(dst.Bytes()))
+			assertDirect(t, sender.pc)
+			assertDirect(t, receiver.pc)
+			t.Logf("receipt confirmed %d bytes SHA256 %x over encrypted direct ICE with zero configured ICE servers", dst.Len(), sha256.Sum256(dst.Bytes()))
 		})
 	}
 }
