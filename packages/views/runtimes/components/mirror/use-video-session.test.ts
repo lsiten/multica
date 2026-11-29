@@ -36,6 +36,7 @@ async function advancePlaybackClock(milliseconds: number): Promise<void> {
 
 it("tries the configured TLS relay when the first mirror transport fails", async () => {
   vi.useFakeTimers();
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
   const iceServers = [{
     urls: ["stun:relay.example.test:3478", "turn:relay.example.test:3478?transport=udp", "turns:relay.example.test:443?transport=tcp"],
     username: "viewer",
