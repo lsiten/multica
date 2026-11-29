@@ -190,7 +190,7 @@ it.each(["disk", "memory"] as const)("resumes a file staged in %s from its last 
   second.channel.drain();
   const file = await result;
   expect(first.close).toHaveBeenCalledOnce();
-  if (file) expect(Buffer.from(await file.arrayBuffer())).toEqual(contents);
+  if (file) expect(Buffer.from(await file.arrayBuffer()).equals(contents)).toBe(true);
   else expect(written.digest()).toEqual(checksum);
   expect(writable.close).toHaveBeenCalledTimes(staging === "disk" ? 1 : 0);
   expect(writable.abort).not.toHaveBeenCalled();
