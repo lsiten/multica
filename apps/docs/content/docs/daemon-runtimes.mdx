@@ -256,6 +256,8 @@ On the runtime detail page, open the actions menu and choose **Delete runtime**.
 
 Runtime screen mirroring is read-only. The viewer can select a physical or system display and watch live H.264 video; it cannot send pointer or keyboard input, request takeover, select an app window, or return control to a run.
 
+The mirror event history records when viewing starts and stops.
+
 If the runtime is producing frames but the first frame does not appear or playback stalls, the viewer requests a keyframe on the current connection. If the video still does not recover, it reconnects. A brief network interruption can recover on the same connection. If authorization renewal is temporarily unreachable, the viewer retries while the current grant is valid. Automatic quality changes require several consistent measurements. The viewer keeps playing the current video until the new quality produces its first frame. The screen picker refreshes the display list when opened and while it stays open.
 
 During a brief interruption in video playback, the viewer gives the current connection time to recover. If it recovers, the viewer requests a fresh keyframe on the same connection.

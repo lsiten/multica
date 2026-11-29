@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -87,45 +88,30 @@ func listMirrorViewerNotices(t *testing.T, runtimeID string) []mirrorViewerNotic
 	return got
 }
 
-func TestHandleDaemonMirrorViewerNotifiesOwnerOnTransitions(t *testing.T) {
+func TestHandleDaemonMirrorViewerKeepsInboxQuietWithLegacyPreference(t *testing.T) {
 	h := isolatedMirrorViewerHandler(t)
 	const daemonID = "mirror-viewer-daemon"
+	workspaceID := newMirrorNetworkTestWorkspace(t)
+	dbfx.Exec(t, `UPDATE workspace SET settings = '{"mirror_network":{"mode":"builtin","viewer_notifications_enabled":true}}'::jsonb WHERE id = $1`, workspaceID)
 	runtimeID := dbfx.Runtime(t, "Mirror Viewer Runtime", testutil.Cols{
-		"workspace_id": testWorkspaceID,
+		"workspace_id": workspaceID,
 		"owner_id":     testUserID,
 		"daemon_id":    daemonID,
 		"custom_name":  "Mirror Viewer Box",
 	})
 	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE details->>'runtime_id' = $1`, runtimeID)
-
-	eventsSeen := make(chan string, 2)
-	h.Bus.Subscribe(protocol.EventInboxNew, func(event events.Event) {
-		payload, ok := event.Payload.(map[string]any)
-		if !ok {
-			eventsSeen <- ""
-			return
-		}
-		switch item := payload["item"].(type) {
-		case InboxItemResponse:
-			eventsSeen <- item.Type
-		case map[string]any:
-			itemType, _ := item["type"].(string)
-			eventsSeen <- itemType
-		default:
-			eventsSeen <- ""
-		}
-	})
+	dbfx.Cleanup(t, `DELETE FROM runtime_mirror_event WHERE runtime_id = $1`, runtimeID)
 
 	identity := daemonws.ClientIdentity{
 		DaemonID:     daemonID,
-		WorkspaceID:  testWorkspaceID,
-		WorkspaceIDs: []string{testWorkspaceID},
+		WorkspaceID:  workspaceID,
+		WorkspaceIDs: []string{workspaceID},
 		RuntimeIDs:   []string{runtimeID},
 	}
 	connectMirrorViewerDaemon(t, h, identity)
 
 	payload := protocol.MirrorViewerPayload{
-		WorkspaceID: testWorkspaceID,
+		WorkspaceID: workspaceID,
 		RuntimeID:   runtimeID,
 		DaemonID:    daemonID,
 		Active:      true,
@@ -141,29 +127,18 @@ func TestHandleDaemonMirrorViewerNotifiesOwnerOnTransitions(t *testing.T) {
 		t.Fatalf("stop mirror viewer: %v", err)
 	}
 
-	notices := listMirrorViewerNotices(t, runtimeID)
-	if len(notices) != 2 {
-		t.Fatalf("notices = %v, want one started and one stopped", notices)
+	if notices := listMirrorViewerNotices(t, runtimeID); len(notices) != 0 {
+		t.Fatalf("viewing created inbox notices: %+v", notices)
 	}
-	want := []mirrorViewerNoticeRow{
-		{Type: protocol.InboxTypeRuntimeMirrorViewerStarted, RecipientID: testUserID, State: "started", RuntimeName: "Mirror Viewer Box"},
-		{Type: protocol.InboxTypeRuntimeMirrorViewerStopped, RecipientID: testUserID, State: "ended", RuntimeName: "Mirror Viewer Box"},
+	var history []string
+	if err := testPool.QueryRow(t.Context(), `
+		SELECT array_agg(event ORDER BY created_at, id)
+		FROM runtime_mirror_event WHERE runtime_id = $1
+	`, runtimeID).Scan(&history); err != nil {
+		t.Fatal(err)
 	}
-	for i := range want {
-		if notices[i] != want[i] {
-			t.Fatalf("notice %d = %+v, want %+v", i, notices[i], want[i])
-		}
-	}
-
-	for i := range want {
-		select {
-		case got := <-eventsSeen:
-			if got != want[i].Type {
-				t.Fatalf("event %d = %q, want %q", i, got, want[i].Type)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("mirror viewer inbox event was not published")
-		}
+	if !slices.Equal(history, []string{mirrorEventViewerStarted, mirrorEventViewerStopped}) {
+		t.Fatalf("viewing event history = %v", history)
 	}
 }
 
@@ -254,8 +229,8 @@ func TestHandleDaemonMirrorViewerInactiveClosesOnlyThatViewerSession(t *testing.
 		t.Fatalf("second viewer SDP = %q, want retained answer", answer.SDP)
 	}
 	notices := listMirrorViewerNotices(t, runtimeID)
-	if len(notices) != 1 || notices[0].Type != protocol.InboxTypeRuntimeMirrorViewerStarted {
-		t.Fatalf("notices after one viewer departed = %v, want only the first-viewer started notice", notices)
+	if len(notices) != 0 {
+		t.Fatalf("notices after one viewer departed = %v, want none by default", notices)
 	}
 }
 
@@ -314,8 +289,8 @@ func TestHandleDaemonMirrorDisconnectSendsStoppedNotice(t *testing.T) {
 	h.HandleDaemonMirrorDisconnect(context.Background(), identity)
 
 	notices := listMirrorViewerNotices(t, runtimeID)
-	if len(notices) != 2 || notices[1].Type != protocol.InboxTypeRuntimeMirrorViewerStopped {
-		t.Fatalf("notices after disconnect = %v, want started and stopped", notices)
+	if len(notices) != 0 {
+		t.Fatalf("notices after disconnect = %v, want none by default", notices)
 	}
 }
 

@@ -49,12 +49,6 @@ func (h *Handler) normalizeMirrorNetworkRequest(req updateMirrorNetworkRequest, 
 		TransportPolicy: transportPolicy,
 		Servers:         []mirror.StoredICEServer{},
 	}
-	if req.ViewerNotificationsEnabled != nil {
-		enabled := *req.ViewerNotificationsEnabled
-		next.ViewerNotificationsEnabled = &enabled
-	} else {
-		next.ViewerNotificationsEnabled = current.ViewerNotificationsEnabled
-	}
 	if req.Cloudflare != nil {
 		cloudflare, err := h.normalizeCloudflareRequest(req.Cloudflare, current.Cloudflare)
 		if err != nil {

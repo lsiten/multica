@@ -72,12 +72,21 @@ func TestListAndClearMirrorEvents(t *testing.T) {
 	}
 }
 
-func TestViewerNotificationsDefaultPersistsTrue(t *testing.T) {
+func TestMirrorNetworkIgnoresLegacyViewerNotificationPreference(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	h := mirrorNetworkTestHandler(t)
 	workspaceID := newMirrorNetworkTestWorkspace(t)
+
+	var defaults struct {
+		ViewerNotificationsEnabled bool `json:"viewer_notifications_enabled"`
+	}
+	testutil.Call(t, h.GetWorkspaceMirrorNetwork, mirrorNetworkRequest(workspaceID, http.MethodGet, nil)).
+		Want(http.StatusOK).JSON(&defaults)
+	if defaults.ViewerNotificationsEnabled {
+		t.Fatal("viewer_notifications_enabled = true without an opt-in")
+	}
 
 	// Explicit opt-out.
 	testutil.Call(t, h.UpdateWorkspaceMirrorNetwork,
@@ -97,7 +106,7 @@ func TestViewerNotificationsDefaultPersistsTrue(t *testing.T) {
 		t.Fatal("viewer_notifications_enabled = true, want false after opt-out")
 	}
 
-	// Re-enable.
+	// Older clients may still send the retired setting.
 	testutil.Call(t, h.UpdateWorkspaceMirrorNetwork,
 		mirrorNetworkRequest(workspaceID, http.MethodPatch, map[string]any{
 			"mode":                         "builtin",
@@ -110,7 +119,7 @@ func TestViewerNotificationsDefaultPersistsTrue(t *testing.T) {
 	testutil.Call(t, h.GetWorkspaceMirrorNetwork,
 		mirrorNetworkRequest(workspaceID, http.MethodGet, nil),
 	).Want(http.StatusOK).JSON(&enabled)
-	if !enabled.ViewerNotificationsEnabled {
-		t.Fatal("viewer_notifications_enabled = false, want true after opt-in")
+	if enabled.ViewerNotificationsEnabled {
+		t.Fatal("viewer_notifications_enabled = true after a legacy update")
 	}
 }

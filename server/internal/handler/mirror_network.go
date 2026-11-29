@@ -145,7 +145,7 @@ func (h *Handler) mirrorNetworkResponse(settings mirror.NetworkSettings, canMana
 		TURNConfigured:             h.mirrorNetworkConfigured(source, custom),
 		Mode:                       settings.Mode,
 		TransportPolicy:            h.mirrorNetworkTransportPolicy(settings),
-		ViewerNotificationsEnabled: settings.ViewerNotifications(),
+		ViewerNotificationsEnabled: false,
 		Cloudflare:                 cloudflare,
 		Builtin: mirrorBuiltinNetworkResponse{
 			Enabled:              h.cfg.MirrorBuiltinTURN.Enabled,

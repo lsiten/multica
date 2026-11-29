@@ -208,7 +208,7 @@ export const MirrorNetworkSettingsSchema = z.object({
   turn_configured: z.boolean().default(false),
   mode: z.enum(["builtin", "custom", "disabled"]).default("builtin"),
   transport_policy: z.enum(["all", "relay"]).default("all"),
-  viewer_notifications_enabled: z.boolean().default(true),
+  viewer_notifications_enabled: z.boolean().default(false),
   cloudflare: CloudflareMirrorNetworkSchema.default({
     enabled: false,
     available: false,
@@ -235,7 +235,7 @@ export const EMPTY_MIRROR_NETWORK_SETTINGS: MirrorNetworkSettings = {
   turn_configured: false,
   mode: "builtin",
   transport_policy: "all",
-  viewer_notifications_enabled: true,
+  viewer_notifications_enabled: false,
   cloudflare: {
     enabled: false,
     available: false,

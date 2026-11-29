@@ -10,7 +10,6 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { Switch } from "@multica/ui/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import {
   clientErrorMessage,
@@ -90,7 +89,6 @@ function MirrorNetworkPanel() {
   const [cloudflareKeyID, setCloudflareKeyID] = useState("");
   const [cloudflareAPIToken, setCloudflareAPIToken] = useState("");
   const [cloudflareSaving, setCloudflareSaving] = useState(false);
-  const [viewerNotifications, setViewerNotifications] = useState(true);
 
   // Re-seed the editor whenever the server state changes (initial load and
   // every successful save). Do not derive render state directly from the
@@ -102,11 +100,10 @@ function MirrorNetworkPanel() {
     setDrafts(settingsToDraft(settings));
     // Never prefill the stored key ID into the editable field: the saved
     // key is already shown as a badge above. Prefilling made every unrelated
-    // save (e.g. toggling notifications) resubmit the key and trip the
+    // save resubmit the key and trip the
     // server's eager Cloudflare validation. Leave the field for NEW input.
     setCloudflareKeyID("");
     setCloudflareAPIToken("");
-    setViewerNotifications(settings.viewer_notifications_enabled);
   }, [settings]);
 
   const readOnly = !settings || settings.locked || !settings.can_manage;
@@ -140,13 +137,11 @@ function MirrorNetworkPanel() {
           mode,
           transport_policy: transportPolicy,
           servers,
-          viewer_notifications_enabled: viewerNotifications,
         });
       } else {
         await update.mutateAsync({
           mode,
           transport_policy: transportPolicy,
-          viewer_notifications_enabled: viewerNotifications,
           cloudflare:
             cloudflareKeyID.trim() || cloudflareAPIToken
               ? {
@@ -372,7 +367,6 @@ function MirrorNetworkPanel() {
                       await update.mutateAsync({
                         mode,
                         transport_policy: transportPolicy,
-                        viewer_notifications_enabled: viewerNotifications,
                         cloudflare: { remove: true },
                       });
                       setCloudflareKeyID("");
@@ -542,25 +536,6 @@ function MirrorNetworkPanel() {
               disabled={readOnly}
               onChange={() => setMode("disabled")}
               aria-label={t(($) => $.mirror_network.modes.disabled_label)}
-            />
-          </SettingsRow>
-        </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection
-        title={t(($) => $.mirror_network.notifications_title)}
-        description={t(($) => $.mirror_network.notifications_description)}
-      >
-        <SettingsCard>
-          <SettingsRow
-            label={t(($) => $.mirror_network.notifications_inbox_label)}
-            description={t(($) => $.mirror_network.notifications_inbox_description)}
-          >
-            <Switch
-              checked={viewerNotifications}
-              disabled={readOnly}
-              onCheckedChange={setViewerNotifications}
-              aria-label={t(($) => $.mirror_network.notifications_inbox_label)}
             />
           </SettingsRow>
         </SettingsCard>

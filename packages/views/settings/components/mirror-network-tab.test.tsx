@@ -114,7 +114,6 @@ describe("MirrorNetworkTab", () => {
       expect(mockMutate).toHaveBeenCalledWith({
         mode: "builtin",
         transport_policy: "all",
-        viewer_notifications_enabled: true,
       }),
     );
   });
@@ -151,7 +150,6 @@ describe("MirrorNetworkTab", () => {
             credential: "secret",
           },
         ],
-        viewer_notifications_enabled: true,
       }),
     );
   });
@@ -199,21 +197,7 @@ describe("MirrorNetworkTab", () => {
           username: "viewer",
         },
       ],
-      viewer_notifications_enabled: true,
     });
-  });
-
-  it("saves the viewer notification preference", async () => {
-    render(<MirrorNetworkTab />, { wrapper: Wrapper });
-    fireEvent.click(screen.getByRole("switch", { name: "Inbox notifications" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() =>
-      expect(mockMutate).toHaveBeenCalledWith({
-        mode: "builtin",
-        transport_policy: "all",
-        viewer_notifications_enabled: false,
-      }),
-    );
   });
 
   it("saves the relay-only transport policy", async () => {
@@ -226,7 +210,6 @@ describe("MirrorNetworkTab", () => {
       expect(mockMutate).toHaveBeenCalledWith({
         mode: "builtin",
         transport_policy: "relay",
-        viewer_notifications_enabled: true,
       }),
     );
   });

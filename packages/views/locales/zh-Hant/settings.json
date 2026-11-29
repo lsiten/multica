@@ -3851,10 +3851,6 @@
     },
     "subtab_network": "網路",
     "subtab_log": "日誌",
-    "notifications_title": "通知",
-    "notifications_description": "管理螢幕映象產生的收件箱通知。",
-    "notifications_inbox_label": "收件箱通知",
-    "notifications_inbox_description": "儲存後，對觀看和遠端控制的開始、結束通知生效；已有通知保留。",
     "log": {
       "title": "映象日誌",
       "description": "最近的映象會話、應答、失敗和觀看活動。",
