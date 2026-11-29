@@ -272,7 +272,7 @@ In the App task preview, a confirmed playback interruption can trigger one autom
 
 In task previews on App, Web, and Desktop, a temporary failure to check the task leaves an active screen mirror connected while its viewing grant remains valid. A confirmed loss of access closes the preview.
 
-In the mirror diagnostics, a route of `relay` means the selected WebRTC connection uses TURN on the viewer or runtime side. A dash means the browser has not supplied enough information about the selected pair.
+In the mirror diagnostics, a route of `relay` means the selected WebRTC connection uses TURN on the viewer or runtime side. A dash means the browser has not supplied enough information about the selected pair. On an automatic reconnect, the viewer can try a configured TURN relay over TLS on port 443.
 
 Multica no longer creates virtual displays for agent work. Desktop actions run only through the pinned `agent-desktop` release. A task can use those tools only when it has an authenticated mirror source binding and the daemon advertises `agent-desktop-v1`. If the provider, graphical session, permissions, or pinned installation is unavailable, the task fails explicitly instead of starting another GUI implementation.
 

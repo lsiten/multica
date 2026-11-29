@@ -14,7 +14,7 @@ import type {
 } from "@multica/core/types";
 import { peerIceServers } from "./mirror-peer";
 import { waitForMirrorAnswer } from "./video-answer";
-import { gatherPeerIce } from "@multica/core/platform/peer-ice";
+import { gatherPeerIce, tlsRelayIceServers } from "@multica/core/platform/peer-ice";
 import { MirrorIceConfigUnavailable, readMirrorIceConfig, sendMirrorOfferWhenOnline } from "@multica/core/runtimes/mirror-signaling";
 import { MIRROR_DISCONNECT_FRAME_GRACE_MS, MIRROR_FIRST_FRAME_KEYFRAME_DELAY_MS } from "@multica/core/runtimes/mirror-video-stats";
 import { observeMirrorVideoStats } from "./video-stats";
@@ -84,6 +84,7 @@ export class MirrorVideoSession {
       readonly binding: MirrorSourceBinding;
       readonly taskId?: string;
       readonly videoProfile?: MirrorVideoProfile;
+      readonly preferTlsRelay?: boolean;
       readonly callbacks: MirrorVideoCallbacks;
     },
   ) {}
@@ -376,9 +377,11 @@ export class MirrorVideoSession {
       if (this.disposed) return;
       if (!ice || typeof RTCPeerConnection === "undefined")
         throw new MirrorVideoError("webrtc_unavailable");
+      const iceServers = peerIceServers(ice.iceServers);
+      const tlsRelay = this.options.preferTlsRelay ? tlsRelayIceServers(iceServers) : [];
       const peer = new RTCPeerConnection({
-        iceServers: peerIceServers(ice.iceServers),
-        iceTransportPolicy: ice.iceTransportPolicy === "relay" ? "relay" : "all",
+        iceServers: tlsRelay.length ? tlsRelay : iceServers,
+        iceTransportPolicy: tlsRelay.length || ice.iceTransportPolicy === "relay" ? "relay" : "all",
       });
       this.peer = peer;
       peer.addTransceiver("video", { direction: "recvonly" });

@@ -34,6 +34,44 @@ async function advancePlaybackClock(milliseconds: number): Promise<void> {
   await act(async () => { await vi.advanceTimersByTimeAsync(milliseconds); });
 }
 
+it("tries the configured TLS relay when the first mirror transport fails", async () => {
+  vi.useFakeTimers();
+  const iceServers = [{
+    urls: ["stun:relay.example.test:3478", "turn:relay.example.test:3478?transport=udp", "turns:relay.example.test:443?transport=tcp"],
+    username: "viewer",
+    credential: "short-lived-test-credential",
+  }];
+  const configurations: RTCConfiguration[] = [];
+  vi.stubGlobal("RTCPeerConnection", class extends Peer {
+    constructor(config: RTCConfiguration) {
+      super();
+      configurations.push(config);
+    }
+  });
+  const signaling = mirrorSignaling();
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => String(input).endsWith("/config")
+    ? Promise.resolve(Response.json({ ice_servers: iceServers, ice_transport_policy: "all", turn_configured: true }))
+    : signaling.respond(input, init));
+  setApiInstance(new ApiClient(scope.backendIdentity));
+
+  const { unmount } = renderHook(() => useVideoSession(scope, binding, 0));
+  await advancePlaybackClock(0);
+  const first = Peer.latest;
+  if (!first) throw new Error("Expected an initial mirror peer");
+  act(() => {
+    first.connectionState = "failed";
+    first.onconnectionstatechange?.();
+  });
+  await advancePlaybackClock(1_000);
+
+  expect(first.closed).toBe(true);
+  expect(configurations).toEqual([
+    { iceServers, iceTransportPolicy: "all" },
+    { iceServers: [{ ...iceServers[0], urls: ["turns:relay.example.test:443?transport=tcp"] }], iceTransportPolicy: "relay" },
+  ]);
+  unmount();
+});
+
 it.each(["send", "close"] as const)("handles %s during partial ICE gathering with a usable relay candidate", async (action) => {
   vi.useFakeTimers();
   vi.stubGlobal("RTCPeerConnection", class extends Peer { iceGatheringState = "gathering"; });

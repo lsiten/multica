@@ -4,6 +4,7 @@ import { onlineManager } from "@tanstack/react-query";
 import { z } from "zod";
 import type { MediaStream, RTCPeerConnection, RTCVideoViewProps } from "react-native-webrtc";
 import { parseVscreenVideoMetadata } from "@multica/core/api/vscreen-mirror";
+import { tlsRelayIceServers } from "@multica/core/platform/peer-ice";
 import { observeMirrorVideoStats } from "@multica/core/runtimes/mirror-video-stats";
 import { readMirrorIceConfig, sendMirrorOfferWhenOnline } from "@multica/core/runtimes/mirror-signaling";
 import type { VscreenViewerSession } from "@multica/core/types/vscreen";
@@ -118,8 +119,9 @@ function TaskDesktopStreamAttempt({ binding, taskId, accountId, label, isReconne
         }),
       ]);
       if (!ice || signal.aborted) return fail();
-      const icePolicy = ice.ice_transport_policy === "relay" ? "relay" : "all";
-      peer = new Peer({ iceServers: ice.ice_servers, iceTransportPolicy: icePolicy });
+      const tlsRelay = isReconnect ? tlsRelayIceServers(ice.ice_servers) : [];
+      const icePolicy = tlsRelay.length || ice.ice_transport_policy === "relay" ? "relay" : "all";
+      peer = new Peer({ iceServers: tlsRelay.length ? tlsRelay : ice.ice_servers, iceTransportPolicy: icePolicy });
       peer.addTransceiver("video", { direction: "recvonly" });
       const channel = peer.createDataChannel("mirror-metadata", { ordered: true });
       const monitor = new TaskMirrorLiveness({

@@ -71,12 +71,14 @@ export function useVideoSession(
   const hasBinding = binding !== null;
   useEffect(() => {
     let active = true;
+    const sameViewer = renderedIdentity.current === identity && renderedRetry.current === retry;
     const session = binding
       ? new MirrorVideoSession({
           api: getApi().vscreen(scope),
           binding,
           taskId,
           videoProfile,
+          preferTlsRelay: sameViewer && autoRetryAttempt.current % 2 === 1,
           callbacks: {
             statistics: (value) => {
               if (active) setStatistics(value);
@@ -113,7 +115,7 @@ export function useVideoSession(
         })
       : null;
     sessionRef.current = session;
-    if (renderedIdentity.current !== identity || renderedRetry.current !== retry) {
+    if (!sameViewer) {
       autoRetryAttempt.current = 0;
       setReconnecting(false);
       setRetryAttempt(0);

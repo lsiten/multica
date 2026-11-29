@@ -15,6 +15,15 @@ type PartialDescriptionWindow = {
 const RELAY_CANDIDATE_GRACE_MS = 1_000;
 const GATHERING_TIMEOUT_MS = 20_000;
 const candidateLine = /^a=candidate:\S+(?:[ \t]+\S+){5}[ \t]+typ[ \t]+(host|srflx|prflx|relay)(?=[ \t\r\n]|$)/gm;
+const tlsRelayOnHTTPSPort = /^turns:[^?]+:443(?:\?transport=tcp)?$/i;
+
+export function tlsRelayIceServers<T extends { readonly urls: string | readonly string[]; readonly username?: string; readonly credential?: string }>(servers: readonly T[]) {
+  return servers.flatMap(({ urls, ...server }) => {
+    if (!server.username || !server.credential) return [];
+    const relayUrls = (typeof urls === "string" ? [urls] : urls).filter((url) => tlsRelayOnHTTPSPort.test(url));
+    return relayUrls.length ? [{ ...server, urls: relayUrls }] : [];
+  });
+}
 
 export function gatherPeerIce(peer: IceGatheringPeer, signal: AbortSignal, options?: {
   readonly timeoutMs?: number;
