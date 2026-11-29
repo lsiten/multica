@@ -145,7 +145,7 @@ function SandboxPreview({ accountId, preview, label }: { readonly accountId: str
   return frame
     ? <>
         <img alt={label} className="max-h-full w-full object-contain" src={`data:image/png;base64,${frame.png}`} />
-        <time dateTime={frame.captured_at} className="absolute bottom-1 right-1 rounded bg-popover px-1 text-caption text-muted-foreground">
+        <time dateTime={frame.captured_at} className="absolute bottom-1 right-1 rounded-sm bg-popover px-1 text-caption text-muted-foreground">
           {t(($) => $.task_preview.screenshot_time, { time: new Intl.DateTimeFormat(i18n.resolvedLanguage, { timeStyle: "medium" }).format(new Date(frame.captured_at)) })}
         </time>
       </>

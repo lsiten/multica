@@ -64,7 +64,7 @@ function ReportDetails({ workspaceId, taskId, reportId, label, error }: {
         </li>)}
       </ol>}
       {result?.output && <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words">{result.output}</pre>}
-      {result?.screenshot && <img className="max-h-80 max-w-full rounded border object-contain" src={`data:image/png;base64,${result.screenshot}`}
+      {result?.screenshot && <img className="max-h-80 max-w-full rounded-sm border object-contain" src={`data:image/png;base64,${result.screenshot}`}
         alt={t(($) => $.sandbox_testing.report_screenshot)} />}
       {result?.report != null && <details>
         <summary className="cursor-pointer">JSON</summary>

@@ -287,15 +287,6 @@ func folderHandoffTestManifest(t *testing.T, source string) workspacefiles.Hando
 	return archive.Manifest()
 }
 
-func folderHandoffReceiveOffer(root, relative string, sdp protocol.MirrorSessionDescription, size int64, digest string) protocol.LocalReviewCommand {
-	return protocol.LocalReviewCommand{
-		ID: "download", ClaimToken: "target-claim", Action: protocol.WorkspaceFolderHandoffReceiveOffer,
-		WorkspaceID: "ws-leader", RuntimeID: "rt-target", ProjectResourceID: "target-project", ActorID: "actor",
-		Path: root, DirectoryRoot: root, Scope: "directory", RelativePath: relative,
-		WorkspaceTransferReceive: &protocol.WorkspaceTransferReceiveCommand{SDP: &sdp, Size: &size, SHA256: digest},
-	}
-}
-
 func folderHandoffSignalOnly(t *testing.T, result protocol.LocalReviewResult, content []byte) {
 	t.Helper()
 	encoded, err := json.Marshal(result)

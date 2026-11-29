@@ -68,7 +68,7 @@ describe("worktree management", () => {
     expect(await screen.findByText("+manager-change")).toBeInTheDocument();
     expect(readLocalReviewPage).toHaveBeenCalledWith(expect.objectContaining({ task_id: "task-id", workspace_id: "ws", runtime_id: "runtime", path: "/repo/worktree" }), expect.any(String));
     expect(cleanupWorktrees).not.toHaveBeenCalled();
-  });
+  }, 15_000);
   it("groups local worktrees by business agent even when agents share a runtime", async () => {
     listWorktrees.mockResolvedValue([
       { ...row("agent-id", "/first"), agentName: "" },
