@@ -80,7 +80,7 @@
     "install_description": "将在所选运行时下载并配置该组件。需要时会安装兼容的 Node.js。",
     "download_description": "将在所选运行时下载并配置该组件。",
     "start_description": "在所选运行时启动已安装的服务。",
-    "installing": "正在配置 {{dependency}}…",
+    "installing": "正在配置 {{dependency}}...",
     "install_failed": "设备环境配置失败，请重试。",
     "permissions": "打开权限设置",
     "xcode_required": "请在这台 Mac 上安装并初始化 Xcode。",
