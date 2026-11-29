@@ -272,7 +272,7 @@ Dans l’aperçu des tâches de l’application mobile, une interruption de la l
 
 Dans les aperçus de tâches sur mobile, sur le Web et dans Desktop, un échec temporaire de la vérification de la tâche laisse la diffusion en cours connectée tant que l’autorisation de visionnage reste valide. Une perte d’accès confirmée ferme l’aperçu.
 
-Dans le diagnostic du miroir, la valeur `relay` dans le champ Route indique que la connexion WebRTC sélectionnée utilise un relais TURN côté visualiseur ou côté runtime. Un tiret indique que le navigateur ne fournit pas encore assez d’informations sur la paire sélectionnée. Lors d’une reconnexion automatique, le visualiseur peut essayer un relais TURN configuré en TLS sur le port 443.
+Dans le diagnostic du miroir, la valeur `relay` dans le champ Route indique que la connexion WebRTC sélectionnée utilise un relais TURN côté visualiseur ou côté runtime. Un tiret indique que le navigateur ne fournit pas encore assez d’informations sur la paire sélectionnée. Lors d’une reconnexion automatique, le visualiseur peut essayer un relais TURN configuré en TLS sur le port 443. Sur le Web et dans l’application de bureau, la première connexion à Cloudflare utilise les ports STUN et TURN principaux. Une tentative ultérieure peut utiliser tous les ports.
 
 Multica ne crée plus d’écran virtuel pour les agents. Les actions de bureau passent uniquement par la version figée `agent-desktop`. Un agent ne reçoit ces outils que si l’exécution possède un rattachement de source miroir authentifié et que le daemon annonce `agent-desktop-v1`. Si le fournisseur, la session graphique, les autorisations ou l’installation à version figée sont indisponibles, l’exécution échoue explicitement au lieu de lancer une autre implémentation graphique.
 

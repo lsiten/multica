@@ -72,13 +72,14 @@ export function useVideoSession(
   useEffect(() => {
     let active = true;
     const sameViewer = renderedIdentity.current === identity && renderedRetry.current === retry;
+    const attempt = sameViewer ? autoRetryAttempt.current : 0;
     const session = binding
       ? new MirrorVideoSession({
           api: getApi().vscreen(scope),
           binding,
           taskId,
           videoProfile,
-          preferTlsRelay: sameViewer && autoRetryAttempt.current % 2 === 1,
+          iceAttempt: attempt === 0 && allowAutoRetry ? "first" : attempt % 2 === 1 ? "tls-relay" : "full",
           callbacks: {
             statistics: (value) => {
               if (active) setStatistics(value);

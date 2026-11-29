@@ -14,6 +14,32 @@ export function peerIceServers(servers: readonly MirrorICEServer[]): RTCIceServe
   }));
 }
 
+const cloudflarePrimaryStun = /^stun:stun\.cloudflare\.com:3478$/i;
+const cloudflarePrimaryTurn = /^turn:turn\.cloudflare\.com:3478(?:\?transport=udp)?$/i;
+const cloudflarePrimaryTls = /^turns:turn\.cloudflare\.com:443(?:\?transport=tcp)?$/i;
+const cloudflareAlternates = new Set([
+  "stun:stun.cloudflare.com:443",
+  "turn:turn.cloudflare.com:3478?transport=tcp",
+  "turn:turn.cloudflare.com:443?transport=udp",
+  "turn:turn.cloudflare.com:80?transport=tcp",
+  "turns:turn.cloudflare.com:5349?transport=tcp",
+]);
+
+// Leave alternate Cloudflare ports for a retry to reduce first-connection ICE checks.
+export function firstMirrorIceServers(servers: RTCIceServer[]): RTCIceServer[] {
+  const urls = (server: RTCIceServer) => Array.isArray(server.urls) ? server.urls : [server.urls];
+  const authenticatedUrls = servers.filter((server) => server.username && server.credential).flatMap(urls);
+  if (!servers.flatMap(urls).some((url) => cloudflarePrimaryStun.test(url)) ||
+      !authenticatedUrls.some((url) => cloudflarePrimaryTurn.test(url)) ||
+      !authenticatedUrls.some((url) => cloudflarePrimaryTls.test(url))) return servers;
+  return servers.flatMap((server) => {
+    const original = urls(server);
+    const preferred = original.filter((url) => !cloudflareAlternates.has(url.toLowerCase()));
+    if (preferred.length === original.length) return [server];
+    return preferred.length ? [{ ...server, urls: preferred }] : [];
+  });
+}
+
 // Time to keep gathering after the first relay candidate. Cloudflare TURN
 // returns a relay candidate within ~1s, but waiting for gathering to reach
 // "complete" also waits on blocked UDP TURN components to exhaust their

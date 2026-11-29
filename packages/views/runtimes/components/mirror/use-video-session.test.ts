@@ -34,14 +34,23 @@ async function advancePlaybackClock(milliseconds: number): Promise<void> {
   await act(async () => { await vi.advanceTimersByTimeAsync(milliseconds); });
 }
 
-it("tries the configured TLS relay when the first mirror transport fails", async () => {
+it.each([
+  { provider: "Cloudflare", policy: "all", usePrimary: true },
+  { provider: "Cloudflare", policy: "relay", usePrimary: false },
+  { provider: "custom", policy: "all", usePrimary: false },
+] as const)("uses the expected first and recovery routes for $provider TURN with policy $policy", async ({ provider, policy, usePrimary }) => {
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0.5);
+  const turnHost = provider === "Cloudflare" ? "turn.cloudflare.com" : "turn.example.test";
+  const stunHost = provider === "Cloudflare" ? "stun.cloudflare.com" : "stun.example.test";
+  const tlsRelay = `turns:${turnHost}:443?transport=tcp`;
+  const primary = [`stun:${stunHost}:3478`, `turn:${turnHost}:3478?transport=udp`, tlsRelay];
   const iceServers = [{
-    urls: ["stun:relay.example.test:3478", "turn:relay.example.test:3478?transport=udp", "turns:relay.example.test:443?transport=tcp"],
+    urls: [...primary, `stun:${stunHost}:443`, `turn:${turnHost}:3478?transport=tcp`, `turns:${turnHost}:5349?transport=tcp`,
+      `turn:${turnHost}:443?transport=udp`, `turn:${turnHost}:80?transport=tcp`],
     username: "viewer",
     credential: "short-lived-test-credential",
-  }];
+  }, { urls: ["stun:extra.example.test:3478"] }];
   const configurations: RTCConfiguration[] = [];
   vi.stubGlobal("RTCPeerConnection", class extends Peer {
     constructor(config: RTCConfiguration) {
@@ -51,7 +60,7 @@ it("tries the configured TLS relay when the first mirror transport fails", async
   });
   const signaling = mirrorSignaling();
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => String(input).endsWith("/config")
-    ? Promise.resolve(Response.json({ ice_servers: iceServers, ice_transport_policy: "all", turn_configured: true }))
+    ? Promise.resolve(Response.json({ ice_servers: iceServers, ice_transport_policy: policy, turn_configured: true }))
     : signaling.respond(input, init));
   setApiInstance(new ApiClient(scope.backendIdentity));
 
@@ -64,11 +73,23 @@ it("tries the configured TLS relay when the first mirror transport fails", async
     first.onconnectionstatechange?.();
   });
   await advancePlaybackClock(1_000);
+  const second = Peer.latest;
+  if (!second || second === first) throw new Error("Expected a replacement mirror peer");
+  act(() => {
+    second.connectionState = "failed";
+    second.onconnectionstatechange?.();
+  });
+  await advancePlaybackClock(2_000);
 
   expect(first.closed).toBe(true);
+  expect(second.closed).toBe(true);
   expect(configurations).toEqual([
-    { iceServers, iceTransportPolicy: "all" },
-    { iceServers: [{ ...iceServers[0], urls: ["turns:relay.example.test:443?transport=tcp"] }], iceTransportPolicy: "relay" },
+    {
+      iceServers: usePrimary ? [{ ...iceServers[0], urls: primary }, iceServers[1]] : iceServers,
+      iceTransportPolicy: policy,
+    },
+    { iceServers: [{ ...iceServers[0], urls: [tlsRelay] }], iceTransportPolicy: "relay" },
+    { iceServers, iceTransportPolicy: policy },
   ]);
   unmount();
 });
