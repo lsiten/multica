@@ -84,6 +84,7 @@ vi.mock("fs/promises", () => ({
     return JSON.stringify({ server_url: "https://review.invalid" });
   }),
   writeFile: vi.fn(),
+  rename: vi.fn(),
   mkdir: vi.fn(),
   rm: vi.fn(),
   open: vi.fn(),
