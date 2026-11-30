@@ -49,6 +49,7 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	"workspace-handoffs/{id}":          func(f *privateRouteFixture, caller string) string { return f.handoffReceipt(caller, false) },
 	"git-handoffs/{id}":                func(f *privateRouteFixture, caller string) string { return f.handoffReceipt(caller, true) },
 	"projects/{id}":                    func(f *privateRouteFixture, _ string) string { return f.projectID },
+	"delivery/{batchId}":               func(f *privateRouteFixture, _ string) string { return f.deliveryBatch() },
 	"resources/{resourceId}":           func(f *privateRouteFixture, _ string) string { return f.projectResource() },
 	"issue-views/{id}":                 func(f *privateRouteFixture, _ string) string { return f.projectView() },
 	"issues/{id}":                      func(f *privateRouteFixture, _ string) string { return f.issue() },
@@ -357,6 +358,18 @@ func (f *privateRouteFixture) webhookDelivery() string {
 			"workspace_id": f.fx.WorkspaceID, "autopilot_id": f.autopilot(), "trigger_id": f.autopilotTrigger(),
 			"provider": "generic", "status": "failed", "raw_body": dbfx.Raw(`'\x7b7d'::bytea`),
 		})
+	})
+}
+
+func (f *privateRouteFixture) deliveryBatch() string {
+	return f.once("deliveryBatch", func() string {
+		batchID := uuid.NewString()
+		f.fx.InsertNoID(f.t, "project_delivery_revision", dbfx.Cols{
+			"workspace_id": f.fx.WorkspaceID, "project_id": f.projectID, "batch_id": batchID,
+			"revision": 1, "title": "Private delivery batch", "due_date": "2030-01-01",
+			"state": "open", "scope": "[]", "reason": "", "changed_by": f.shared.insiderID,
+		}, "batch_id = $1", batchID)
+		return batchID
 	})
 }
 
