@@ -43,6 +43,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"jev_decision_log":                   workspaceDelete,
 	"human_request":                      workspaceDelete,
 	"project_supervision":                workspaceDelete,
+	"project_delivery_revision":          workspaceDelete,
 	"requirement":                        workspaceDelete,
 	"agent_identity":                     workspaceDelete,
 	"agent_runtime":                      workspaceDelete,
