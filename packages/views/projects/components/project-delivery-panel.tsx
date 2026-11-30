@@ -201,7 +201,7 @@ function DeliveryHistoryDialog({ projectId, batch, requirements, onClose }: {
   const refs = new Map(requirements.map(item => [item.id, item]));
   const revisions = query.data?.pages.flatMap(page => page.revisions) ?? [];
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+    <DialogContent className="max-h-[90%] overflow-y-auto sm:max-w-xl">
       <DialogHeader><DialogTitle>{t(($) => $.delivery.history)}</DialogTitle></DialogHeader>
       {query.isPending && <p role="status" className="text-caption">{t(($) => $.delivery.loading)}</p>}
       {query.isError && <div role="alert" className="space-x-2 text-caption">

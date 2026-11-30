@@ -40,7 +40,7 @@ export function DeliveryEditDialog({ projectId, batch, complete = false, require
   function remove(id: string) { setScope(current => current.filter(item => item.issue_id !== id)); }
 
   return <Dialog open onOpenChange={open => { if (!open && !save.isPending) onClose(); }}>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+    <DialogContent className="max-h-[90%] overflow-y-auto sm:max-w-2xl">
       <DialogHeader>
         <DialogTitle>{complete ? t(($) => $.delivery.complete) : batch ? t(($) => $.delivery.edit) : t(($) => $.delivery.create)}</DialogTitle>
         <DialogDescription>{t(($) => $.delivery.readiness, { accepted: required.length - remaining, total: required.length })}</DialogDescription>
@@ -129,7 +129,7 @@ export function DeliveryMoveDialog({ projectId, batch, candidates, requirements,
   const remainder = batch.scope.filter(item => item.required && item.issue_id !== issueId);
   const accepted = new Set(requirements.filter(item => item.phase === "accepted").map(item => item.id));
   return <Dialog open onOpenChange={open => { if (!open && !move.isPending) onClose(); }}>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto">
+    <DialogContent className="max-h-[90%] overflow-y-auto">
       <DialogHeader>
         <DialogTitle>{t(($) => $.delivery.move)}</DialogTitle>
         <DialogDescription>{t(($) => $.delivery.readiness, { accepted: remainder.filter(item => accepted.has(item.issue_id)).length, total: remainder.length })}</DialogDescription>
