@@ -116,9 +116,10 @@ func (q *Queries) HasOpenIssueBlockers(ctx context.Context, arg HasOpenIssueBloc
 }
 
 const listIssueBlockers = `-- name: ListIssueBlockers :many
-SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
- (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed'))) AS closed
+SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,COALESCE(m.requires_delivery,false)::boolean AS requires_delivery,
+ (NOT issue_blocker_is_open(i.workspace_id,i.status,COALESCE(m.requires_delivery,false)))::boolean AS closed
 FROM effective_issue_blocker b JOIN issue i ON i.id=b.blocker_issue_id AND i.workspace_id=b.workspace_id
+LEFT JOIN issue_blocker m ON m.workspace_id=b.workspace_id AND m.issue_id=b.issue_id AND m.blocker_issue_id=b.blocker_issue_id
 LEFT JOIN project p ON p.id=i.project_id AND p.workspace_id=i.workspace_id
 WHERE b.workspace_id = $1 AND b.issue_id=ANY($2::uuid[])
 ORDER BY b.issue_id,b.via,i.number
@@ -130,15 +131,16 @@ type ListIssueBlockersParams struct {
 }
 
 type ListIssueBlockersRow struct {
-	IssueID   pgtype.UUID `json:"issue_id"`
-	ID        pgtype.UUID `json:"id"`
-	Number    int32       `json:"number"`
-	Title     string      `json:"title"`
-	Status    string      `json:"status"`
-	ProjectID pgtype.UUID `json:"project_id"`
-	Private   bool        `json:"private"`
-	Via       string      `json:"via"`
-	Closed    pgtype.Bool `json:"closed"`
+	IssueID          pgtype.UUID `json:"issue_id"`
+	ID               pgtype.UUID `json:"id"`
+	Number           int32       `json:"number"`
+	Title            string      `json:"title"`
+	Status           string      `json:"status"`
+	ProjectID        pgtype.UUID `json:"project_id"`
+	Private          bool        `json:"private"`
+	Via              string      `json:"via"`
+	RequiresDelivery bool        `json:"requires_delivery"`
+	Closed           bool        `json:"closed"`
 }
 
 func (q *Queries) ListIssueBlockers(ctx context.Context, arg ListIssueBlockersParams) ([]ListIssueBlockersRow, error) {
@@ -159,6 +161,7 @@ func (q *Queries) ListIssueBlockers(ctx context.Context, arg ListIssueBlockersPa
 			&i.ProjectID,
 			&i.Private,
 			&i.Via,
+			&i.RequiresDelivery,
 			&i.Closed,
 		); err != nil {
 			return nil, err
@@ -172,9 +175,10 @@ func (q *Queries) ListIssueBlockers(ctx context.Context, arg ListIssueBlockersPa
 }
 
 const listIssueDependents = `-- name: ListIssueDependents :many
-SELECT i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
+SELECT i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,COALESCE(m.requires_delivery,false)::boolean AS requires_delivery,
  (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed'))) AS closed
 FROM effective_issue_blocker b JOIN issue i ON i.id=b.issue_id AND i.workspace_id=b.workspace_id
+LEFT JOIN issue_blocker m ON m.workspace_id=b.workspace_id AND m.issue_id=b.issue_id AND m.blocker_issue_id=b.blocker_issue_id
 LEFT JOIN project p ON p.id=i.project_id AND p.workspace_id=i.workspace_id
 WHERE b.workspace_id = $1 AND b.blocker_issue_id = $2
 ORDER BY b.via,i.number
@@ -186,14 +190,15 @@ type ListIssueDependentsParams struct {
 }
 
 type ListIssueDependentsRow struct {
-	ID        pgtype.UUID `json:"id"`
-	Number    int32       `json:"number"`
-	Title     string      `json:"title"`
-	Status    string      `json:"status"`
-	ProjectID pgtype.UUID `json:"project_id"`
-	Private   bool        `json:"private"`
-	Via       string      `json:"via"`
-	Closed    pgtype.Bool `json:"closed"`
+	ID               pgtype.UUID `json:"id"`
+	Number           int32       `json:"number"`
+	Title            string      `json:"title"`
+	Status           string      `json:"status"`
+	ProjectID        pgtype.UUID `json:"project_id"`
+	Private          bool        `json:"private"`
+	Via              string      `json:"via"`
+	RequiresDelivery bool        `json:"requires_delivery"`
+	Closed           pgtype.Bool `json:"closed"`
 }
 
 // The reverse of ListIssueBlockers: the issues that wait on one issue.
@@ -214,6 +219,7 @@ func (q *Queries) ListIssueDependents(ctx context.Context, arg ListIssueDependen
 			&i.ProjectID,
 			&i.Private,
 			&i.Via,
+			&i.RequiresDelivery,
 			&i.Closed,
 		); err != nil {
 			return nil, err
@@ -264,5 +270,31 @@ type RemoveIssueBlockerParams struct {
 
 func (q *Queries) RemoveIssueBlocker(ctx context.Context, arg RemoveIssueBlockerParams) error {
 	_, err := q.db.Exec(ctx, removeIssueBlocker, arg.WorkspaceID, arg.IssueID, arg.BlockerIssueID)
+	return err
+}
+
+const requireIssueBlockerDelivery = `-- name: RequireIssueBlockerDelivery :exec
+INSERT INTO issue_blocker(workspace_id,issue_id,blocker_issue_id,created_by_type,created_by_id,requires_delivery)
+VALUES($1,$2,$3,$4,$5,true)
+ON CONFLICT (workspace_id,issue_id,blocker_issue_id) DO UPDATE SET requires_delivery=true
+WHERE NOT issue_blocker.requires_delivery
+`
+
+type RequireIssueBlockerDeliveryParams struct {
+	WorkspaceID    pgtype.UUID `json:"workspace_id"`
+	IssueID        pgtype.UUID `json:"issue_id"`
+	BlockerIssueID pgtype.UUID `json:"blocker_issue_id"`
+	CreatedByType  string      `json:"created_by_type"`
+	CreatedByID    pgtype.UUID `json:"created_by_id"`
+}
+
+func (q *Queries) RequireIssueBlockerDelivery(ctx context.Context, arg RequireIssueBlockerDeliveryParams) error {
+	_, err := q.db.Exec(ctx, requireIssueBlockerDelivery,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.BlockerIssueID,
+		arg.CreatedByType,
+		arg.CreatedByID,
+	)
 	return err
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AgentTaskSchema,
   IssueSchema,
+  RequirementSchema,
   AppConfigSchema,
   WecomInstallationSchema,
   ListWecomInstallationsResponseSchema,
@@ -2663,5 +2664,20 @@ describe("Issue requester compatibility", () => {
     expect(IssueSchema.parse({ ...baseIssue, requester_id: null }).requester_id).toBeNull();
     expect(IssueSchema.parse({ ...baseIssue, requester_id: "member" }).requester_id).toBe("member");
     expect(IssueSchema.parse({ ...baseIssue, requester_id: 42 }).requester_id).toBeUndefined();
+  });
+});
+
+describe("requirement lifecycle response", () => {
+  it("retains the confirmed baseline when optional review fields are malformed", () => {
+    const result = RequirementSchema.parse({
+      issue_id: "issue-1",
+      lifecycle_status: "confirmed",
+      confirmed_revision: 2,
+      active_review: { id: "invalid", expires_at: "yesterday" },
+      accepted_revision: "2",
+    });
+    expect(result).toMatchObject({ confirmed_revision: 2, unconfirmed_change: false });
+    expect(result.active_review).toBeUndefined();
+    expect(result.accepted_revision).toBeUndefined();
   });
 });

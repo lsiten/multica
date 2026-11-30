@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -79,6 +81,7 @@ type IssueRunTrigger struct {
 	Source          RunEnqueueSource
 	WorkflowHandoff bool
 	DeclineReason   dispatch.ReasonCode
+	CoalescedTaskID pgtype.UUID
 }
 
 func declineRun(reason dispatch.ReasonCode) (IssueRunTrigger, bool) {
@@ -185,8 +188,11 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 		}
 		// A step entered under the agent's own run queues behind it; one
 		// already queued covers the new step too.
-		if (source == RunSourceStatus || in.EnteredHandoffStep) && s.hasPendingRun(ctx, issue.ID, issue.AssigneeID) {
-			return declineRun(dispatch.ReasonCoalesced)
+		if source == RunSourceStatus || in.EnteredHandoffStep {
+			pending, matched := s.pendingIssueTriggerRun(ctx, issue.ID, issue.AssigneeID)
+			if matched {
+				return IssueRunTrigger{DeclineReason: dispatch.ReasonCoalesced, CoalescedTaskID: pending}, false
+			}
 		}
 		return IssueRunTrigger{
 			IssueID:      issue.ID,
@@ -226,8 +232,10 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 		if source == RunSourceStatus && probe.IsSelfLoop != nil && probe.IsSelfLoop(squad.LeaderID) {
 			return declineRun(dispatch.ReasonAlreadyActive)
 		}
-		if source == RunSourceStatus && s.hasPendingRun(ctx, issue.ID, squad.LeaderID) {
-			return declineRun(dispatch.ReasonCoalesced)
+		if source == RunSourceStatus {
+			if _, matched := s.pendingIssueTriggerRun(ctx, issue.ID, squad.LeaderID); matched {
+				return declineRun(dispatch.ReasonCoalesced)
+			}
 		}
 		return IssueRunTrigger{
 			IssueID:         issue.ID,
@@ -240,19 +248,11 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 	return IssueRunTrigger{}, false
 }
 
-// hasPendingRun reports whether the agent already holds a queued or dispatched
-// task for the issue (the (issue_id, agent_id) unique-index slot). Errors fail
-// closed to "pending" so preview never over-promises a run.
-func (s *IssueService) hasPendingRun(ctx context.Context, issueID, agentID pgtype.UUID) bool {
-	pending, err := s.Queries.HasPendingTaskForIssueAndAgent(ctx, db.HasPendingTaskForIssueAndAgentParams{
-		IssueID: issueID,
-		AgentID: agentID,
-		// Key dedup on the reviewed head so a pending run against an old HEAD
-		// does not shadow a request after HEAD advanced (TEN-356).
+// A failed lookup still suppresses a duplicate enqueue, but supplies no receipt evidence.
+func (s *IssueService) pendingIssueTriggerRun(ctx context.Context, issueID, agentID pgtype.UUID) (pgtype.UUID, bool) {
+	run, err := s.Queries.FindPendingIssueTriggerRun(ctx, db.FindPendingIssueTriggerRunParams{
+		IssueID: issueID, AgentID: agentID,
 		HeadSha: headShaText(s.TaskService.ResolveIssueReviewSHA(ctx, issueID)),
 	})
-	if err != nil {
-		return true
-	}
-	return pending
+	return run, !errors.Is(err, pgx.ErrNoRows)
 }

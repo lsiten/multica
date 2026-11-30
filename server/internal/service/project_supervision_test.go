@@ -504,3 +504,52 @@ func TestProjectSupervisionBoundsRetryAndRepeatedReview(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectSupervisionReusesPendingDecisionAcrossChecks(t *testing.T) {
+	f, supervision, project, lead := supervisionFixture(t)
+	ctx := auth.WithTrustedInternalTaskActor(t.Context())
+	policy, err := f.q.GetProjectSupervision(ctx, db.GetProjectSupervisionParams{WorkspaceID: project.WorkspaceID, ProjectID: project.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectID, wsID := util.UUIDToString(project.ID), util.UUIDToString(project.WorkspaceID)
+	agent, err := f.q.GetAgent(ctx, parseTestUUID(t, lead))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := json.Marshal(ProjectCoordinationContext{
+		Type: ProjectSupervisionContextType, ProjectID: projectID, WorkspaceID: wsID,
+		RequesterID: f.UserID, PolicyRevision: policy.Revision,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newSource := func() db.AgentTaskQueue {
+		t.Helper()
+		id := f.Task(t, lead, testutil.Cols{
+			"runtime_id": util.UUIDToString(agent.RuntimeID), "status": "running", "context": string(scope),
+			"originator_user_id": f.UserID, "accountable_user_id": f.UserID,
+		})
+		f.Cleanup(t, "DELETE FROM human_request WHERE source_task_id=$1", id)
+		source, err := f.q.GetAgentTask(ctx, parseTestUUID(t, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return source
+	}
+	input := HumanRequestInput{Key: "delivery-42-decision", Kind: "confirmation",
+		Title: "Confirm replacement prerequisite", ActionLabel: "Confirm replacement", Next: "Resume the delivery"}
+	first, err := supervision.Tasks.CreateHumanRequest(ctx, newSource(), project.WorkspaceID, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Exec(t, "UPDATE agent_task_queue SET status='completed' WHERE id=$1", first.SourceTaskID)
+	input.Impact = "The replacement now unblocks a second task."
+	second, err := supervision.Tasks.CreateHumanRequest(ctx, newSource(), project.WorkspaceID, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.ID != first.ID || second.Revision != first.Revision+1 {
+		t.Fatalf("a second check failed to update the existing card: first=%+v second=%+v", first, second)
+	}
+}

@@ -38,7 +38,7 @@ Read the invariants below, then open the reference(s) your task actually needs
 | `references/projects.md` | Projects and their durable resources (`github_repo`, `local_directory`, worktree mode); project workflows — status columns, handoffs, a `[Project workflow]` block in your prompt, reading or changing a workflow (`multica workflow`, `multica project workflow`) |
 | `references/runtimes.md` | Runtimes, daemons, `repo checkout`, and the task CLI boundary |
 | `references/chat.md` | Chat: reading the current conversation (`chat history`, `chat thread [id]`), sending a message (`chat send`, with @-mentions in a group chat), and group chat — creating a (standalone or project-bound) group and managing its participants |
-| `references/requirements.md` | The requirement dimension: a `kind=requirement` issue, its requirement document, and the confirm/change lifecycle the agent drives with human-request cards |
+| `references/requirements.md` | Requirement documents, confirmation, breakdown, acceptance, and opt-in Jev progress advice |
 | `references/sub-issues.md` | Sub-issues: whether to split an issue at all, `todo` vs `backlog` children, serial chains, stages and the parent wakeups they drive |
 | `references/environments.md` | Local environments in the issue sidebar: writing `.multica/environments.toml`, `multica env start` / `stop` / `list`, detected servers |
 | `references/skill-import.md` | Importing a skill into this workspace from a URL or a local archive; editing a workspace skill's content without overwriting someone else's save (`--base-revision`) |

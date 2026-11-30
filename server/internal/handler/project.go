@@ -1012,6 +1012,12 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to delete project")
 		return
 	}
+	if err := qtx.DeleteProjectDeliveryBatches(r.Context(), db.DeleteProjectDeliveryBatchesParams{
+		ProjectID: project.ID, WorkspaceID: project.WorkspaceID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete project delivery batches")
+		return
+	}
 	if err := qtx.DeleteProjectSupervision(r.Context(), db.DeleteProjectSupervisionParams{ProjectID: project.ID, WorkspaceID: project.WorkspaceID}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete project supervision")
 		return

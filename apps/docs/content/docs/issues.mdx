@@ -149,6 +149,18 @@ Creating a sub-issue from a parent prefills its project and, when set, its assig
 
 Sub-issues can be given a **stage** to advance in batches — 1, 2, 3. A later stage automatically waits for every sub-issue in all earlier stages to reach `done` or `cancelled`: sub-issues created in `todo` start automatically once earlier stages finish, while sub-issues parked in `backlog` stay parked and wake the parent's assignee to review and promote them. The parent is also woken when every sub-issue closes (sub-issues without a stage count as one batch and notify once when they all finish). See [Relations](#relations) and [Issue wakeups](/issue-wakeups) for the full rules.
 
+### Review a requirement
+
+Choose **Requirement** in the create form and assign an agent to prepare the review. On the requirement page, select **Submit for review**. The card identifies the version being reviewed and the member who can decide.
+
+After confirmation, editing the document creates a draft while the approved version remains the delivery baseline. A change review shows the document diff and affected tasks. Confirm the selected action after checking its consequences. If the draft or affected tasks changed, submit a new review.
+
+When the delivery tasks finish, choose **Request acceptance** to review the results and deliverables. Acceptance is recorded for the approved version.
+
+From an approved requirement, choose **Request breakdown**. The agent prepares a card with the proposed tasks, owners, deliverables, acceptance conditions, and prerequisites. Select the tasks to create and edit their titles, deliverables, or acceptance conditions before confirming. Existing same-title tasks are linked for review. Start only selected agent-owned tasks. Dependencies from the plan require delivered results. The card links to the created tasks.
+
+Acceptance applies to the reviewed requirement and the current delivery evidence. If a delivery task is reopened, changed, or receives new output, request acceptance again. The new card marks checks whose evidence changed.
+
 ## Views and display settings [#switch-views]
 
 The Issues page offers five layouts — list, board, table, Gantt, and swimlane — filterable by status, assignee, project, and other properties. They all show the same issues.
@@ -212,6 +224,8 @@ The issue moves to `cancelled` and remembers its original:
 - To undo a mistake, click **Not a duplicate** on the banner; the issue goes back to `todo`. Changing the status to anything other than `cancelled` also removes the mark.
 
 The relation is one level deep: an issue that is itself a duplicate cannot be an original, and an issue that already has duplicates cannot be marked as a duplicate. If a project's workflow has no `cancelled`, the menu does not offer it.
+
+In the prerequisite picker, enable **Require completed delivery** when the downstream task needs a result. Cancelling or closing that prerequisite without delivery leaves the downstream task blocked. Use **Replace prerequisite** to select a replacement in one edit, or explicitly remove the dependency.
 
 ## Delete an issue
 

@@ -18,6 +18,18 @@ export interface HumanRequestPayload {
   details?: string;
   /** Direct sub-issues selected by a requirement change-review card. */
   affected_issue_ids?: string[];
+  affected_scope?: "none" | "selected" | "all";
+  acceptance_checks?: Array<{ label: string; evidence: string; issue_ids: string[]; needs_recheck?: boolean }>;
+  requirement_plan?: Array<{
+    key: string; title: string; deliverable: string; acceptance: string;
+    owner: "agent" | "member" | "unassigned";
+    depends_on: string[]; existing_issue_id?: string;
+  }>;
+  requirement_review?: {
+    revision: number;
+    base_revision?: number;
+    targets?: Array<{ id: string; number: number; title: string; status: string; run_id?: string; attachments?: number }>;
+  };
   response_mode?: "card_only" | "chat_or_card";
   purpose?: "desktop_approval";
 }
@@ -26,6 +38,7 @@ export interface HumanRequestAnswer {
   revision: number;
   decision: "approve" | "reject" | "choice" | "input" | "completed";
   answer?: string;
+  created_issue_ids?: string[];
 }
 
 export interface HumanRequest {

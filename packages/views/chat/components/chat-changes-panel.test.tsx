@@ -40,6 +40,15 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("workspace Git panel", () => {
+  it("allows retrying branch discovery in place after a runtime error", async () => {
+    pages.readGitBranches.mockRejectedValueOnce(new Error("directory runtime is offline"));
+    renderWithI18n(panel());
+    fireEvent.click(await screen.findByRole("button", { name: "Branch diff" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The runtime is offline");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByRole("option", { name: "release" })).toBeInTheDocument();
+  });
+
   it("refreshes working status after an affected file mutation without reading another workspace or patch", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const other = { ...request, workspace_id: "other-workspace" };

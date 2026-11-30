@@ -16,6 +16,8 @@
     "./attachments": "./attachments/index.ts",
     "./attachments/deliverables": "./attachments/deliverables.ts",
     "./attachments/image-sequence": "./attachments/image-sequence.ts",
+    "./api/project-delivery": "./api/project-delivery.ts",
+    "./projects/delivery": "./projects/delivery.ts",
     "./api": "./api/index.ts",
     "./appearance": "./appearance/index.ts",
     "./appearance/theme-store": "./appearance/theme-store.ts",

@@ -84,6 +84,7 @@ import { useInboxSelectionStore, type InboxTransitionDirection } from "@multica/
 import { useReducedMotion } from "@multica/core/appearance";
 import { PropRow } from "../../common/prop-row";
 import { useIsGuest } from "@multica/core/permissions";
+import { WorkflowHandoffReceipt } from "../../workflows/workflow-handoff-receipt";
 import { TimelineHandoff } from "../../workflows/timeline-handoff";
 import { PropertyIcon } from "../../common/property-icon";
 import type { Attachment, InboxItem, Issue, IssueProperty, IssueStatus, IssueStatusCategory, IssuePriority, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
@@ -127,6 +128,7 @@ import { ThreadMinimap, type ThreadMinimapThread } from "./thread-minimap";
 import { collectThreadParticipants, collectThreadReplies, deriveThreadResolution } from "./thread-utils";
 import { IssueAgentHeaderChip } from "./issue-agent-header-chip";
 import { RequirementBadge } from "./requirement-badge";
+import { RequirementOverview } from "./requirement-overview";
 import { IssuePresenceHeaderChip } from "./issue-presence-header-chip";
 import { ExecutionLogSection } from "./execution-log-section";
 import { WakeupsSection } from "./wakeups-section";
@@ -4074,7 +4076,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             />
           ) : null}
 
-          <RequirementBadge issue={issue} showLifecycle className="mt-2" />
+          {issue.has_workflow_handoff && !guest && <WorkflowHandoffReceipt key={issue.id} issueId={issue.id} />}
+          {issue.kind === "requirement" && (guest ? <RequirementBadge issue={issue} className="mt-2" /> : <RequirementOverview
+            key={issue.id}
+            issue={issue}
+            childCount={childCountKnown ? childIssues.length : null}
+            readyForAcceptance={childCountKnown && doneChildCount > 0 && childIssues.every((child) => issueBehavesAsAny(child, ["done", "closed"]))}
+            onRequestReview={submitComment}
+          />)}
 
           {parentIssue && !issue.source_context && (
             <AppLink

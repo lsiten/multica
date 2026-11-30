@@ -3,6 +3,7 @@ import { issueRouteRef } from "@multica/core/paths/paths";
 
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ApiError } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import {
@@ -17,6 +18,9 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { useT } from "../i18n";
 import { AppLink } from "../navigation";
+import { RequirementBreakdownReceipt, RequirementBreakdownReview } from "./requirement-breakdown-review";
+import { ReadonlyContent } from "../editor/readonly-content";
+import { isRequirementReviewCard, RequirementReviewPreview, useRequirementReviewDocuments } from "./requirement-review-preview";
 
 export function HumanRequestCard({ requestId, fallbackContent }: {
   requestId: string;
@@ -50,7 +54,7 @@ export function HumanRequestCard({ requestId, fallbackContent }: {
     <HumanRequestContent
       key={JSON.stringify([
         workspaceId, query.data.id, query.data.recipient_id, query.data.payload.key,
-        query.data.payload.kind, query.data.payload.kind === "input" ? null : query.data.revision,
+        query.data.payload.kind, query.data.payload.kind === "input" && query.data.payload.key !== "requirement-breakdown" ? null : query.data.revision,
       ])}
       request={query.data}
       workspaceId={workspaceId}
@@ -64,6 +68,10 @@ export function HumanRequestContent({ request, workspaceId }: {
 }) {
   const { t } = useT("common");
   const paths = useWorkspacePaths();
+  const { t: tIssues } = useT("issues");
+  const requirementReview = isRequirementReviewCard(request);
+  const breakdown = request.payload.key === "requirement-breakdown";
+  const documents = useRequirementReviewDocuments(workspaceId, request);
   const [answer, setAnswer] = useState("");
   const submit = useRespondHumanRequest(workspaceId, request.id);
   const client = useQueryClient();
@@ -80,7 +88,7 @@ export function HumanRequestContent({ request, workspaceId }: {
 
   let status = t($ => $.human_request.unavailable);
   switch (request.status) {
-    case "answered": status = t($ => $.human_request.received); break;
+    case "answered": status = breakdown ? tIssues($ => $.requirement.plan_applied) : t($ => $.human_request.received); break;
     case "declined": status = t($ => $.human_request.declined); break;
     case "cancelled": status = t($ => $.human_request.cancelled); break;
     case "expired": status = t($ => $.human_request.expired); break;
@@ -110,7 +118,8 @@ export function HumanRequestContent({ request, workspaceId }: {
             </ol>
           )}
           {payload.impact && <p className="whitespace-pre-wrap break-words">{payload.impact}</p>}
-          {payload.affected_issue_ids?.length ? (
+          {requirementReview && <RequirementReviewPreview request={request} documents={documents} choice={answer} />}
+          {!requirementReview && payload.affected_issue_ids?.length ? (
             <p className="whitespace-pre-wrap break-words text-caption text-muted-foreground">
               {t($ => $.human_request.affected_subissues, {
                 count: payload.affected_issue_ids.length,
@@ -126,13 +135,25 @@ export function HumanRequestContent({ request, workspaceId }: {
           <summary className="cursor-pointer text-caption text-muted-foreground">
             {t($ => $.human_request.details)}
           </summary>
-          <p className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-caption">
-            {payload.details}
-          </p>
+          {requirementReview
+            ? <ReadonlyContent content={payload.details} className="mt-2 max-h-64 overflow-auto break-words text-caption" />
+            : <p className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-caption">{payload.details}</p>}
         </details>
       )}
       {!pending && <p role="status" className="text-caption text-muted-foreground">{status}</p>}
-      {request.status === "answered" && request.response?.answer && <p className="break-words text-caption">{t($ => $.human_request.reply_confirmed, { answer: payload.choices.find(choice => choice.id === request.response?.answer)?.label ?? request.response.answer })}</p>}
+      {request.status === "answered" && breakdown && !!request.response?.created_issue_ids?.length &&
+        <RequirementBreakdownReceipt ids={request.response.created_issue_ids} />}
+      {request.status === "answered" && !breakdown && request.response?.answer && <p className="break-words text-caption">{t($ => $.human_request.reply_confirmed, { answer: payload.choices.find(choice => choice.id === request.response?.answer)?.label ?? request.response.answer })}</p>}
+      {requirementReview && request.status === "answered" && payload.requirement_review && (
+        <details>
+          <summary className="cursor-pointer text-caption text-muted-foreground">
+            {tIssues(($) => $.requirement.review_version, { revision: payload.requirement_review?.revision })}
+          </summary>
+          <div className="mt-2">
+            <RequirementReviewPreview request={request} documents={documents} choice="" />
+          </div>
+        </details>
+      )}
       {pending && !actionable && (
         <p className="text-caption text-muted-foreground">
           {payload.kind === "unknown" ? t($ => $.human_request.unavailable) : t($ => $.human_request.other_member)}
@@ -140,7 +161,9 @@ export function HumanRequestContent({ request, workspaceId }: {
       )}
       {actionable && (
         <div className="space-y-3">
-          {payload.kind === "input" && (
+          {breakdown && <RequirementBreakdownReview request={request} disabled={submit.isPending || !documents.ready}
+            onSubmit={(value) => send("input", value)} />}
+          {!breakdown && payload.kind === "input" && (
             <div className="space-y-1">
               <label htmlFor={`human-input-${request.id}`}>{payload.input_label}</label>
               <Textarea
@@ -156,26 +179,32 @@ export function HumanRequestContent({ request, workspaceId }: {
             {payload.kind === "choice" ? payload.choices.map((choice, index) => (
               <Button
                 key={choice.id}
-                variant={choice.recommended ? "default" : "outline"}
+                variant={requirementReview ? answer === choice.id ? "secondary" : "outline" : choice.recommended ? "default" : "outline"}
+                aria-pressed={requirementReview ? answer === choice.id : undefined}
                 disabled={submit.isPending}
                 aria-busy={submit.isPending}
-                onClick={() => send("choice", choice.id)}
-                className="h-auto min-h-[var(--button-height-default)] whitespace-normal text-left"
+                onClick={() => requirementReview ? setAnswer(choice.id) : send("choice", choice.id)}
+                className="h-auto min-h-[var(--button-height-default)] whitespace-normal text-left aria-pressed:border-foreground/40 aria-pressed:bg-accent"
               >
-                <span aria-hidden="true">{String.fromCharCode(65 + index)} / {index + 1}. </span>{choice.label}
+                {!requirementReview && <span aria-hidden="true">{String.fromCharCode(65 + index)} / {index + 1}. </span>}{choice.label}
                 {choice.recommended && (
                   <span className="text-caption"> · {t($ => $.human_request.recommended)}</span>
                 )}
               </Button>
-            )) : (
+            )) : !breakdown && (
               <Button
-                disabled={submit.isPending || payload.kind === "input" && !answer.trim()}
+                disabled={submit.isPending || (requirementReview && !documents.ready) || payload.kind === "input" && !answer.trim()}
                 aria-busy={submit.isPending}
                 onClick={() => send(
                   payload.kind === "manual" ? "completed" : payload.kind === "input" ? "input" : "approve",
                   payload.kind === "input" ? answer : undefined,
                 )}
               >
+                {payload.action_label}
+              </Button>
+            )}
+            {requirementReview && payload.kind === "choice" && (
+              <Button disabled={submit.isPending || !documents.ready || !answer} onClick={() => send("choice", answer)}>
                 {payload.action_label}
               </Button>
             )}
@@ -190,7 +219,9 @@ export function HumanRequestContent({ request, workspaceId }: {
           )}
           {submit.isError && (
             <div className="space-y-2">
-              <p role="alert" className="text-caption text-destructive">{t($ => $.human_request.submit_failed)}</p>
+              <p role="alert" className="text-caption text-destructive">{requirementReview && submit.error instanceof ApiError && submit.error.status === 409
+                ? tIssues(($) => $.requirement.review_stale)
+                : t($ => $.human_request.submit_failed)}</p>
               <Button variant="outline" size="sm" onClick={refresh}>{t($ => $.human_request.refresh)}</Button>
             </div>
           )}

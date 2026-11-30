@@ -1,4 +1,8 @@
 import { assertLocalReviewActionSupported } from "../types/local-review-retirement";
+import {
+  deliveryHistorySchema, deliveryRevisionSchema, issueWorkflowHandoffSchema, projectDeliverySchema,
+  type DeliveryHistory, type DeliveryRevision, type IssueWorkflowHandoff, type MoveDelivery, type ProjectDelivery, type SaveDelivery,
+} from "./project-delivery";
 import { parseRetryAfter } from "./retry-after";
 import { createAgentCollaborationApi } from "./agent-answers";
 import { createApplicationRevisionApi } from "./application-revisions";
@@ -6335,6 +6339,53 @@ export class ApiClient {
   async getProject(id: string, workspaceSlug?: string): Promise<Project> {
     const raw = await this.fetch<unknown>(`/api/projects/${id}`, { headers: workspaceHeader(workspaceSlug) });
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "GET /api/projects/:id" });
+  }
+
+  async getProjectDelivery(id: string, signal?: AbortSignal) {
+    const raw = await this.fetch<unknown>(`/api/projects/${encodeURIComponent(id)}/delivery`, { signal });
+    const parsed = parseWithFallback<ProjectDelivery | null>(raw, projectDeliverySchema, null, { endpoint: "GET /api/projects/:id/delivery" });
+    if (!parsed) throw new Error("Invalid delivery response");
+    return parsed;
+  }
+
+  async saveProjectDelivery(id: string, input: SaveDelivery) {
+    const raw = await this.fetch<unknown>(`/api/projects/${encodeURIComponent(id)}/delivery`, { method: "PUT", body: JSON.stringify(input) });
+    const parsed = parseWithFallback<DeliveryRevision | null>(raw, deliveryRevisionSchema, null, { endpoint: "PUT /api/projects/:id/delivery" });
+    if (!parsed) throw new Error("Invalid delivery response");
+    return parsed;
+  }
+
+  async moveProjectDelivery(id: string, input: MoveDelivery) {
+    const raw = await this.fetch<unknown>(`/api/projects/${encodeURIComponent(id)}/delivery/move`, { method: "POST", body: JSON.stringify(input) });
+    const parsed = parseWithFallback<DeliveryRevision[] | null>(raw, deliveryRevisionSchema.array(), null, { endpoint: "POST /api/projects/:id/delivery/move" });
+    if (!parsed) throw new Error("Invalid delivery response");
+    return parsed;
+  }
+
+  async getProjectDeliveryHistory(id: string, batchId: string, before?: number, signal?: AbortSignal) {
+    const query = before == null ? "" : `?before=${before}`;
+    const raw = await this.fetch<unknown>(`/api/projects/${encodeURIComponent(id)}/delivery/${encodeURIComponent(batchId)}/history${query}`, { signal });
+    const parsed = parseWithFallback<DeliveryHistory | null>(raw, deliveryHistorySchema, null, { endpoint: "GET /api/projects/:id/delivery/:batchId/history" });
+    if (!parsed) throw new Error("Invalid delivery response");
+    return parsed;
+  }
+
+  async getIssueWorkflowHandoff(id: string, signal?: AbortSignal) {
+    const raw = await this.fetch<unknown>(`/api/issues/${encodeURIComponent(id)}/workflow-handoff/receipt`, { signal });
+    const parsed = parseWithFallback<IssueWorkflowHandoff | null | undefined>(raw, issueWorkflowHandoffSchema.nullable(), undefined, {
+      endpoint: "GET /api/issues/:id/workflow-handoff/receipt",
+    });
+    if (parsed === undefined) throw new Error("Invalid delivery response");
+    return parsed;
+  }
+
+  async acceptIssueWorkflowHandoff(id: string, handoffId: string) {
+    const raw = await this.fetch<unknown>(`/api/issues/${encodeURIComponent(id)}/workflow-handoff/receipt`, {
+      method: "POST", body: JSON.stringify({ id: handoffId }),
+    });
+    const parsed = parseWithFallback<IssueWorkflowHandoff | null>(raw, issueWorkflowHandoffSchema, null, { endpoint: "POST /api/issues/:id/workflow-handoff/receipt" });
+    if (!parsed) throw new Error("Invalid delivery response");
+    return parsed;
   }
 
   async getProjectProgress(id: string): Promise<ProjectProgressDetail> {

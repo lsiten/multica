@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -560,5 +561,49 @@ func TestIssueBlockerRemovalRequiresBlockerVisibility(t *testing.T) {
 				t.Fatalf("authorized removal started %d runs, want 1", n)
 			}
 		})
+	}
+}
+
+func TestIssueBlockerDeliveryClosureStaysBlockedInProjectAttention(t *testing.T) {
+	project := dbfx.Project(t, "Delivery policy")
+	dbfx.Exec(t, "UPDATE project SET lead_type='member',lead_id=$2 WHERE id=$1", project, testUserID)
+	prerequisite := blockerTestIssue(t, map[string]any{"project_id": project, "status": "todo"})
+	strict := blockerTestIssue(t, map[string]any{"project_id": project, "status": "todo"})
+	regular := blockerTestIssue(t, map[string]any{"project_id": project, "status": "todo"})
+	patch := func(issue string, fields map[string]any) IssueResponse {
+		t.Helper()
+		var out IssueResponse
+		req := withURLParam(newRequest("PATCH", "/api/issues/"+issue, fields), "id", issue)
+		testutil.Call(t, testHandler.UpdateIssue, req).Want(http.StatusOK).JSON(&out)
+		return out
+	}
+	link := patch(strict.ID, map[string]any{"delivery_blocked_by": []string{prerequisite.ID}, "assignee_type": "agent", "assignee_id": handlerTestAgentID(t)})
+	if len(link.BlockedBy) != 1 || !link.BlockedBy[0].RequiresDelivery {
+		t.Fatalf("write did not return the delivery policy: %+v", link.BlockedBy)
+	}
+	patch(regular.ID, map[string]any{"blocked_by": []string{prerequisite.ID}})
+	patch(prerequisite.ID, map[string]any{"status": "cancelled"})
+
+	for id, want := range map[string]bool{strict.ID: true, regular.ID: false} {
+		admission, err := testHandler.Queries.GetIssueRunAdmission(t.Context(), parseUUID(id))
+		if err != nil || admission.Blocked != want {
+			t.Fatalf("issue %s blocked = %v, want %v, error %v", id, admission.Blocked, want, err)
+		}
+	}
+	var view service.IssueProgressView
+	req := withURLParam(newRequest(http.MethodGet, "/api/projects/"+project+"/attention?filter=blocked&mine=true", nil), "id", project)
+	testutil.Call(t, testHandler.GetProjectAttention, req).Want(http.StatusOK).JSON(&view)
+	entry := slices.IndexFunc(view.Items, func(entry service.ProgressEntry) bool { return entry.Issue.ID == strict.ID })
+	if entry < 0 || !slices.Contains(view.Items[entry].Reasons, "cancelled_dependency") ||
+		view.Items[entry].DecisionOwnerID == nil || *view.Items[entry].DecisionOwnerID != testUserID {
+		t.Fatalf("project attention omitted my cancelled deliverable: %+v", view.Items)
+	}
+	if count := dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", strict.ID); count != 0 {
+		t.Fatalf("cancelled delivery released %d runs", count)
+	}
+	patch(prerequisite.ID, map[string]any{"status": "done"})
+	admission, err := testHandler.Queries.GetIssueRunAdmission(t.Context(), parseUUID(strict.ID))
+	if err != nil || admission.Blocked {
+		t.Fatalf("completed predecessor did not release delivery: %+v, %v", admission, err)
 	}
 }

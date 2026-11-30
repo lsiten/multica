@@ -77,7 +77,19 @@ function GitChangesSession({ request, initialScope, compact, renderCommitAction 
         {targets.map((branch) => <option key={branch} value={branch}>{branch}</option>)}
       </select>
     </label>}
-    {scope === "uncommitted" ? <GitUncommittedChanges request={request} compact={compact} /> : scope === "commits" ? <GitCommitList request={request} compact={compact} renderCommitAction={renderCommitAction} /> : branches.isPending ? <p role="status">{t(($) => $.local_review.loading)}</p> : branches.error ? <LocalReviewError error={branches.error} id="git-branches-error" /> : !target ? <p role="status">{t(($) => $.git_changes.no_git)}</p> : <GitComparison key={target} request={current} compact={compact} />}
+    {scope === "uncommitted" && <GitUncommittedChanges request={request} compact={compact} />}
+    {scope === "commits" && <GitCommitList request={request} compact={compact} renderCommitAction={renderCommitAction} />}
+    {scope === "branch" && (
+      branches.isPending ? <p role="status">{t(($) => $.local_review.loading)}</p>
+        : branches.error || !target ? <div className="space-y-2">
+          {branches.error ? <LocalReviewError error={branches.error} id="git-branches-error" />
+            : <p role="status">{t(($) => $.git_changes.no_git)}</p>}
+          <Button size="sm" variant="outline" disabled={branches.isFetching} aria-busy={branches.isFetching} onClick={() => void branches.refetch()}>
+            {t(($) => $.local_review.refresh)}
+          </Button>
+        </div>
+        : <GitComparison key={target} request={current} compact={compact} />
+    )}
   </section>;
 }
 

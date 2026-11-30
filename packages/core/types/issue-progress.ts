@@ -2,6 +2,7 @@ export interface ProgressScope { type: "issue" | "project"; id: string }
 export interface ProgressIssueRef {
   id: string;
   identifier: string;
+  kind?: string;
   title: string;
   status: string;
   status_category: string;
@@ -22,6 +23,7 @@ export interface ProgressEntry {
   group: ProgressIssueRef | null;
   reasons: string[];
   needs_me: boolean;
+  decision_owner_id?: string;
   attention: boolean;
   waiting_children: number;
   direct_blockers: ProgressIssueRef[];
@@ -62,7 +64,7 @@ export interface IssueProgressView {
   has_more: boolean;
   filtered_total: number;
 }
-export type ProgressFilter = "all" | "blocked" | "review" | "follow_up" | "ready" | "awaiting_agent" | "other_member" | "prerequisites";
+export type ProgressFilter = "all" | "blocked" | "review" | "follow_up" | "ready" | "awaiting_agent" | "other_member" | "prerequisites" | "requirements";
 export interface ProgressFilters {
   filter?: ProgressFilter;
   assignee_type?: "member" | "agent" | "squad";

@@ -55,6 +55,7 @@ export type CreateCommentSubIssueRequest =
   | CreateCommentSubIssueAgentRequest;
 
 export interface UpdateIssueRequest {
+ delivery_blocked_by?: string[];
  blocked_by?: string[];
  remove_blocked_by?: string[];
   /** Legacy aggregate compare-and-swap token. New text editors use field

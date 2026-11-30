@@ -3,6 +3,9 @@ import { useT } from "../../i18n";
 export function useWorkProgressLabels() {
   const { t } = useT("projects");
   const reasons: Record<string, string> = {
+    requirement_review: t($ => $.work_progress.reasons.requirement_review),
+    requirement_breakdown: t($ => $.work_progress.reasons.requirement_breakdown),
+    requirement_acceptance: t($ => $.work_progress.reasons.requirement_acceptance),
     pending_me: t($ => $.work_progress.reasons.pending_me),
     pending_other: t($ => $.work_progress.reasons.pending_member),
     hierarchy_cycle: t($ => $.work_progress.reasons.hierarchy_cycle),

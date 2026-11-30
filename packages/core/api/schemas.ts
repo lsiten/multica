@@ -1928,10 +1928,11 @@ export const CommentSubIssueTaskResponseSchema = z.object({
 
 const IssueBlockerSchema = z.object({
   id: z.string(), identifier: z.string(), title: z.string(), status: z.string(),
-  via: z.string(), closed: z.boolean(),
+  via: z.string(), closed: z.boolean(), requires_delivery: z.boolean().optional().catch(undefined),
 });
 
 export const IssueSchema = z.object({
+  has_workflow_handoff: z.boolean().optional().catch(undefined),
   blocked_count: z.number().int().nonnegative().optional().catch(undefined),
   blocked_by: z.array(IssueBlockerSchema).optional().catch(undefined),
   // Detail reads only: the issues waiting on this one.
@@ -2011,6 +2012,14 @@ export const RequirementSchema = z.object({
   confirmed_by: z.string().nullable().optional().catch(undefined),
   confirmed_at: z.string().nullable().optional().catch(undefined),
   unconfirmed_change: z.boolean().default(false),
+  accepted_revision: z.number().int().positive().optional().catch(undefined),
+  active_review: z.object({
+    id: z.string().uuid(),
+    recipient_id: z.string().uuid(),
+    key: z.string(),
+    revision: z.number().int().positive(),
+    expires_at: z.string().datetime({ offset: true }),
+  }).optional().catch(undefined),
 }).loose();
 
 export const ListIssuesResponseSchema = z.object({

@@ -62,6 +62,8 @@ export function WorkProgressEntry({ entry, currentProjectId, requestLinksOnly = 
     {entry.reasons.length > 0 && <ul className="flex flex-wrap gap-1.5" aria-label={t($ => $.work_progress.reason)}>{entry.reasons.map(reason => <li key={reason} className={`rounded-md px-2 py-0.5 text-micro ${["dependency_cycle", "hierarchy_cycle", "parent_closed_with_open_children", "run_failed", "explicit_block"].includes(reason) ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground"}`}>{reasonLabel(reason)}</li>)}</ul>}
     <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
       <span>{entry.assignee_id ? getActorName(entry.assignee_type, entry.assignee_id) : t($ => $.work_progress.no_assignee)}</span>
+      {entry.decision_owner_id && entry.decision_owner_id !== entry.assignee_id &&
+        <span>{t($ => $.work_progress.waiting_member, { member: getActorName("member", entry.decision_owner_id) })}</span>}
       {entry.stage != null && <span>{t($ => $.work_progress.stage, { stage: entry.stage })}</span>}
       {entry.due_date && <span className={isPastDateOnly(entry.due_date) ? "text-destructive" : ""}>{t($ => $.work_progress.due, { date: formatDateOnly(entry.due_date, undefined, locale) })}</span>}
       {crossProject && <span>{t($ => $.work_progress.other_project, { project: entry.issue.project_title || t($ => $.work_progress.no_project) })}</span>}

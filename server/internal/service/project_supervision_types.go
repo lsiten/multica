@@ -76,17 +76,21 @@ func ProjectCoordination(task db.AgentTaskQueue) (ProjectCoordinationContext, bo
 }
 
 type SupervisionIssue struct {
-	ID           string  `json:"id"`
-	Identifier   string  `json:"identifier"`
-	Title        string  `json:"title"`
-	Status       string  `json:"status"`
-	Revision     int64   `json:"revision"`
-	AssigneeType string  `json:"assignee_type"`
-	AssigneeID   *string `json:"assignee_id"`
-	Category     string  `json:"category"`
-	Reason       string  `json:"reason"`
-	ActiveRuns   int32   `json:"active_runs"`
-	AgeSeconds   int64   `json:"age_seconds"`
+	RequiredDeliveries  int     `json:"required_deliveries,omitempty"`
+	DeliveryDueDate     string  `json:"delivery_due_date,omitempty"`
+	ID                  string  `json:"id"`
+	Identifier          string  `json:"identifier"`
+	Title               string  `json:"title"`
+	Status              string  `json:"status"`
+	Revision            int64   `json:"revision"`
+	AssigneeType        string  `json:"assignee_type"`
+	AssigneeID          *string `json:"assignee_id"`
+	Category            string  `json:"category"`
+	Reason              string  `json:"reason"`
+	ActiveRuns          int32   `json:"active_runs"`
+	DownstreamCount     int32   `json:"downstream_count,omitempty"`
+	ConsecutiveFailures int32   `json:"consecutive_failures,omitempty"`
+	AgeSeconds          int64   `json:"age_seconds"`
 }
 type SupervisionCounts struct {
 	Ready      int `json:"ready"`
@@ -98,6 +102,7 @@ type SupervisionCounts struct {
 	Stalled    int `json:"stalled"`
 }
 type ProjectSupervisionSnapshot struct {
+	AcceptanceWaiting  int                `json:"acceptance_waiting,omitempty"`
 	Counts             SupervisionCounts  `json:"counts"`
 	Issues             []SupervisionIssue `json:"issues"`
 	Fingerprint        string             `json:"fingerprint"`
@@ -113,7 +118,7 @@ func buildSupervisionSnapshot(rows []db.ListSupervisionIssuesRow, c ProjectSuper
 	}
 	fingerprints := []string{}
 	for _, row := range rows {
-		fingerprints = append(fingerprints, util.UUIDToString(row.ID)+":"+row.Status+":"+row.AssigneeType.String+":"+util.UUIDToString(row.AssigneeID)+":"+util.UUIDToString(row.ParentIssueID)+":"+strconv.Itoa(int(row.Stage.Int32))+":"+strconv.FormatBool(row.DependencyBlocked))
+		fingerprints = append(fingerprints, util.UUIDToString(row.ID)+":"+row.Status+":"+row.AssigneeType.String+":"+util.UUIDToString(row.AssigneeID)+":"+util.UUIDToString(row.ParentIssueID)+":"+strconv.Itoa(int(row.Stage.Int32))+":"+strconv.FormatBool(row.DependencyBlocked)+":"+row.LastRunStatus+":"+strconv.Itoa(int(row.ConsecutiveFailures))+":"+strconv.Itoa(int(row.DownstreamCount)))
 		if row.Status == "done" || row.Status == "cancelled" || row.StatusCategory == "done" || row.StatusCategory == "closed" {
 			continue
 		}
@@ -122,6 +127,8 @@ func buildSupervisionSnapshot(rows []db.ListSupervisionIssuesRow, c ProjectSuper
 			age = 0
 		}
 		item := SupervisionIssue{ID: util.UUIDToString(row.ID), Identifier: prefix + "-" + strconv.Itoa(int(row.Number)), Title: row.Title, Status: row.Status, Revision: row.Revision, AssigneeType: row.AssigneeType.String, AssigneeID: util.UUIDToPtr(row.AssigneeID), ActiveRuns: row.ActiveRuns, AgeSeconds: age}
+		item.DownstreamCount = row.DownstreamCount
+		item.ConsecutiveFailures = row.ConsecutiveFailures
 		switch {
 		case row.ActiveRuns > 0:
 			item.Category = "executing"
@@ -148,6 +155,11 @@ func buildSupervisionSnapshot(rows []db.ListSupervisionIssuesRow, c ProjectSuper
 			item.Reason = "missing_assignee"
 			result.Counts.Unassigned++
 			result.Actionable++
+		case row.LastRunStatus == "failed" || (row.StatusCategory == "started" && now.Sub(row.UpdatedAt.Time) >= time.Duration(c.StaleAfterSeconds)*time.Second):
+			item.Category = "stalled"
+			item.Reason = "no_active_run"
+			result.Counts.Stalled++
+			result.Actionable++
 		case ready[row.Status]:
 			item.Category = "ready"
 			result.Counts.Ready++
@@ -155,11 +167,6 @@ func buildSupervisionSnapshot(rows []db.ListSupervisionIssuesRow, c ProjectSuper
 			if age > result.OldestReadySeconds {
 				result.OldestReadySeconds = age
 			}
-		case row.StatusCategory == "started" && (row.LastRunStatus == "failed" || now.Sub(row.UpdatedAt.Time) >= time.Duration(c.StaleAfterSeconds)*time.Second):
-			item.Category = "stalled"
-			item.Reason = "no_active_run"
-			result.Counts.Stalled++
-			result.Actionable++
 		default:
 			item.Category = "paused"
 			item.Reason = "status_not_ready"
@@ -167,6 +174,19 @@ func buildSupervisionSnapshot(rows []db.ListSupervisionIssuesRow, c ProjectSuper
 		}
 		result.Issues = append(result.Issues, item)
 	}
+	sort.SliceStable(result.Issues, func(i, j int) bool {
+		left, right := result.Issues[i], result.Issues[j]
+		if left.DownstreamCount != right.DownstreamCount {
+			return left.DownstreamCount > right.DownstreamCount
+		}
+		if left.ConsecutiveFailures != right.ConsecutiveFailures {
+			return left.ConsecutiveFailures > right.ConsecutiveFailures
+		}
+		overdueUnassigned := func(item SupervisionIssue) bool {
+			return item.Category == "unassigned" && item.AgeSeconds >= int64(c.StaleAfterSeconds)
+		}
+		return overdueUnassigned(left) && !overdueUnassigned(right)
+	})
 	sort.Strings(fingerprints)
 	payload, _ := json.Marshal(fingerprints)
 	hash := sha256.Sum256(payload)

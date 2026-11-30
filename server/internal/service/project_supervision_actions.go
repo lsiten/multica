@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -28,6 +29,28 @@ func (s *ProjectSupervisionService) snapshot(ctx context.Context, q *db.Queries,
 		return ProjectSupervisionSnapshot{}, err
 	}
 	result := buildSupervisionSnapshot(rows, config, ws.IssuePrefix, time.Now())
+	if err := s.refineReadySnapshot(ctx, q, project, config, user, rows, &result); err != nil {
+		return result, err
+	}
+	batches, requirements, err := supervisorDeliveryBatches(ctx, q, project)
+	if err != nil {
+		return result, err
+	}
+	rankDeliveryWork(batches, requirements, rows, &result)
+	facts := []string{result.Fingerprint, project.Status, project.LeadType.String + ":" + util.UUIDToString(project.LeadID), fmt.Sprint(result.AcceptanceWaiting)}
+	for _, item := range result.Issues {
+		facts = append(facts, item.ID+":"+item.Category+":"+item.Reason+":"+fmt.Sprint(item.RequiredDeliveries)+":"+item.DeliveryDueDate)
+	}
+	sort.Strings(facts)
+	payload, err := json.Marshal(facts)
+	if err != nil {
+		return result, err
+	}
+	hash := sha256.Sum256(payload)
+	result.Fingerprint = hex.EncodeToString(hash[:])
+	return result, nil
+}
+func (s *ProjectSupervisionService) refineReadySnapshot(ctx context.Context, q *db.Queries, project db.Project, config ProjectSupervisionConfig, user pgtype.UUID, rows []db.ListSupervisionIssuesRow, result *ProjectSupervisionSnapshot) error {
 	byID := map[string]db.ListSupervisionIssuesRow{}
 	children := map[string][]db.ListSupervisionIssuesRow{}
 	for _, row := range rows {
@@ -84,7 +107,7 @@ func (s *ProjectSupervisionService) snapshot(ctx context.Context, q *db.Queries,
 					} else {
 						reason, e = s.agentReady(ctx, q, project, agent, user, true)
 						if e != nil {
-							return result, e
+							return e
 						}
 					}
 				}
@@ -101,19 +124,9 @@ func (s *ProjectSupervisionService) snapshot(ctx context.Context, q *db.Queries,
 			}
 		}
 	}
-	facts := []string{result.Fingerprint, project.Status, project.LeadType.String + ":" + util.UUIDToString(project.LeadID)}
-	for _, item := range result.Issues {
-		facts = append(facts, item.ID+":"+item.Category+":"+item.Reason)
-	}
-	sort.Strings(facts)
-	payload, err := json.Marshal(facts)
-	if err != nil {
-		return result, err
-	}
-	hash := sha256.Sum256(payload)
-	result.Fingerprint = hex.EncodeToString(hash[:])
-	return result, nil
+	return nil
 }
+
 func valueOrEmpty(value *string) string {
 	if value == nil {
 		return ""
@@ -299,7 +312,7 @@ func (s *ProjectSupervisionService) releaseReady(ctx context.Context, q *db.Quer
 	if err != nil {
 		return nil, err
 	}
-	available := min(config.BatchSize, config.MaxInFlight-int(reserved))
+	available := deliveryReleaseCapacity(config, int(reserved), snapshot.AcceptanceWaiting)
 	if available <= 0 {
 		return nil, nil
 	}

@@ -329,6 +329,9 @@ WITH RECURSIVE descendants AS (
     CROSS JOIN LATERAL (
         SELECT current_issue.parent_issue_id AS id
         UNION
+        SELECT m.blocker_issue_id FROM issue_blocker m
+        WHERE m.workspace_id = $1 AND m.issue_id = r.id
+        UNION
         SELECT CASE WHEN d.type = 'blocked_by' THEN d.depends_on_issue_id ELSE d.issue_id END
         FROM issue_dependency d
         WHERE (d.issue_id = r.id AND d.type = 'blocked_by')
@@ -338,7 +341,16 @@ WITH RECURSIVE descendants AS (
 )
 SELECT i.id, i.number, i.title, i.status, i.priority, i.revision,
     i.assignee_type, i.assignee_id, i.parent_issue_id, i.project_id, i.stage,
-    i.created_at, i.updated_at, i.due_date,
+    (CASE WHEN i.assignee_type='member' THEN i.assignee_id
+      WHEN p.lead_type='member' THEN p.lead_id
+      ELSE i.requester_user_id END)::uuid AS decision_owner_id,
+    i.created_at, i.updated_at, i.due_date, i.kind,
+    COALESCE(req.confirmed_revision,0)::bigint AS requirement_revision,
+    (req.confirmed_revision IS NOT NULL AND (baseline.revision IS NULL OR COALESCE(baseline.content,'') <> COALESCE(i.description,'')))::boolean AS requirement_has_draft,
+    EXISTS(SELECT 1 FROM human_request receipt WHERE receipt.workspace_id = i.workspace_id AND receipt.issue_id = i.id
+      AND receipt.request_key='requirement-acceptance' AND receipt.status='answered'
+      AND receipt.payload->'requirement_review'->>'revision'=req.confirmed_revision::text
+      AND receipt.payload->'requirement_review'->>'delivery_fingerprint'=requirement_delivery_fingerprint(i.workspace_id,i.id))::boolean AS requirement_accepted,
     COALESCE(s.category, '')::text AS status_category,
     COALESCE(s.name, '')::text AS status_name,
     COALESCE(p.title, '')::text AS project_title,
@@ -358,6 +370,9 @@ SELECT i.id, i.number, i.title, i.status, i.priority, i.revision,
     COALESCE((SELECT max(activity.created_at) FROM activity_log activity
         WHERE activity.workspace_id = i.workspace_id AND activity.issue_id = i.id AND activity.action = 'status_changed'), i.created_at)::timestamptz AS status_changed_at
 FROM reachable JOIN issue i ON i.id = reachable.id AND i.workspace_id = $1
+LEFT JOIN requirement req ON req.issue_id=i.id AND req.workspace_id=i.workspace_id
+LEFT JOIN document_content_version baseline ON baseline.workspace_id=i.workspace_id AND baseline.owner_type='issue'
+    AND baseline.owner_id=i.id AND baseline.revision=req.confirmed_revision
 LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
 LEFT JOIN project p ON p.id = i.project_id AND p.workspace_id = i.workspace_id
 LEFT JOIN squad sq ON i.assignee_type = 'squad' AND sq.id = i.assignee_id AND sq.workspace_id = i.workspace_id
@@ -378,40 +393,45 @@ type ListProgressIssuesParams struct {
 }
 
 type ListProgressIssuesRow struct {
-	ID               pgtype.UUID        `json:"id"`
-	Number           int32              `json:"number"`
-	Title            string             `json:"title"`
-	Status           string             `json:"status"`
-	Priority         string             `json:"priority"`
-	Revision         int64              `json:"revision"`
-	AssigneeType     pgtype.Text        `json:"assignee_type"`
-	AssigneeID       pgtype.UUID        `json:"assignee_id"`
-	ParentIssueID    pgtype.UUID        `json:"parent_issue_id"`
-	ProjectID        pgtype.UUID        `json:"project_id"`
-	Stage            pgtype.Int4        `json:"stage"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
-	DueDate          pgtype.Date        `json:"due_date"`
-	StatusCategory   string             `json:"status_category"`
-	StatusName       string             `json:"status_name"`
-	ProjectTitle     string             `json:"project_title"`
-	InScope          bool               `json:"in_scope"`
-	LatestRunID      pgtype.UUID        `json:"latest_run_id"`
-	LatestRunStatus  string             `json:"latest_run_status"`
-	LatestRunContext []byte             `json:"latest_run_context"`
-	LatestRunResult  []byte             `json:"latest_run_result"`
-	NextStepScope    string             `json:"next_step_scope"`
-	LatestHandoff    string             `json:"latest_handoff"`
-	LatestRunAgentID pgtype.UUID        `json:"latest_run_agent_id"`
-	LatestRunAt      pgtype.Timestamptz `json:"latest_run_at"`
-	ActiveRunID      pgtype.UUID        `json:"active_run_id"`
-	ActiveRunStatus  string             `json:"active_run_status"`
-	ActiveRunAt      pgtype.Timestamptz `json:"active_run_at"`
-	AssigneeArchived bool               `json:"assignee_archived"`
-	AssigneeMissing  bool               `json:"assignee_missing"`
-	RuntimeMissing   bool               `json:"runtime_missing"`
-	RuntimeStatus    string             `json:"runtime_status"`
-	StatusChangedAt  pgtype.Timestamptz `json:"status_changed_at"`
+	ID                  pgtype.UUID        `json:"id"`
+	Number              int32              `json:"number"`
+	Title               string             `json:"title"`
+	Status              string             `json:"status"`
+	Priority            string             `json:"priority"`
+	Revision            int64              `json:"revision"`
+	AssigneeType        pgtype.Text        `json:"assignee_type"`
+	AssigneeID          pgtype.UUID        `json:"assignee_id"`
+	ParentIssueID       pgtype.UUID        `json:"parent_issue_id"`
+	ProjectID           pgtype.UUID        `json:"project_id"`
+	Stage               pgtype.Int4        `json:"stage"`
+	DecisionOwnerID     pgtype.UUID        `json:"decision_owner_id"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	DueDate             pgtype.Date        `json:"due_date"`
+	Kind                string             `json:"kind"`
+	RequirementRevision int64              `json:"requirement_revision"`
+	RequirementHasDraft bool               `json:"requirement_has_draft"`
+	RequirementAccepted bool               `json:"requirement_accepted"`
+	StatusCategory      string             `json:"status_category"`
+	StatusName          string             `json:"status_name"`
+	ProjectTitle        string             `json:"project_title"`
+	InScope             bool               `json:"in_scope"`
+	LatestRunID         pgtype.UUID        `json:"latest_run_id"`
+	LatestRunStatus     string             `json:"latest_run_status"`
+	LatestRunContext    []byte             `json:"latest_run_context"`
+	LatestRunResult     []byte             `json:"latest_run_result"`
+	NextStepScope       string             `json:"next_step_scope"`
+	LatestHandoff       string             `json:"latest_handoff"`
+	LatestRunAgentID    pgtype.UUID        `json:"latest_run_agent_id"`
+	LatestRunAt         pgtype.Timestamptz `json:"latest_run_at"`
+	ActiveRunID         pgtype.UUID        `json:"active_run_id"`
+	ActiveRunStatus     string             `json:"active_run_status"`
+	ActiveRunAt         pgtype.Timestamptz `json:"active_run_at"`
+	AssigneeArchived    bool               `json:"assignee_archived"`
+	AssigneeMissing     bool               `json:"assignee_missing"`
+	RuntimeMissing      bool               `json:"runtime_missing"`
+	RuntimeStatus       string             `json:"runtime_status"`
+	StatusChangedAt     pgtype.Timestamptz `json:"status_changed_at"`
 }
 
 func (q *Queries) ListProgressIssues(ctx context.Context, arg ListProgressIssuesParams) ([]ListProgressIssuesRow, error) {
@@ -435,9 +455,14 @@ func (q *Queries) ListProgressIssues(ctx context.Context, arg ListProgressIssues
 			&i.ParentIssueID,
 			&i.ProjectID,
 			&i.Stage,
+			&i.DecisionOwnerID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.DueDate,
+			&i.Kind,
+			&i.RequirementRevision,
+			&i.RequirementHasDraft,
+			&i.RequirementAccepted,
 			&i.StatusCategory,
 			&i.StatusName,
 			&i.ProjectTitle,
@@ -458,6 +483,47 @@ func (q *Queries) ListProgressIssues(ctx context.Context, arg ListProgressIssues
 			&i.RuntimeMissing,
 			&i.RuntimeStatus,
 			&i.StatusChangedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProgressManualBlockers = `-- name: ListProgressManualBlockers :many
+SELECT workspace_id, issue_id, blocker_issue_id, created_by_type, created_by_id, created_at, requires_delivery FROM issue_blocker
+WHERE workspace_id = $1
+AND (issue_id = ANY($2::uuid[]) OR blocker_issue_id = ANY($2::uuid[]))
+ORDER BY issue_id, blocker_issue_id
+LIMIT 20001
+`
+
+type ListProgressManualBlockersParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	IssueIds    []pgtype.UUID `json:"issue_ids"`
+}
+
+func (q *Queries) ListProgressManualBlockers(ctx context.Context, arg ListProgressManualBlockersParams) ([]IssueBlocker, error) {
+	rows, err := q.db.Query(ctx, listProgressManualBlockers, arg.WorkspaceID, arg.IssueIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IssueBlocker{}
+	for rows.Next() {
+		var i IssueBlocker
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.BlockerIssueID,
+			&i.CreatedByType,
+			&i.CreatedByID,
+			&i.CreatedAt,
+			&i.RequiresDelivery,
 		); err != nil {
 			return nil, err
 		}

@@ -2,6 +2,18 @@ import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-q
 import { api } from "../api";
 import { issueKeys } from "./queries";
 
+async function updateBlockerEdges(issueId: string, change: {
+  blocked_by?: string[];
+  delivery_blocked_by?: string[];
+  remove_blocked_by?: string[];
+}) {
+  const updated = await api.updateIssue(issueId, change);
+  if (change.delivery_blocked_by?.some(id => !updated.blocked_by?.some(blocker => blocker.id === id && blocker.requires_delivery === true))) {
+    throw new Error("The server did not confirm the delivery requirement");
+  }
+  return updated;
+}
+
 /**
  * Settles a blocker write. Only the open issue's detail, where the Relations
  * section reads the edge, is awaited, so the picker closes showing the saved
@@ -26,7 +38,7 @@ function isSameKey(a: readonly unknown[], b: readonly unknown[]): boolean {
 export function useUpdateIssueBlockers(wsId: string, issueId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (change: { blocked_by?: string[]; remove_blocked_by?: string[] }) => api.updateIssue(issueId, change),
+    mutationFn: (change: Parameters<typeof updateBlockerEdges>[1]) => updateBlockerEdges(issueId, change),
     onSuccess: () => refreshAfterBlockerWrite(qc, wsId, issueId),
   });
 }
@@ -38,8 +50,8 @@ export function useUpdateIssueBlockers(wsId: string, issueId: string) {
 export function useUpdateIssueBlocking(wsId: string, issueId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ dependentId, remove = false }: { dependentId: string; remove?: boolean }) =>
-      api.updateIssue(dependentId, remove ? { remove_blocked_by: [issueId] } : { blocked_by: [issueId] }),
+    mutationFn: ({ dependentId, remove = false, requiresDelivery = false }: { dependentId: string; remove?: boolean; requiresDelivery?: boolean }) =>
+      updateBlockerEdges(dependentId, remove ? { remove_blocked_by: [issueId] } : requiresDelivery ? { delivery_blocked_by: [issueId] } : { blocked_by: [issueId] }),
     onSuccess: () => refreshAfterBlockerWrite(qc, wsId, issueId),
   });
 }

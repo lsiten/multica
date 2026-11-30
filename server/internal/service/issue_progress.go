@@ -101,6 +101,14 @@ func readIssueProgress(ctx context.Context, q *db.Queries, workspaceID pgtype.UU
 		dependencies = dependencies[:20000]
 		coverage = append(coverage, "dependency_limit")
 	}
+	manual, err := q.ListProgressManualBlockers(ctx, db.ListProgressManualBlockersParams{WorkspaceID: workspaceID, IssueIds: ids})
+	if err != nil {
+		return IssueProgressView{}, fmt.Errorf("load current issue blockers: %w", err)
+	}
+	if len(manual) > 20000 {
+		manual = manual[:20000]
+		coverage = append(coverage, "dependency_limit")
+	}
 	requests, err := q.ListProgressHumanRequests(ctx, db.ListProgressHumanRequestsParams{WorkspaceID: workspaceID, IssueIds: ids, ProjectID: params.ProjectID, MemberID: memberID})
 	if err != nil {
 		return IssueProgressView{}, fmt.Errorf("load progress requests: %w", err)
@@ -134,6 +142,21 @@ func readIssueProgress(ctx context.Context, q *db.Queries, workspaceID pgtype.UU
 		if validationErr != nil {
 			return IssueProgressView{}, validationErr
 		}
+		if request.RequestKey == RequirementAcceptanceKey {
+			var input HumanRequestInput
+			if json.Unmarshal(request.Payload, &input) != nil || input.RequirementReview == nil {
+				continue
+			}
+			fingerprint, err := q.RequirementDeliveryFingerprint(ctx, db.RequirementDeliveryFingerprintParams{
+				WorkspaceID: workspaceID, IssueID: request.IssueID,
+			})
+			if err != nil {
+				return IssueProgressView{}, err
+			}
+			if fingerprint != input.RequirementReview.DeliveryFingerprint {
+				continue
+			}
+		}
 		validRequests = append(validRequests, request)
 	}
 	workspace, err := q.GetWorkspace(ctx, workspaceID)
@@ -155,6 +178,7 @@ func readIssueProgress(ctx context.Context, q *db.Queries, workspaceID pgtype.UU
 		}
 	}
 	graph := newProgressGraph(rows, dependencies, validRequests, workspace.IssuePrefix, options.MemberID)
+	graph.addManualBlockers(manual)
 	for _, reason := range coverage {
 		graph.coverage[reason] = true
 	}
@@ -351,7 +375,10 @@ func progressMatchesFilter(entry ProgressEntry, filter string) bool {
 			return slices.Contains([]string{"dependency", "blocks_others", "explicit_block", "dependency_cycle", "cancelled_dependency", "runtime_missing", "runtime_offline", "assignee_unavailable"}, reason)
 		})
 	case "review":
-		return slices.Contains(entry.Reasons, "review") || slices.Contains(entry.Reasons, "parent_wrap_up")
+		return slices.Contains(entry.Reasons, "review") || slices.Contains(entry.Reasons, "parent_wrap_up") ||
+			slices.Contains(entry.Reasons, "requirement_acceptance") || slices.Contains(entry.Reasons, "requirement_review")
+	case "requirements":
+		return entry.Issue.Kind == "requirement" || slices.ContainsFunc(entry.Path, func(ref ProgressIssueRef) bool { return ref.Kind == "requirement" })
 	case "follow_up":
 		return entry.Attention
 	case "awaiting_agent":

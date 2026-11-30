@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { issueDetailOptions } from "@multica/core/issues/queries";
@@ -30,6 +31,9 @@ export function AddBlockerIssueModal({
   direction?: "blocked_by" | "blocking";
 }) {
   const { t } = useT("issues");
+  const [deliveryChecked, setDeliveryChecked] = useState(false);
+  const replaceBlockerId = typeof data?.replaceBlockerId === "string" ? data.replaceBlockerId : undefined;
+  const requiresDelivery = !!replaceBlockerId || deliveryChecked;
   const issueId = (data?.issueId as string) || "";
   const wsId = useWorkspaceId();
   const blockedBy = useUpdateIssueBlockers(wsId, issueId);
@@ -55,19 +59,30 @@ export function AddBlockerIssueModal({
       onOpenChange={(v) => {
         if (!v) onClose();
       }}
-      onOpenChangeComplete={onOpenChangeComplete}
-      title={direction === "blocking" ? t(($) => $.relations.block_title) : t(($) => $.relations.wait_title)}
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen) setDeliveryChecked(false);
+        onOpenChangeComplete?.(nextOpen);
+      }}
+      title={replaceBlockerId ? t(($) => $.relations.replace_delivery) : direction === "blocking" ? t(($) => $.relations.block_title) : t(($) => $.relations.wait_title)}
       description={direction === "blocking" ? t(($) => $.relations.blocking_picker_hint) : t(($) => $.waiting.picker_hint)}
       error={mutation.isError ? mutation.error.message : undefined}
       pending={mutation.isPending}
+      controls={<label className="flex items-center gap-2 px-3 py-2 text-caption">
+        <input type="checkbox" disabled={mutation.isPending || !!replaceBlockerId} checked={requiresDelivery}
+          onChange={(event) => setDeliveryChecked(event.target.checked)} />
+        {t(($) => $.relations.requires_delivery)}
+      </label>}
       closeOnSelect={false}
       excludeIds={excludeIds}
       // A parent and its sub-issues can't block each other either way.
       isSelectable={(candidate) => candidate.parent_issue_id !== issueId}
       onSelect={(candidate) =>
         direction === "blocking"
-          ? blocking.mutate({ dependentId: candidate.id }, { onSuccess: onClose })
-          : blockedBy.mutate({ blocked_by: [candidate.id] }, { onSuccess: onClose })
+          ? blocking.mutate({ dependentId: candidate.id, ...(requiresDelivery ? { requiresDelivery: true } : {}) }, { onSuccess: onClose })
+          : blockedBy.mutate({
+            ...(requiresDelivery ? { delivery_blocked_by: [candidate.id] } : { blocked_by: [candidate.id] }),
+            ...(replaceBlockerId ? { remove_blocked_by: [replaceBlockerId] } : {}),
+          }, { onSuccess: onClose })
       }
     />
   );

@@ -7,6 +7,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { focusManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import enCommon from "../../locales/en/common.json";
 import enChat from "../../locales/en/chat.json";
+import enProjects from "../../locales/en/projects.json";
 import { createAuthStore, registerAuthStore, useAuthStore } from "@multica/core/auth";
 import { ApiClient, api, setApiInstance } from "@multica/core/api";
 import type { WorkspaceHandoffRequest } from "@multica/core/types/workspace-handoff";
@@ -20,7 +21,7 @@ import { NavigationProvider } from "../../navigation";
 import { DocModeFileList } from "./doc-file-list";
 import { refreshWorkspaceFileListings } from "./workspace-directory-refresh";
 
-const TEST_RESOURCES = { en: { common: enCommon, chat: enChat } };
+const TEST_RESOURCES = { en: { common: enCommon, chat: enChat, projects: enProjects } };
 const listIssues = vi.hoisted(() => vi.fn<typeof import("@multica/core/api").api.listIssues>());
 const listFilesByProject = vi.hoisted(() => ({ calls: undefined as (string | null | undefined)[] | undefined }));
 const projectFileApi = vi.hoisted(() => ({
@@ -571,6 +572,26 @@ describe("DocModeFileList (session-driven, doc-mode entry B)", () => {
       target: { value: "app.ts" },
     });
     expect(await screen.findByText("app.ts")).toBeInTheDocument();
+  });
+
+  it("restores the file search after visiting Source Control", async () => {
+    renderList(newClient());
+    const filter = await screen.findByRole("textbox", { name: enChat.doc_file_list.filter_placeholder });
+    fireEvent.change(filter, { target: { value: "app.ts" } });
+    await screen.findByText("app.ts");
+    await userEvent.click(screen.getByRole("tab", { name: enChat.doc_file_list.git }));
+    expect(filter).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: enChat.doc_file_list.project_files }));
+    expect(screen.getByRole("textbox", { name: enChat.doc_file_list.filter_placeholder })).toHaveValue("app.ts");
+  });
+
+  it("copies a file's relative path without a runtime file identity", async () => {
+    const user = userEvent.setup();
+    renderList(newClient());
+    await user.click(await screen.findByRole("button", { name: "src" }));
+    await user.click(await screen.findByRole("button", { name: "File actions src/app.ts" }));
+    await user.click(await screen.findByRole("menuitem", { name: enProjects.resources.copy_path }));
+    expect(await navigator.clipboard.readText()).toBe("src/app.ts");
   });
 
   it("opens the clicked attachment (from the attachments tab) through openDoc", async () => {

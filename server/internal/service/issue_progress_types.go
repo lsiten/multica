@@ -11,6 +11,7 @@ type ProgressScope struct {
 // ProgressIssueRef contains only workspace-readable issue context.
 type ProgressIssueRef struct {
 	ID             string  `json:"id"`
+	Kind           string  `json:"kind,omitempty"`
 	Identifier     string  `json:"identifier"`
 	Title          string  `json:"title"`
 	Status         string  `json:"status"`
@@ -43,6 +44,7 @@ type ProgressAction struct {
 // ProgressRequest references an existing permission-checked human request.
 type ProgressRequest struct {
 	ID          string `json:"id"`
+	Key         string `json:"key,omitempty"`
 	RecipientID string `json:"recipient_id"`
 	NeedsMe     bool   `json:"needs_me"`
 	ExpiresAt   string `json:"expires_at"`
@@ -58,6 +60,7 @@ type ProgressEntry struct {
 	Group             *ProgressIssueRef  `json:"group"`
 	Reasons           []string           `json:"reasons"`
 	NeedsMe           bool               `json:"needs_me"`
+	DecisionOwnerID   *string            `json:"decision_owner_id,omitempty"`
 	Attention         bool               `json:"attention"`
 	WaitingChildren   int                `json:"waiting_children"`
 	DirectBlockers    []ProgressIssueRef `json:"direct_blockers"`

@@ -90,7 +90,7 @@ If the local session no longer exists, the context can't be continued, or the pr
 
 While the agent runs, the UI shows the current phase and tool activity. Expand **View details** to inspect the run in full.
 
-To interrupt, click the stop button next to the input (shown while the input is empty). Content already returned to the conversation is kept.
+To interrupt, click the stop button next to the input. On web and desktop, it stays available while you write a follow-up. Content already returned to the conversation is kept.
 
 If the agent hadn't produced anything yet, the message you just sent is taken back out of the conversation and returned to the input, attachments included, so you can edit and resend it. Stopping sometimes takes a moment to finish; refreshing the page or closing the window in the meantime doesn't lose the message, and it comes back to the input the next time you open that conversation. If the input already holds another draft, the message waits until you clear it.
 
@@ -186,6 +186,8 @@ In the Web or desktop chat file panel, choose **Text contents** to search within
 
 On web and desktop, chats linked to the same registered folder can reuse its loaded pages. When a directory listing needs a refresh, only its first page is checked again. Choose **Load more** to continue. An active peer connection can supply the root listing and its next pages. If renewal temporarily fails, the same connection can still serve directory and Git reads until its current authorization expires.
 
+Use **Copy path** in a file or folder’s actions menu to copy its path relative to the selected workspace folder.
+
 ## Copy or move files to a project
 
 In the chat file panel on web or desktop, open the file actions menu and choose **Copy to project**. Select a project, a registered folder on your runtime, and a destination path relative to that folder. The parent folder must already exist. If the destination path is occupied, choose a different path. The source stays in place and existing destination files are preserved. You can copy folders on the same machine or between machines when both runtimes support folder transfers. For a registered source folder, Multica can use another compatible runtime on the same machine that you own. When the destination runtime reports byte progress, the dialog shows how much data it has received. The copy is confirmed after the destination verifies and publishes it. For copies between machines, select **Cancel copy** to request cancellation. If the result is unconfirmed, check its status before starting another copy.
@@ -208,7 +210,7 @@ The file panel's Git changes view reads the selected directory on its runtime. I
 
 Select a changed file to load its diff in any of these scopes.
 
-Web and desktop reuse recent Git metadata when you switch tabs or reopen the panel. Select **Refresh** to read the latest changes.
+Web and desktop reuse recent Git metadata when you switch tabs or reopen the panel. Select **Refresh** to read the latest changes. If branch names fail to load, choose **Refresh** in the branch diff view to try again.
 
 Commit history stays fixed while you load more commits. Select **Refresh** to see newer commits.
 

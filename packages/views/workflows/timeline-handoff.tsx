@@ -9,7 +9,7 @@ import { BriefBlock } from "./handoff-form";
 
 /**
  * The handoff half of a status-change timeline entry (MUL-7420): who the
- * workflow step handed the issue to, whether their run started, and the brief
+ * workflow step handed the issue to, whether their run was requested, and the brief
  * that run received. Renders nothing for an ordinary status change.
  */
 export function TimelineHandoff({ details }: { details: Record<string, string> }) {
@@ -33,7 +33,7 @@ export function TimelineHandoff({ details }: { details: Record<string, string> }
           <span>{t(($) => $.workflows.timeline.member_no_run)}</span>
         ) : ran ? (
           <>
-            <span>{t(($) => $.workflows.timeline.run_started)}</span>
+            <span>{t(($) => $.workflows.timeline.run_requested)}</span>
             {note && (
               <button
                 type="button"

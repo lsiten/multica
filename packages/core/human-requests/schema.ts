@@ -4,6 +4,7 @@ export const HumanRequestAnswerSchema = z.object({
   revision: z.number().int().positive(),
   decision: z.enum(["approve", "reject", "choice", "input", "completed"]),
   answer: z.string().optional(),
+  created_issue_ids: z.array(z.string().uuid()).optional().catch(undefined),
 });
 
 export const HumanRequestSchema = z.object({
@@ -30,6 +31,21 @@ export const HumanRequestSchema = z.object({
     verification: z.string().optional(),
     details: z.string().optional(),
     affected_issue_ids: z.array(z.string()).optional().default([]),
+    affected_scope: z.enum(["none", "selected", "all"]).optional().catch(undefined),
+    acceptance_checks: z.array(z.object({
+      label: z.string(), evidence: z.string(), issue_ids: z.array(z.string().uuid()),
+      needs_recheck: z.boolean().optional().catch(undefined),
+    })).optional().catch(undefined),
+    requirement_plan: z.array(z.object({
+      key: z.string(), title: z.string(), deliverable: z.string(), acceptance: z.string(),
+      owner: z.enum(["agent", "member", "unassigned"]), depends_on: z.array(z.string()).default([]),
+      existing_issue_id: z.string().uuid().optional(),
+    })).optional().catch(undefined),
+    requirement_review: z.object({
+      revision: z.number().int().positive(),
+      base_revision: z.number().int().positive().optional(),
+      targets: z.array(z.object({ id: z.string().uuid(), number: z.number().int(), title: z.string(), status: z.string(), run_id: z.string().uuid().optional(), attachments: z.number().int().nonnegative().optional() })).optional(),
+    }).optional().catch(undefined),
     response_mode: z.enum(["card_only", "chat_or_card"]).catch("card_only").optional().default("card_only"),
     purpose: z.literal("desktop_approval").optional(),
   }),

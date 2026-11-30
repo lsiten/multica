@@ -1056,7 +1056,10 @@ awaiting_takeover ──本地夺回──▶ human ──归还+新截图──
 
 - `kind=requirement` 的需求必须是根任务，不能挂在其他任务下面。
 - `kind=task` 且没有父任务的记录才是顶层任务；根需求不计入顶层任务筛选。
-- 需求确认后，交付工作使用 `kind=task` 子任务承载；需求正文负责描述合同，子任务负责交付结果。
+- 需求首次确认后，交付工作使用 `kind=task` 子任务承载。编辑正文保存变更草稿，已确认版本继续作为交付依据。
+- 智能体创建评审卡时保存送审版本。指定成员查看版本差异和影响范围后确认。正文或评审任务发生变化时，应发起新的评审。
+- 变更评审须明确无影响、指定直接子任务或全部直接子任务。需求确认和子任务状态变更在同一事务中提交。
+- 需求页显示已确认版本、当前评审及下一步。交付验收独立记录在对应的已确认版本上。
 - `stage` 只表示阶段提示，不替代 `dependency` 关系；需要强制阻塞时必须建立依赖。
 
 ### 8.1 FR-ISS-01 工作进度面板
@@ -1414,8 +1417,9 @@ not_installed → queued → downloading(依赖|权重) → verifying
   - 语义模式：`multica_llm2jev_evaluate` + `verify_completion` + `capabilities`
   - SystemOne 模式：`multica_jev_systemone` + `verify_completion` + `capabilities`
 - **协议**：`2024-11-05`，仅 POST，Origin 必须为空；请求 1 MiB / 响应 4 MiB / 每任务 128 次 / 并发 4 / 超时 45 秒。
-- **能力协商**：首次调用应取 `capabilities` 获得任务 ID、目标锚点、完成输入 schema 与示例。
+- **能力协商**：工具列表提供输入 schema。需要任务 ID、目标锚点或提供方能力时调用 `capabilities`。
 - **完成校验**：目标必须包含任一目标锚点；任务 ID 必须匹配，否则返回可重试错误并给出正确字段指引。
+- **SystemOne 完成校验**：将每条验收条件作为独立问题放入同一请求，共享目标和证据。每条得分 ≥ 0.8 为满足，≤ 0.2 为缺失，中间为不确定。存在缺失时返回 incomplete，否则存在不确定时返回 uncertain。只有所有条件满足才返回 satisfied。
 - **重试变体**：仅对 HTTP 400 依次尝试 4 种参数形态；429/401/5xx/超时**不得**重试（防重复计费）。
 - **失败码**：`completion_task_mismatch`、`completion_goal_mismatch`、`invalid_request`、`provider_invalid_response`、`credential_rejected_or_missing`、`provider_timeout`、`provider_unreachable`、`provider_rate_limited`、`provider_http_error`、`provider_unavailable`、`concurrency_limit_exceeded`、`task_call_limit_exceeded`。
 - **脱敏**：错误文本不回显 provider body、URL、密钥。
@@ -1446,7 +1450,7 @@ not_installed → queued → downloading(依赖|权重) → verifying
 - **优先级**：P0
 - **规则**：
   - 只有 SystemOne 模式可写置信度与概率；语义模式**强制不写**（字段不存在，而非 0）。
-  - 概率值域 [0,1]，条目 ≤ 256；满足与不满足之和约为 1。
+  - 概率值域 [0,1]，条目 ≤ 256。单条条件的满足与不满足概率之和约为 1。多条条件返回各自的概率，整体省略置信度和概率。
   - `verified=true` 仅当判定为 satisfied 且目标/标准/证据非空、任务匹配。
   - 不确定视为**未验证**；自主模式下转 `blocked`，注释以 `completion_verification_required:` 开头。
   - 并发校验用单调序列，旧回调不得覆盖新结果。

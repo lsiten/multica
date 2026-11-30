@@ -3189,6 +3189,11 @@ func (s *TaskService) CancelTasksForIssue(ctx context.Context, issueID pgtype.UU
 	}); err != nil {
 		return err
 	}
+	s.publishIssueTaskCancellations(ctx, cancelled)
+	return nil
+}
+
+func (s *TaskService) publishIssueTaskCancellations(ctx context.Context, cancelled []db.AgentTaskQueue) {
 	for _, t := range cancelled {
 		s.captureTaskCancelled(ctx, t)
 		s.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, t)
@@ -3201,7 +3206,6 @@ func (s *TaskService) CancelTasksForIssue(ctx context.Context, issueID pgtype.UU
 		s.ReconcileAgentStatus(ctx, agentID)
 	}
 	s.notifyTasksFinished(cancelled)
-	return nil
 }
 
 // distinctAgentIDs returns each agent id appearing in the cancelled rows once,
@@ -7568,15 +7572,19 @@ func (s *TaskService) dispatchDelegatedFailureRecoveryComment(ctx context.Contex
 // (e.g. some tests construct TaskService directly), fn runs against the
 // regular Queries handle without transactional guarantees.
 func (s *TaskService) runInTx(ctx context.Context, fn func(*db.Queries) error) error {
+	return s.runInTxWithTransaction(ctx, func(_ pgx.Tx, q *db.Queries) error { return fn(q) })
+}
+
+func (s *TaskService) runInTxWithTransaction(ctx context.Context, fn func(pgx.Tx, *db.Queries) error) error {
 	if s.TxStarter == nil {
-		return fn(s.Queries)
+		return fn(nil, s.Queries)
 	}
 	tx, err := s.TxStarter.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	if err := fn(s.Queries.WithTx(tx)); err != nil {
+	if err := fn(tx, s.Queries.WithTx(tx)); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -8504,13 +8512,13 @@ func IssueToMapResolved(ctx context.Context, q IssueMapQuerier, issue db.Issue, 
 		refs := make([]map[string]any, 0, len(blockers))
 		count := 0
 		for _, b := range blockers {
-			if !b.Closed.Bool {
+			if !b.Closed {
 				count++
 			}
 			if b.Private && b.ProjectID != issue.ProjectID {
 				continue
 			}
-			refs = append(refs, map[string]any{"id": util.UUIDToString(b.ID), "identifier": IssueIdentifier(issuePrefix, b.Number), "title": b.Title, "status": b.Status, "via": b.Via, "closed": b.Closed.Bool})
+			refs = append(refs, map[string]any{"id": util.UUIDToString(b.ID), "identifier": IssueIdentifier(issuePrefix, b.Number), "title": b.Title, "status": b.Status, "via": b.Via, "closed": b.Closed, "requires_delivery": b.RequiresDelivery})
 		}
 		m["blocked_by"], m["blocked_count"] = refs, count
 	}
@@ -8589,6 +8597,7 @@ func IssueToMap(issue db.Issue, issuePrefix string) map[string]any {
 		"last_activity_at":     util.TimestampToNanoPtr(issue.LastActivityAt),
 		"revision":             issue.Revision,
 		"description_revision": issue.DescriptionRevision,
+		"has_workflow_handoff": len(issue.WorkflowHandoff) > 0,
 		"metadata":             util.JSONObjectOrEmpty(issue.Metadata),
 		"properties":           util.JSONObjectOrEmpty(issue.Properties),
 	}

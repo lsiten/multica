@@ -86,7 +86,9 @@ function IssueBlockedMarkerCard({ issue }: { issue: Issue }) {
   // Mirrors the server: Backlog stays parked, a member gets an inbox
   // notification, an agent or squad starts only if that agent can run, and
   // nobody is woken without an assignee.
-  const footer = issue.status === "backlog" ? t(($) => $.waiting.hint_backlog)
+  const missingDelivery = blockers.some((blocker) => blocker.requires_delivery && !blocker.closed && categoryOf(blocker.status) === "closed");
+  const footer = missingDelivery ? t(($) => $.relations.delivery_missing)
+    : issue.status === "backlog" ? t(($) => $.waiting.hint_backlog)
     : !assigneeName ? t(($) => $.waiting.marker_unassigned)
     : issue.assignee_type === "member" ? t(($) => $.waiting.marker_notify, { name: assigneeName })
     : cannotRun ? t(($) => $.waiting.marker_unavailable, { name: assigneeName })
@@ -157,6 +159,7 @@ export function IssueRelationsSection({ issue }: { issue: Issue }) {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
   const [open, setOpen] = useState(true);
+  const openModal = useModalStore((store) => store.open);
   const blockedByMutation = useUpdateIssueBlockers(wsId, issue.id);
   const blockingMutation = useUpdateIssueBlocking(wsId, issue.id);
   const { data } = useQuery(issueDuplicatesOptions(wsId, issue.id));
@@ -169,6 +172,9 @@ export function IssueRelationsSection({ issue }: { issue: Issue }) {
   const error = blockedByMutation.error ?? blockingMutation.error;
   const statusIcon = (status: string) =>
     <StatusIcon status={status} category={categoryOf(status)} color={colorOf(status)} icon={iconOf(status)} className="size-3.5 shrink-0" />;
+  const deliveryTag = <span className="shrink-0 rounded-xs bg-muted px-1 text-micro text-muted-foreground">
+    {t(($) => $.relations.delivery_tag)}
+  </span>;
   const stageTag = <span title={t(($) => $.relations.stage_tag_hint)} className="shrink-0 rounded-xs bg-muted px-1 text-micro text-muted-foreground">
     {t(($) => $.relations.stage_tag)}
   </span>;
@@ -184,18 +190,25 @@ export function IssueRelationsSection({ issue }: { issue: Issue }) {
         <RelationGroup icon={<Flag className="size-3.5 text-destructive" />} label={t(($) => $.relations.blocked_by)}
           aside={finished > 0 ? t(($) => $.waiting.marker_ended, { finished, total }) : undefined} />
         {blockedBy.map((blocker) => <RelationRow key={blocker.id} issue={blocker} icon={statusIcon(blocker.status)}
-          tag={blocker.via === "stage" ? stageTag : undefined} removeLabel={t(($) => $.waiting.remove, { identifier: blocker.identifier })} pending={pending}
+          tag={blocker.requires_delivery && categoryOf(blocker.status) === "closed"
+            ? <Button variant="outline" size="xs" disabled={pending}
+                onClick={() => openModal("issue-add-blocker", { issueId: issue.id, replaceBlockerId: blocker.id })}>
+                {t(($) => $.relations.replace_delivery)}
+              </Button>
+            : blocker.via === "stage" ? stageTag : blocker.requires_delivery ? deliveryTag : undefined} removeLabel={t(($) => $.waiting.remove, { identifier: blocker.identifier })} pending={pending}
           onRemove={blocker.via === "manual" ? () => blockedByMutation.mutate({ remove_blocked_by: [blocker.id] }) : undefined} />)}
         {restricted > 0 && <p className="px-2 py-1 text-caption text-muted-foreground">{t(($) => $.waiting.restricted, { count: restricted })}</p>}
         {/* Only the fixed backlog key parks work, matching the server's queue admission. */}
         {isIssueWaiting(issue) && <p className="px-2 pt-0.5 pb-1 text-caption text-muted-foreground">
-          {issue.status === "backlog" ? t(($) => $.waiting.hint_backlog) : t(($) => $.waiting.hint)}
+          {blockedBy.some((blocker) => blocker.requires_delivery && categoryOf(blocker.status) === "closed")
+            ? t(($) => $.relations.delivery_missing)
+            : issue.status === "backlog" ? t(($) => $.waiting.hint_backlog) : t(($) => $.waiting.hint)}
         </p>}
       </>}
       {blocking.length > 0 && <>
         <RelationGroup icon={<Flag className="size-3.5 text-warning" />} label={t(($) => $.relations.blocking)} />
         {blocking.map((dependent) => <RelationRow key={dependent.id} issue={dependent} icon={statusIcon(dependent.status)}
-          tag={dependent.via === "stage" ? stageTag : undefined} removeLabel={t(($) => $.waiting.remove, { identifier: dependent.identifier })} pending={pending}
+          tag={dependent.via === "stage" ? stageTag : dependent.requires_delivery ? deliveryTag : undefined} removeLabel={t(($) => $.waiting.remove, { identifier: dependent.identifier })} pending={pending}
           onRemove={dependent.via === "manual" ? () => blockingMutation.mutate({ dependentId: dependent.id, remove: true }) : undefined} />)}
       </>}
       {duplicates.length > 0 && <>

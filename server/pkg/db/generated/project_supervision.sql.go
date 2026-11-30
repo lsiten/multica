@@ -515,10 +515,11 @@ func (q *Queries) GetSupervisionAgentRuntime(ctx context.Context, arg GetSupervi
 
 const getSupervisionIssueEvidence = `-- name: GetSupervisionIssueEvidence :one
 SELECT (SELECT count(*) FROM agent_task_queue active WHERE active.issue_id=$1::uuid AND active.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))::int AS active_runs,
- EXISTS(SELECT 1 FROM issue candidate JOIN issue_dependency d ON (d.issue_id=candidate.id AND d.type='blocked_by') OR (d.depends_on_issue_id=candidate.id AND d.type='blocks')
+ (COALESCE((SELECT issue_has_open_blockers(candidate.workspace_id,candidate.id) FROM issue candidate WHERE candidate.id=$1::uuid),false)
+ OR EXISTS(SELECT 1 FROM issue candidate JOIN issue_dependency d ON (d.issue_id=candidate.id AND d.type='blocked_by') OR (d.depends_on_issue_id=candidate.id AND d.type='blocks')
  JOIN issue blocker ON blocker.id=CASE WHEN d.type='blocked_by' THEN d.depends_on_issue_id ELSE d.issue_id END AND blocker.workspace_id=candidate.workspace_id
  LEFT JOIN issue_status bs ON bs.workspace_id=blocker.workspace_id AND bs.key=blocker.status
- WHERE candidate.id=$1::uuid AND (blocker.status='cancelled' OR (blocker.status<>'done' AND COALESCE(bs.category,'') NOT IN ('done','closed'))))::boolean AS dependency_blocked,
+ WHERE candidate.id=$1::uuid AND (blocker.status='cancelled' OR (blocker.status<>'done' AND COALESCE(bs.category,'') NOT IN ('done','closed')))))::boolean AS dependency_blocked,
  EXISTS(SELECT 1 FROM agent_task_queue delivered WHERE delivered.id=(SELECT newest.id FROM agent_task_queue newest WHERE newest.issue_id=$1::uuid ORDER BY newest.created_at DESC,newest.id DESC LIMIT 1) AND delivered.status='completed' AND COALESCE(delivered.result->>'summary','')<>'')::boolean AS has_delivery,
  COALESCE((SELECT latest.status FROM agent_task_queue latest WHERE latest.issue_id=$1::uuid ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1),'')::text AS last_run_status,
  COALESCE((SELECT latest.handoff_note FROM agent_task_queue latest WHERE latest.issue_id=$1::uuid ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1),'')::text AS last_handoff,
@@ -596,12 +597,20 @@ func (q *Queries) ListDueProjectSupervisions(ctx context.Context) ([]ProjectSupe
 const listSupervisionIssues = `-- name: ListSupervisionIssues :many
 SELECT i.id,i.number,i.title,i.status,i.revision,i.assignee_type,i.assignee_id,i.parent_issue_id,i.stage,i.created_at,i.updated_at,COALESCE(s.category,'')::text AS status_category,
 	COALESCE((SELECT latest.status FROM agent_task_queue latest WHERE latest.issue_id=i.id ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1),'')::text AS last_run_status,
+ (SELECT count(*) FROM issue_blocker dependency
+  JOIN issue downstream ON downstream.id=dependency.issue_id AND downstream.workspace_id=dependency.workspace_id
+  WHERE dependency.workspace_id=i.workspace_id AND dependency.blocker_issue_id=i.id AND downstream.project_id=i.project_id
+    AND issue_blocker_is_open(i.workspace_id,downstream.status,false)
+    AND issue_blocker_is_open(i.workspace_id,i.status,dependency.requires_delivery))::int AS downstream_count,
+ (SELECT count(*) FROM agent_task_queue failed
+  WHERE failed.issue_id=i.id AND failed.status='failed'
+    AND failed.created_at>COALESCE((SELECT max(done.created_at) FROM agent_task_queue done WHERE done.issue_id=i.id AND done.status='completed'),'-infinity'::timestamptz))::int AS consecutive_failures,
  (SELECT count(*) FROM agent_task_queue t WHERE t.issue_id=i.id
  AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))::int AS active_runs,
- EXISTS(SELECT 1 FROM issue_dependency d JOIN issue blocker ON blocker.id=CASE WHEN d.type='blocked_by' THEN d.depends_on_issue_id ELSE d.issue_id END AND blocker.workspace_id=i.workspace_id
+ (issue_has_open_blockers(i.workspace_id,i.id) OR EXISTS(SELECT 1 FROM issue_dependency d JOIN issue blocker ON blocker.id=CASE WHEN d.type='blocked_by' THEN d.depends_on_issue_id ELSE d.issue_id END AND blocker.workspace_id=i.workspace_id
  LEFT JOIN issue_status bs ON bs.workspace_id=blocker.workspace_id AND bs.key=blocker.status
  WHERE ((d.issue_id=i.id AND d.type='blocked_by') OR (d.depends_on_issue_id=i.id AND d.type='blocks'))
- AND (blocker.status='cancelled' OR (blocker.status<>'done' AND COALESCE(bs.category,'') NOT IN ('done','closed'))))::boolean AS dependency_blocked
+ AND (blocker.status='cancelled' OR (blocker.status<>'done' AND COALESCE(bs.category,'') NOT IN ('done','closed')))))::boolean AS dependency_blocked
 FROM issue i LEFT JOIN issue_status s ON s.workspace_id=i.workspace_id AND s.key=i.status
 WHERE i.workspace_id=$1 AND i.project_id=$2
 ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END,i.created_at,i.id
@@ -613,21 +622,23 @@ type ListSupervisionIssuesParams struct {
 }
 
 type ListSupervisionIssuesRow struct {
-	ID                pgtype.UUID        `json:"id"`
-	Number            int32              `json:"number"`
-	Title             string             `json:"title"`
-	Status            string             `json:"status"`
-	Revision          int64              `json:"revision"`
-	AssigneeType      pgtype.Text        `json:"assignee_type"`
-	AssigneeID        pgtype.UUID        `json:"assignee_id"`
-	ParentIssueID     pgtype.UUID        `json:"parent_issue_id"`
-	Stage             pgtype.Int4        `json:"stage"`
-	CreatedAt         pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
-	StatusCategory    string             `json:"status_category"`
-	LastRunStatus     string             `json:"last_run_status"`
-	ActiveRuns        int32              `json:"active_runs"`
-	DependencyBlocked bool               `json:"dependency_blocked"`
+	ID                  pgtype.UUID        `json:"id"`
+	Number              int32              `json:"number"`
+	Title               string             `json:"title"`
+	Status              string             `json:"status"`
+	Revision            int64              `json:"revision"`
+	AssigneeType        pgtype.Text        `json:"assignee_type"`
+	AssigneeID          pgtype.UUID        `json:"assignee_id"`
+	ParentIssueID       pgtype.UUID        `json:"parent_issue_id"`
+	Stage               pgtype.Int4        `json:"stage"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	StatusCategory      string             `json:"status_category"`
+	LastRunStatus       string             `json:"last_run_status"`
+	DownstreamCount     int32              `json:"downstream_count"`
+	ConsecutiveFailures int32              `json:"consecutive_failures"`
+	ActiveRuns          int32              `json:"active_runs"`
+	DependencyBlocked   bool               `json:"dependency_blocked"`
 }
 
 func (q *Queries) ListSupervisionIssues(ctx context.Context, arg ListSupervisionIssuesParams) ([]ListSupervisionIssuesRow, error) {
@@ -653,6 +664,8 @@ func (q *Queries) ListSupervisionIssues(ctx context.Context, arg ListSupervision
 			&i.UpdatedAt,
 			&i.StatusCategory,
 			&i.LastRunStatus,
+			&i.DownstreamCount,
+			&i.ConsecutiveFailures,
 			&i.ActiveRuns,
 			&i.DependencyBlocked,
 		); err != nil {
@@ -825,7 +838,7 @@ func (q *Queries) MergeQueuedProjectCoordination(ctx context.Context, arg MergeQ
 
 const promoteSupervisionIssue = `-- name: PromoteSupervisionIssue :one
 UPDATE issue SET status='todo',revision=revision+1,updated_at=now()
-WHERE id=$1 AND workspace_id=$2 AND project_id=$3 AND status='backlog' AND revision=$4 RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision, kind
+WHERE id=$1 AND workspace_id=$2 AND project_id=$3 AND status='backlog' AND revision=$4 RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision, kind, workflow_handoff
 `
 
 type PromoteSupervisionIssueParams struct {
@@ -877,6 +890,7 @@ func (q *Queries) PromoteSupervisionIssue(ctx context.Context, arg PromoteSuperv
 		&i.RequesterUserID,
 		&i.DescriptionRevision,
 		&i.Kind,
+		&i.WorkflowHandoff,
 	)
 	return i, err
 }
@@ -954,7 +968,7 @@ func (q *Queries) SaveProjectSupervision(ctx context.Context, arg SaveProjectSup
 
 const setSupervisionIssueAssignment = `-- name: SetSupervisionIssueAssignment :one
 UPDATE issue SET assignee_type=$3,assignee_id=$4,revision=revision+1,updated_at=now()
-WHERE id=$1 AND workspace_id=$2 AND project_id=$5 AND revision=$6 RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision, kind
+WHERE id=$1 AND workspace_id=$2 AND project_id=$5 AND revision=$6 RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision, kind, workflow_handoff
 `
 
 type SetSupervisionIssueAssignmentParams struct {
@@ -1010,6 +1024,7 @@ func (q *Queries) SetSupervisionIssueAssignment(ctx context.Context, arg SetSupe
 		&i.RequesterUserID,
 		&i.DescriptionRevision,
 		&i.Kind,
+		&i.WorkflowHandoff,
 	)
 	return i, err
 }

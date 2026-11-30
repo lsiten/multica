@@ -42,6 +42,12 @@ Your last opened tab is remembered per project on this device; projects with no 
 
 The right sidebar stays available across every tab: **Properties**, **Progress** (completed versus in-scope count, segmented done and in-progress bar, weekly progress chart, and a completion forecast from the trailing 4-week pace once enough history exists), **Breakdown** (switch between **Assignee** and **Label**; selecting a row opens **Issues** filtered to that slice), and **Recent activity** with **View all** opening the **Activity** tab.
 
+## Delivery batches [#delivery-batches]
+
+Open **Delivery batches** from the project’s progress section or task view. A project lead or workspace admin can assign requirements, mark the required items, and set a delivery date. The first saved date and scope form the baseline. Later edits and moves record a reason in the change history. Complete a batch after every required item is accepted.
+
+The batch lists blockers and pending decisions, with links to the relevant task or review. The start queue ranks work by the number of required items it affects, then by the earliest delivery date. When the number of requirements awaiting acceptance reaches the supervision batch size, supervision starts at most half that many ready tasks per pass, with a minimum of one available slot.
+
 ## Projects and issues
 
 A project can contain any number of issues; an issue belongs to at most one project. Create issues directly inside the project, or pick or change the project from the issue's properties.
@@ -175,3 +181,5 @@ Opening these views does not start a run or change status. Run inspection and me
 ## Actionable attention
 
 Cards show the next responsible actor, missing information and recorded evidence. Use **Provide information**, **Review delivery**, **Inspect and continue**, or **Rerun** as appropriate. An ended run does not mean its issue is complete. Inspect and continue preserves the existing session; rerun starts a fresh session for a failed run. Every operation rechecks the issue revision, latest run, permissions and prerequisites. **Needs my action** includes work and reviews explicitly assigned to you. Historical runs without a handoff state that the next step is unknown.
+
+On **Needs attention**, select **Requirements** to focus on requirement reviews, task breakdown, blocked delivery, and acceptance. The existing **Needs me** filter only includes work assigned to you or decisions addressed to you.

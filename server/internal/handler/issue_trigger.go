@@ -134,6 +134,9 @@ func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger servi
 	case willRun:
 		status, reason = h.dispatchIssueRun(r.Context(), issue, trigger, actorType, actorID, handoffNote)
 	case trigger.DeclineReason != "":
+		if trigger.CoalescedTaskID.Valid {
+			h.linkCoalescedHandoffRun(r.Context(), issue, trigger.CoalescedTaskID)
+		}
 		status, reason = declinedRunStatus(trigger.DeclineReason), trigger.DeclineReason
 	default:
 		return nil

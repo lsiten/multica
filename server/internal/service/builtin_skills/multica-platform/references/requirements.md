@@ -1,88 +1,127 @@
 # Requirements
 
-A **requirement** is an issue with `kind=requirement`. A `kind=task` issue has no
-requirement. A requirement issue carries a 1:1 requirement row, created atomically
-with the issue, whose `description` **is** the requirement document, and whose
-lifecycle is `pending_confirm` → `confirmed` → (change).
-
-Requirements are always top-level issues. Delivery work is represented by
-`kind=task` sub-issues under the requirement; a requirement cannot be filed under
-another issue.
-
-## Read it
+A **requirement** is an issue with `kind=requirement`. It is always top-level.
+Its description is the draft document. After confirmation, the approved
+checkpoint stays available while the draft is edited. Delivery work belongs in
+ordinary `task` sub-issues under the requirement issue.
 
 ```bash
-# Create a requirement issue (its description is the requirement document).
 multica issue create --title "Spec for X" --kind requirement --description-file ./req.md
-
-# Read the lifecycle of a requirement issue (404 for a kind=task issue).
+# 404 for a kind=task issue.
 multica issue requirement <issue-id> --output json
+multica issue requirement <issue-id> --confirmed-document
 ```
 
-`issue requirement` reports:
-
-- `lifecycle_status` — `pending_confirm` or `confirmed`.
-- `confirmed_revision` / `confirmed_by` / `confirmed_at` — the document revision
-  the confirmation pinned (blank while `pending_confirm`).
-- `unconfirmed_change` — true when the document was edited after the last
-  confirmation; that edit **is** the change.
-
-`--kind` on `issue create` is `task` (default) or `requirement`. A plain task
-never gets a requirement row.
+`lifecycle_status` is `pending_confirm` before initial approval and `confirmed`
+afterwards. `confirmed_revision`, `confirmed_by`, and `confirmed_at` identify
+the approved checkpoint. `unconfirmed_change` means newer draft text exists.
+`active_review` identifies the current card and recipient. `accepted_revision`
+records accepted delivery separately from document confirmation.
 
 ## Confirm and change — the agent drives it, the human only answers
 
-Confirming and deciding a change are **human-request cards the agent delivers**;
-the human only answers. Use `multica human-request create` (read its `--help`
-for the full contract). The two keys a requirement uses:
+Use `multica human-request create --body-file request.json` from the requirement
+run. Use card controls for the decision. Keep the action label concrete and put
+verification details and linked evidence in the card. The server records the
+document checkpoint when it creates the card and verifies it before applying an
+answer. If the document or task scope changed, submit a revised card.
 
-1. **Confirm.** When the document is ready, deliver a `confirmation` card keyed
-   `requirement-confirm`. The member's approval deterministically confirms the
-   requirement (no agent action); the confirmed revision is the document as it was
-   at confirm.
+| Request key | When | Payload |
+| --- | --- | --- |
+| `requirement-confirm` | Initial draft is ready | `kind: confirmation`. Explain what the reviewer is agreeing to and what happens after confirmation. |
+| `requirement-change-review` | Draft differs from the approved checkpoint | Specify an explicit `affected_scope`: `none`, `selected`, or `all`. For `none` use `kind: confirmation`. For `selected` or `all` use `kind: choice` and offer the applicable choices from `keep`, `redo`, `cancel`, `adjust`. |
+| `requirement-breakdown` | Approved requirement is ready to split into delivery work | `kind: input`, `input_label`, and `requirement_plan`. The member selects tasks in the card and the service creates them in one transaction. |
+| `requirement-acceptance` | Direct delivery tasks are done or closed and at least one is done | `kind: confirmation`. Check the approved requirements and acceptance criteria, summarize the result, and provide links to deliverables. Keep the requirement issue open until the decision is recorded. |
 
-   ```
-   multica human-request create --key requirement-confirm --kind confirmation \
-     --title "Confirm requirement MUL-1" --action-label "Confirm" \
-     --next "I will create sub-tasks after confirmation"
-   ```
+For `selected`, provide `affected_issue_ids` with unique direct sub-issue UUIDs.
+For `all` or `none`, omit the list. The reviewed target set is part of the
+card. Explain the consequences before requesting a decision. `redo` reopens
+the selected tasks and stops their active runs. `cancel` cancels the tasks and
+stops their active runs. `adjust` flags the tasks for another review.
+`keep` leaves them in their current state.
 
-2. **Change.** If the member edits the document after confirmation, that edit is a
-   change (`unconfirmed_change` flips true, the issue re-opens to `pending_confirm`).
-   Deliver a `choice` card keyed `requirement-change-review` with choices
-   `keep` / `redo` / `cancel` / `adjust`; the lead's answer re-applies the impact
-   across the requirement's sub-issues and re-confirms the document.
+## Delivery
 
-   ```
-   multica human-request create --key requirement-change-review --kind choice \
-     --title "Requirement changed: impact" --action-label "Decide" \
-     --choices '[{"id":"keep","label":"No impact","recommended":true},{"id":"redo","label":"Rework affected sub-tasks"},{"id":"cancel","label":"Cancel affected sub-tasks"},{"id":"adjust","label":"Flag for re-review"}]' \
-     --next "I will apply the impact to the sub-tasks"
-   ```
+For a breakdown, send 1–12 plan items in dependency order. Each item has a unique
+`key`, `title`, `deliverable`, `acceptance`, and `owner`: `agent` (this run's
+agent), `member` (the designated recipient), or `unassigned`. Optional
+`depends_on` lists earlier item keys whose delivery is required. The platform
+links existing direct tasks with the same title. The member can edit titles,
+select tasks, and choose which agent tasks may start. Read the card receipt
+before continuing so you do not recreate the approved issues.
 
-   By default the decision applies to every direct sub-issue. When only some
-   direct sub-issues are affected, include their IDs in the request payload as
-   `affected_issue_ids` (a unique list of up to 100 IDs). An empty or omitted
-   list keeps the legacy all-sub-issues behavior, so older clients remain
-   compatible while newer cards can show and persist the exact impact set.
-   In a JSON `--body-file`, the field sits alongside `choices`, for example
-   `"affected_issue_ids":["<child-uuid-1>","<child-uuid-2>"]`.
+For acceptance, provide `acceptance_checks`. Each entry includes a `label`,
+Markdown `evidence` with the links that support it, and `issue_ids` containing
+the relevant direct delivery task UUIDs. Later delivery changes invalidate the
+current acceptance. A new card flags only checks with changed evidence for
+recheck.
 
-## Sub-tasks
+Wait for the initial approval before creating sub-issues. The API enforces this
+rule for every descendant. Use `--confirmed-document` as the delivery baseline
+while later drafts are being reviewed. When a review authorizes a change, the
+platform applies its task decisions and confirms the reviewed checkpoint in one
+transaction. Read the resulting issue and card state before continuing.
 
-After a requirement is confirmed, development and bug-fix work is created as
-**sub-issues under the requirement issue** (a task `--parent` pointing at the
-requirement). Create them once the confirmation lands; do not create them while
-the requirement is still `pending_confirm`. The API enforces this rule: a
-pending or edited requirement returns a conflict until the latest revision is
-confirmed again.
+## Read-only Jev progress pilot
 
-## Consequences
+Use this workflow when the requester explicitly asks for a Jev progress
+recommendation on a requirement. For example, "Pilot Jev progress advice for
+MUL-123. Read-only." Return one recommendation in the current run's result.
+The pilot does not create cards, start or assign tasks, post comments, change
+status, or write an issue next step. Those actions use the ordinary workflow
+when separately requested.
 
-- Confirming and a `redo`/`cancel` change decision move sub-issues and re-confirm
-  the document — durable, budget-costing writes. Confirm the impact with the lead
-  via the card before the agent acts on it.
-- Reusing a `requirement-confirm` / `requirement-change-review` key with unchanged
-  content is idempotent; changing it invalidates the old confirmation.
-- A `kind=task` issue has no requirement row: `issue requirement` returns 404, and
-  there is nothing to confirm.
+Read the target requirement and its direct delivery tasks:
+
+```bash
+multica issue get <requirement-id> --output json
+multica issue requirement <requirement-id> --output json
+multica issue children <requirement-id> --output json
+multica issue runs <requirement-id> --siblings --output json
+```
+
+Once confirmed, read the delivery baseline with
+`multica issue requirement <requirement-id> --confirmed-document`.
+Check candidate blockers, running work and current delivery evidence as needed.
+The runs listing is capped. Before claiming a specific task is free, check
+its own active runs if the family listing is incomplete.
+
+Decide from recorded facts before calling Jev:
+
+- Reuse a matching active card or run for the same step. Report its real ID
+  and the event that would allow work to continue. Independent work may
+  remain eligible.
+- Follow the platform's review and delivery state. Before approval, propose
+  draft clarification or confirmation. After approval, reuse existing child
+  tasks and propose a breakdown card if work still needs splitting. An
+  unconfirmed change uses the change review flow. A current acceptance
+  receipt for the approved revision means acceptance is already recorded.
+- Compare each concrete expected result with its observation on the current
+  approved revision and delivery head. A current failure means fix and
+  retest. A missing result means run the missing check. A stale result means
+  obtain evidence for the current revision or head. Wait for an unfinished
+  delivery task before recommending requirement acceptance. If all direct
+  delivery tasks were cancelled, recommend a scope review.
+- Choose a single eligible next action directly. When several actions are
+  eligible and depend on semantic judgment, send one managed
+  `multica_jev_systemone` request. Use Choice among the actual candidates
+  and a companion Noul about whether any candidate fits. Use one Noul per
+  semantic acceptance condition. When checking a draft, ask separately
+  about the intended actor, observable outcome, and how to verify it.
+  Group independent questions and reference the exact evidence fields.
+  Keep record identity, approved revision, head, and observations explicit.
+  Uncertain answers should name a concrete check or evidence gap. If the
+  tool is unavailable, report the remaining semantic judgment for review
+  and keep the facts-based recommendation.
+
+Use the ordinary SystemOne tool for the pilot. The managed completion tool
+can update the current run's verification gate. If the run itself requires
+completion verification, handle that separately under its runtime brief.
+
+Before returning, reread the facts that could invalidate the recommendation,
+including the issue revision, approved checkpoint, active card or run,
+relevant delivery tasks and evidence head. If they changed, discard the old
+recommendation. Give the next action, target, responsible actor if known,
+evidence and missing check, and the event that should trigger another look.
+Only recommend an acceptance card when the platform prerequisites hold and
+each proposed `acceptance_checks` entry can cite concrete current evidence.

@@ -10,13 +10,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/cli"
 )
 
-// Requirement dimension: a kind=requirement issue carries a 1:1 requirement row
-// (its description is the requirement document) with a confirm/change lifecycle.
-// This command reads that lifecycle. The confirm/change flow itself is driven by
-// human-request cards (see "multica human-request create" for the
-// requirement-confirm / requirement-change-review keys); the human only answers,
-// the agent initiates.
-
 var issueRequirementCmd = &cobra.Command{
 	Use:   "requirement <issue-id>",
 	Short: "Show the requirement lifecycle of a requirement issue",
@@ -27,17 +20,16 @@ confirmed document revision, and whether there is an unconfirmed change (the
 document was edited after the last confirmation). A kind=task issue has no
 requirement row and returns 404.
 
-The confirm/change lifecycle is driven by human-request cards, not this
-command: the agent delivers a "requirement-confirm" card (kind=confirmation) to
-confirm, and a "requirement-change-review" card (kind=choice) to decide an
-unconfirmed change. Use "multica human-request create" for those; see the
-requirements reference for the exact card shapes.`,
+Use --confirmed-document to read the approved Markdown used for delivery.
+The agent submits confirmation, change review, and delivery acceptance using
+"multica human-request create".`,
 	Args: cobra.ExactArgs(1),
 	RunE: runIssueRequirement,
 }
 
 func init() {
 	issueRequirementCmd.Flags().String("output", "json", "Output format: table or json")
+	issueRequirementCmd.Flags().Bool("confirmed-document", false, "Print the approved requirement document as Markdown")
 	issueCmd.AddCommand(issueRequirementCmd)
 }
 
@@ -49,6 +41,29 @@ func runIssueRequirement(cmd *cobra.Command, args []string) error {
 	}
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
+
+	if document, _ := cmd.Flags().GetBool("confirmed-document"); document {
+		var lifecycle struct {
+			ConfirmedRevision int64 `json:"confirmed_revision"`
+		}
+		if err := client.GetJSON(ctx, "/api/issues/"+issueID+"/requirement", &lifecycle); err != nil {
+			return fmt.Errorf("read requirement: %w", err)
+		}
+		if lifecycle.ConfirmedRevision < 1 {
+			return fmt.Errorf("requirement %s has no confirmed revision", issueID)
+		}
+		var snapshot struct {
+			Content *string `json:"content"`
+		}
+		if err := client.GetJSON(ctx, fmt.Sprintf("/api/issues/%s/content-versions/%d", issueID, lifecycle.ConfirmedRevision), &snapshot); err != nil {
+			return fmt.Errorf("read confirmed requirement document: %w", err)
+		}
+		if snapshot.Content == nil {
+			return fmt.Errorf("confirmed document for %s is unavailable", issueID)
+		}
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), *snapshot.Content)
+		return err
+	}
 
 	var resp map[string]any
 	if err := client.GetJSON(ctx, "/api/issues/"+issueID+"/requirement", &resp); err != nil {

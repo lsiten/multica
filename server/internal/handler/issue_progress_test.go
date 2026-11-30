@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/auth"
@@ -201,5 +202,33 @@ func TestIssueProgressForeignDependencyMarksIncompleteWithoutDisclosingTarget(t 
 	}
 	if bytes.Contains(raw, []byte(foreign)) || bytes.Contains(raw, []byte("PRIVATE FOREIGN")) {
 		t.Fatal("foreign target disclosed")
+	}
+}
+
+func TestProjectAttentionRequirementFilterShowsDeliveryStages(t *testing.T) {
+	project := dbfx.Project(t, "Requirement progress stages")
+	draft := blockerTestIssue(t, map[string]any{"kind": "requirement", "project_id": project, "status": "todo"})
+	split := blockerTestIssue(t, map[string]any{"kind": "requirement", "project_id": project, "status": "todo"})
+	delivery := blockerTestIssue(t, map[string]any{"kind": "requirement", "project_id": project, "status": "todo"})
+	confirmRequirementFixture(t, split.ID, "")
+	confirmRequirementFixture(t, delivery.ID, "")
+	dbfx.Issue(t, "Delivered work", testutil.Cols{"parent_issue_id": delivery.ID, "project_id": project, "status": "done"})
+	unrelated := blockerTestIssue(t, map[string]any{"project_id": project, "status": "blocked"})
+	var result service.IssueProgressView
+	req := withURLParam(newRequest("GET", "/api/projects/"+project+"/attention?filter=requirements", nil), "id", project)
+	testutil.Call(t, testHandler.GetProjectAttention, req).Want(http.StatusOK).JSON(&result)
+	seen := map[string][]string{}
+	for _, entry := range result.Items {
+		seen[entry.Issue.ID] = entry.Reasons
+	}
+	for id, want := range map[string]string{
+		draft.ID: "requirement_review", split.ID: "requirement_breakdown", delivery.ID: "requirement_acceptance",
+	} {
+		if !slices.Contains(seen[id], want) {
+			t.Fatalf("requirement %s reasons %v do not include %s", id, seen[id], want)
+		}
+	}
+	if _, found := seen[unrelated.ID]; found {
+		t.Fatal("requirements filter included an unrelated standalone task")
 	}
 }

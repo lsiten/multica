@@ -59,23 +59,24 @@ func NewIssueService(q *db.Queries, tx TxStarter, bus *events.Bus, ac analytics.
 // to IssueService.Create. The handler owns the parsing step that turns its
 // request payload into this struct; the service stays transport-agnostic.
 type IssueCreateParams struct {
-	BlockedBy     []pgtype.UUID
-	WorkspaceID   pgtype.UUID
-	Title         string
-	Description   pgtype.Text
-	Status        string
-	Priority      string
-	AssigneeType  pgtype.Text
-	AssigneeID    pgtype.UUID
-	CreatorType   string // "agent" or "member"
-	CreatorID     pgtype.UUID
-	ParentIssueID pgtype.UUID
-	ProjectID     pgtype.UUID
-	StartDate     pgtype.Date
-	DueDate       pgtype.Date
-	OriginType    pgtype.Text
-	OriginID      pgtype.UUID
-	AttachmentIDs []pgtype.UUID
+	WorkflowHandoff *WorkflowHandoffTarget
+	BlockedBy       []pgtype.UUID
+	WorkspaceID     pgtype.UUID
+	Title           string
+	Description     pgtype.Text
+	Status          string
+	Priority        string
+	AssigneeType    pgtype.Text
+	AssigneeID      pgtype.UUID
+	CreatorType     string // "agent" or "member"
+	CreatorID       pgtype.UUID
+	ParentIssueID   pgtype.UUID
+	ProjectID       pgtype.UUID
+	StartDate       pgtype.Date
+	DueDate         pgtype.Date
+	OriginType      pgtype.Text
+	OriginID        pgtype.UUID
+	AttachmentIDs   []pgtype.UUID
 	// LabelIDs are the issue-scoped labels to attach to the new issue. They
 	// are validated and written inside the create transaction (see Create),
 	// so the issue is never committed with a partial or wrong label set. An
@@ -141,6 +142,8 @@ type IssueCreateOpts struct {
 	// still resolving, then promotes the returned task after attachment binding.
 	// Zero preserves the ordinary immediate enqueue path.
 	AssignedAgentRunFireAt time.Time
+	// SuppressAutoStart records an assignment without immediately dispatching it.
+	SuppressAutoStart bool
 }
 
 // ErrActiveDuplicate signals that the duplicate guard found an active
@@ -224,6 +227,7 @@ type IssueCreateResult struct {
 	// understood label_ids (see the create handler's compatibility contract).
 	Labels         []db.IssueLabel
 	DuplicateIssue *db.Issue
+	deferredTask   db.AgentTaskQueue
 }
 
 // Create is the entry point every creator shares. It runs the pipeline below and
@@ -301,8 +305,19 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 	}
 	defer tx.Rollback(ctx)
 	qtx := s.Queries.WithTx(tx)
+	created, err := s.createIssueInTx(ctx, tx, qtx, p, opts)
+	if err != nil {
+		return created, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return IssueCreateResult{}, fmt.Errorf("commit: %w", err)
+	}
+	return s.finishIssueCreate(ctx, created, p, opts), nil
+}
+
+func (s *IssueService) createIssueInTx(ctx context.Context, tx pgx.Tx, qtx *db.Queries, p IssueCreateParams, opts IssueCreateOpts) (IssueCreateResult, error) {
 	if len(p.BlockedBy) > 0 || p.Stage.Valid {
-		if err = qtx.LockIssueBlockerGraph(ctx, p.WorkspaceID); err != nil {
+		if err := qtx.LockIssueBlockerGraph(ctx, p.WorkspaceID); err != nil {
 			return IssueCreateResult{}, err
 		}
 	}
@@ -349,7 +364,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 	// actually written.
 	if def, err := s.createWorkflow(ctx, qtx, p); err != nil {
 		return IssueCreateResult{}, err
-	} else if def != nil && def.Limits() && !def.Has(p.Status) {
+	} else if def != nil && def.Limits() && !def.Has(p.Status) && !(opts.SuppressAutoStart && p.Status == issuestatus.Backlog) {
 		p.Status = issueworkflow.StartStatus
 	}
 
@@ -393,7 +408,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		requirement, requirementErr := qtx.LockRequirementAncestor(ctx, db.LockRequirementAncestorParams{
 			IssueID: parent.ID, WorkspaceID: p.WorkspaceID,
 		})
-		if requirementErr == nil && (requirement.LifecycleStatus != "confirmed" || requirement.UnconfirmedChange) {
+		if requirementErr == nil && !requirement.ConfirmedRevision.Valid {
 			return IssueCreateResult{}, ErrRequirementNotConfirmed
 		}
 		if requirementErr != nil && !errors.Is(requirementErr, pgx.ErrNoRows) {
@@ -535,6 +550,12 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		return IssueCreateResult{}, classifyIssueNumberCollision(fmt.Errorf("create issue: %w", err), issueNumber)
 	}
 
+	if p.WorkflowHandoff != nil {
+		issue, err = p.WorkflowHandoff.Record(ctx, qtx, issue)
+		if err != nil {
+			return IssueCreateResult{}, err
+		}
+	}
 	for _, blockerID := range p.BlockedBy {
 		if err = AddIssueBlocker(ctx, qtx, p.WorkspaceID, issue.ID, blockerID, p.CreatorType, p.CreatorID); err != nil {
 			return IssueCreateResult{}, err
@@ -647,9 +668,11 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		}
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return IssueCreateResult{}, fmt.Errorf("commit: %w", err)
-	}
+	return IssueCreateResult{Issue: issue, Labels: labels, deferredTask: assignedTask}, nil
+}
+
+func (s *IssueService) finishIssueCreate(ctx context.Context, created IssueCreateResult, p IssueCreateParams, opts IssueCreateOpts) IssueCreateResult {
+	issue, labels, assignedTask := created.Issue, created.Labels, created.deferredTask
 
 	attachments := s.linkAttachments(ctx, issue, p.AttachmentIDs)
 
@@ -684,7 +707,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 
 	s.publishIssueCreated(issue, attachments, labels, p.CreatorType, actorID, opts)
 	s.captureCreatedAnalytics(issue, p.CreatorType, actorID, opts)
-	if opts.AssignedAgentRunFireAt.IsZero() {
+	if opts.AssignedAgentRunFireAt.IsZero() && !opts.SuppressAutoStart {
 		assignedTaskID = s.maybeEnqueueOnAssign(ctx, issue, p.CreatorType, actorID, opts.AssignedAgentRunFireAt)
 	}
 	// Creating an issue already assigned to an agent is the member delegating
@@ -695,7 +718,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		s.TaskService.RecordHumanDelegation(ctx, attribution.DirectHumanRun(p.CreatorID, attribution.EvidenceIssueAssignment, issue.ID))
 	}
 
-	return IssueCreateResult{Issue: issue, Attachments: attachments, Labels: labels, AssignedTaskID: assignedTaskID}, nil
+	return IssueCreateResult{Issue: issue, Attachments: attachments, Labels: labels, AssignedTaskID: assignedTaskID}
 }
 
 // validateIssueCreateProperties returns the canonical JSONB bag to put on the

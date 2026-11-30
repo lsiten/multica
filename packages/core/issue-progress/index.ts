@@ -9,7 +9,7 @@ export const issueProgressKeys = {
 };
 
 export function isProgressInvalidationEvent(type: string): boolean {
-  return /^(issue:(created|updated|deleted)|issue_status:changed|task:(queued|dispatch|running|waiting_local_directory|completed|failed|cancelled)|human-request:changed|project:updated|project_supervision:updated|agent:(status|updated|archived|restored|deleted)|squad:(updated|deleted)|daemon:(register|offline)|runtime:(updated|status))$/.test(type);
+  return /^(issue:(created|updated|deleted)|issue_status:changed|issue_attachments:changed|document_content:changed|task:(queued|dispatch|running|waiting_local_directory|completed|failed|cancelled)|human-request:changed|project:updated|project_supervision:updated|agent:(status|updated|archived|restored|deleted)|squad:(updated|deleted)|daemon:(register|offline)|runtime:(updated|status))$/.test(type);
 }
 
 export function issueProgressOptions(workspaceId: string, memberId: string, issueId: string) {

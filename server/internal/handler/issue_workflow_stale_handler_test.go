@@ -4,13 +4,14 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // A step's handler that can no longer take work (an archived agent, a member
 // who left) must not stop issues from entering the step: the issue moves and
 // keeps its assignee, as when a relative handler has nobody to resolve to.
-func TestWorkflowStepWithUnassignableHandlerSkipsHandoff(t *testing.T) {
+func TestWorkflowStepWithUnassignableHandlerShowsUnavailable(t *testing.T) {
 	seedTestCatalog(t)
 	var runtimeID string
 	dbfx.QueryRow(t, `SELECT runtime_id::text FROM agent WHERE id = $1`, seededReadyAgentID(t)).Scan(&runtimeID)
@@ -65,6 +66,15 @@ func TestWorkflowStepWithUnassignableHandlerSkipsHandoff(t *testing.T) {
 			testutil.Call(t, testHandler.CreateIssue, newRequest("POST", "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
 				"title": "Created in a stale step", "status": "in_progress", "project_id": projectID,
 			})).Want(http.StatusCreated).JSON(&created)
+			for _, id := range []string{issueID, created.ID} {
+				path := "/api/issues/" + id + "/workflow-handoff/receipt"
+				req := withURLParam(newRequest("GET", path, nil), "id", id)
+				var receipt service.IssueWorkflowHandoff
+				testutil.Call(t, testHandler.GetIssueWorkflowHandoff, req).Want(http.StatusOK).JSON(&receipt)
+				if receipt.State != "unavailable" || receipt.CanAccept || receipt.IssueID != id {
+					t.Fatalf("issue %s expected unavailable handoff, got %+v", id, receipt)
+				}
+			}
 			if created.AssigneeType != nil || created.AssigneeID != nil {
 				t.Fatalf("created issue assignee = %v %v; want unassigned", created.AssigneeType, created.AssigneeID)
 			}

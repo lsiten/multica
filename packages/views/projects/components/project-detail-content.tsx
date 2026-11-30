@@ -8,9 +8,10 @@ import { MeetingsPage } from "../../meetings";
 import { ProjectCollaborationPanel } from "../../collaboration/components/project-collaboration-panel";
 import { useT } from "../../i18n";
 import { WorkProgressPanel } from "../../issues/components/work-progress-panel";
+import { ProjectDeliveryPanel } from "./project-delivery-panel";
 import { ProjectSupervisionPanel } from "./project-supervision-panel";
 
-export type ProjectDetailTab = "issues" | "attention" | "graph" | "applications" | "meetings";
+export type ProjectDetailTab = "issues" | "attention" | "delivery" | "graph" | "applications" | "meetings";
 
 export function ProjectDetailContent({
   project, canManage, agents, squads, activeTab, onTabChange, children,
@@ -29,12 +30,13 @@ export function ProjectDetailContent({
 
   return (
     <Tabs value={activeTab} onValueChange={(value) => {
-      if (value === "issues" || value === "attention" || value === "graph" || value === "applications" || value === "meetings") onTabChange(value);
+      if (value === "issues" || value === "attention" || value === "delivery" || value === "graph" || value === "applications" || value === "meetings") onTabChange(value);
     }} className="min-h-0 flex-1 gap-0 overflow-hidden">
       <div className="shrink-0 overflow-x-auto border-b px-4">
         <TabsList variant="line" className="h-auto justify-start py-1" aria-label={project.title}>
           <TabsTrigger value="issues" className="shrink-0 px-3 py-2 text-caption">{collaborationT(($) => $.project_tab_tasks)}</TabsTrigger>
           <TabsTrigger value="attention" className="shrink-0 px-3 py-2 text-caption">{t(($) => $.work_progress.attention)}</TabsTrigger>
+          <TabsTrigger value="delivery" className="shrink-0 px-3 py-2 text-caption">{t(($) => $.delivery.title)}</TabsTrigger>
           <TabsTrigger value="graph" className="shrink-0 px-3 py-2 text-caption">{collaborationT(($) => $.project_tab_graph)}</TabsTrigger>
           <TabsTrigger value="applications" className="shrink-0 px-3 py-2 text-caption">{applicationsT(($) => $.title)}</TabsTrigger>
           <TabsTrigger value="meetings" className="shrink-0 px-3 py-2 text-caption">{t(($) => $.detail.meetings)}</TabsTrigger>
@@ -44,6 +46,9 @@ export function ProjectDetailContent({
       <TabsContent value="attention" className="flex min-h-0 flex-col overflow-hidden p-4 md:p-6">
         <WorkProgressPanel key={project.id} scope={{ type: "project", id: project.id }} currentProjectId={project.id}
           header={<ProjectSupervisionPanel key={project.id} project={project} canManage={canManage} />} />
+      </TabsContent>
+      <TabsContent value="delivery" className="min-h-0 overflow-y-auto p-4 md:p-6">
+        <ProjectDeliveryPanel key={project.id} projectId={project.id} />
       </TabsContent>
       <TabsContent value="graph" className="min-h-0 overflow-y-auto p-4 md:p-6">
         <ProjectCollaborationPanel key={project.id} projectId={project.id} agents={agents} squads={squads} />

@@ -17,18 +17,24 @@ export function ProjectInsights({
   project,
   onFilter,
   onShowActivity,
+  onShowDelivery,
   readOnly = false,
 }: {
   project: Project;
   onFilter: (filter: BreakdownFilter) => void;
   onShowActivity: () => void;
+  onShowDelivery?: () => void;
   readOnly?: boolean;
 }) {
   const { t } = useT("projects");
 
   return (
     <div className="space-y-5" data-testid="project-insights">
-      <ObjectPanelSection title={t(($) => $.detail.section_progress)}>
+      <ObjectPanelSection title={t(($) => $.detail.section_progress)} action={onShowDelivery && (
+        <button type="button" className="rounded-md px-1.5 py-0.5 text-caption text-muted-foreground hover:bg-accent/70 hover:text-foreground" onClick={onShowDelivery}>
+          {t(($) => $.delivery.title)}
+        </button>
+      )}>
         <ProjectProgressSection project={project} readOnly={readOnly} />
       </ObjectPanelSection>
 

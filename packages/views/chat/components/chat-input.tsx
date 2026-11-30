@@ -592,6 +592,8 @@ export function ChatInput({
   // return. Reset at the top of every submit so a rejected send cannot leave a
   // stale `true` behind for the next one.
   const editorScrubbedRef = useRef(false);
+  const canSendInRun = !!allowSubmitWhileRunning || humanReply.bound;
+  const canSubmitNow = !disabled && !noAgent && !stopping && (!isRunning || canSendInRun);
 
   const { submitting, submit } = useComposerSubmit({
     editorRef,
@@ -619,7 +621,7 @@ export function ChatInput({
       // These states disable the SubmitButton, but Mod+Enter bypasses it — so a
       // read-only or busy composer must still refuse the keyboard path.
       if (voiceRef.current?.isActive()) return false;
-      if (disabled || noAgent || (isRunning && !allowSubmitWhileRunning && !humanReply.bound)) {
+      if (!canSubmitNow) {
         logger.debug("input.send skipped", {
           disabled,
           noAgent,
@@ -754,11 +756,12 @@ export function ChatInput({
   });
 
   const submitInput = async () => {
-    if (disabled || noAgent || gate.isBlocked() ||
-      (isRunning && !allowSubmitWhileRunning && !humanReply.bound)) return;
     const voice = voiceRef.current;
-    if (!voice?.isActive()) { void submit(); return; }
-    await voice.finish();
+    if (voice?.isActive()) {
+      await voice.finish();
+      return;
+    }
+    if (canSubmitNow && !gate.isBlocked()) void submit();
   };
 
   const placeholder = agentAccessRevoked
@@ -785,11 +788,13 @@ export function ChatInput({
     !noAgent &&
     !submitting &&
     !isProjectUpdating;
-  const canSubmitNow = !disabled && !noAgent && (!isRunning || !!allowSubmitWhileRunning);
   const showRunHint = isRunning && allowSubmitWhileRunning && canSteerWhileRunning !== undefined
-    && !hasNothingToSend && !disabled && !noAgent;
+    && canSubmitNow && !hasNothingToSend && !humanReply.bound;
   const willSteer = canSteerWhileRunning && draftUploads.length === 0
     && !inputDraft.includes("](slash://skill/");
+  const showStop = !!onStop && (isRunning || stopping);
+  const showSend = !voiceActive && (!showStop || canSendInRun);
+  const stopLabel = t(($) => stopping ? $.workspace.stopping : $.input.stop_tooltip);
 
   return (
     <>
@@ -1017,7 +1022,7 @@ export function ChatInput({
             {leftAdornment}
           </div>
         )}
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className={cn("ml-auto flex items-center gap-1", voiceActive ? "min-w-0 flex-1" : "shrink-0")}>
           {!voiceActive && pageContext && (
             <IconButton
               type="button"
@@ -1072,35 +1077,28 @@ export function ChatInput({
             chatSessionId={activeSessionId}
             disabled={!!disabled || !!noAgent || submitting || loadedDraftKey !== draftKey}
           />}
-          {!voiceActive && <SubmitButton
+          {showStop && <SubmitButton
             onClick={submitInput}
-            disabled={hasNothingToSend || submitting || voiceActive || !!disabled || !!noAgent}
-            loading={submitting}
-            busy={gate.uploading}
-            // Queue-capable runs reuse this one action slot: an empty composer
-            // offers Stop, while live content swaps it to Send. Older
-            // servers cannot accept follow-ups, so they remain stop-only. An
-            // upload blocks submit, so it also falls back to Stop rather than
-            // removing chat's only cancellation path; the attachment node
-            // remains the visible upload-progress surface in the editor.
-            running={
-              stopping || (!!isRunning && !humanReply.bound &&
-              (!allowSubmitWhileRunning || hasNothingToSend || gate.uploading))
-            }
+            running
             onStop={onStop}
             stopping={stopping}
+            stopVariant={showSend || voiceActive ? "outline" : "default"}
+            stopTooltip={stopLabel}
+            stopAriaLabel={stopLabel}
+          />}
+          {showSend && <SubmitButton
+            onClick={submitInput}
+            disabled={hasNothingToSend || submitting || !canSubmitNow}
+            loading={submitting}
+            busy={gate.uploading}
             tooltip={humanReply.bound ? tHuman($ => $.human_request.reply_submit) : gate.uploading
               ? tEditor(($) => $.upload.in_progress)
-              : isRunning
-                ? t(($) => $.input.send_tooltip)
-                : sendShortcut
-                  ? `${t(($) => $.input.send_tooltip)} · ${formatShortcut(sendShortcut)}`
-                  : t(($) => $.input.send_tooltip)}
+              : sendShortcut
+                ? `${t(($) => $.input.send_tooltip)} · ${formatShortcut(sendShortcut)}`
+                : t(($) => $.input.send_tooltip)}
             ariaLabel={humanReply.bound ? tHuman($ => $.human_request.reply_submit) : gate.uploading
               ? tEditor(($) => $.upload.in_progress)
               : t(($) => $.input.send_tooltip)}
-            stopTooltip={t(($) => stopping ? $.workspace.stopping : $.input.stop_tooltip)}
-            stopAriaLabel={t(($) => stopping ? $.workspace.stopping : $.input.stop_tooltip)}
           />}
         </div>
         </div>

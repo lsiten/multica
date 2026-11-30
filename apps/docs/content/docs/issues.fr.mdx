@@ -145,6 +145,18 @@ Les sous-tâches directes d'une tâche sont listées sous **Sous-tâches**, sous
 
 Les sous-tâches peuvent recevoir une **Étape** pour avancer par lots — 1, 2, 3. Une étape ultérieure attend automatiquement que toutes les sous-tâches des étapes précédentes atteignent `done` ou `cancelled` : les sous-tâches créées en `todo` démarrent automatiquement une fois les étapes précédentes terminées, tandis que celles laissées en `backlog` restent en attente et réveillent l'assigné du parent pour les vérifier et les sortir de `backlog`. Le parent est aussi réveillé lorsque toutes les sous-tâches sont terminées (les sous-tâches sans étape forment un seul lot et notifient une fois qu'elles sont toutes closes). Voir [Relations](#relations) et [Réveils de tâches](/issue-wakeups) pour les règles complètes.
 
+### Examiner une exigence
+
+Choisissez **Exigence** dans le formulaire de création et assignez un agent pour préparer la revue. Sur la page de l’exigence, sélectionnez **Soumettre pour revue**. La carte indique la version examinée et le membre habilité à décider.
+
+Après l’approbation, les modifications restent dans un brouillon et la version approuvée sert de référence à la livraison. La revue d’une modification montre les différences et les tâches concernées. Vérifiez les conséquences avant de confirmer l’action. Si le brouillon ou les tâches ont changé, soumettez une nouvelle revue.
+
+Une fois les tâches terminées, choisissez **Demander la validation** pour examiner les livrables. La validation est associée à la version approuvée.
+
+Après l’approbation, choisissez **Demander un découpage**. Sélectionnez les tâches proposées, modifiez leurs titres et vérifiez les responsables, livrables, critères et prérequis avant de confirmer. Les tâches de même titre sont accessibles par un lien. Seules les tâches d’agent sélectionnées pour démarrer sont lancées après livraison de leurs prérequis.
+
+La validation est liée à la version approuvée et aux éléments livrés. Rouvrez la validation si une tâche est rouverte, modifiée ou fournit un nouveau livrable.
+
 ## Vues et affichage [#changer-de-vue]
 
 La page Tâches propose cinq dispositions — Liste, Tableau, Grille, Gantt et Couloirs — filtrables par statut, assigné, projet et autres propriétés. Elles affichent toutes les mêmes tâches.
@@ -208,6 +220,8 @@ La tâche passe en `cancelled` et garde le lien vers l'originale :
 - En cas d'erreur, cliquez sur **Pas un doublon** dans le bandeau : la tâche revient en `todo`. Passer la tâche à n'importe quel statut autre que `cancelled` retire aussi la marque.
 
 La relation n'a qu'un niveau : une tâche déjà marquée comme doublon ne peut pas servir d'originale, et une tâche qui a déjà des doublons ne peut pas être marquée comme doublon. Si le workflow du projet n'a pas de `cancelled`, le menu ne propose pas cette option.
+
+Activez **Exiger la livraison du prérequis** si la tâche suivante dépend du résultat. Une annulation ou une clôture sans livraison la laisse bloquée. **Remplacer le prérequis** permet de corriger la dépendance en une seule opération.
 
 ## Supprimer une tâche
 

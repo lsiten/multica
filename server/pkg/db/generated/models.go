@@ -1042,6 +1042,23 @@ type ContactSalesInquiry struct {
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 }
 
+type CurrentIssueWorkflowHandoff struct {
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	ProjectID        pgtype.UUID        `json:"project_id"`
+	IssueID          pgtype.UUID        `json:"issue_id"`
+	Number           int32              `json:"number"`
+	Title            string             `json:"title"`
+	HandoffID        pgtype.UUID        `json:"handoff_id"`
+	AssigneeType     pgtype.Text        `json:"assignee_type"`
+	AssigneeID       pgtype.UUID        `json:"assignee_id"`
+	SentAt           pgtype.Timestamptz `json:"sent_at"`
+	MemberAcceptedAt pgtype.Timestamptz `json:"member_accepted_at"`
+	State            string             `json:"state"`
+	CurrentRunID     pgtype.UUID        `json:"current_run_id"`
+	PreviousRunID    pgtype.UUID        `json:"previous_run_id"`
+	AttachmentCount  int32              `json:"attachment_count"`
+}
+
 type DaemonConnection struct {
 	ID              pgtype.UUID        `json:"id"`
 	AgentID         pgtype.UUID        `json:"agent_id"`
@@ -1480,15 +1497,17 @@ type Issue struct {
 	RequesterUserID     pgtype.UUID        `json:"requester_user_id"`
 	DescriptionRevision int64              `json:"description_revision"`
 	Kind                string             `json:"kind"`
+	WorkflowHandoff     []byte             `json:"workflow_handoff"`
 }
 
 type IssueBlocker struct {
-	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
-	IssueID        pgtype.UUID        `json:"issue_id"`
-	BlockerIssueID pgtype.UUID        `json:"blocker_issue_id"`
-	CreatedByType  string             `json:"created_by_type"`
-	CreatedByID    pgtype.UUID        `json:"created_by_id"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	IssueID          pgtype.UUID        `json:"issue_id"`
+	BlockerIssueID   pgtype.UUID        `json:"blocker_issue_id"`
+	CreatedByType    string             `json:"created_by_type"`
+	CreatedByID      pgtype.UUID        `json:"created_by_id"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	RequiresDelivery bool               `json:"requires_delivery"`
 }
 
 type IssueChildEvent struct {
@@ -2215,6 +2234,20 @@ type Project struct {
 	ArchivedByType pgtype.Text        `json:"archived_by_type"`
 	ArchivedByID   pgtype.UUID        `json:"archived_by_id"`
 	FolderID       pgtype.UUID        `json:"folder_id"`
+}
+
+type ProjectDeliveryRevision struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	ProjectID   pgtype.UUID        `json:"project_id"`
+	BatchID     pgtype.UUID        `json:"batch_id"`
+	Revision    int64              `json:"revision"`
+	Title       string             `json:"title"`
+	DueDate     pgtype.Date        `json:"due_date"`
+	State       string             `json:"state"`
+	Scope       []byte             `json:"scope"`
+	Reason      string             `json:"reason"`
+	ChangedBy   pgtype.UUID        `json:"changed_by"`
+	RecordedAt  pgtype.Timestamptz `json:"recorded_at"`
 }
 
 type ProjectFolder struct {

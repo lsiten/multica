@@ -37,6 +37,7 @@ interface IssuePickerModalProps {
   closeOnSelect?: boolean;
   error?: string;
   pending?: boolean;
+  controls?: React.ReactNode;
   /** Shown while the query is empty; groups without issues are skipped. */
   suggestions?: IssuePickerSuggestionGroup[];
   /** Drops issues from results and suggestions alike; excludeIds always applies. */
@@ -55,6 +56,7 @@ export function IssuePickerModal({
   closeOnSelect = true,
   error,
   pending = false,
+  controls,
   isSelectable,
 }: IssuePickerModalProps) {
   const { t } = useT("modals");
@@ -158,6 +160,7 @@ export function IssuePickerModal({
       title={title}
       description={description}
     >
+      {controls}
       <Command shouldFilter={false}>
         <CommandInput
           placeholder={t(($) => $.issue_picker.search_placeholder)}

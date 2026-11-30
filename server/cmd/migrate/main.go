@@ -140,6 +140,7 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"900626_project_delivery_revision_key":        "project_delivery_revision_key",
 	"900620_workspace_test_device_approval_key":   "workspace_test_device_approval_key",
 	"900618_workspace_e2e_run_task":               "workspace_e2e_run_task",
 	"900616_workspace_test_device_lease_target":   "workspace_test_device_lease_target",

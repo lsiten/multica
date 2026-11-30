@@ -36,16 +36,12 @@ func (s *TaskService) CreateHumanRequest(ctx context.Context, source db.AgentTas
 	if !recipient.Valid {
 		return result, ErrHumanRequestForbidden
 	}
-	payload, err := json.Marshal(input)
-	if err != nil {
-		return result, err
-	}
 	var comment db.Comment
 	var message db.ChatMessage
 	var inbox db.InboxItem
 	changed := false
 	commentEvent := protocol.EventCommentCreated
-	err = s.runInTx(ctx, func(q *db.Queries) (returnErr error) {
+	err := s.runInTx(ctx, func(q *db.Queries) (returnErr error) {
 		var actorTask *db.AgentTaskQueue
 		defer func() {
 			if returnErr == nil && actorTask != nil {
@@ -82,6 +78,13 @@ func (s *TaskService) CreateHumanRequest(ctx context.Context, source db.AgentTas
 			return err
 		}
 		actorTask = &current
+		if err := prepareRequirementReview(ctx, q, current, workspaceID, &input); err != nil {
+			return err
+		}
+		payload, err := json.Marshal(input)
+		if err != nil {
+			return err
+		}
 
 		expiry := input.ExpiresInSeconds
 		if expiry == 0 {
@@ -93,6 +96,18 @@ func (s *TaskService) CreateHumanRequest(ctx context.Context, source db.AgentTas
 			return err
 		}
 		prior, err := q.GetHumanRequestByKey(ctx, db.GetHumanRequestByKeyParams{WorkspaceID: workspaceID, SourceTaskID: source.ID, RequestKey: input.Key})
+		if errors.Is(err, pgx.ErrNoRows) && input.Purpose == "" {
+			if coordination, ok := ProjectCoordination(current); ok {
+				projectID, parseErr := util.ParseUUID(coordination.ProjectID)
+				if parseErr != nil {
+					return ErrHumanRequestInput
+				}
+				prior, err = q.FindPendingSupervisionHumanRequest(ctx, db.FindPendingSupervisionHumanRequestParams{
+					WorkspaceID: workspaceID, ProjectID: projectID, RecipientID: recipient, AgentID: current.AgentID,
+					RequestKey: input.Key, ScopeFingerprint: fingerprint,
+				})
+			}
+		}
 		if err == nil {
 			if (bytes.Equal(prior.Payload, payload) || humanPayloadEqual(prior.Payload, input)) && prior.ScopeFingerprint == fingerprint {
 				result = prior

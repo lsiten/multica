@@ -147,6 +147,14 @@ var ErrIssueBlockerNotFound = errors.New("blocker issue not found in this worksp
 var ErrIssueBlockerSelf = errors.New("an issue cannot block itself")
 
 func AddIssueBlocker(ctx context.Context, q *db.Queries, workspace, issue, blocker pgtype.UUID, actorType string, actorID pgtype.UUID) error {
+	return addIssueBlocker(ctx, q, workspace, issue, blocker, actorType, actorID, false)
+}
+
+func AddIssueDeliveryBlocker(ctx context.Context, q *db.Queries, workspace, issue, blocker pgtype.UUID, actorType string, actorID pgtype.UUID) error {
+	return addIssueBlocker(ctx, q, workspace, issue, blocker, actorType, actorID, true)
+}
+
+func addIssueBlocker(ctx context.Context, q *db.Queries, workspace, issue, blocker pgtype.UUID, actorType string, actorID pgtype.UUID, requiresDelivery bool) error {
 	if issue == blocker {
 		return ErrIssueBlockerSelf
 	}
@@ -155,6 +163,9 @@ func AddIssueBlocker(ctx context.Context, q *db.Queries, workspace, issue, block
 			return ErrIssueBlockerNotFound
 		}
 		return err
+	}
+	if requiresDelivery {
+		return q.RequireIssueBlockerDelivery(ctx, db.RequireIssueBlockerDeliveryParams{WorkspaceID: workspace, IssueID: issue, BlockerIssueID: blocker, CreatedByType: actorType, CreatedByID: actorID})
 	}
 	return q.AddIssueBlocker(ctx, db.AddIssueBlockerParams{WorkspaceID: workspace, IssueID: issue, BlockerIssueID: blocker, CreatedByType: actorType, CreatedByID: actorID})
 }

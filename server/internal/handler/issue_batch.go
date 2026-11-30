@@ -250,7 +250,7 @@ type batchIssueWrite struct {
 // writeBatchIssue applies one issue's field update, label operations and
 // property operations in a single transaction, so an issue is either written
 // in full or skipped in full. params is nil when the batch changes no field.
-func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, prev db.Issue, params *db.UpdateIssueParams, rawFields map[string]json.RawMessage, workflowAssignee bool, statusKey string, labels *batchLabelPlan, properties *batchPropertyPlan) (batchIssueWrite, error) {
+func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, prev db.Issue, params *db.UpdateIssueParams, rawFields map[string]json.RawMessage, handoff *workflowHandoff, statusKey string, labels *batchLabelPlan, properties *batchPropertyPlan) (batchIssueWrite, error) {
 	out := batchIssueWrite{issue: prev, prev: prev}
 	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
@@ -274,11 +274,15 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 
 	var cancelled []db.AgentTaskQueue
 	if params != nil {
-		out.prev, err = lockIssueForFieldUpdate(ctx, q, workspaceID, params, rawFields, workflowAssignee)
+		out.prev, err = lockIssueForFieldUpdate(ctx, q, workspaceID, params, rawFields, handoff.assignsIssue())
 		if err != nil {
 			return out, err
 		}
 		out.issue, cancelled, err = updateIssueStoppingWakeups(ctx, q, *params)
+		if err != nil {
+			return out, err
+		}
+		out.issue, err = recordWorkflowTransition(ctx, q, out.prev, out.issue, handoff)
 		if err != nil {
 			return out, err
 		}

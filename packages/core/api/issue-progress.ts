@@ -4,6 +4,7 @@ export const ProgressActionResultSchema = z.object({ task_id: z.string().uuid().
 const count = z.number().int().nonnegative();
 const ProgressIssueRefSchema = z.object({
   id: z.string().min(1), identifier: z.string(), title: z.string(), status: z.string().min(1),
+  kind: z.string().optional().catch(undefined),
   status_category: z.string().default("unknown"), status_name: z.string().default(""),
   project_id: z.string().nullable().default(null), project_title: z.string().default(""),
 });
@@ -14,6 +15,7 @@ const ProgressEntrySchema = z.object({
   issue: ProgressIssueRefSchema,
   priority: z.string().default("none"), assignee_type: z.string().default(""), assignee_id: z.string().nullable().default(null),
   path: z.array(ProgressIssueRefSchema).default([]), group: ProgressIssueRefSchema.nullable().default(null),
+  decision_owner_id: z.string().uuid().optional().catch(undefined),
   reasons: z.array(z.string()).default([]), needs_me: z.boolean().default(false), attention: z.boolean().default(false),
   waiting_children: count.default(0), direct_blockers: z.array(ProgressIssueRefSchema).default([]), root_blockers: z.array(ProgressIssueRefSchema).default([]),
   blocked_issue_count: count.default(0),

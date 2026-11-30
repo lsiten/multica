@@ -49,3 +49,16 @@ it("does not accept a verbal-looking HTTP success without a persisted answer",as
  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(JSON.stringify({request,reply:null,task_id:id}),{status:200,headers:{"Content-Type":"application/json"}})));
  await expect(new ApiClient("https://api.test").replyHumanRequest(id,{revision:1,text:"A",channel:"comment",scope_id:id})).rejects.toThrow("receipt");
 });
+
+it("drops malformed requirement-review metadata while keeping the request readable", () => {
+  const result = HumanRequestSchema.parse({
+    ...request,
+    payload: {
+      ...request.payload,
+      affected_scope: "all",
+      requirement_review: { revision: -1, targets: [{ id: "not-an-issue" }] },
+    },
+  });
+  expect(result.payload.affected_scope).toBe("all");
+  expect(result.payload.requirement_review).toBeUndefined();
+});

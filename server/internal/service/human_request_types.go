@@ -35,23 +35,25 @@ type HumanRequestChoice struct {
 
 // HumanRequestInput describes the member's action, not an executable command.
 type HumanRequestInput struct {
-	Key          string               `json:"key"`
-	Kind         string               `json:"kind"`
-	Title        string               `json:"title"`
-	Steps        []string             `json:"steps,omitempty"`
-	ActionLabel  string               `json:"action_label"`
-	Next         string               `json:"next"`
-	Impact       string               `json:"impact,omitempty"`
-	Choices      []HumanRequestChoice `json:"choices,omitempty"`
-	InputLabel   string               `json:"input_label,omitempty"`
-	Verification string               `json:"verification,omitempty"`
-	Details      string               `json:"details,omitempty"`
-	// A requirement change-review card may scope its decision to these direct
-	// sub-issue IDs. Empty keeps the legacy all-sub-issues behavior.
-	AffectedIssueIDs []string `json:"affected_issue_ids,omitempty"`
-	ExpiresInSeconds int64    `json:"expires_in_seconds,omitempty"`
-	ResponseMode     string   `json:"response_mode,omitempty"`
-	Purpose          string   `json:"purpose,omitempty"`
+	Key               string                       `json:"key"`
+	Kind              string                       `json:"kind"`
+	Title             string                       `json:"title"`
+	Steps             []string                     `json:"steps,omitempty"`
+	ActionLabel       string                       `json:"action_label"`
+	Next              string                       `json:"next"`
+	Impact            string                       `json:"impact,omitempty"`
+	Choices           []HumanRequestChoice         `json:"choices,omitempty"`
+	InputLabel        string                       `json:"input_label,omitempty"`
+	Verification      string                       `json:"verification,omitempty"`
+	Details           string                       `json:"details,omitempty"`
+	AffectedIssueIDs  []string                     `json:"affected_issue_ids,omitempty"`
+	AffectedScope     string                       `json:"affected_scope,omitempty"`
+	AcceptanceChecks  []RequirementAcceptanceCheck `json:"acceptance_checks,omitempty"`
+	RequirementPlan   []RequirementPlanItem        `json:"requirement_plan,omitempty"`
+	RequirementReview *RequirementReview           `json:"requirement_review,omitempty"`
+	ExpiresInSeconds  int64                        `json:"expires_in_seconds,omitempty"`
+	ResponseMode      string                       `json:"response_mode,omitempty"`
+	Purpose           string                       `json:"purpose,omitempty"`
 }
 
 // Validate rejects requests whose primary action would have to be inferred.

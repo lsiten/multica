@@ -271,7 +271,6 @@ function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoos
     const directory = doc.directory === true;
     const source = workspaceHandoffSourceSchema.safeParse({ ...location, file_id: doc.fileId });
     const item = doc.metadataSize !== undefined && doc.directoryId ? workspaceItemRequestSchema.safeParse({ ...location, relative_path: path }) : undefined;
-    if (!doc.fileId && !item?.success) return null;
     const resolveFileId = item?.success ? async (signal: AbortSignal) => {
       const identity = await api.resolveWorkspaceItem(wsId, item.data, signal);
       return identity.directory_id === doc.directoryId && identity.path === path && identity.directory === directory &&
@@ -283,7 +282,7 @@ function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoos
       if (resolved.success) onHandoff({ source: resolved.data, path, directory, intent });
     };
     return <WorkspaceFileActions key={JSON.stringify([accountId, directoryKey, path, directory, doc.fileId, doc.directoryId, doc.metadataSize])}
-      context={operationContext} path={path} fileId={doc.fileId} directory={directory} supported={operationsSupported}
+      context={operationContext} path={path} fileId={doc.fileId} directory={directory} supported={operationsSupported && !!(doc.fileId || resolveFileId)}
       resolveFileId={resolveFileId} onIdentityUnavailable={requireAuthoritativeChildren} onChoose={onChoose}
       onCopy={canHandoff ? (fileId) => handoff(fileId, "copy") : undefined}
       onMove={canHandoff && (!doc.projectResourceId || operationsSupported)
@@ -473,7 +472,7 @@ function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoos
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="border-b p-2">
+      {activeTab === "files" && <div className="border-b p-2">
         <div className="relative">
           <Search className="absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <input
@@ -485,18 +484,18 @@ function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoos
             className="w-full rounded-md border border-transparent bg-muted/50 py-1.5 pl-8 pr-2 text-body outline-none transition-colors focus:border-ring focus:bg-background"
           />
         </div>
-        {activeTab === "files" && selectedDirectory && <div className="flex items-center gap-2 pt-2 text-caption text-muted-foreground">
+        {selectedDirectory && <div className="flex items-center gap-2 pt-2 text-caption text-muted-foreground">
           <label htmlFor={searchModeId}>{t(($) => $.doc_file_list.search_mode)}</label>
           <select id={searchModeId} className="min-w-0 flex-1 rounded-md border bg-background px-2 py-1 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={searchMode} onChange={(event) => setSearchMode(event.target.value === "content" ? "content" : "name")}>
             <option value="name">{t(($) => $.doc_file_list.name_search)}</option>
             <option value="content">{t(($) => $.doc_file_list.content_search)}</option>
           </select>
         </div>}
-        {activeTab === "files" && searchTerm && transportPending &&
+        {searchTerm && transportPending &&
           <p role="status" className="px-1 pt-2 text-caption text-muted-foreground">{t(($) => $.doc_file_list.searching)}</p>}
-        {activeTab === "files" && searchTerm && !transportPending && searchMode === "name" && <WorkspaceFileSearchStatus search={search} />}
-        {activeTab === "files" && searchTerm && !transportPending && searchMode === "content" && !!request && <WorkspaceContentSearchStatus search={contentSearch} />}
-      </div>
+        {searchTerm && !transportPending && searchMode === "name" && <WorkspaceFileSearchStatus search={search} />}
+        {searchTerm && !transportPending && searchMode === "content" && !!request && <WorkspaceContentSearchStatus search={contentSearch} />}
+      </div>}
       {(sessionFiles?.projects ?? []).length > 0 && (
         <div className="border-b p-2">
           <ChatProjectSelector

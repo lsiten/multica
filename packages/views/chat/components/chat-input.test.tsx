@@ -528,9 +528,11 @@ it("appends voice text to the live draft without sending or interpreting markup"
   expect(onSend).not.toHaveBeenCalled();
 });
 
-it("finishes active dictation on submit and requires another submit to send the editable draft", async () => {
+it.each([false, true])("finishes dictation on submit when the current run blocks sending: %s", async (blocksSending) => {
   voiceFixture.hold = true;
-  const { onSend } = renderInput({ agentId: "agent" });
+  const onSend = vi.fn<ChatInputOnSend>(async () => true);
+  const props = { agentId: "agent", onSend };
+  const { rerender } = renderInput({ ...props, isRunning: blocksSending });
   fireEvent.change(screen.getByTestId("editor"), { target: { value: "Existing draft" } });
   fireEvent.click(screen.getByRole("button", { name: "Voice input fixture" }));
   const submit = editorProps.last?.onSubmit;
@@ -538,8 +540,9 @@ it("finishes active dictation on submit and requires another submit to send the 
   await act(async () => { await submit(); });
   expect(onSend).not.toHaveBeenCalled();
   expect(useChatStore.getState().inputDrafts[DRAFT_NEW_SESSION]).toContain("Voice <text>");
-  await act(async () => { await submit(); });
-  expect(onSend).toHaveBeenCalledOnce();
+  rerender(element(props));
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
 });
 
 it("ignores stale dictation writes after the workspace namespace switches", async () => {
@@ -1066,7 +1069,7 @@ describe("ChatInput project context", () => {
     expect(onProjectChange).toHaveBeenCalledWith(null);
   });
 
-  it("offers a single Send action while replying and restores Stop after sending", async () => {
+  it("keeps Stop available while a follow-up is drafted and sent", async () => {
     const onSend = vi.fn<ChatInputOnSend>(async () => true);
     const onStop = vi.fn();
     renderInput({ isRunning: true, allowSubmitWhileRunning: true, onSend, onStop });
@@ -1078,7 +1081,7 @@ describe("ChatInput project context", () => {
       target: { value: "follow-up" },
     });
 
-    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).not.toBeDisabled();
     expect(screen.getByRole("button", { name: "Send" })).not.toBeDisabled();
     expect(screen.queryByRole("button", { name: "Queue message" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -1089,6 +1092,27 @@ describe("ChatInput project context", () => {
       expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
     });
     expect(screen.queryByRole("button", { name: "Queue message" })).not.toBeInTheDocument();
+  });
+
+  it("retains the draft and blocks both send paths while stopping", async () => {
+    const onSend = vi.fn<ChatInputOnSend>(async () => true);
+    const onStop = vi.fn();
+    const props = { isRunning: true, allowSubmitWhileRunning: true, onSend, onStop };
+    const { rerender } = renderInput(props);
+    const editor = screen.getByTestId("editor");
+    fireEvent.change(editor, { target: { value: "follow-up" } });
+
+    rerender(element({ ...props, stopping: true }));
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    const submit = editorProps.last?.onSubmit;
+    if (typeof submit !== "function") throw new Error("Editor submit handler is missing");
+    await act(async () => { await submit(); });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(editor).toHaveValue("follow-up");
+
+    rerender(element({ ...props, isRunning: false }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("follow-up", undefined, expect.any(Function), [], null));
   });
 
   it("sends guidance by default during a reply without forcing the queue", async () => {

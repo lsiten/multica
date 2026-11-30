@@ -32,6 +32,8 @@ interface SubmitButtonProps {
   running?: boolean;
   onStop?: () => void;
   stopping?: boolean;
+  /** Use a secondary appearance when Stop is next to Send. */
+  stopVariant?: "default" | "outline";
   /**
    * Tooltip shown over the send button when idle. Pass a string or a node
    * (e.g. `Send · ⌘↵`). Omit to render no tooltip.
@@ -62,6 +64,7 @@ function SubmitButton({
   running,
   onStop,
   stopping,
+  stopVariant,
   disabledReason,
   tooltip,
   ariaLabel,
@@ -78,6 +81,7 @@ function SubmitButton({
   const button = (
     <Button
       size="icon-sm"
+      variant={running ? stopVariant : undefined}
       className={cn(
         // eslint-disable-next-line no-restricted-syntax -- composer send button, the one round button
         "rounded-full",

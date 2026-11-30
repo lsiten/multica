@@ -2,10 +2,15 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -14,8 +19,7 @@ import (
 // TestRequirementLifecycle exercises the requirement dimension end to end: a
 // kind=requirement issue carries a 1:1 requirement row (created with the issue),
 // which starts pending_confirm, is confirmed by pinning the document revision,
-// and re-opens when the document is edited after confirmation (the edit IS the
-// change). This is the flow the agent's confirm/change cards drive.
+// and preserves that baseline when the document is edited after confirmation.
 func TestRequirementLifecycle(t *testing.T) {
 	issueID := dbfx.Issue(t, "requirement document", testutil.Cols{
 		"kind":   "requirement",
@@ -42,22 +46,22 @@ func TestRequirementLifecycle(t *testing.T) {
 		t.Fatalf("initial lifecycle = %q, want pending_confirm", r.LifecycleStatus)
 	}
 
-	if _, err := testHandler.confirmRequirement(context.Background(), parseUUID(issueID), parseUUID(testWorkspaceID), parseUUID(testUserID), 3); err != nil {
-		t.Fatalf("confirm requirement: %v", err)
-	}
-	if r := lifecycle(); r.LifecycleStatus != "confirmed" || r.ConfirmedRevision != 3 {
-		t.Fatalf("after confirm = %+v, want confirmed@3", r)
-	}
-
-	issue, err := testHandler.Queries.GetIssueInWorkspace(context.Background(), db.GetIssueInWorkspaceParams{
+	ctx := context.Background()
+	issue, err := testHandler.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{
 		ID: parseUUID(issueID), WorkspaceID: parseUUID(testWorkspaceID),
 	})
 	if err != nil {
-		t.Fatalf("load issue: %v", err)
+		t.Fatal(err)
 	}
-	testHandler.maybeReopenRequirementOnEdit(context.Background(), issue)
-	if r := lifecycle(); r.LifecycleStatus != "pending_confirm" || !r.UnconfirmedChange {
-		t.Fatalf("after doc edit = %+v, want pending_confirm + unconfirmed_change", r)
+	confirmRequirementFixture(t, issueID, issue.Description.String)
+	if r := lifecycle(); r.LifecycleStatus != "confirmed" || r.ConfirmedRevision != 1 || r.UnconfirmedChange {
+		t.Fatalf("after confirm = %+v, want confirmed@1", r)
+	}
+
+	edit := withURLParam(newRequest("PATCH", "/api/issues/"+issueID, map[string]any{"description": "New draft"}), "id", issueID)
+	testutil.Call(t, testHandler.UpdateIssue, edit).Want(http.StatusOK)
+	if r := lifecycle(); r.LifecycleStatus != "confirmed" || !r.UnconfirmedChange || r.ConfirmedRevision != 1 {
+		t.Fatalf("after doc edit = %+v, want confirmed baseline and unconfirmed draft", r)
 	}
 }
 
@@ -91,19 +95,11 @@ func TestRequirementSubIssueCreationRequiresConfirmation(t *testing.T) {
 	movable := dbfx.Issue(t, "move under pending requirement", testutil.Cols{"status": "todo"})
 	moveReq := withURLParam(newRequest("PATCH", "/api/issues/"+movable, map[string]any{"parent_issue_id": requirementID}), "id", movable)
 	testutil.Call(t, testHandler.UpdateIssue, moveReq).Want(http.StatusConflict)
-	if _, err := testHandler.confirmRequirement(ctx, parseUUID(requirementID), parseUUID(testWorkspaceID), parseUUID(testUserID), 1); err != nil {
-		t.Fatalf("confirm requirement: %v", err)
-	}
-	if err := create("allowed after confirmation"); err != nil {
-		t.Fatalf("confirmed requirement create: %v", err)
-	}
-	requirement, err := testHandler.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: parseUUID(requirementID), WorkspaceID: parseUUID(testWorkspaceID)})
-	if err != nil {
-		t.Fatalf("load requirement: %v", err)
-	}
-	testHandler.maybeReopenRequirementOnEdit(ctx, requirement)
-	if err := create("blocked after edit"); !errors.Is(err, service.ErrRequirementNotConfirmed) {
-		t.Fatalf("changed requirement create error = %v, want ErrRequirementNotConfirmed", err)
+	confirmRequirementFixture(t, requirementID, "Approved requirements")
+	edit := withURLParam(newRequest("PATCH", "/api/issues/"+requirementID, map[string]any{"description": "New draft"}), "id", requirementID)
+	testutil.Call(t, testHandler.UpdateIssue, edit).Want(http.StatusOK)
+	if err := create("allowed against the approved baseline"); err != nil {
+		t.Fatalf("confirmed requirement with draft create: %v", err)
 	}
 }
 
@@ -118,29 +114,231 @@ func TestGetRequirement404ForTask(t *testing.T) {
 	testutil.Call(t, testHandler.GetRequirement, req).Want(http.StatusNotFound)
 }
 
-func TestRequirementChangeReviewScopesAffectedSubIssues(t *testing.T) {
-	requirementID := dbfx.Issue(t, "scoped requirement", testutil.Cols{"kind": "requirement", "status": "todo"})
-	affectedID := dbfx.Issue(t, "affected delivery", testutil.Cols{"parent_issue_id": requirementID, "status": "in_progress"})
-	dbfx.Issue(t, "unaffected delivery", testutil.Cols{"parent_issue_id": requirementID, "status": "todo"})
-
-	decisions, ok := testHandler.changeReviewDecisionsForSubIssues(
-		context.Background(),
-		parseUUID(testWorkspaceID),
-		parseUUID(requirementID),
-		[]string{affectedID},
-		ChangeImpactRedo,
-	)
-	if !ok || len(decisions) != 1 || decisions[0].SubIssueID != parseUUID(affectedID) {
-		t.Fatalf("scoped decisions = %+v, ok=%v; want only %s", decisions, ok, affectedID)
+func confirmRequirementFixture(t *testing.T, id, content string) {
+	t.Helper()
+	ctx := context.Background()
+	issueID, workspaceID := parseUUID(id), parseUUID(testWorkspaceID)
+	if _, err := testHandler.Queries.InsertDocumentContentVersion(ctx, db.InsertDocumentContentVersionParams{
+		WorkspaceID: workspaceID, OwnerType: "issue", OwnerID: issueID, Revision: 1,
+		ContentType: "text/markdown", Content: pgtype.Text{String: content, Valid: true},
+		ActorType: "member", ActorID: parseUUID(testUserID), Merged: true,
+	}); err != nil {
+		t.Fatal(err)
 	}
-	unknownID := dbfx.Issue(t, "unrelated issue", testutil.Cols{"status": "todo"})
-	if _, ok := testHandler.changeReviewDecisionsForSubIssues(
-		context.Background(),
-		parseUUID(testWorkspaceID),
-		parseUUID(requirementID),
-		[]string{unknownID},
-		ChangeImpactRedo,
-	); ok {
-		t.Fatal("unknown affected issue was accepted")
+	if _, err := testHandler.Queries.ConfirmRequirement(ctx, db.ConfirmRequirementParams{
+		WorkspaceID: workspaceID, IssueID: issueID, ConfirmedBy: parseUUID(testUserID),
+		ConfirmedRevision: pgtype.Int8{Int64: 1, Valid: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRequirementReviewBindsDocumentAndAppliesOnlySelectedDelivery(t *testing.T) {
+	ctx := t.Context()
+	issueID := dbfx.Issue(t, "Review requirement", testutil.Cols{"kind": "requirement", "status": "todo", "description": "Initial draft"})
+	workspaceID := parseUUID(testWorkspaceID)
+	if _, err := testHandler.Queries.CreateRequirement(ctx, db.CreateRequirementParams{
+		WorkspaceID: workspaceID, IssueID: parseUUID(issueID), LifecycleStatus: "pending_confirm",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	agent := dbfx.Agent(t, "Requirement reviewer", testRuntimeID)
+	startReview := func() db.AgentTaskQueue {
+		t.Helper()
+		sourceID := dbfx.Task(t, agent, testutil.Cols{
+			"issue_id": issueID, "runtime_id": testRuntimeID, "status": "running",
+			"originator_user_id": testUserID, "accountable_user_id": testUserID,
+		})
+		dbfx.Cleanup(t, "DELETE FROM human_request WHERE source_task_id=$1", sourceID)
+		source, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(sourceID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return source
+	}
+	dbfx.Cleanup(t, "DELETE FROM document_content_version WHERE owner_id=$1", issueID)
+	source := startReview()
+	deliver := func(input service.HumanRequestInput) (db.HumanRequest, error) {
+		return testHandler.TaskService.CreateHumanRequest(auth.WithTrustedInternalTaskActor(ctx), source, workspaceID, input)
+	}
+	respond := func(card db.HumanRequest, decision, answer string, status int) {
+		req := withURLParam(newRequest("POST", "/", service.HumanRequestAnswer{
+			Revision: card.Revision, Decision: decision, Answer: answer,
+		}), "requestId", uuidToString(card.ID))
+		testutil.Call(t, testHandler.RespondHumanRequest, req).Want(status)
+	}
+	edit := func(content string) {
+		req := withURLParam(newRequest("PATCH", "/api/issues/"+issueID, map[string]any{"description": content}), "id", issueID)
+		testutil.Call(t, testHandler.UpdateIssue, req).Want(http.StatusOK)
+	}
+	lifecycle := func() RequirementResponse {
+		req := withURLParam(newRequest("GET", "/api/issues/"+issueID+"/requirement", nil), "id", issueID)
+		var result RequirementResponse
+		testutil.Call(t, testHandler.GetRequirement, req).Want(http.StatusOK).JSON(&result)
+		return result
+	}
+	confirm := service.HumanRequestInput{
+		Key: service.RequirementConfirmKey, Kind: "confirmation", Title: "Confirm delivery scope",
+		ActionLabel: "Confirm requirement", Next: "Create delivery tasks after confirming",
+	}
+	oldCard, err := deliver(confirm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit("Reviewed draft")
+	respond(oldCard, "approve", "", http.StatusConflict)
+	if result := lifecycle(); result.ConfirmedRevision != 0 || result.ActiveReview != nil {
+		t.Fatalf("stale card advanced the review: %+v", result)
+	}
+	source = startReview()
+	currentCard, err := deliver(confirm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := lifecycle(); result.ActiveReview == nil || result.ActiveReview.ID != uuidToString(currentCard.ID) || currentCard.ID == oldCard.ID {
+		t.Fatalf("review did not update to the submitted draft: %+v", result)
+	}
+	respond(currentCard, "approve", "", http.StatusOK)
+	approved := lifecycle()
+
+	affected := dbfx.Issue(t, "Affected task", testutil.Cols{"parent_issue_id": issueID, "status": "in_progress"})
+	unaffected := dbfx.Issue(t, "Unchanged task", testutil.Cols{"parent_issue_id": issueID, "status": "in_progress"})
+	active := dbfx.Task(t, agent, testutil.Cols{"issue_id": affected, "runtime_id": testRuntimeID, "status": "running"})
+	edit("Changed requirements")
+	change := service.HumanRequestInput{
+		Key: service.RequirementChangeReviewKey, Kind: "choice", Title: "Review change",
+		ActionLabel: "Apply changes", Next: "Continue delivery",
+		Choices: []service.HumanRequestChoice{{ID: "keep", Label: "Keep"}, {ID: "redo", Label: "Reopen"}},
+	}
+	if _, err := deliver(change); !errors.Is(err, service.ErrHumanRequestInput) {
+		t.Fatalf("ambiguous scope was accepted: %v", err)
+	}
+	change.AffectedScope, change.AffectedIssueIDs = "selected", []string{affected}
+	card, err := deliver(change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	respond(card, "choice", "redo", http.StatusOK)
+	respond(card, "choice", "redo", http.StatusOK)
+	for id, want := range map[string]string{affected: "todo", unaffected: "in_progress"} {
+		child, err := testHandler.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: parseUUID(id), WorkspaceID: workspaceID})
+		if err != nil || child.Status != want {
+			t.Fatalf("delivery task %s status = %q, want %q, err %v", id, child.Status, want, err)
+		}
+	}
+	task, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(active))
+	if err != nil || task.Status != "cancelled" {
+		t.Fatalf("affected run status = %q, err %v", task.Status, err)
+	}
+	if result := lifecycle(); result.ConfirmedRevision <= approved.ConfirmedRevision || result.UnconfirmedChange {
+		t.Fatalf("approved change did not advance the baseline: %+v", result)
+	}
+
+	accept := service.HumanRequestInput{
+		Key: service.RequirementAcceptanceKey, Kind: "confirmation", Title: "Accept the delivery",
+		ActionLabel: "Accept", Next: "Record acceptance against the approved requirement",
+		AcceptanceChecks: []service.RequirementAcceptanceCheck{
+			{Label: "Interface behavior", Evidence: "Verified by endpoint test", IssueIDs: []string{affected}},
+			{Label: "Other delivery", Evidence: "Verified by inspection", IssueIDs: []string{unaffected}},
+		},
+	}
+	if _, err := deliver(accept); !errors.Is(err, service.ErrHumanRequestConflict) {
+		t.Fatalf("unfinished delivery was accepted for review: %v", err)
+	}
+	dbfx.Exec(t, "UPDATE issue SET status='done' WHERE id IN ($1, $2)", affected, unaffected)
+	acceptance, err := deliver(accept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	respond(acceptance, "approve", "", http.StatusOK)
+	if result := lifecycle(); result.AcceptedRevision != result.ConfirmedRevision || result.AcceptedRevision == 0 {
+		t.Fatalf("missing acceptance receipt for approved revision: %+v", result)
+	}
+	dbfx.Exec(t, "UPDATE issue SET description_revision=description_revision+1 WHERE id=$1", affected)
+	if result := lifecycle(); result.AcceptedRevision != 0 {
+		t.Fatalf("changed evidence was still covered by the previous receipt: %+v", result)
+	}
+	source = startReview()
+	recheck, err := deliver(accept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pending service.HumanRequestInput
+	if err := json.Unmarshal(recheck.Payload, &pending); err != nil {
+		t.Fatal(err)
+	}
+	if len(pending.AcceptanceChecks) != 2 || !pending.AcceptanceChecks[0].NeedsRecheck || pending.AcceptanceChecks[1].NeedsRecheck {
+		t.Fatalf("recheck does not isolate changed delivery: %+v", pending.AcceptanceChecks)
+	}
+}
+
+func TestRequirementBreakdownCreatesReviewedTasksOnce(t *testing.T) {
+	ctx := t.Context()
+	// The normal issue create path also initializes the workspace counter.
+	root := blockerTestIssue(t, map[string]any{"kind": "requirement", "status": "todo", "description": "Approved plan scope"})
+	confirmRequirementFixture(t, root.ID, "Approved plan scope")
+	dbfx.Cleanup(t, "DELETE FROM issue WHERE parent_issue_id=$1", root.ID)
+	dbfx.Cleanup(t, "DELETE FROM issue_blocker WHERE issue_id IN (SELECT id FROM issue WHERE parent_issue_id=$1)", root.ID)
+	agent := dbfx.Agent(t, "Planning agent", testRuntimeID)
+	sourceID := dbfx.Task(t, agent, testutil.Cols{
+		"issue_id": root.ID, "runtime_id": testRuntimeID, "status": "running",
+		"originator_user_id": testUserID, "accountable_user_id": testUserID,
+	})
+	dbfx.Cleanup(t, "DELETE FROM human_request WHERE source_task_id=$1", sourceID)
+	source, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(sourceID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	card, err := testHandler.TaskService.CreateHumanRequest(auth.WithTrustedInternalTaskActor(ctx), source, parseUUID(testWorkspaceID), service.HumanRequestInput{
+		Key: service.RequirementBreakdownKey, Kind: "input", Title: "Review delivery tasks",
+		ActionLabel: "Create tasks", InputLabel: "Selected delivery tasks", Next: "Selected tasks will be created",
+		RequirementPlan: []service.RequirementPlanItem{
+			{Key: "api", Title: "Create API", Deliverable: "Validated endpoint", Acceptance: "Endpoint returns the selected records", Owner: "member"},
+			{Key: "ui", Title: "Create UI", Deliverable: "List screen", Acceptance: "Shows the records", Owner: "agent", DependsOn: []string{"api"}},
+			{Key: "notes", Title: "Optional notes", Deliverable: "Notes", Acceptance: "Notes are available", Owner: "unassigned"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	respond := func(answer string, status int) humanRequestResponse {
+		t.Helper()
+		var out humanRequestResponse
+		request := withURLParam(newRequest("POST", "/", service.HumanRequestAnswer{
+			Revision: card.Revision, Decision: "input", Answer: answer,
+		}), "requestId", uuidToString(card.ID))
+		result := testutil.Call(t, testHandler.RespondHumanRequest, request).Want(status)
+		if status == http.StatusOK {
+			result.JSON(&out)
+		}
+		return out
+	}
+	respond(`[{"key":"ui","start":true}]`, http.StatusBadRequest)
+	if n := dbfx.Count(t, "SELECT count(*) FROM issue WHERE parent_issue_id=$1", root.ID); n != 0 {
+		t.Fatalf("incomplete plan created %d tasks", n)
+	}
+	selection := `[{"key":"api","title":"Deliver API","acceptance":"Endpoint rejects unauthorized requests"},{"key":"ui","start":true}]`
+	created := respond(selection, http.StatusOK)
+	replayed := respond(selection, http.StatusOK)
+	if string(created.Response) != string(replayed.Response) {
+		t.Fatalf("replayed receipt changed: %s vs %s", created.Response, replayed.Response)
+	}
+	children, err := testHandler.Queries.ListRequirementSubIssues(ctx, db.ListRequirementSubIssuesParams{
+		WorkspaceID: parseUUID(testWorkspaceID), RequirementIssueID: parseUUID(root.ID),
+	})
+	if err != nil || len(children) != 2 {
+		t.Fatalf("created %d delivery tasks, error %v", len(children), err)
+	}
+	for _, child := range children {
+		if child.Title == "Create UI" {
+			admission, err := testHandler.Queries.GetIssueRunAdmission(ctx, child.ID)
+			if err != nil || !admission.Blocked || child.AssigneeID != parseUUID(agent) {
+				t.Fatalf("expected assigned UI to wait for API delivery: %+v, %v", child, err)
+			}
+		} else if child.Title != "Deliver API" || child.AssigneeID != parseUUID(testUserID) || child.Status != "backlog" ||
+			!strings.Contains(child.Description.String, "Endpoint rejects unauthorized requests") {
+			t.Fatalf("expected amended and parked API issue: %+v", child)
+		}
 	}
 }

@@ -38,14 +38,6 @@ UPDATE requirement SET lifecycle_status = 'confirmed',
 WHERE issue_id = @issue_id AND workspace_id = @workspace_id
 RETURNING *;
 
--- name: ReopenRequirementForChange :one
--- Editing the document after confirmation returns the requirement to
--- pending_confirm and flags an unconfirmed change.
-UPDATE requirement SET lifecycle_status = 'pending_confirm', unconfirmed_change = true, updated_at = now()
-WHERE issue_id = @issue_id AND workspace_id = @workspace_id
-AND lifecycle_status = 'confirmed'
-RETURNING *;
-
 -- name: SetRequirementLifecycle :one
 UPDATE requirement SET lifecycle_status = @lifecycle_status, unconfirmed_change = @unconfirmed_change, updated_at = now()
 WHERE issue_id = @issue_id AND workspace_id = @workspace_id
@@ -56,3 +48,18 @@ RETURNING *;
 SELECT * FROM issue
 WHERE parent_issue_id = @requirement_issue_id AND workspace_id = @workspace_id
 ORDER BY position, created_at;
+
+-- name: RequirementDeliveryFingerprint :one
+SELECT requirement_delivery_fingerprint(sqlc.arg('workspace_id')::uuid,sqlc.arg('issue_id')::uuid)::text;
+
+-- name: ListRequirementDeliveryEvidence :many
+SELECT i.id AS issue_id, latest.id AS run_id, COALESCE(latest.status,'')::text AS status,
+ (SELECT count(*) FROM attachment a WHERE a.workspace_id=i.workspace_id AND a.issue_id=i.id)::int AS attachments,
+ encode(sha256(convert_to(jsonb_build_array(i.project_id,i.status,i.description_revision,i.acceptance_criteria,
+   latest.id,latest.status,latest.result,
+   COALESCE((SELECT jsonb_agg(a.id ORDER BY a.id) FROM attachment a WHERE a.workspace_id=i.workspace_id AND a.issue_id=i.id),'[]'::jsonb))::text,'UTF8')),'hex')::text AS fingerprint
+FROM issue i
+LEFT JOIN LATERAL (SELECT r.id,r.status,r.result FROM agent_task_queue r WHERE r.issue_id=i.id
+ ORDER BY r.created_at DESC,r.id DESC LIMIT 1) latest ON true
+WHERE i.workspace_id = sqlc.arg('workspace_id')::uuid AND i.parent_issue_id = sqlc.arg('issue_id')::uuid
+ORDER BY i.id;

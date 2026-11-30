@@ -1674,6 +1674,7 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 		},
 		{name: "delete human requests", run: func() error { return qtx.DeleteHumanRequestsByWorkspace(ctx, requester.WorkspaceID) }},
 		{name: "delete Jev decision logs", run: func() error { return qtx.DeleteWorkspaceJevDecisionLogs(ctx, requester.WorkspaceID) }},
+		{name: "delete project delivery batches", run: func() error { return qtx.DeleteWorkspaceDeliveryBatches(ctx, requester.WorkspaceID) }},
 		{name: "delete project supervision", run: func() error { return qtx.DeleteWorkspaceProjectSupervision(ctx, requester.WorkspaceID) }},
 		{
 			name: "delete administration data",

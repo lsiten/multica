@@ -175,6 +175,100 @@ func (q *Queries) ExpireHumanRequests(ctx context.Context, workspaceID pgtype.UU
 	return err
 }
 
+const findPendingSupervisionHumanRequest = `-- name: FindPendingSupervisionHumanRequest :one
+SELECT hr.id, hr.workspace_id, hr.source_task_id, hr.agent_id, hr.recipient_id, hr.issue_id, hr.chat_session_id, hr.project_id, hr.request_key, hr.payload, hr.revision, hr.status, hr.response, hr.response_task_id, hr.created_at, hr.updated_at, hr.expires_at, hr.responded_at, hr.scope_fingerprint FROM human_request hr
+JOIN agent_task_queue source ON source.id=hr.source_task_id
+WHERE hr.workspace_id = $1::uuid AND hr.project_id = $2::uuid AND hr.recipient_id = $3::uuid
+  AND hr.agent_id = $4::uuid AND hr.request_key = $5::text AND hr.scope_fingerprint = $6::text
+  AND hr.status='pending' AND hr.expires_at>now()
+  AND source.context->>'type'='project_supervision' AND source.status IN ('running','completed')
+ORDER BY hr.updated_at DESC, hr.id DESC LIMIT 1
+`
+
+type FindPendingSupervisionHumanRequestParams struct {
+	WorkspaceID      pgtype.UUID `json:"workspace_id"`
+	ProjectID        pgtype.UUID `json:"project_id"`
+	RecipientID      pgtype.UUID `json:"recipient_id"`
+	AgentID          pgtype.UUID `json:"agent_id"`
+	RequestKey       string      `json:"request_key"`
+	ScopeFingerprint string      `json:"scope_fingerprint"`
+}
+
+func (q *Queries) FindPendingSupervisionHumanRequest(ctx context.Context, arg FindPendingSupervisionHumanRequestParams) (HumanRequest, error) {
+	row := q.db.QueryRow(ctx, findPendingSupervisionHumanRequest,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.RecipientID,
+		arg.AgentID,
+		arg.RequestKey,
+		arg.ScopeFingerprint,
+	)
+	var i HumanRequest
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.SourceTaskID,
+		&i.AgentID,
+		&i.RecipientID,
+		&i.IssueID,
+		&i.ChatSessionID,
+		&i.ProjectID,
+		&i.RequestKey,
+		&i.Payload,
+		&i.Revision,
+		&i.Status,
+		&i.Response,
+		&i.ResponseTaskID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ExpiresAt,
+		&i.RespondedAt,
+		&i.ScopeFingerprint,
+	)
+	return i, err
+}
+
+const findPreviousRequirementAcceptance = `-- name: FindPreviousRequirementAcceptance :one
+SELECT id, workspace_id, source_task_id, agent_id, recipient_id, issue_id, chat_session_id, project_id, request_key, payload, revision, status, response, response_task_id, created_at, updated_at, expires_at, responded_at, scope_fingerprint FROM human_request
+WHERE workspace_id = $1::uuid AND issue_id = $2::uuid
+  AND request_key='requirement-acceptance' AND status='answered'
+  AND payload->'requirement_review'->>'revision' = ($3::bigint)::text
+ORDER BY responded_at DESC, id DESC LIMIT 1
+`
+
+type FindPreviousRequirementAcceptanceParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	Revision    int64       `json:"revision"`
+}
+
+func (q *Queries) FindPreviousRequirementAcceptance(ctx context.Context, arg FindPreviousRequirementAcceptanceParams) (HumanRequest, error) {
+	row := q.db.QueryRow(ctx, findPreviousRequirementAcceptance, arg.WorkspaceID, arg.IssueID, arg.Revision)
+	var i HumanRequest
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.SourceTaskID,
+		&i.AgentID,
+		&i.RecipientID,
+		&i.IssueID,
+		&i.ChatSessionID,
+		&i.ProjectID,
+		&i.RequestKey,
+		&i.Payload,
+		&i.Revision,
+		&i.Status,
+		&i.Response,
+		&i.ResponseTaskID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ExpiresAt,
+		&i.RespondedAt,
+		&i.ScopeFingerprint,
+	)
+	return i, err
+}
+
 const getHumanRequest = `-- name: GetHumanRequest :one
 SELECT id, workspace_id, source_task_id, agent_id, recipient_id, issue_id, chat_session_id, project_id, request_key, payload, revision, status, response, response_task_id, created_at, updated_at, expires_at, responded_at, scope_fingerprint FROM human_request WHERE id = $1 AND workspace_id = $2
 `
@@ -407,6 +501,60 @@ func (q *Queries) ListHumanResponseReceipts(ctx context.Context, arg ListHumanRe
 	return items, nil
 }
 
+const listPendingRequirementReviews = `-- name: ListPendingRequirementReviews :many
+SELECT id, workspace_id, source_task_id, agent_id, recipient_id, issue_id, chat_session_id, project_id, request_key, payload, revision, status, response, response_task_id, created_at, updated_at, expires_at, responded_at, scope_fingerprint FROM human_request
+WHERE workspace_id = $1 AND issue_id = $2
+  AND request_key IN ('requirement-confirm', 'requirement-change-review', 'requirement-acceptance', 'requirement-breakdown')
+  AND status = 'pending' AND expires_at > now()
+ORDER BY updated_at DESC, id DESC
+LIMIT 25
+`
+
+type ListPendingRequirementReviewsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+func (q *Queries) ListPendingRequirementReviews(ctx context.Context, arg ListPendingRequirementReviewsParams) ([]HumanRequest, error) {
+	rows, err := q.db.Query(ctx, listPendingRequirementReviews, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []HumanRequest{}
+	for rows.Next() {
+		var i HumanRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.SourceTaskID,
+			&i.AgentID,
+			&i.RecipientID,
+			&i.IssueID,
+			&i.ChatSessionID,
+			&i.ProjectID,
+			&i.RequestKey,
+			&i.Payload,
+			&i.Revision,
+			&i.Status,
+			&i.Response,
+			&i.ResponseTaskID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ExpiresAt,
+			&i.RespondedAt,
+			&i.ScopeFingerprint,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockHumanRequest = `-- name: LockHumanRequest :one
 SELECT id, workspace_id, source_task_id, agent_id, recipient_id, issue_id, chat_session_id, project_id, request_key, payload, revision, status, response, response_task_id, created_at, updated_at, expires_at, responded_at, scope_fingerprint FROM human_request WHERE id = $1 AND workspace_id = $2 FOR UPDATE
 `
@@ -503,6 +651,29 @@ SELECT bot_id, $1 FROM removed
 func (q *Queries) RequeueHumanRequestNotificationDeliveries(ctx context.Context, inboxID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, requeueHumanRequestNotificationDeliveries, inboxID)
 	return err
+}
+
+const requirementRevisionAccepted = `-- name: RequirementRevisionAccepted :one
+SELECT EXISTS (
+    SELECT 1 FROM human_request
+    WHERE workspace_id = $1 AND issue_id = $2
+      AND request_key = 'requirement-acceptance' AND status = 'answered'
+      AND payload->'requirement_review'->>'revision' = ($3::bigint)::text
+      AND payload->'requirement_review'->>'delivery_fingerprint' = requirement_delivery_fingerprint(workspace_id,issue_id)
+)::boolean
+`
+
+type RequirementRevisionAcceptedParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	Revision    int64       `json:"revision"`
+}
+
+func (q *Queries) RequirementRevisionAccepted(ctx context.Context, arg RequirementRevisionAcceptedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, requirementRevisionAccepted, arg.WorkspaceID, arg.IssueID, arg.Revision)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const respondHumanRequest = `-- name: RespondHumanRequest :one

@@ -308,8 +308,8 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const isMobile = useIsMobile();
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const requestedTab = router.searchParams.get("project_tab");
-  const [activeTab, setActiveTabValue] = useState<ProjectDetailTab>(requestedTab === "attention" || requestedTab === "graph" || requestedTab === "applications" || requestedTab === "meetings" ? requestedTab : "issues");
-  useEffect(() => { setActiveTabValue(requestedTab === "attention" || requestedTab === "graph" || requestedTab === "applications" || requestedTab === "meetings" ? requestedTab : "issues"); }, [requestedTab]);
+  const [activeTab, setActiveTabValue] = useState<ProjectDetailTab>(requestedTab === "attention" || requestedTab === "delivery" || requestedTab === "graph" || requestedTab === "applications" || requestedTab === "meetings" ? requestedTab : "issues");
+  useEffect(() => { setActiveTabValue(requestedTab === "attention" || requestedTab === "delivery" || requestedTab === "graph" || requestedTab === "applications" || requestedTab === "meetings" ? requestedTab : "issues"); }, [requestedTab]);
   const setActiveTab = (tab: ProjectDetailTab) => {
     setActiveTabValue(tab);
     const search = new URLSearchParams(router.searchParams);
@@ -477,6 +477,10 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         project={project}
         readOnly={guest}
         onFilter={showFilteredIssues}
+        onShowDelivery={() => {
+          setMobileSidebarOpen(false);
+          setActiveTab("delivery");
+        }}
         onShowActivity={() => {
           setMobileSidebarOpen(false);
           handleTabChange("activity");

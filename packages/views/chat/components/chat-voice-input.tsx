@@ -126,13 +126,13 @@ export function ChatVoiceInput({ agentId, disabled, onBegin, onActiveChange, fee
     {!setupFailed && <Button size="icon-xs" variant="ghost" className="shrink-0 pointer-coarse:size-11" aria-label={t(($) => $.input.voice_dismiss_error)} onClick={dictation.cancel}><X aria-hidden="true" /></Button>}
   </div>;
   return <div ref={root} className="contents" data-chat-voice-input>
-    {active && <div className="absolute inset-x-1.5 bottom-1 flex min-w-0 items-center gap-2" data-chat-dictation>
+    {active && <div className="flex min-w-0 flex-1 items-center gap-2" data-chat-dictation>
       <Button ref={cancelButton} size="icon-sm" variant="ghost" className="shrink-0 pointer-coarse:size-11" aria-label={t(($) => $.input.voice_cancel)} title={t(($) => $.input.voice_cancel)} onClick={dictation.cancel}>
         <X aria-hidden="true" />
       </Button>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex min-w-0 items-center justify-between gap-2">
-          <span className="min-w-0 truncate text-caption text-muted-foreground" role="status" title={status}>{status}</span>
+          <span className="line-clamp-2 min-w-0 text-caption text-muted-foreground" role="status" title={status}>{status}</span>
           {capturing && <span className="shrink-0 text-caption tabular-nums text-muted-foreground" aria-label={t(($) => $.input.voice_duration, { count: dictation.seconds })}>{String(Math.floor(dictation.seconds / 60)).padStart(2, "0")}:{String(dictation.seconds % 60).padStart(2, "0")}</span>}
         </div>
         {capturing && <div className="flex h-6 min-w-0 items-center gap-2" role={volume === null ? "img" : "meter"} aria-label={t(($) => $.input.voice_volume)} aria-valuemin={volume === null ? undefined : 0} aria-valuemax={volume === null ? undefined : 100} aria-valuenow={volume === null ? undefined : Math.round(volume * 100)}>

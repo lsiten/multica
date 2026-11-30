@@ -18,6 +18,9 @@ WITH RECURSIVE descendants AS (
     CROSS JOIN LATERAL (
         SELECT current_issue.parent_issue_id AS id
         UNION
+        SELECT m.blocker_issue_id FROM issue_blocker m
+        WHERE m.workspace_id = @workspace_id AND m.issue_id = r.id
+        UNION
         SELECT CASE WHEN d.type = 'blocked_by' THEN d.depends_on_issue_id ELSE d.issue_id END
         FROM issue_dependency d
         WHERE (d.issue_id = r.id AND d.type = 'blocked_by')
@@ -27,7 +30,16 @@ WITH RECURSIVE descendants AS (
 )
 SELECT i.id, i.number, i.title, i.status, i.priority, i.revision,
     i.assignee_type, i.assignee_id, i.parent_issue_id, i.project_id, i.stage,
-    i.created_at, i.updated_at, i.due_date,
+    (CASE WHEN i.assignee_type='member' THEN i.assignee_id
+      WHEN p.lead_type='member' THEN p.lead_id
+      ELSE i.requester_user_id END)::uuid AS decision_owner_id,
+    i.created_at, i.updated_at, i.due_date, i.kind,
+    COALESCE(req.confirmed_revision,0)::bigint AS requirement_revision,
+    (req.confirmed_revision IS NOT NULL AND (baseline.revision IS NULL OR COALESCE(baseline.content,'') <> COALESCE(i.description,'')))::boolean AS requirement_has_draft,
+    EXISTS(SELECT 1 FROM human_request receipt WHERE receipt.workspace_id = i.workspace_id AND receipt.issue_id = i.id
+      AND receipt.request_key='requirement-acceptance' AND receipt.status='answered'
+      AND receipt.payload->'requirement_review'->>'revision'=req.confirmed_revision::text
+      AND receipt.payload->'requirement_review'->>'delivery_fingerprint'=requirement_delivery_fingerprint(i.workspace_id,i.id))::boolean AS requirement_accepted,
     COALESCE(s.category, '')::text AS status_category,
     COALESCE(s.name, '')::text AS status_name,
     COALESCE(p.title, '')::text AS project_title,
@@ -47,6 +59,9 @@ SELECT i.id, i.number, i.title, i.status, i.priority, i.revision,
     COALESCE((SELECT max(activity.created_at) FROM activity_log activity
         WHERE activity.workspace_id = i.workspace_id AND activity.issue_id = i.id AND activity.action = 'status_changed'), i.created_at)::timestamptz AS status_changed_at
 FROM reachable JOIN issue i ON i.id = reachable.id AND i.workspace_id = @workspace_id
+LEFT JOIN requirement req ON req.issue_id=i.id AND req.workspace_id=i.workspace_id
+LEFT JOIN document_content_version baseline ON baseline.workspace_id=i.workspace_id AND baseline.owner_type='issue'
+    AND baseline.owner_id=i.id AND baseline.revision=req.confirmed_revision
 LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
 LEFT JOIN project p ON p.id = i.project_id AND p.workspace_id = i.workspace_id
 LEFT JOIN squad sq ON i.assignee_type = 'squad' AND sq.id = i.assignee_id AND sq.workspace_id = i.workspace_id
@@ -66,6 +81,13 @@ WHERE (d.issue_id = ANY(@issue_ids::uuid[]) OR d.depends_on_issue_id = ANY(@issu
 AND EXISTS(SELECT 1 FROM issue own WHERE own.workspace_id = @workspace_id
   AND (own.id = d.issue_id OR own.id = d.depends_on_issue_id))
 ORDER BY d.id LIMIT 20001;
+
+-- name: ListProgressManualBlockers :many
+SELECT * FROM issue_blocker
+WHERE workspace_id = @workspace_id
+AND (issue_id = ANY(@issue_ids::uuid[]) OR blocker_issue_id = ANY(@issue_ids::uuid[]))
+ORDER BY issue_id, blocker_issue_id
+LIMIT 20001;
 
 -- name: ListProgressHumanRequests :many
 SELECT hr.* FROM human_request hr

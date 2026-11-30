@@ -39,13 +39,14 @@ import (
 
 // IssueResponse is the JSON response for an issue.
 type IssueResponse struct {
-	ID          string  `json:"id"`
-	WorkspaceID string  `json:"workspace_id"`
-	Number      int32   `json:"number"`
-	Identifier  string  `json:"identifier"`
-	Title       string  `json:"title"`
-	Description *string `json:"description"`
-	Status      string  `json:"status"`
+	HasWorkflowHandoff bool    `json:"has_workflow_handoff"`
+	ID                 string  `json:"id"`
+	WorkspaceID        string  `json:"workspace_id"`
+	Number             int32   `json:"number"`
+	Identifier         string  `json:"identifier"`
+	Title              string  `json:"title"`
+	Description        *string `json:"description"`
+	Status             string  `json:"status"`
 	// StatusCategory encodes lifecycle using the legacy seven-value wire enum. It is
 	// omitted when an endpoint cannot resolve a custom status, so consumers must
 	// fall back to their catalog rather than treat a blank as "no category".
@@ -76,7 +77,7 @@ type IssueResponse struct {
 	// Blocking lists the issues that wait on this one. Only the detail read
 	// fills it; every other rendering omits the key.
 	Blocking *[]IssueBlockerResponse `json:"blocking,omitempty"`
-	Kind string `json:"kind"`
+	Kind     string                  `json:"kind"`
 	// DuplicateOf is the original this issue duplicates (MUL-7349), set only
 	// while the mark counts: the issue is cancelled and the original still
 	// exists. newStatusCategoryFiller resolves it from duplicateOfIssueID;
@@ -287,7 +288,7 @@ func (h *Handler) runWithIssueStatusGuard(ctx context.Context, workspaceID pgtyp
 // updateIssueWithStatusGuard writes params under the status-archive guard,
 // leaving fields rawFields does not name as the locked row has them. It returns
 // the written issue and the row it replaced.
-func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pgtype.UUID, statusKey string, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, workflowAssignee bool) (db.Issue, db.Issue, error) {
+func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pgtype.UUID, statusKey string, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, handoff *workflowHandoff) (db.Issue, db.Issue, error) {
 	var issue, current db.Issue
 	var cancelledWakeups []db.AgentTaskQueue
 	err := h.runWithIssueStatusGuard(ctx, workspaceID, statusKey, func(q *db.Queries) error {
@@ -297,11 +298,15 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 			}
 		}
 		var innerErr error
-		current, innerErr = lockIssueForFieldUpdate(ctx, q, workspaceID, &params, rawFields, workflowAssignee)
+		current, innerErr = lockIssueForFieldUpdate(ctx, q, workspaceID, &params, rawFields, handoff.assignsIssue())
 		if innerErr != nil {
 			return innerErr
 		}
 		issue, cancelledWakeups, innerErr = updateIssueStoppingWakeups(ctx, q, params)
+		if innerErr != nil {
+			return innerErr
+		}
+		issue, innerErr = recordWorkflowTransition(ctx, q, current, issue, handoff)
 		return innerErr
 	})
 	if err != nil {
@@ -546,7 +551,8 @@ func issueToResponse(i db.Issue, issuePrefix string) IssueResponse {
 		LastActivityAt:      timestampToNanoPtr(i.LastActivityAt),
 		Metadata:            parseIssueMetadata(i.Metadata),
 		Properties:          parseIssueProperties(i.Properties),
-		Kind: i.Kind,
+		Kind:                i.Kind,
+		HasWorkflowHandoff:  len(i.WorkflowHandoff) > 0,
 	}
 }
 
@@ -3530,6 +3536,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var createWorkflowHandoff *service.WorkflowHandoffTarget
 	if createWorkflow != nil {
 		if err := issueworkflow.CheckStatus(createWorkflow, status); err != nil {
 			writeIssueWorkflowError(w, err)
@@ -3538,9 +3545,11 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		if req.AssigneeType == nil && req.AssigneeID == nil {
 			if step, ok := createWorkflow.Step(status); ok && step.HandsOff() {
 				handoffCreatorType, handoffCreatorID := h.resolveActor(r, creatorID, workspaceID)
-				if t, id, ok := issueworkflow.ResolveHandler(step, createWorkflowProject, handoffCreatorType, parseUUID(handoffCreatorID)); ok && !h.handoffTargetRetired(r.Context(), wsUUID, t, id) {
-					assigneeType = pgtype.Text{String: t, Valid: true}
-					assigneeID = id
+				target := h.resolveWorkflowHandoffTarget(r.Context(), wsUUID, step, createWorkflowProject, handoffCreatorType, parseUUID(handoffCreatorID))
+				createWorkflowHandoff = &target
+				if !target.Unavailable {
+					assigneeType = pgtype.Text{String: target.Type, Valid: true}
+					assigneeID = target.ID
 					if status, msg := h.validateAssigneePair(r.Context(), r, workspaceID, assigneeType, assigneeID); status != 0 {
 						writeError(w, status, msg)
 						return
@@ -3686,27 +3695,28 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
-		BlockedBy: blockerIDs,
-		WorkspaceID:    wsUUID,
-		Title:          req.Title,
-		Description:    ptrToText(req.Description),
-		Status:         status,
-		Priority:       priority,
-		AssigneeType:   assigneeType,
-		AssigneeID:     assigneeID,
-		CreatorType:    creatorType,
-		CreatorID:      parseUUID(actualCreatorID),
-		ParentIssueID:  parentIssueID,
-		ProjectID:      projectID,
-		StartDate:      startDate,
-		DueDate:        dueDate,
-		OriginType:     originType,
-		OriginID:       originID,
-		Stage:          ptrToInt4(req.Stage),
-		AttachmentIDs:  attachmentIDs,
-		LabelIDs:       labelIDs,
-		Properties:     properties,
-		AllowDuplicate: req.AllowDuplicate,
+		WorkflowHandoff: createWorkflowHandoff,
+		BlockedBy:       blockerIDs,
+		WorkspaceID:     wsUUID,
+		Title:           req.Title,
+		Description:     ptrToText(req.Description),
+		Status:          status,
+		Priority:        priority,
+		AssigneeType:    assigneeType,
+		AssigneeID:      assigneeID,
+		CreatorType:     creatorType,
+		CreatorID:       parseUUID(actualCreatorID),
+		ParentIssueID:   parentIssueID,
+		ProjectID:       projectID,
+		StartDate:       startDate,
+		DueDate:         dueDate,
+		OriginType:      originType,
+		OriginID:        originID,
+		Stage:           ptrToInt4(req.Stage),
+		AttachmentIDs:   attachmentIDs,
+		LabelIDs:        labelIDs,
+		Properties:      properties,
+		AllowDuplicate:  req.AllowDuplicate,
 		Kind: func() string {
 			if req.Kind != nil {
 				return *req.Kind
@@ -3958,7 +3968,7 @@ var errIssueFieldConflict = errors.New("issue text field conflict")
 // session that could merge it.
 var errIssueDescriptionRevisionConflict = errors.New("issue description revision conflict")
 
-func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.UUID, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, blockers issueBlockerEdit, titleBase, descriptionBase *string, descriptionBaseRevision *int64, attachmentIDs []pgtype.UUID, statusKey string, workflowAssignee bool, actorType, actorID string) (db.Issue, db.Issue, bool, error) {
+func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.UUID, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, blockers issueBlockerEdit, titleBase, descriptionBase *string, descriptionBaseRevision *int64, attachmentIDs []pgtype.UUID, statusKey string, handoff *workflowHandoff, actorType, actorID string) (db.Issue, db.Issue, bool, error) {
 	if h.TxStarter == nil {
 		return db.Issue{}, db.Issue{}, false, errors.New("atomic issue update requires transaction starter")
 	}
@@ -4037,12 +4047,12 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 			Valid:  true,
 		}
 	}
-	refreshUntouchedNullableIssueParams(&params, current, rawFields, workflowAssignee)
+	refreshUntouchedNullableIssueParams(&params, current, rawFields, handoff.assignsIssue())
 	if _, parentTouched := rawFields["parent_issue_id"]; parentTouched && params.ParentIssueID.Valid {
 		requirement, requirementErr := qtx.LockRequirementAncestor(ctx, db.LockRequirementAncestorParams{
 			IssueID: params.ParentIssueID, WorkspaceID: workspaceID,
 		})
-		if requirementErr == nil && (requirement.LifecycleStatus != "confirmed" || requirement.UnconfirmedChange) {
+		if requirementErr == nil && !requirement.ConfirmedRevision.Valid {
 			return db.Issue{}, current, false, service.ErrRequirementNotConfirmed
 		}
 		if requirementErr != nil && !errors.Is(requirementErr, pgx.ErrNoRows) {
@@ -4053,6 +4063,10 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	issue, cancelledWakeups, err := updateIssueStoppingWakeups(ctx, qtx, params)
 	if err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("update locked issue: %w", err)
+	}
+	issue, err = recordWorkflowTransition(ctx, qtx, current, issue, handoff)
+	if err != nil {
+		return db.Issue{}, current, false, err
 	}
 	if issue.DescriptionRevision != current.DescriptionRevision {
 		if err := recordIssueDescriptionRevision(ctx, qtx, current, issue); err != nil {
@@ -4071,6 +4085,11 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	}
 	for _, blocker := range blockers.add {
 		if err = service.AddIssueBlocker(ctx, qtx, workspaceID, issue.ID, blocker, blockerActor.kind, parseUUID(blockerActor.id)); err != nil {
+			return db.Issue{}, current, false, err
+		}
+	}
+	for _, blocker := range blockers.delivery {
+		if err = service.AddIssueDeliveryBlocker(ctx, qtx, workspaceID, issue.ID, blocker, blockerActor.kind, parseUUID(blockerActor.id)); err != nil {
 			return db.Issue{}, current, false, err
 		}
 	}
@@ -4403,13 +4422,13 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		// A project move remapped the status; guard the key actually written.
 		statusKeyForGuard = params.Status.String
 	}
-	if touchedType || touchedID || handoff != nil {
+	if touchedType || touchedID || handoff.assignsIssue() {
 		if status, msg := h.validateAssigneePair(r.Context(), r, workspaceID, params.AssigneeType, params.AssigneeID); status != 0 {
 			writeError(w, status, msg)
 			return
 		}
 	}
-	if _, projectTouched := rawFields["project_id"]; touchedType || touchedID || handoff != nil || projectTouched {
+	if _, projectTouched := rawFields["project_id"]; touchedType || touchedID || handoff.assignsIssue() || projectTouched {
 		if !h.requireAssigneeCanAccessProject(w, r, prevIssue.WorkspaceID, params.AssigneeType, params.AssigneeID, params.ProjectID) {
 			return
 		}
@@ -4451,20 +4470,20 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 
 	// The agent this write hands the issue to gets the change as its own run,
 	// not also through its event wakeups.
-	writeCtx := withWakeupHandedTo(r.Context(), h.handedToAgent(r.Context(), prevIssue, params, handoff != nil))
+	writeCtx := withWakeupHandedTo(r.Context(), h.handedToAgent(r.Context(), prevIssue, params, handoff.assignsIssue()))
 	var issue db.Issue
 	attachmentsChanged := false
 	if req.Description != nil || req.TitleBase != nil || req.DescriptionBase != nil || len(attachmentIDs) > 0 || issueBlockerGraphTouched(rawFields) {
 		var lockedPrev db.Issue
 		issue, lockedPrev, attachmentsChanged, err = h.updateIssueAtomically(
-			writeCtx, prevIssue.WorkspaceID, params, rawFields, blockers, req.TitleBase, req.DescriptionBase, req.DescriptionBaseRevision, attachmentIDs, statusKeyForGuard, handoff != nil, callerType, callerID,
+			writeCtx, prevIssue.WorkspaceID, params, rawFields, blockers, req.TitleBase, req.DescriptionBase, req.DescriptionBaseRevision, attachmentIDs, statusKeyForGuard, handoff, callerType, callerID,
 		)
 		if lockedPrev.ID.Valid {
 			prevIssue = lockedPrev
 		}
 	} else {
 		var lockedPrev db.Issue
-		issue, lockedPrev, err = h.updateIssueWithStatusGuard(writeCtx, prevIssue.WorkspaceID, statusKeyForGuard, params, rawFields, handoff != nil)
+		issue, lockedPrev, err = h.updateIssueWithStatusGuard(writeCtx, prevIssue.WorkspaceID, statusKeyForGuard, params, rawFields, handoff)
 		if lockedPrev.ID.Valid {
 			prevIssue = lockedPrev
 		}
@@ -4515,7 +4534,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	slog.Info("issue updated", append(logger.RequestAttrs(r), "issue_id", id, "workspace_id", workspaceID)...)
 
 	h.fillStatusCategory(r.Context(), issue.WorkspaceID, projectaccess.Hidden{}, &resp)
-	assigneeChanged := (req.AssigneeType != nil || req.AssigneeID != nil || handoff != nil) &&
+	assigneeChanged := (req.AssigneeType != nil || req.AssigneeID != nil || handoff.assignsIssue()) &&
 		(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 	statusChanged := (req.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
 	priorityChanged := req.Priority != nil && prevIssue.Priority != issue.Priority
@@ -4543,9 +4562,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		service.IssueTriggerInput{
 			Issue:              issue,
 			PrevStatus:         prevIssue.Status,
-			AssigneeChanged:    assigneeChanged || handoff != nil,
+			AssigneeChanged:    assigneeChanged || handoff.assignsIssue(),
 			StatusChanged:      statusChanged,
-			EnteredHandoffStep: handoff != nil,
+			EnteredHandoffStep: handoff.assignsIssue(),
 		},
 		h.issueTriggerWriteProbe(r, actorType, actorID, issue),
 	)
@@ -4584,7 +4603,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// The other end of each edge lists this issue under blocking, so clients
 	// refresh more than this issue when its blockers change.
 	updatedPayload["blockers_changed"] = blockers.changes()
-	if handoff != nil {
+	if handoff.assignsIssue() {
 		updatedPayload["workflow_handoff"] = workflowHandoffPayload(issue, handoff, h.workflowHandoffBrief(r.Context(), issue, handoff), willRun)
 	}
 	h.publish(protocol.EventIssueUpdated, workspaceID, actorType, actorID, updatedPayload)
@@ -4619,7 +4638,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// A workflow handoff counts as a fresh assignment even when the step's
 	// handler already owns the issue: entering the step is the handler's cue
 	// to work on it, with the step's brief as the handoff note. (MUL-7420)
-	if handoff != nil && req.StopPreviousAssigneeRuns {
+	if handoff.assignsIssue() && req.StopPreviousAssigneeRuns {
 		h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
 	}
 	resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, workspaceID, handoffNote)
@@ -5077,7 +5096,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		req.Updates.Priority != nil ||
 		req.Updates.Position != nil
 	if !hasFieldUpdate {
-		for _, k := range []string{"assignee_type", "assignee_id", "start_date", "due_date", "parent_issue_id", "project_id", "stage", "blocked_by", "remove_blocked_by"} {
+		for _, k := range []string{"assignee_type", "assignee_id", "start_date", "due_date", "parent_issue_id", "project_id", "stage", "blocked_by", "delivery_blocked_by", "remove_blocked_by"} {
 			if _, ok := rawUpdates[k]; ok {
 				hasFieldUpdate = true
 				break
@@ -5095,8 +5114,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, addsBlockers := rawUpdates["blocked_by"]
+	_, requiresDelivery := rawUpdates["delivery_blocked_by"]
 	_, removesBlockers := rawUpdates["remove_blocked_by"]
-	if (addsBlockers || removesBlockers) && (hasLabelOps || hasPropertyOps) {
+	if (addsBlockers || requiresDelivery || removesBlockers) && (hasLabelOps || hasPropertyOps) {
 		writeError(w, http.StatusBadRequest, "a batch update cannot change blocked_by together with labels or properties; send them as two requests")
 		return
 	}
@@ -5361,7 +5381,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			if params.Status.Valid {
 				issueStatusGuard = params.Status.String
 			}
-			if batchTouchedType || batchTouchedID || handoff != nil {
+			if batchTouchedType || batchTouchedID || handoff.assignsIssue() {
 				if status, msg := h.validateAssigneePair(r.Context(), r, workspaceID, params.AssigneeType, params.AssigneeID); status != 0 {
 					skip(issueID, identifier, "assignee_not_allowed", msg)
 					continue
@@ -5376,7 +5396,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 
 		writeCtx := r.Context()
 		if hasFieldUpdate {
-			writeCtx = withWakeupHandedTo(writeCtx, h.handedToAgent(r.Context(), prevIssue, params, handoff != nil))
+			writeCtx = withWakeupHandedTo(writeCtx, h.handedToAgent(r.Context(), prevIssue, params, handoff.assignsIssue()))
 		}
 		var issue db.Issue
 		labelsChanged, propertiesChanged := false, false
@@ -5387,14 +5407,14 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			// legacy single-update clients that omit description_base.
 			var lockedPrev db.Issue
 			issue, lockedPrev, _, err = h.updateIssueAtomically(
-				writeCtx, prevIssue.WorkspaceID, params, rawUpdates, blockers, nil, nil, nil, nil, issueStatusGuard, handoff != nil, callerType, callerID,
+				writeCtx, prevIssue.WorkspaceID, params, rawUpdates, blockers, nil, nil, nil, nil, issueStatusGuard, handoff, callerType, callerID,
 			)
 			if err == nil {
 				prevIssue = lockedPrev
 			}
 		case labelPlan == nil && propertyPlan == nil:
 			var lockedPrev db.Issue
-			issue, lockedPrev, err = h.updateIssueWithStatusGuard(writeCtx, wsUUID, issueStatusGuard, params, rawUpdates, handoff != nil)
+			issue, lockedPrev, err = h.updateIssueWithStatusGuard(writeCtx, wsUUID, issueStatusGuard, params, rawUpdates, handoff)
 			if err == nil {
 				prevIssue = lockedPrev
 			}
@@ -5406,7 +5426,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				issueStatusGuard = ""
 			}
 			var written batchIssueWrite
-			written, err = h.writeBatchIssue(writeCtx, wsUUID, prevIssue, fieldParams, rawUpdates, handoff != nil, issueStatusGuard, labelPlan, propertyPlan)
+			written, err = h.writeBatchIssue(writeCtx, wsUUID, prevIssue, fieldParams, rawUpdates, handoff, issueStatusGuard, labelPlan, propertyPlan)
 			if err == nil {
 				prevIssue = written.prev
 			}
@@ -5444,7 +5464,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			h.advanceRunStep(r.Context(), callerRun, prevIssue, issue)
 
 			fillBatch(&resp)
-			assigneeChanged := (req.Updates.AssigneeType != nil || req.Updates.AssigneeID != nil || handoff != nil) &&
+			assigneeChanged := (req.Updates.AssigneeType != nil || req.Updates.AssigneeID != nil || handoff.assignsIssue()) &&
 				(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 			statusChanged := (req.Updates.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
 			priorityChanged := req.Updates.Priority != nil && prevIssue.Priority != issue.Priority
@@ -5455,9 +5475,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				service.IssueTriggerInput{
 					Issue:              issue,
 					PrevStatus:         prevIssue.Status,
-					AssigneeChanged:    assigneeChanged || handoff != nil,
+					AssigneeChanged:    assigneeChanged || handoff.assignsIssue(),
 					StatusChanged:      statusChanged,
-					EnteredHandoffStep: handoff != nil,
+					EnteredHandoffStep: handoff.assignsIssue(),
 				},
 				h.issueTriggerWriteProbe(r, actorType, actorID, issue),
 			)
@@ -5479,7 +5499,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				"duplicate_of_issue_id":      liveDuplicateMark(issue.Status, issue.DuplicateOfIssueID),
 				"prev_duplicate_of_issue_id": liveDuplicateMark(prevIssue.Status, prevIssue.DuplicateOfIssueID),
 			}
-			if handoff != nil {
+			if handoff.assignsIssue() {
 				batchPayload["workflow_handoff"] = workflowHandoffPayload(issue, handoff, h.workflowHandoffBrief(r.Context(), issue, handoff), willRun)
 			}
 			h.publish(protocol.EventIssueUpdated, workspaceID, actorType, actorID, batchPayload)
@@ -5490,7 +5510,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			// Same single predicate as UpdateIssue — batch must not grow its own
 			// copy of the enqueue rule (the historical source of four-entry-point
 			// drift, MUL-3375). suppress_run applies batch-wide.
-			if handoff != nil && req.Updates.StopPreviousAssigneeRuns {
+			if handoff.assignsIssue() && req.Updates.StopPreviousAssigneeRuns {
 				h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
 			}
 			runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, workspaceID, batchHandoffNote)

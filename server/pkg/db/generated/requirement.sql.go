@@ -124,8 +124,60 @@ func (q *Queries) GetRequirementByIssue(ctx context.Context, arg GetRequirementB
 	return i, err
 }
 
+const listRequirementDeliveryEvidence = `-- name: ListRequirementDeliveryEvidence :many
+SELECT i.id AS issue_id, latest.id AS run_id, COALESCE(latest.status,'')::text AS status,
+ (SELECT count(*) FROM attachment a WHERE a.workspace_id=i.workspace_id AND a.issue_id=i.id)::int AS attachments,
+ encode(sha256(convert_to(jsonb_build_array(i.project_id,i.status,i.description_revision,i.acceptance_criteria,
+   latest.id,latest.status,latest.result,
+   COALESCE((SELECT jsonb_agg(a.id ORDER BY a.id) FROM attachment a WHERE a.workspace_id=i.workspace_id AND a.issue_id=i.id),'[]'::jsonb))::text,'UTF8')),'hex')::text AS fingerprint
+FROM issue i
+LEFT JOIN LATERAL (SELECT r.id,r.status,r.result FROM agent_task_queue r WHERE r.issue_id=i.id
+ ORDER BY r.created_at DESC,r.id DESC LIMIT 1) latest ON true
+WHERE i.workspace_id = $1::uuid AND i.parent_issue_id = $2::uuid
+ORDER BY i.id
+`
+
+type ListRequirementDeliveryEvidenceParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+type ListRequirementDeliveryEvidenceRow struct {
+	IssueID     pgtype.UUID `json:"issue_id"`
+	RunID       pgtype.UUID `json:"run_id"`
+	Status      string      `json:"status"`
+	Attachments int32       `json:"attachments"`
+	Fingerprint string      `json:"fingerprint"`
+}
+
+func (q *Queries) ListRequirementDeliveryEvidence(ctx context.Context, arg ListRequirementDeliveryEvidenceParams) ([]ListRequirementDeliveryEvidenceRow, error) {
+	rows, err := q.db.Query(ctx, listRequirementDeliveryEvidence, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRequirementDeliveryEvidenceRow{}
+	for rows.Next() {
+		var i ListRequirementDeliveryEvidenceRow
+		if err := rows.Scan(
+			&i.IssueID,
+			&i.RunID,
+			&i.Status,
+			&i.Attachments,
+			&i.Fingerprint,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRequirementSubIssues = `-- name: ListRequirementSubIssues :many
-SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision, kind FROM issue
+SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision, kind, workflow_handoff FROM issue
 WHERE parent_issue_id = $1 AND workspace_id = $2
 ORDER BY position, created_at
 `
@@ -179,6 +231,7 @@ func (q *Queries) ListRequirementSubIssues(ctx context.Context, arg ListRequirem
 			&i.RequesterUserID,
 			&i.DescriptionRevision,
 			&i.Kind,
+			&i.WorkflowHandoff,
 		); err != nil {
 			return nil, err
 		}
@@ -233,36 +286,20 @@ func (q *Queries) LockRequirementAncestor(ctx context.Context, arg LockRequireme
 	return i, err
 }
 
-const reopenRequirementForChange = `-- name: ReopenRequirementForChange :one
-UPDATE requirement SET lifecycle_status = 'pending_confirm', unconfirmed_change = true, updated_at = now()
-WHERE issue_id = $1 AND workspace_id = $2
-AND lifecycle_status = 'confirmed'
-RETURNING id, workspace_id, issue_id, lifecycle_status, confirmed_revision, confirmed_by, confirmed_at, unconfirmed_change, created_at, updated_at
+const requirementDeliveryFingerprint = `-- name: RequirementDeliveryFingerprint :one
+SELECT requirement_delivery_fingerprint($1::uuid,$2::uuid)::text
 `
 
-type ReopenRequirementForChangeParams struct {
-	IssueID     pgtype.UUID `json:"issue_id"`
+type RequirementDeliveryFingerprintParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
 }
 
-// Editing the document after confirmation returns the requirement to
-// pending_confirm and flags an unconfirmed change.
-func (q *Queries) ReopenRequirementForChange(ctx context.Context, arg ReopenRequirementForChangeParams) (Requirement, error) {
-	row := q.db.QueryRow(ctx, reopenRequirementForChange, arg.IssueID, arg.WorkspaceID)
-	var i Requirement
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.IssueID,
-		&i.LifecycleStatus,
-		&i.ConfirmedRevision,
-		&i.ConfirmedBy,
-		&i.ConfirmedAt,
-		&i.UnconfirmedChange,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
+func (q *Queries) RequirementDeliveryFingerprint(ctx context.Context, arg RequirementDeliveryFingerprintParams) (string, error) {
+	row := q.db.QueryRow(ctx, requirementDeliveryFingerprint, arg.WorkspaceID, arg.IssueID)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const setRequirementLifecycle = `-- name: SetRequirementLifecycle :one

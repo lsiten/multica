@@ -90,7 +90,7 @@ Si la session locale n'existe plus, si le contexte ne peut pas être poursuivi, 
 
 Pendant l'exécution de l'agent, l'interface affiche la phase en cours et l'activité des outils. Dépliez **Afficher les détails** pour inspecter l'exécution en entier.
 
-Pour l'interrompre, cliquez sur le bouton Arrêter à côté de la zone de saisie (affiché quand la zone est vide). Le contenu déjà renvoyé dans la conversation est conservé.
+Pour l'interrompre, cliquez sur le bouton Arrêter à côté de la zone de saisie. Sur le web et l’application de bureau, il reste accessible pendant la rédaction d’un nouveau message. Le contenu déjà renvoyé dans la conversation est conservé.
 
 Si l'agent n'avait encore rien produit, le message que vous venez d'envoyer est retiré de la conversation et revient dans la zone de saisie, pièces jointes comprises : vous pouvez le corriger et le renvoyer. L'arrêt met parfois un moment à aboutir ; recharger la page ou fermer la fenêtre entre-temps ne fait pas perdre le message, qui revient dans la zone de saisie à la prochaine ouverture de la conversation. Si la zone contient déjà un autre brouillon, le message attend que vous la vidiez.
 
@@ -182,6 +182,8 @@ Dans le panneau des fichiers de la conversation sur le Web ou le bureau, choisis
 
 Sur le Web et dans l’application de bureau, les conversations liées au même dossier enregistré peuvent réutiliser les pages déjà chargées. Lorsque la liste d’un dossier doit être actualisée, seule la première page est relue. Sélectionnez **Charger plus** pour continuer. Une connexion pair à pair active peut lire le dossier racine et ses pages suivantes. Si le renouvellement échoue temporairement, la connexion existante peut encore lire les dossiers et les données Git jusqu’à l’expiration de son autorisation.
 
+Dans le menu d’actions d’un fichier ou d’un dossier, choisissez **Copier le chemin** pour obtenir son chemin relatif au dossier de travail sélectionné.
+
 ## Copier ou déplacer des fichiers vers un projet
 
 Sur le Web ou dans l’application de bureau, ouvrez le menu d’actions du fichier dans le panneau des fichiers de la conversation et choisissez **Copier vers un projet**. Sélectionnez un projet, un dossier enregistré sur votre environnement d’exécution, puis un chemin relatif à ce dossier. Le dossier parent doit déjà exister. Si le chemin de destination est déjà occupé, choisissez un autre chemin. Le fichier source et les fichiers présents à destination sont conservés. Vous pouvez copier des dossiers sur une même machine ou entre deux machines si les deux environnements d’exécution prennent en charge leur transfert. Si le dossier source est enregistré, Multica peut utiliser un autre environnement d’exécution compatible qui vous appartient sur la même machine. Quand l’environnement de destination indique la progression en octets, la boîte de dialogue affiche le volume reçu. La copie est confirmée après vérification et publication par la destination. Pour demander l’arrêt d’une copie entre deux machines, choisissez **Annuler la copie**. Si le résultat reste à confirmer, vérifiez son état avant de lancer une autre copie.
@@ -204,7 +206,7 @@ La vue des modifications Git du panneau de fichiers lit l’état actuel du rép
 
 Dans chacune de ces portées, sélectionnez un fichier modifié pour charger ses différences.
 
-Sur le Web et dans l’application de bureau, les métadonnées Git récentes sont réutilisées lorsque vous changez d’onglet ou rouvrez le panneau. Sélectionnez **Actualiser** pour lire les dernières modifications.
+Sur le Web et dans l’application de bureau, les métadonnées Git récentes sont réutilisées lorsque vous changez d’onglet ou rouvrez le panneau. Sélectionnez **Actualiser** pour lire les dernières modifications. Si la liste des branches ne se charge pas, choisissez **Actualiser** dans la vue de comparaison des branches.
 
 L’historique reste stable pendant le chargement des commits précédents. Sélectionnez **Actualiser** pour voir les nouveaux commits.
 

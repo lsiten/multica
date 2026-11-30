@@ -19,7 +19,7 @@ import { WorkProgressEntry, WorkProgressSummary } from "./work-progress-entry";
 import { useWorkProgressLabels } from "./work-progress-labels";
 import { useLocale } from "../../i18n";
 
-const FILTERS: ProgressFilter[] = ["all", "blocked", "review", "follow_up", "ready", "awaiting_agent", "other_member", "prerequisites"];
+const FILTERS: ProgressFilter[] = ["all", "blocked", "review", "follow_up", "ready", "awaiting_agent", "other_member", "prerequisites", "requirements"];
 
 export function WorkProgressPanel({ scope, currentProjectId, showSummary = true, header }: { scope: ProgressScope; currentProjectId?: string | null; showSummary?: boolean; header?: ReactNode }) {
   const { t } = useWorkProgressLabels();
@@ -83,11 +83,12 @@ export function WorkProgressPanel({ scope, currentProjectId, showSummary = true,
     for (const entry of entries) { const key = entry.group?.id ?? entry.issue.id; const group = grouped.get(key); if (group) group.push(entry); else grouped.set(key, [entry]); }
     return [...grouped.values()];
   }, [entries]);
-  const filterLabels: Record<ProgressFilter, string> = { all: t($ => $.work_progress.filters.all), blocked: t($ => $.work_progress.filters.blocked), review: t($ => $.work_progress.filters.review), follow_up: t($ => $.work_progress.filters.follow_up), ready: t($ => $.work_progress.filters.ready), awaiting_agent: t($ => $.work_progress.filters.awaiting_agent), other_member: t($ => $.work_progress.filters.other_member), prerequisites: t($ => $.work_progress.filters.prerequisites) };
+  const filterLabels: Record<ProgressFilter, string> = { all: t($ => $.work_progress.filters.all), blocked: t($ => $.work_progress.filters.blocked), review: t($ => $.work_progress.filters.review), follow_up: t($ => $.work_progress.filters.follow_up), ready: t($ => $.work_progress.filters.ready), awaiting_agent: t($ => $.work_progress.filters.awaiting_agent), other_member: t($ => $.work_progress.filters.other_member), prerequisites: t($ => $.work_progress.filters.prerequisites), requirements: t($ => $.work_progress.filters.requirements) };
+  const projectRequests = filter === "requirements" ? [] : (view?.project_requests ?? []).filter(request => !mine || request.needs_me);
   return <section ref={setScrollContainer} data-tab-scroll-root={scope.type === "project" ? scrollKey : undefined} className={`min-h-0 space-y-4 ${scope.type === "project" ? "flex-1 overflow-y-auto" : ""}`} aria-label={scope.type === "project" ? t($ => $.work_progress.attention) : t($ => $.work_progress.remaining)}>
     {header}
     <div className="flex flex-wrap items-center gap-2" aria-label={t($ => $.work_progress.filters_label)}>
-      {FILTERS.map(value => <Button key={value} size="sm" variant={filter === value ? "secondary" : "ghost"} aria-pressed={filter === value} onClick={() => updateFilter("work_filter", value === "all" ? "" : value)}>{filterLabels[value]}</Button>)}
+      {FILTERS.filter(value => scope.type === "project" || value !== "requirements").map(value => <Button key={value} size="sm" variant={filter === value ? "secondary" : "ghost"} aria-pressed={filter === value} onClick={() => updateFilter("work_filter", value === "all" ? "" : value)}>{filterLabels[value]}</Button>)}
       <label className="flex min-w-0 items-center gap-2 text-caption"><span>{t($ => $.work_progress.assignee)}</span><select className="h-[var(--button-height-sm)] max-w-48 rounded-md border bg-background px-2 text-caption focus-visible:outline focus-visible:outline-ring" value={assignee} onChange={event => updateFilter("work_assignee", event.target.value)}><option value="">{t($ => $.work_progress.all_assignees)}</option><optgroup label={t($ => $.work_progress.members)}>{members.data?.map(member => <option key={member.user_id} value={`member:${member.user_id}`}>{member.name}</option>)}</optgroup><optgroup label={t($ => $.work_progress.agents)}>{agents.data?.map(agent => <option key={agent.id} value={`agent:${agent.id}`}>{agent.name}</option>)}</optgroup><optgroup label={t($ => $.work_progress.squads)}>{squads.data?.map(squad => <option key={squad.id} value={`squad:${squad.id}`}>{squad.name}</option>)}</optgroup></select></label>
       <label className="flex items-center gap-2 text-caption"><input type="checkbox" checked={mine} onChange={event => updateFilter("work_mine", event.target.checked ? "true" : "")} />{t($ => $.work_progress.mine)}</label>
       <Button size="sm" variant="outline" disabled={query.isFetching} aria-busy={query.isFetching} onClick={() => void query.refetch()}>{t($ => $.work_progress.refresh)}</Button>
@@ -97,8 +98,8 @@ export function WorkProgressPanel({ scope, currentProjectId, showSummary = true,
     {query.isPending && <p role="status" className="text-caption text-muted-foreground">{t($ => $.work_progress.loading)}</p>}
     {query.isError && <div role="alert" className="space-y-2 text-caption"><p>{t($ => $.work_progress.unavailable)}</p><Button size="sm" variant="outline" onClick={() => void query.refetch()}>{t($ => $.work_progress.retry)}</Button></div>}
     {view && showSummary && view.root?.attention && <WorkProgressEntry entry={view.root} currentProjectId={currentProjectId} />}
-    {view?.project_requests.filter(request => !mine || request.needs_me).map(request => <HumanRequestCard key={request.id} requestId={request.id} />)}
-    {view && entries.length === 0 && !view.project_requests.some(request => !mine || request.needs_me) && <p className="text-caption text-muted-foreground">{!view.complete ? t($ => $.work_progress.incomplete) : filter !== "all" || mine || assignee ? t($ => $.work_progress.no_match) : scope.type === "project" ? t($ => $.work_progress.no_attention) : view.summary.open === 0 ? t($ => $.work_progress.no_remaining) : t($ => $.work_progress.no_match)}</p>}
+    {projectRequests.map(request => <HumanRequestCard key={request.id} requestId={request.id} />)}
+    {view && entries.length === 0 && projectRequests.length === 0 && <p className="text-caption text-muted-foreground">{!view.complete ? t($ => $.work_progress.incomplete) : filter !== "all" || mine || assignee ? t($ => $.work_progress.no_match) : scope.type === "project" ? t($ => $.work_progress.no_attention) : view.summary.open === 0 ? t($ => $.work_progress.no_remaining) : t($ => $.work_progress.no_match)}</p>}
     {groups.map(group => {
       const ancestor = group[0]?.group;
       const showGroup = ancestor && (group.length > 1 || ancestor.id !== group[0]?.issue.id);

@@ -117,3 +117,36 @@ RETURNING *;
 -- name: ListHumanResponseReceipts :many
 SELECT * FROM human_request WHERE workspace_id = @workspace_id AND status = 'answered'
 AND response->'origin'->>'reply_id' = ANY(@reply_ids::text[]);
+
+-- name: ListPendingRequirementReviews :many
+SELECT * FROM human_request
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id
+  AND request_key IN ('requirement-confirm', 'requirement-change-review', 'requirement-acceptance', 'requirement-breakdown')
+  AND status = 'pending' AND expires_at > now()
+ORDER BY updated_at DESC, id DESC
+LIMIT 25;
+
+-- name: RequirementRevisionAccepted :one
+SELECT EXISTS (
+    SELECT 1 FROM human_request
+    WHERE workspace_id = @workspace_id AND issue_id = @issue_id
+      AND request_key = 'requirement-acceptance' AND status = 'answered'
+      AND payload->'requirement_review'->>'revision' = (@revision::bigint)::text
+      AND payload->'requirement_review'->>'delivery_fingerprint' = requirement_delivery_fingerprint(workspace_id,issue_id)
+)::boolean;
+
+-- name: FindPendingSupervisionHumanRequest :one
+SELECT hr.* FROM human_request hr
+JOIN agent_task_queue source ON source.id=hr.source_task_id
+WHERE hr.workspace_id = sqlc.arg('workspace_id')::uuid AND hr.project_id = sqlc.arg('project_id')::uuid AND hr.recipient_id = sqlc.arg('recipient_id')::uuid
+  AND hr.agent_id = sqlc.arg('agent_id')::uuid AND hr.request_key = sqlc.arg('request_key')::text AND hr.scope_fingerprint = sqlc.arg('scope_fingerprint')::text
+  AND hr.status='pending' AND hr.expires_at>now()
+  AND source.context->>'type'='project_supervision' AND source.status IN ('running','completed')
+ORDER BY hr.updated_at DESC, hr.id DESC LIMIT 1;
+
+-- name: FindPreviousRequirementAcceptance :one
+SELECT * FROM human_request
+WHERE workspace_id = sqlc.arg('workspace_id')::uuid AND issue_id = sqlc.arg('issue_id')::uuid
+  AND request_key='requirement-acceptance' AND status='answered'
+  AND payload->'requirement_review'->>'revision' = (sqlc.arg('revision')::bigint)::text
+ORDER BY responded_at DESC, id DESC LIMIT 1;

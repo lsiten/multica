@@ -1,14 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { HumanRequest } from "@multica/core/types";
 import { humanRequestKeys } from "@multica/core/human-requests";
 import { HumanRequestCard, HumanRequestContent } from "./human-request-card";
 import { renderWithI18n } from "../test/i18n";
 
-const { respond, getRequest } = vi.hoisted(() => ({ respond: vi.fn(), getRequest: vi.fn() }));
-vi.mock("@multica/core/api", () => ({ api: { respondHumanRequest: respond, getHumanRequest: getRequest } }));
+const { respond, getRequest, getVersion } = vi.hoisted(() => ({ respond: vi.fn(), getRequest: vi.fn(), getVersion: vi.fn() }));
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@multica/core/api")>(),
+  api: { respondHumanRequest: respond, getHumanRequest: getRequest, getIssueContentVersion: getVersion },
+}));
+vi.mock("@multica/core/workspace/hooks", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@multica/core/workspace/hooks")>(),
+  useActorName: () => ({ getActorName: () => "Reviewer" }),
+}));
+vi.mock("../issues/utils/status-label", () => ({ useStatusLabel: () => (status: string) => status }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace" }));
 vi.mock("@multica/core/realtime", () => ({ useWSEvent: vi.fn(), useWSReconnect: vi.fn() }));
 vi.mock("@multica/core/paths", async (importOriginal) => ({
@@ -24,7 +32,7 @@ function renderRequest(value: HumanRequest) {
   return renderWithI18n(<QueryClientProvider client={client}><HumanRequestContent request={value} workspaceId="workspace" /></QueryClientProvider>, { locale: "zh-Hans" });
 }
 
-beforeEach(() => { respond.mockReset(); getRequest.mockReset(); });
+beforeEach(() => { respond.mockReset(); getRequest.mockReset(); getVersion.mockReset(); });
 
 describe("human action controls", () => {
   it("sends the exact named choice and current revision", async () => {
@@ -65,6 +73,77 @@ describe("human action controls", () => {
     fireEvent.click(screen.getByRole("button", { name: "重新检查权限" }));
     await waitFor(() => expect(respond).toHaveBeenCalledWith("request", { revision: 3, decision: "completed" }));
   });
+});
+
+it("requires a second action after showing the reviewed version and the selected task consequence", async () => {
+  getVersion.mockImplementation(async (_issue: string, revision: number) => ({
+    revision, content: revision === 1 ? "Anyone can export" : "Only reviewers can export",
+  }));
+  respond.mockResolvedValue({ ...request, status: "answered" });
+  renderRequest({
+    ...request,
+    payload: {
+      ...request.payload,
+      key: "requirement-change-review",
+      details: undefined,
+      affected_scope: "selected",
+      requirement_review: { revision: 2, base_revision: 1, targets: [
+        { id: "task", number: 42, title: "导出接口", status: "in_progress" },
+      ] },
+      action_label: "应用变更",
+      choices: [{ id: "keep", label: "保留" }, { id: "redo", label: "返工" }],
+    },
+  });
+
+  const apply = screen.getByRole("button", { name: "应用变更" });
+  expect(apply).toBeDisabled();
+  expect(await screen.findByText("Only reviewers can export")).toBeVisible();
+  expect(screen.getByRole("link", { name: "#42 导出接口" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "返工" }));
+  expect(screen.getByText(/重新打开，并停止/)).toBeVisible();
+  expect(respond).not.toHaveBeenCalled();
+  fireEvent.click(apply);
+  await waitFor(() => expect(respond).toHaveBeenCalledExactlyOnceWith("request", { revision: 3, decision: "choice", answer: "redo" }));
+});
+
+it("validates prerequisites and submits only the selected breakdown edits", async () => {
+  getVersion.mockResolvedValue({ revision: 2, content: "Approved requirements" });
+  respond.mockResolvedValue({ ...request, status: "answered" });
+  renderRequest({
+    ...request,
+    payload: {
+      ...request.payload,
+      details: undefined,
+      key: "requirement-breakdown",
+      kind: "input",
+      action_label: "创建所选任务",
+      requirement_review: { revision: 2, base_revision: 2 },
+      requirement_plan: [
+        { key: "api", title: "接口", acceptance: "接口返回记录", deliverable: "接口", owner: "member", depends_on: [] },
+        { key: "ui", title: "界面", acceptance: "界面显示记录", deliverable: "界面", owner: "agent", depends_on: ["api"] },
+      ],
+    },
+  });
+
+  await screen.findByText("Approved requirements");
+  const first = screen.getByRole("checkbox", { name: "包含 接口" });
+  fireEvent.click(first);
+  const submit = screen.getByRole("button", { name: "创建所选任务" });
+  expect(submit).toBeDisabled();
+  fireEvent.click(first);
+  fireEvent.change(screen.getByRole("textbox", { name: "接口 的标题" }), { target: { value: "交付接口" } });
+  const firstRow = first.closest("li");
+  if (!firstRow) throw new Error("The planned task has no row");
+  fireEvent.click(within(firstRow).getByText("编辑交付内容"));
+  fireEvent.change(within(firstRow).getByLabelText("验收条件"), { target: { value: "拒绝未授权请求" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "前置任务交付后开工" }));
+  fireEvent.click(submit);
+  await waitFor(() => expect(respond).toHaveBeenCalledExactlyOnceWith("request", {
+    revision: 3, decision: "input", answer: JSON.stringify([
+      { key: "api", title: "交付接口", start: false, acceptance: "拒绝未授权请求" },
+      { key: "ui", start: true },
+    ]),
+  }));
 });
 
 describe("human request revision refresh", () => {

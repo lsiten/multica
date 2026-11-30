@@ -61,10 +61,20 @@ func (s *TaskService) respondHumanRequest(ctx context.Context, before db.HumanRe
 		}
 	}
 	var task db.AgentTaskQueue
+	var requirementEffects requirementReviewEffects
+	var plan requirementPlanResult
 	var comment db.Comment
 	var message db.ChatMessage
 	replayed := false
-	err := s.runInTx(ctx, func(q *db.Queries) error {
+	err := s.runInTxWithTransaction(ctx, func(tx pgx.Tx, q *db.Queries) error {
+		if before.RequestKey == RequirementBreakdownKey && answer.Decision != "reject" {
+			if tx == nil {
+				return ErrHumanRequestConflict
+			}
+			if err := q.LockIssueBlockerGraph(ctx, before.WorkspaceID); err != nil {
+				return err
+			}
+		}
 		if _, err := q.LockWorkspaceForChatSessionCreate(ctx, before.WorkspaceID); err != nil {
 			return err
 		}
@@ -164,6 +174,27 @@ func (s *TaskService) respondHumanRequest(ctx context.Context, before db.HumanRe
 			})
 			return err
 		}
+		requirementEffects, err = applyRequirementReview(ctx, q, row, input, answer)
+		if err != nil {
+			return err
+		}
+		if row.RequestKey == RequirementBreakdownKey && answer.Decision == "input" {
+			plan, err = s.createRequirementPlan(ctx, tx, q, row, input, answer)
+			if err != nil {
+				return err
+			}
+			raw, err := json.Marshal(struct {
+				HumanRequestAnswer
+				CreatedIssueIDs []string `json:"created_issue_ids"`
+			}{answer, plan.IDs})
+			if err != nil {
+				return err
+			}
+			result, err = q.RespondHumanRequest(ctx, db.RespondHumanRequestParams{
+				ID: row.ID, WorkspaceID: row.WorkspaceID, Revision: row.Revision, Status: "answered", Response: raw,
+			})
+			return err
+		}
 		text := humanAnswerText(input, answer)
 		displayText := text
 		if origin != nil {
@@ -251,9 +282,28 @@ func (s *TaskService) respondHumanRequest(ctx context.Context, before db.HumanRe
 	if replayed {
 		return result, nil
 	}
+	if s.Bus != nil {
+		for _, updated := range requirementEffects.updated {
+			s.broadcastIssueUpdated(ctx, updated.issue, updated.previousStatus)
+		}
+	}
+	s.publishIssueTaskCancellations(ctx, requirementEffects.cancelled)
+	if len(plan.created) > 0 {
+		issueService := NewIssueService(s.Queries, s.TxStarter, s.Bus, s.Analytics, s)
+		for _, created := range plan.created {
+			if !created.options.SuppressAutoStart {
+				blocked, err := s.Queries.HasOpenIssueBlockers(ctx, db.HasOpenIssueBlockersParams{
+					WorkspaceID: created.result.Issue.WorkspaceID, IssueID: created.result.Issue.ID,
+				})
+				// A blocked item is already enrolled in the existing release wakeup.
+				created.options.SuppressAutoStart = err != nil || blocked
+			}
+			issueService.finishIssueCreate(ctx, created.result, created.params, created.options)
+		}
+	}
 	if task.ChatSessionID.Valid {
 		s.FinalizeChatTaskEnqueue(ctx, task)
-	} else {
+	} else if task.ID.Valid {
 		s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
 		s.NotifyTaskEnqueued(ctx, task)
 	}

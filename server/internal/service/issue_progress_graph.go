@@ -15,6 +15,7 @@ type progressGraph struct {
 	nodes        map[string]db.ListProgressIssuesRow
 	children     map[string][]string
 	dependencies map[string][]string
+	manual       map[[2]string]bool
 	dependents   map[string][]string
 	requests     map[string][]ProgressRequest
 	prefix       string
@@ -25,6 +26,7 @@ type progressGraph struct {
 func newProgressGraph(rows []db.ListProgressIssuesRow, dependencies []db.IssueDependency, requests []db.HumanRequest, prefix, memberID string) progressGraph {
 	g := progressGraph{nodes: map[string]db.ListProgressIssuesRow{}, children: map[string][]string{}, dependencies: map[string][]string{}, dependents: map[string][]string{}, requests: map[string][]ProgressRequest{}, prefix: prefix, coverage: map[string]bool{}}
 	g.memberID = memberID
+	g.manual = map[[2]string]bool{}
 	for _, row := range rows {
 		id := util.UUIDToString(row.ID)
 		g.nodes[id] = row
@@ -70,8 +72,39 @@ func newProgressGraph(rows []db.ListProgressIssuesRow, dependencies []db.IssueDe
 	return g
 }
 
+func (g *progressGraph) addManualBlockers(rows []db.IssueBlocker) {
+	for _, row := range rows {
+		issue, blocker := util.UUIDToString(row.IssueID), util.UUIDToString(row.BlockerIssueID)
+		_, hasIssue := g.nodes[issue]
+		_, hasBlocker := g.nodes[blocker]
+		if !hasIssue || !hasBlocker {
+			if hasIssue {
+				g.coverage["missing_dependency"] = true
+			}
+			continue
+		}
+		g.manual[[2]string{issue, blocker}] = row.RequiresDelivery
+		if !slices.Contains(g.dependencies[issue], blocker) {
+			g.dependencies[issue] = append(g.dependencies[issue], blocker)
+			slices.Sort(g.dependencies[issue])
+		}
+		if !slices.Contains(g.dependents[blocker], issue) {
+			g.dependents[blocker] = append(g.dependents[blocker], issue)
+			slices.Sort(g.dependents[blocker])
+		}
+	}
+}
+
+func (g *progressGraph) blocks(issue, blocker string) bool {
+	row := g.nodes[blocker]
+	if requires, current := g.manual[[2]string{issue, blocker}]; current {
+		return progressOpen(row) || (requires && progressCategory(row) == "closed")
+	}
+	return progressBlocks(row)
+}
+
 func progressRequestRef(request db.HumanRequest, memberID string) ProgressRequest {
-	return ProgressRequest{ID: util.UUIDToString(request.ID), RecipientID: util.UUIDToString(request.RecipientID), NeedsMe: util.UUIDToString(request.RecipientID) == memberID, ExpiresAt: request.ExpiresAt.Time.UTC().Format(time.RFC3339Nano)}
+	return ProgressRequest{ID: util.UUIDToString(request.ID), Key: request.RequestKey, RecipientID: util.UUIDToString(request.RecipientID), NeedsMe: util.UUIDToString(request.RecipientID) == memberID, ExpiresAt: request.ExpiresAt.Time.UTC().Format(time.RFC3339Nano)}
 }
 
 func progressCategory(row db.ListProgressIssuesRow) string {
@@ -105,7 +138,7 @@ func progressBlocks(row db.ListProgressIssuesRow) bool {
 
 func (g *progressGraph) ref(id string) ProgressIssueRef {
 	row := g.nodes[id]
-	return ProgressIssueRef{ID: id, Identifier: fmt.Sprintf("%s-%d", g.prefix, row.Number), Title: row.Title, Status: row.Status, StatusCategory: progressCategory(row), StatusName: row.StatusName, ProjectID: util.UUIDToPtr(row.ProjectID), ProjectTitle: row.ProjectTitle}
+	return ProgressIssueRef{ID: id, Kind: row.Kind, Identifier: fmt.Sprintf("%s-%d", g.prefix, row.Number), Title: row.Title, Status: row.Status, StatusCategory: progressCategory(row), StatusName: row.StatusName, ProjectID: util.UUIDToPtr(row.ProjectID), ProjectTitle: row.ProjectTitle}
 }
 
 func (g *progressGraph) path(id string) ([]ProgressIssueRef, bool) {
@@ -152,7 +185,7 @@ func (g *progressGraph) descendants(id string) (int, bool) {
 		if progressOpen(row) {
 			open++
 		}
-		if row.Status == "cancelled" {
+		if progressCategory(row) == "closed" {
 			cancelled = true
 		}
 		stack = append(stack, g.children[child]...)
@@ -185,7 +218,7 @@ func (g *progressGraph) blockers(id string) ([]ProgressIssueRef, []ProgressIssue
 		}
 		count := 0
 		for _, blocker := range g.dependencies[current] {
-			if progressBlocks(g.nodes[blocker]) {
+			if g.blocks(current, blocker) {
 				count++
 				visit(blocker)
 			}
@@ -196,7 +229,7 @@ func (g *progressGraph) blockers(id string) ([]ProgressIssueRef, []ProgressIssue
 		visiting[current] = false
 	}
 	for _, blocker := range g.dependencies[id] {
-		if progressBlocks(g.nodes[blocker]) {
+		if g.blocks(id, blocker) {
 			direct = append(direct, g.ref(blocker))
 		}
 	}
@@ -214,11 +247,13 @@ func (g *progressGraph) blockers(id string) ([]ProgressIssueRef, []ProgressIssue
 }
 
 func (g *progressGraph) impact(id string) int {
-	if !progressBlocks(g.nodes[id]) {
-		return 0
-	}
 	seen := map[string]bool{id: true}
-	stack := append([]string{}, g.dependents[id]...)
+	stack := []string{}
+	for _, dependent := range g.dependents[id] {
+		if g.blocks(dependent, id) {
+			stack = append(stack, dependent)
+		}
+	}
 	count := 0
 	for len(stack) > 0 {
 		dependent := stack[len(stack)-1]
@@ -234,7 +269,11 @@ func (g *progressGraph) impact(id string) int {
 		if row.InScope {
 			count++
 		}
-		stack = append(stack, g.dependents[dependent]...)
+		for _, next := range g.dependents[dependent] {
+			if g.blocks(next, dependent) {
+				stack = append(stack, next)
+			}
+		}
 	}
 	return count
 }
@@ -298,7 +337,7 @@ func progressRank(reasons []string) int {
 			candidate = 1
 		case "dependency", "blocks_others", "explicit_block", "run_failed", "runtime_missing", "runtime_offline", "assignee_unavailable", "stalled", "pending_other":
 			candidate = 2
-		case "review", "parent_wrap_up", "run_ended_issue_open", "next_step_recorded", "member_work":
+		case "review", "parent_wrap_up", "run_ended_issue_open", "next_step_recorded", "member_work", "requirement_review", "requirement_breakdown", "requirement_acceptance":
 			candidate = 3
 		case "unassigned", "stage_ready":
 			candidate = 4
@@ -434,6 +473,31 @@ func (g *progressGraph) entry(id string, now time.Time, staleAfter time.Duration
 	}
 	if entry.Run != nil {
 		entry.Run.Summary = progressDeliverySummary(row.LatestRunResult)
+	}
+	if scope.Type == "project" && row.Kind == "requirement" && !row.ActiveRunID.Valid && progressCategory(row) != "closed" {
+		children := g.children[id]
+		switch {
+		case row.RequirementRevision == 0 || row.RequirementHasDraft ||
+			slices.ContainsFunc(entry.Requests, func(request ProgressRequest) bool {
+				return request.Key == RequirementConfirmKey || request.Key == RequirementChangeReviewKey
+			}):
+			entry.Reasons = append(entry.Reasons, "requirement_review")
+		case len(children) == 0:
+			entry.Reasons = append(entry.Reasons, "requirement_breakdown")
+		case waiting == 0 && !row.RequirementAccepted && slices.ContainsFunc(children, func(child string) bool {
+			return progressCategory(g.nodes[child]) == "done"
+		}):
+			entry.Reasons = append(entry.Reasons, "requirement_acceptance")
+		}
+	}
+	// A capability to see the project does not by itself assign a decision.
+	// Pending cards already carry the only member authorized to answer them.
+	if len(entry.Requests) == 0 && row.DecisionOwnerID.Valid &&
+		((cancelledDependency && progressOpen(row)) || slices.ContainsFunc(entry.Reasons, func(reason string) bool {
+			return reason == "requirement_review" || reason == "requirement_breakdown" || reason == "requirement_acceptance"
+		})) {
+		entry.DecisionOwnerID = util.UUIDToPtr(row.DecisionOwnerID)
+		entry.NeedsMe = util.UUIDToString(row.DecisionOwnerID) == g.memberID
 	}
 	progressActionCandidates(row, &entry, g.memberID)
 	if slices.ContainsFunc(entry.Actions, func(action ProgressAction) bool { return action.Kind == "member_work" }) {

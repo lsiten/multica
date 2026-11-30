@@ -16,7 +16,7 @@ import (
 )
 
 func issueBlockerGraphTouched(fields map[string]json.RawMessage) bool {
-	for _, key := range []string{"blocked_by", "remove_blocked_by", "parent_issue_id", "stage"} {
+	for _, key := range []string{"blocked_by", "delivery_blocked_by", "remove_blocked_by", "parent_issue_id", "stage"} {
 		if _, ok := fields[key]; ok {
 			return true
 		}
@@ -37,8 +37,9 @@ type IssueBlockerResponse struct {
 	private   bool
 	projectID pgtype.UUID
 	IssueRefResponse
-	Via    string `json:"via"`
-	Closed bool   `json:"closed"`
+	Via              string `json:"via"`
+	Closed           bool   `json:"closed"`
+	RequiresDelivery bool   `json:"requires_delivery,omitempty"`
 }
 
 func writeIssueBlockerError(w http.ResponseWriter, err error) bool {
@@ -109,7 +110,7 @@ func (h *Handler) newIssueBlockerFiller(ctx context.Context, ws pgtype.UUID, ids
 		prefix := h.getIssuePrefix(ctx, ws)
 		for _, row := range rows {
 			key := uuidToString(row.IssueID)
-			if !row.Closed.Bool {
+			if !row.Closed {
 				cache[key].count++
 			}
 			// A guest's hidden set also holds ordinary projects and NoProject,
@@ -118,7 +119,7 @@ func (h *Handler) newIssueBlockerFiller(ctx context.Context, ws pgtype.UUID, ids
 			if accessErr != nil || !hidden.CanSeeProject(row.ProjectID) {
 				continue
 			}
-			cache[key].refs = append(cache[key].refs, IssueBlockerResponse{private: row.Private, projectID: row.ProjectID, IssueRefResponse: IssueRefResponse{ID: uuidToString(row.ID), Identifier: fmt.Sprintf("%s-%d", prefix, row.Number), Title: row.Title, Status: row.Status}, Via: row.Via, Closed: row.Closed.Bool})
+			cache[key].refs = append(cache[key].refs, IssueBlockerResponse{private: row.Private, projectID: row.ProjectID, IssueRefResponse: IssueRefResponse{ID: uuidToString(row.ID), Identifier: fmt.Sprintf("%s-%d", prefix, row.Number), Title: row.Title, Status: row.Status}, Via: row.Via, Closed: row.Closed, RequiresDelivery: row.RequiresDelivery})
 		}
 	}
 	if len(ids) > 0 {
@@ -145,7 +146,7 @@ func (h *Handler) issueDependents(ctx context.Context, issue db.Issue, prefix st
 		if !hidden.CanSeeProject(row.ProjectID) {
 			continue
 		}
-		refs = append(refs, IssueBlockerResponse{private: row.Private, projectID: row.ProjectID, IssueRefResponse: IssueRefResponse{ID: uuidToString(row.ID), Identifier: fmt.Sprintf("%s-%d", prefix, row.Number), Title: row.Title, Status: row.Status}, Via: row.Via, Closed: row.Closed.Bool})
+		refs = append(refs, IssueBlockerResponse{private: row.Private, projectID: row.ProjectID, IssueRefResponse: IssueRefResponse{ID: uuidToString(row.ID), Identifier: fmt.Sprintf("%s-%d", prefix, row.Number), Title: row.Title, Status: row.Status}, Via: row.Via, Closed: row.Closed.Bool, RequiresDelivery: row.RequiresDelivery})
 	}
 	return refs, nil
 }
@@ -207,17 +208,20 @@ func (h *Handler) validateBlockerVisibility(w http.ResponseWriter, r *http.Reque
 // and the transaction writes these parsed IDs: the IDs that pass the checks
 // are the IDs written.
 type issueBlockerEdit struct {
-	add, remove []pgtype.UUID
+	add, delivery, remove []pgtype.UUID
 }
 
 func (e issueBlockerEdit) changes() bool {
-	return len(e.add)+len(e.remove) > 0
+	return len(e.add)+len(e.delivery)+len(e.remove) > 0
 }
 
 func (h *Handler) parseIssueBlockerEdit(w http.ResponseWriter, r *http.Request, ws pgtype.UUID, fields map[string]json.RawMessage) (issueBlockerEdit, bool) {
 	var edit issueBlockerEdit
 	var ok bool
 	if edit.add, ok = h.parseBlockerField(w, r, ws, fields["blocked_by"]); !ok {
+		return issueBlockerEdit{}, false
+	}
+	if edit.delivery, ok = h.parseBlockerField(w, r, ws, fields["delivery_blocked_by"]); !ok {
 		return issueBlockerEdit{}, false
 	}
 	if edit.remove, ok = h.parseBlockerField(w, r, ws, fields["remove_blocked_by"]); !ok {

@@ -58,12 +58,20 @@ DELETE FROM project_supervision WHERE workspace_id=$1;
 -- name: ListSupervisionIssues :many
 SELECT i.id,i.number,i.title,i.status,i.revision,i.assignee_type,i.assignee_id,i.parent_issue_id,i.stage,i.created_at,i.updated_at,COALESCE(s.category,'')::text AS status_category,
 	COALESCE((SELECT latest.status FROM agent_task_queue latest WHERE latest.issue_id=i.id ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1),'')::text AS last_run_status,
+ (SELECT count(*) FROM issue_blocker dependency
+  JOIN issue downstream ON downstream.id=dependency.issue_id AND downstream.workspace_id=dependency.workspace_id
+  WHERE dependency.workspace_id=i.workspace_id AND dependency.blocker_issue_id=i.id AND downstream.project_id=i.project_id
+    AND issue_blocker_is_open(i.workspace_id,downstream.status,false)
+    AND issue_blocker_is_open(i.workspace_id,i.status,dependency.requires_delivery))::int AS downstream_count,
+ (SELECT count(*) FROM agent_task_queue failed
+  WHERE failed.issue_id=i.id AND failed.status='failed'
+    AND failed.created_at>COALESCE((SELECT max(done.created_at) FROM agent_task_queue done WHERE done.issue_id=i.id AND done.status='completed'),'-infinity'::timestamptz))::int AS consecutive_failures,
  (SELECT count(*) FROM agent_task_queue t WHERE t.issue_id=i.id
  AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))::int AS active_runs,
- EXISTS(SELECT 1 FROM issue_dependency d JOIN issue blocker ON blocker.id=CASE WHEN d.type='blocked_by' THEN d.depends_on_issue_id ELSE d.issue_id END AND blocker.workspace_id=i.workspace_id
+ (issue_has_open_blockers(i.workspace_id,i.id) OR EXISTS(SELECT 1 FROM issue_dependency d JOIN issue blocker ON blocker.id=CASE WHEN d.type='blocked_by' THEN d.depends_on_issue_id ELSE d.issue_id END AND blocker.workspace_id=i.workspace_id
  LEFT JOIN issue_status bs ON bs.workspace_id=blocker.workspace_id AND bs.key=blocker.status
  WHERE ((d.issue_id=i.id AND d.type='blocked_by') OR (d.depends_on_issue_id=i.id AND d.type='blocks'))
- AND (blocker.status='cancelled' OR (blocker.status<>'done' AND COALESCE(bs.category,'') NOT IN ('done','closed'))))::boolean AS dependency_blocked
+ AND (blocker.status='cancelled' OR (blocker.status<>'done' AND COALESCE(bs.category,'') NOT IN ('done','closed')))))::boolean AS dependency_blocked
 FROM issue i LEFT JOIN issue_status s ON s.workspace_id=i.workspace_id AND s.key=i.status
 WHERE i.workspace_id=$1 AND i.project_id=$2
 ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END,i.created_at,i.id;
@@ -91,10 +99,11 @@ WHERE id=$1 AND workspace_id=$2 AND project_id=$3 AND status='backlog' AND revis
 
 -- name: GetSupervisionIssueEvidence :one
 SELECT (SELECT count(*) FROM agent_task_queue active WHERE active.issue_id=sqlc.arg(issue_id)::uuid AND active.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))::int AS active_runs,
- EXISTS(SELECT 1 FROM issue candidate JOIN issue_dependency d ON (d.issue_id=candidate.id AND d.type='blocked_by') OR (d.depends_on_issue_id=candidate.id AND d.type='blocks')
+ (COALESCE((SELECT issue_has_open_blockers(candidate.workspace_id,candidate.id) FROM issue candidate WHERE candidate.id=sqlc.arg(issue_id)::uuid),false)
+ OR EXISTS(SELECT 1 FROM issue candidate JOIN issue_dependency d ON (d.issue_id=candidate.id AND d.type='blocked_by') OR (d.depends_on_issue_id=candidate.id AND d.type='blocks')
  JOIN issue blocker ON blocker.id=CASE WHEN d.type='blocked_by' THEN d.depends_on_issue_id ELSE d.issue_id END AND blocker.workspace_id=candidate.workspace_id
  LEFT JOIN issue_status bs ON bs.workspace_id=blocker.workspace_id AND bs.key=blocker.status
- WHERE candidate.id=sqlc.arg(issue_id)::uuid AND (blocker.status='cancelled' OR (blocker.status<>'done' AND COALESCE(bs.category,'') NOT IN ('done','closed'))))::boolean AS dependency_blocked,
+ WHERE candidate.id=sqlc.arg(issue_id)::uuid AND (blocker.status='cancelled' OR (blocker.status<>'done' AND COALESCE(bs.category,'') NOT IN ('done','closed')))))::boolean AS dependency_blocked,
  EXISTS(SELECT 1 FROM agent_task_queue delivered WHERE delivered.id=(SELECT newest.id FROM agent_task_queue newest WHERE newest.issue_id=sqlc.arg(issue_id)::uuid ORDER BY newest.created_at DESC,newest.id DESC LIMIT 1) AND delivered.status='completed' AND COALESCE(delivered.result->>'summary','')<>'')::boolean AS has_delivery,
  COALESCE((SELECT latest.status FROM agent_task_queue latest WHERE latest.issue_id=sqlc.arg(issue_id)::uuid ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1),'')::text AS last_run_status,
  COALESCE((SELECT latest.handoff_note FROM agent_task_queue latest WHERE latest.issue_id=sqlc.arg(issue_id)::uuid ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1),'')::text AS last_handoff,

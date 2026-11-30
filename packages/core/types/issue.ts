@@ -199,11 +199,13 @@ export interface IssueDuplicateOf {
 }
 
 export interface IssueBlocker extends IssueDuplicateOf {
+  requires_delivery?: boolean;
  via: "manual" | "stage" | string;
  closed: boolean;
 }
 
 export interface Issue {
+  has_workflow_handoff?: boolean;
  blocked_by?: IssueBlocker[];
  blocked_count?: number;
  /** The issues waiting on this one. Only the detail read carries it. */
@@ -294,4 +296,12 @@ export interface Requirement {
   confirmed_by?: string | null;
   confirmed_at?: string | null;
   unconfirmed_change: boolean;
+  accepted_revision?: number;
+  active_review?: {
+    id: string;
+    recipient_id: string;
+    key: string;
+    revision: number;
+    expires_at: string;
+  };
 }

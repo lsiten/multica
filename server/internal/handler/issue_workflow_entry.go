@@ -38,6 +38,19 @@ type workflowHandoff struct {
 	def     issueworkflow.Definition
 	step    issueworkflow.Step
 	project db.Project
+	target  service.WorkflowHandoffTarget
+}
+
+func (handoff *workflowHandoff) assignsIssue() bool {
+	return handoff != nil && !handoff.target.Unavailable
+}
+
+func (h *Handler) resolveWorkflowHandoffTarget(ctx context.Context, ws pgtype.UUID, step issueworkflow.Step, project db.Project, actorType string, actorID pgtype.UUID) service.WorkflowHandoffTarget {
+	kind, id, ok := issueworkflow.ResolveHandler(step, project, actorType, actorID)
+	if !ok {
+		return service.WorkflowHandoffTarget{Type: step.Handler.Type, Unavailable: true}
+	}
+	return service.WorkflowHandoffTarget{Type: kind, ID: id, Unavailable: h.handoffTargetRetired(ctx, ws, kind, id)}
 }
 
 // applyIssueWorkflow enforces prev's (possibly new) project workflow on one
@@ -108,13 +121,12 @@ func (h *Handler) applyIssueWorkflow(ctx context.Context, prev db.Issue, params 
 	if !ok || !step.HandsOff() {
 		return nil, nil
 	}
-	assigneeType, assigneeID, ok := issueworkflow.ResolveHandler(step, project, prev.CreatorType, prev.CreatorID)
-	if !ok || h.handoffTargetRetired(ctx, prev.WorkspaceID, assigneeType, assigneeID) {
-		return nil, nil
+	target := h.resolveWorkflowHandoffTarget(ctx, prev.WorkspaceID, step, project, prev.CreatorType, prev.CreatorID)
+	if !target.Unavailable {
+		params.AssigneeType = pgtype.Text{String: target.Type, Valid: true}
+		params.AssigneeID = target.ID
 	}
-	params.AssigneeType = pgtype.Text{String: assigneeType, Valid: true}
-	params.AssigneeID = assigneeID
-	return &workflowHandoff{def: *def, step: step, project: project}, nil
+	return &workflowHandoff{def: *def, step: step, project: project, target: target}, nil
 }
 
 // handoffTargetRetired reports whether a resolved handler can no longer take
