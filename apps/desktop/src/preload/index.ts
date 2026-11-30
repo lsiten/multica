@@ -1,3 +1,4 @@
+import type { DesktopNetworkAPI } from "../shared/network-preferences";
 import { LOCAL_VOICE_CHANNEL, type LocalVoiceAPI } from "../shared/local-voice";
 declare global { interface Window { localVoiceAPI?: LocalVoiceAPI } }
 import { exposeRuntimeMirrorAPI } from "./runtime-mirror";
@@ -171,6 +172,18 @@ function subscribeToMainRendererChannel<T>(
 }
 
 const desktopAPI = {
+  network: {
+    read: () => ipcRenderer.invoke("network:read"),
+    set: (mode) => ipcRenderer.invoke("network:set", mode),
+    check: (scope) => ipcRenderer.invoke("network:check", scope),
+    onChange: (listener) => {
+      const receive = (_event: Electron.IpcRendererEvent, value: Parameters<typeof listener>[0]) => listener(value);
+      ipcRenderer.on("network:changed", receive);
+      return () => ipcRenderer.removeListener("network:changed", receive);
+    },
+    fetchMirror: (request) => ipcRenderer.invoke("network:mirror-fetch", request),
+    abortMirror: (id) => ipcRenderer.send("network:mirror-abort", id),
+  } satisfies DesktopNetworkAPI,
   getSavedRuntimeConfig: (): RuntimeConfigResult => fetchRuntimeConfig("runtime-config:settings-get"),
   saveRuntimeConfig: (config: RuntimeConfig): Promise<RuntimeConfig> => ipcRenderer.invoke("runtime-config:save", config),
   pickAppIcon: (): Promise<string | null> => ipcRenderer.invoke("runtime-config:pick-icon"),

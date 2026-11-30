@@ -3423,6 +3423,35 @@
       "stop_confirm_title": "停止该工作进程？",
       "stop_confirm_description": "这会中断正在运行的任务并立即回收该 worker。"
     },
+    "network": {
+      "title": "网络",
+      "system": "跟随系统",
+      "direct": "绕过系统代理",
+      "scope": "桌面立即生效，运行时进程在重启本地守护进程后生效。运行时跟随启动环境的代理配置。VPN 和 TUN 由系统路由控制。",
+      "api_check": "服务连接",
+      "check": "检测",
+      "system_proxy": "检测到此服务器地址使用系统代理",
+      "system_direct": "系统对此服务器地址配置为直连",
+      "system_unknown": "无法判定此服务器地址的系统代理",
+      "route_proxy": "应用路径为代理",
+      "route_direct": "应用路径为直连",
+      "route_unknown": "应用路径未知",
+      "unreachable": "无法访问服务器",
+      "failed": "网络操作失败。",
+      "global": "全局绕过系统代理",
+      "mirror_viewer": "镜像控制连接",
+      "mirror_scope": "此选项控制镜像请求的代理路径。WebRTC 画面和输入使用连接时协商的路径。",
+      "global_active": "全局绕过系统代理已开启。",
+      "processes": {
+        "desktop": "桌面应用",
+        "daemon": "守护主进程",
+        "ai": "AI 服务",
+        "mirror": "镜像服务",
+        "application": "应用服务",
+        "environment": "环境服务",
+        "gateway": "网关服务"
+      }
+    },
     "application": {
       "title": "应用设置",
       "api_url": "后端 API 地址",

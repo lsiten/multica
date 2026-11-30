@@ -1,3 +1,4 @@
+import type { DesktopNetworkAPI } from "../shared/network-preferences";
 import type { LocalVoiceAPI } from "../shared/local-voice";
 import type { RuntimeMirrorWindowRequest } from "../shared/runtime-mirror-window";
 import type { RuntimeMirrorPreloadAPI } from "./runtime-mirror";
@@ -49,6 +50,7 @@ import type {
 } from "../shared/voice";
 
 interface DesktopAPI {
+  network: DesktopNetworkAPI;
   confirmNavigation: (request: import("@multica/core/platform").NavigationConfirmation) => boolean;
   getSavedRuntimeConfig: () => RuntimeConfigResult;
   saveRuntimeConfig: (config: RuntimeConfig) => Promise<RuntimeConfig>;

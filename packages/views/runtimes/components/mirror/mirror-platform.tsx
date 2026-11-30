@@ -3,6 +3,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import type { VscreenScope } from "@multica/core/types";
 
 export interface MirrorPlatform {
+  readonly networkDiagnostics?: ReactNode;
   readonly openFloating?: (scope: VscreenScope, title: string) => Promise<void>;
 }
 const MirrorPlatformContext = createContext<MirrorPlatform>({});

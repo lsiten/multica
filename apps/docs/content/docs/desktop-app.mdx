@@ -90,6 +90,14 @@ It never reads or overwrites the default profile you use in the terminal. If you
 
 You can check runtime status and logs in Desktop's settings. If a tool isn't detected, first confirm it runs in a regular terminal and is logged in, then restart Desktop's daemon.
 
+## Desktop network
+
+In **Settings → Network**, enable **Bypass system proxy globally** to override the desktop app, the local runtime daemon, its AI, mirror, application, environment, and gateway services, and the mirror control connection. Turn it off to restore the saved settings for each scope.
+
+Desktop and mirror control requests use the new setting immediately. Restart the local daemon from Desktop to apply the runtime settings. Runtime processes use the launch environment's proxy configuration when following the system. The mirror diagnostics have an independent control connection setting and an API connection check. WebRTC negotiates the route for video and input, and the operating system controls VPN and TUN routing.
+
+In **Settings → Network**, select **Check** to see whether the system would use a proxy for the API address, the app’s configured route, the HTTP response, and the response time. The system result is independent of the app’s bypass setting.
+
 ## Updating Desktop
 
 Auto-update is on by default. The app checks for and downloads new versions in the background; once a download finishes you can restart to install immediately or let it install on the next quit. Under **Settings → Updates** you can turn off automatic checks or check for new versions manually.

@@ -18,6 +18,7 @@ export interface ClientIdentity {
 }
 
 export interface CoreProviderProps {
+  vscreenFetch?: typeof fetch;
   localApplicationSupported?: import("../api/client").ApiClientOptions["localApplicationSupported"];
   localApplicationOperation?: import("../api/client").ApiClientOptions["localApplicationOperation"];
   children: React.ReactNode;

@@ -1,3 +1,4 @@
+import { saveRuntimeNetworkPreferences } from "./network-preferences";
 import { app, ipcMain, BrowserWindow, shell, dialog, net, type MessageBoxOptions } from "electron";
 import { execFile } from "child_process";
 import {
@@ -1125,6 +1126,11 @@ async function startDaemon(
 
   if (desiredRunningBeforeUpdateStop !== null) return updateInProgressResult();
   if (quitting) return { success: false, error: getDaemonErrorCopy(currentLanguage()).appQuitting };
+  try {
+    await saveRuntimeNetworkPreferences(profileDir(active.name));
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : String(error) };
+  }
   if (recoveryProfile) recoveryPolicy.recordRecoveryAttempt(Date.now());
   currentState = "starting";
   // Begin a fresh auth-probe window for this attempt.

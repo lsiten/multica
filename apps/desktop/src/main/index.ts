@@ -22,6 +22,7 @@ import {
 } from "./daemon-manager";
 import { setupLocalDirectory } from "./local-directory";
 import { setupLocalVoice } from "./local-voice";
+import { setupNetworkPreferences } from "./network-preferences";
 import { setupMicrophonePermission } from "./microphone-permission";
 import { setupThemeFolder } from "./theme-folder";
 import { setupVoiceInput } from "./voice";
@@ -407,13 +408,15 @@ function getEffectiveLocale(): string {
   return getEffectiveDialogLocale(getSystemLocale);
 }
 
+function rendererEntryURL(): string {
+  return (is.dev && process.env["ELECTRON_RENDERER_URL"]) ||
+    pathToFileURL(join(__dirname, "../renderer/index.html")).toString();
+}
+
 function loadRenderer(window: BrowserWindow): void {
   installWindowForegroundEvents(window);
   const rendererEntry = join(__dirname, "../renderer/index.html");
-  const rendererURL =
-    is.dev && process.env["ELECTRON_RENDERER_URL"]
-      ? process.env["ELECTRON_RENDERER_URL"]
-      : pathToFileURL(rendererEntry).toString();
+  const rendererURL = rendererEntryURL();
 
   // Installed before the load so the very first navigation is already covered.
   // Both the main window and every issue window load through here, so guarding
@@ -844,6 +847,11 @@ if (!gotTheLock) {
         appUrl: viteEnv.VITE_APP_URL,
       },
     });
+
+    await setupNetworkPreferences(
+      runtimeConfigResult.ok ? runtimeConfigResult.config.apiUrl : undefined,
+      rendererEntryURL(),
+    );
 
     electronApp.setAppUserModelId(
       is.dev ? "ai.multica.desktop.dev" : "ai.multica.desktop",

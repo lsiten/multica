@@ -25,6 +25,7 @@ import {
   type RuntimeMirrorPageState,
   runtimeMirrorPageState,
 } from "./mirror-page-state";
+import { useMirrorPlatform } from "./mirror-platform";
 import { mirrorStateCopy } from "./mirror-state-copy";
 import { useRuntimeMirrorSession } from "./use-runtime-mirror-session";
 
@@ -42,6 +43,7 @@ export function LegacyRuntimeMirrorPage({
   scope,
 }: RuntimeMirrorPageProps) {
   const { t } = useT("runtimes");
+  const { networkDiagnostics } = useMirrorPlatform();
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
   const currentUserId = useAuthStore((state) => state.user?.id ?? null);
@@ -215,6 +217,8 @@ export function LegacyRuntimeMirrorPage({
                 {t(($) => $.mirror.nat_warning)}
               </p>
             )}
+
+            {networkDiagnostics}
 
             <div className="flex flex-wrap items-center gap-3 text-caption text-muted-foreground">
               <AppLink

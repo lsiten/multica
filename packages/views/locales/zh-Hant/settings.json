@@ -3423,6 +3423,35 @@
       "stop_confirm_title": "停止該工作程序？",
       "stop_confirm_description": "這會中斷正在執行的任務並立即回收該 worker。"
     },
+    "network": {
+      "title": "網路",
+      "system": "跟隨系統",
+      "direct": "略過系統代理",
+      "scope": "桌面立即生效，執行階段程序在重新啟動本機守護程式後生效。執行階段跟隨啟動環境的代理設定。VPN 和 TUN 由系統路由控制。",
+      "api_check": "伺服器連線",
+      "check": "檢測",
+      "system_proxy": "偵測到此伺服器位址使用系統代理",
+      "system_direct": "系統將此伺服器位址設定為直連",
+      "system_unknown": "無法判斷此伺服器位址的系統代理",
+      "route_proxy": "應用程式路徑為代理",
+      "route_direct": "應用程式路徑為直連",
+      "route_unknown": "應用程式路徑未知",
+      "unreachable": "無法連線至伺服器",
+      "failed": "網路操作失敗。",
+      "global": "全域略過系統代理",
+      "mirror_viewer": "鏡像控制連線",
+      "mirror_scope": "此選項控制鏡像請求的代理路徑。WebRTC 畫面和輸入使用連線時協商的路徑。",
+      "global_active": "已開啟全域略過系統代理。",
+      "processes": {
+        "desktop": "桌面應用程式",
+        "daemon": "守護主程序",
+        "ai": "AI 服務",
+        "mirror": "鏡像服務",
+        "application": "應用程式服務",
+        "environment": "環境服務",
+        "gateway": "閘道服務"
+      }
+    },
     "application": {
       "title": "應用設定",
       "api_url": "後端 API 地址",

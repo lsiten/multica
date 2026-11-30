@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/processproxy"
 )
 
 // LaunchConfig pins a regular executable by canonical path and SHA256. Environment
@@ -104,8 +106,9 @@ func start(ctx context.Context, config LaunchConfig, args []string) (*Process, e
 	} else if !errors.Is(readErr, os.ErrNotExist) {
 		return nil, readErr
 	}
-	environment := make([]string, 0, len(config.Environment))
-	for key, value := range config.Environment {
+	configuredEnvironment := processproxy.ChildEnvironment(config.Bootstrap.Identity.Scope.Service, config.Environment)
+	environment := make([]string, 0, len(configuredEnvironment))
+	for key, value := range configuredEnvironment {
 		if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) {
 			return nil, errors.New("invalid explicit child environment")
 		}

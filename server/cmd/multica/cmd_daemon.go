@@ -25,6 +25,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon"
 	logger_pkg "github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/processproxy"
 	"github.com/multica-ai/multica/server/internal/selfexec"
 	"github.com/multica-ai/multica/server/internal/util"
 )
@@ -973,6 +974,13 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	util.EnsureHiddenConsole()
 
 	profile := resolveProfile(cmd)
+	profileDir, err := cli.ProfileDir(profile)
+	if err != nil {
+		return fmt.Errorf("resolve daemon profile for proxy policy: %w", err)
+	}
+	if err := processproxy.Configure(filepath.Join(profileDir, "network-proxy.json")); err != nil {
+		return err
+	}
 
 	// Keep an entry this process may itself have been launched from fresh:
 	// rewriting is idempotent, and it heals a stale executable path after a

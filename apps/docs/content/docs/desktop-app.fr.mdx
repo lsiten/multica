@@ -90,6 +90,14 @@ Il ne lit ni n'écrase jamais le profil par défaut que vous utilisez dans le te
 
 Vous pouvez consulter l'état et les journaux du runtime dans les paramètres de Desktop. Si un outil n'est pas détecté, vérifiez d'abord qu'il fonctionne dans un terminal ordinaire et qu'il est connecté, puis redémarrez le daemon de Desktop.
 
+## Réseau de bureau
+
+Dans **Paramètres → Réseau**, le contournement global du proxy s’applique à l’application, au daemon local, à ses cinq services (IA, recopie, applications, environnement et passerelle) et à la connexion de contrôle de la recopie. Désactivez le réglage global pour retrouver le choix enregistré pour chaque connexion.
+
+L’application et la connexion de contrôle de la recopie appliquent le réglage immédiatement. Redémarrez le daemon local dans l’application pour appliquer les réglages du runtime. En mode système, le runtime utilise le proxy de son environnement de lancement. Le diagnostic de recopie permet de régler son proxy et de tester la connexion à l’API. WebRTC négocie le chemin de la vidéo et des commandes. Le système d’exploitation gère les routes VPN et TUN.
+
+Dans **Paramètres → Réseau**, le test indique si le système utiliserait un proxy pour l’adresse de l’API, ainsi que la route de l’application, la réponse HTTP et son délai. La détection du proxy système est indépendante du réglage de contournement.
+
 ## Mettre à jour Desktop
 
 La mise à jour automatique est activée par défaut. L'application recherche et télécharge les nouvelles versions en arrière-plan ; une fois une version téléchargée, vous pouvez redémarrer pour l'installer immédiatement ou la laisser s'installer à la prochaine fermeture. Vous pouvez aussi désactiver les vérifications automatiques ou rechercher manuellement de nouvelles versions dans **Paramètres → Mises à jour**.

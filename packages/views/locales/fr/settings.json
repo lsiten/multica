@@ -3498,6 +3498,35 @@
       "stop_confirm_title": "Arrêter le processus de travail ?",
       "stop_confirm_description": "Cela interrompt la tâche en cours et libère immédiatement le travailleur."
     },
+    "network": {
+      "title": "Réseau",
+      "system": "Suivre le système",
+      "direct": "Ignorer le proxy système",
+      "scope": "Le changement s’applique immédiatement au bureau. Les processus du runtime l’appliquent au redémarrage du daemon local. Le mode système reprend l’environnement proxy du runtime. Le VPN et TUN suivent le routage du système.",
+      "api_check": "Connexion au serveur",
+      "check": "Tester",
+      "system_proxy": "Proxy système détecté pour l’adresse du serveur",
+      "system_direct": "Accès direct au serveur selon le système",
+      "system_unknown": "État du proxy système indisponible",
+      "route_proxy": "Route de l’application via le proxy",
+      "route_direct": "Route directe de l’application",
+      "route_unknown": "Route de l’application inconnue",
+      "unreachable": "Serveur inaccessible",
+      "failed": "Échec de l’opération réseau.",
+      "global": "Ignorer le proxy système partout",
+      "mirror_viewer": "Connexion de contrôle de la recopie",
+      "mirror_scope": "Configure le proxy des requêtes de recopie. La vidéo et les commandes WebRTC empruntent la connexion négociée.",
+      "global_active": "Le contournement global du proxy est activé.",
+      "processes": {
+        "desktop": "Application de bureau",
+        "daemon": "Processus principal du daemon",
+        "ai": "Service IA",
+        "mirror": "Service de miroir",
+        "application": "Service des applications",
+        "environment": "Service d’environnement",
+        "gateway": "Service de passerelle"
+      }
+    },
     "application": {
       "title": "Application",
       "api_url": "URL API du serveur",

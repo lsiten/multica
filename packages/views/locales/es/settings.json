@@ -2049,6 +2049,35 @@
       "stop_confirm_title": "Stop worker process?",
       "stop_confirm_description": "This interrupts the running task and reclaims the worker immediately."
     },
+    "network": {
+      "title": "Red",
+      "system": "Usar el sistema",
+      "direct": "Omitir proxy del sistema",
+      "scope": "El cambio se aplica de inmediato al escritorio. Los procesos de ejecución lo aplican al reiniciar el daemon local. El modo sistema usa el entorno de proxy heredado. La VPN y TUN siguen las rutas del sistema.",
+      "api_check": "Conexión al servidor",
+      "check": "Comprobar",
+      "system_proxy": "Proxy del sistema detectado para la dirección del servidor",
+      "system_direct": "El sistema conecta directamente con el servidor",
+      "system_unknown": "Estado del proxy del sistema no disponible",
+      "route_proxy": "Ruta de la aplicación por proxy",
+      "route_direct": "Ruta directa de la aplicación",
+      "route_unknown": "Ruta de la aplicación desconocida",
+      "unreachable": "Servidor inaccesible",
+      "failed": "Error en la operación de red.",
+      "global": "Omitir el proxy del sistema globalmente",
+      "mirror_viewer": "Conexión de control de duplicación",
+      "mirror_scope": "Configura el proxy para las solicitudes de duplicación. El vídeo y la entrada WebRTC usan la conexión negociada.",
+      "global_active": "La omisión global del proxy está activada.",
+      "processes": {
+        "desktop": "Aplicación de escritorio",
+        "daemon": "Proceso principal del daemon",
+        "ai": "Servicio de IA",
+        "mirror": "Servicio de espejo",
+        "application": "Servicio de aplicaciones",
+        "environment": "Servicio de entorno",
+        "gateway": "Servicio de pasarela"
+      }
+    },
     "application": {
       "title": "Application",
       "api_url": "Backend API URL",

@@ -42,6 +42,7 @@ let sessionRenewal: SessionRenewal | null = null;
 // three adjacent `() => void`, and nothing but the argument order would tell
 // them apart at the call site.
 interface InitCoreOptions {
+  vscreenFetch?: typeof fetch;
   localApplicationSupported?: import("../api/client").ApiClientOptions["localApplicationSupported"];
   localApplicationOperation?: import("../api/client").ApiClientOptions["localApplicationOperation"];
   apiBaseUrl: string;
@@ -54,6 +55,7 @@ interface InitCoreOptions {
 }
 
 function initCore({
+  vscreenFetch,
   localApplicationSupported,
   localApplicationOperation,
   apiBaseUrl,
@@ -81,6 +83,7 @@ function initCore({
   );
 
   const api = new ApiClient(apiBaseUrl, {
+    vscreenFetch,
     localApplicationSupported,
     localApplicationOperation,
     logger: createLogger("api"),
@@ -144,6 +147,7 @@ function initCore({
 }
 
 export function CoreProvider({
+  vscreenFetch,
   localApplicationSupported,
   localApplicationOperation,
   children,
@@ -166,6 +170,7 @@ export function CoreProvider({
   useMemo(
     () =>
       initCore({
+        vscreenFetch,
         localApplicationSupported,
         localApplicationOperation,
         apiBaseUrl,

@@ -1156,6 +1156,7 @@ export function MirrorSurface({
               <h3 className="font-semibold">{t(($) => $.vscreen.negotiated_quality)}</h3>
               <p className="mt-1 text-muted-foreground">{quality ? `${quality.width} × ${quality.height} · ${quality.fps} FPS · ${(quality.bitrate / 1_000_000).toFixed(1)} Mbps` : t(($) => $.vscreen.measuring)}</p>
             </section>
+            {platform.networkDiagnostics}
           </div>
         )}
       </div>

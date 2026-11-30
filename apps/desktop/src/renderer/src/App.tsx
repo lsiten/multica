@@ -1,3 +1,5 @@
+import { fetchMirror } from "./platform/mirror-fetch";
+import { MirrorNetworkSettings } from "./components/network-settings-tab";
 import { MirrorPlatformProvider, TaskPreviewProvider, type MirrorPlatform } from "@multica/views/runtimes/mirror";
 import { LocalVoiceProvider } from "./platform/local-voice-provider";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -441,10 +443,13 @@ function handleSessionExpired() {
   tearDownOnSessionExpiry(sessionTeardown);
 }
 
-const mirrorPlatform: MirrorPlatform = { openFloating: async (scope, title) => {
-  const opened = await window.desktopAPI.openRuntimeMirror({ scope, title });
-  if (!opened) throw new Error("Runtime mirror window request rejected");
-} };
+const mirrorPlatform: MirrorPlatform = {
+  networkDiagnostics: <MirrorNetworkSettings />,
+  openFloating: async (scope, title) => {
+    const opened = await window.desktopAPI.openRuntimeMirror({ scope, title });
+    if (!opened) throw new Error("Runtime mirror window request rejected");
+  },
+};
 
 export default function App() {
   const { version, os } = window.desktopAPI.appInfo;
@@ -529,6 +534,7 @@ export default function App() {
         <AppearanceSync />
         {runtimeConfigResult.ok ? (
           <CoreProvider
+            vscreenFetch={fetchMirror}
           localApplicationSupported={(workspaceId,id,runtimeId,revision)=>window.daemonAPI.localApplicationSupported({workspace_id:workspaceId,application_id:id,runtime_id:runtimeId,revision,action:"start",command_id:crypto.randomUUID()})}
           localApplicationOperation={(workspaceId,id,input)=>window.daemonAPI.localApplicationOperation({workspace_id:workspaceId,application_id:id,runtime_id:input.runtime_id,revision:input.revision,action:input.action,command_id:input.idempotency_key})}
             apiBaseUrl={runtimeConfigResult.config.apiUrl}

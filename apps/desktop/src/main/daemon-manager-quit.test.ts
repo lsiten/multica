@@ -42,7 +42,7 @@ vi.mock("fs/promises", async (original) => ({
       ? JSON.stringify({ autoStart: context.autoStart, autoStop: context.autoStop })
       : JSON.stringify({ server_url: "https://example.test" });
   }),
-  writeFile: vi.fn(), mkdir: vi.fn(),
+  writeFile: vi.fn(), mkdir: vi.fn(), rename: vi.fn(), rm: vi.fn(),
 }));
 vi.mock("./cli-bootstrap", () => ({
   ensureManagedCli: context.install,

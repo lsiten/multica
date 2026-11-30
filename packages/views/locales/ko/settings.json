@@ -3166,6 +3166,35 @@
       "stop_confirm_title": "워커 프로세스를 정지하시겠습니까?",
       "stop_confirm_description": "실행 중인 태스크가 중단되고 워커가 즉시 해제됩니다."
     },
+    "network": {
+      "title": "네트워크",
+      "system": "시스템 설정 따르기",
+      "direct": "시스템 프록시 우회",
+      "scope": "데스크톱에 즉시 적용됩니다. 런타임 프로세스는 로컬 데몬을 다시 시작할 때 적용됩니다. 시스템 모드는 시작 환경의 프록시 설정을 사용합니다. VPN과 TUN은 시스템 경로를 따릅니다.",
+      "api_check": "서버 연결",
+      "check": "연결 확인",
+      "system_proxy": "서버 주소에 시스템 프록시가 감지됨",
+      "system_direct": "시스템에서 서버 주소에 직접 연결하도록 설정됨",
+      "system_unknown": "시스템 프록시 상태를 확인할 수 없음",
+      "route_proxy": "앱 경로는 프록시 사용",
+      "route_direct": "앱 경로는 직접 연결",
+      "route_unknown": "앱 경로를 확인할 수 없음",
+      "unreachable": "서버에 연결할 수 없음",
+      "failed": "네트워크 작업에 실패했습니다.",
+      "global": "시스템 프록시 전체 우회",
+      "mirror_viewer": "화면 미러링 제어 연결",
+      "mirror_scope": "미러링 요청에 사용할 프록시를 설정합니다. WebRTC 영상과 입력은 연결 시 협상된 경로를 사용합니다.",
+      "global_active": "전체 프록시 우회가 켜져 있습니다.",
+      "processes": {
+        "desktop": "데스크톱 앱",
+        "daemon": "데몬 주 프로세스",
+        "ai": "AI 서비스",
+        "mirror": "미러 서비스",
+        "application": "앱 서비스",
+        "environment": "환경 서비스",
+        "gateway": "게이트웨이 서비스"
+      }
+    },
     "application": {
       "title": "앱 설정",
       "api_url": "백엔드 API 주소",

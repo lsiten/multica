@@ -3498,6 +3498,35 @@
       "stop_confirm_title": "Stop worker process?",
       "stop_confirm_description": "This interrupts the running task and reclaims the worker immediately."
     },
+    "network": {
+      "title": "Network",
+      "system": "Follow system",
+      "direct": "Bypass system proxy",
+      "scope": "Applies immediately to the desktop. Runtime processes use new settings after restarting the local daemon. System mode uses the runtime’s inherited proxy environment. VPN and TUN use system routing.",
+      "api_check": "Server connection",
+      "check": "Run check",
+      "system_proxy": "System proxy detected for the server address",
+      "system_direct": "System routes the server address directly",
+      "system_unknown": "System proxy status unavailable",
+      "route_proxy": "App route via proxy",
+      "route_direct": "App route direct",
+      "route_unknown": "App route unknown",
+      "unreachable": "Server unreachable",
+      "failed": "Network operation failed.",
+      "global": "Bypass system proxy globally",
+      "mirror_viewer": "Mirror control connection",
+      "mirror_scope": "Controls the proxy for mirror requests. Video and input over WebRTC use the negotiated connection.",
+      "global_active": "Global proxy bypass is on.",
+      "processes": {
+        "desktop": "Desktop app",
+        "daemon": "Daemon coordinator",
+        "ai": "AI service",
+        "mirror": "Mirror service",
+        "application": "Application service",
+        "environment": "Environment service",
+        "gateway": "Gateway service"
+      }
+    },
     "application": {
       "title": "Application",
       "api_url": "Backend API URL",

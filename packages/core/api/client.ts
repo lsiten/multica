@@ -765,6 +765,7 @@ export interface ApiClientIdentity {
 }
 
 export interface ApiClientOptions {
+  vscreenFetch?: typeof fetch;
   localApplicationSupported?: (workspaceId:string,id:string,runtimeId:string,revision:number)=>Promise<boolean>;
 	localApplicationOperation?: (workspaceId:string,id:string,input:ApplicationOperationRequest)=>Promise<unknown|null>;
   logger?: Logger;
@@ -1568,7 +1569,7 @@ export class ApiClient {
     if (this.baseUrl && this.baseUrl !== scope.backendIdentity) throw new VscreenScopeError();
     return createVscreenApi(scope, async (path, init) => {
       if (this.credentialRevision !== revision) throw new VscreenScopeError();
-      const response = await this.fetchRaw(path, init);
+      const response = await this.fetchRaw(path, init, this.options.vscreenFetch);
       if (this.credentialRevision !== revision) throw new VscreenScopeError();
       return response;
     }, () => this.credentialRevision === revision);
@@ -1650,6 +1651,7 @@ export class ApiClient {
   private async fetchRaw(
     path: string,
     init?: ApiRequestInit,
+    transport: typeof fetch = fetch,
   ): Promise<Response> {
     const rid = createRequestId();
     const start = Date.now();
@@ -1687,7 +1689,7 @@ export class ApiClient {
 
     const send = async () => {
       try {
-        return await fetch(`${this.baseUrl}${path}`, {
+        return await transport(`${this.baseUrl}${path}`, {
           ...requestInit,
           signal,
           headers: buildHeaders(),
