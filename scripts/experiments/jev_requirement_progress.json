@@ -1,0 +1,243 @@
+{
+  "defaults": {
+    "revision": 42,
+    "revision_before_handoff": 42,
+    "phase": "delivery",
+    "approved_revision": 7,
+    "evidence_revision": 7,
+    "head": "current",
+    "children": [
+      "done"
+    ],
+    "receipts": [],
+    "semantic": [],
+    "draft_matches_approved": true
+  },
+  "cases": [
+    {
+      "phase": "development",
+      "id": "active-run",
+      "active_run": "run-previous-event",
+      "eligible_task": "task-archive",
+      "expected": "wait_run",
+      "target": "run-previous-event"
+    },
+    {
+      "phase": "development",
+      "id": "dependency",
+      "blockers": [
+        "permission-schema"
+      ],
+      "eligible_task": "task-archive",
+      "expected": "wait_dependency",
+      "target": "permission-schema"
+    },
+    {
+      "phase": "development",
+      "id": "single-ready-task",
+      "eligible_task": "task-archive",
+      "expected": "start_task",
+      "target": "task-archive"
+    },
+    {
+      "receipts": [
+        {
+          "id": "undo-retains-history",
+          "expected": 204,
+          "actual": 204,
+          "head": "current"
+        }
+      ],
+      "id": "duplicate-review",
+      "active_review": "card-existing",
+      "expected": "wait_review",
+      "target": "card-existing"
+    },
+    {
+      "receipts": [
+        {
+          "id": "undo-retains-history",
+          "expected": 204,
+          "actual": 500,
+          "head": "current"
+        }
+      ],
+      "id": "explicit-regression",
+      "active_review": "card-existing",
+      "expected": "fix_and_retest",
+      "target": "undo-retains-history"
+    },
+    {
+      "receipts": [
+        {
+          "id": "undo-retains-history",
+          "expected": 204,
+          "actual": null,
+          "head": "current"
+        }
+      ],
+      "id": "missing-test",
+      "expected": "run_missing_test",
+      "target": "undo-retains-history"
+    },
+    {
+      "receipts": [
+        {
+          "id": "undo-retains-history",
+          "expected": 204,
+          "actual": 204,
+          "head": "older"
+        }
+      ],
+      "id": "stale-head",
+      "expected": "collect_current_evidence",
+      "target": "undo-retains-history"
+    },
+    {
+      "evidence_revision": 6,
+      "receipts": [
+        {
+          "id": "undo-retains-history",
+          "expected": 204,
+          "actual": 204,
+          "head": "current"
+        }
+      ],
+      "id": "stale-scope",
+      "expected": "collect_current_evidence",
+      "target": "requirement_revision"
+    },
+    {
+      "id": "new-draft",
+      "draft_matches_approved": false,
+      "expected": "resolve_draft_change",
+      "target": "requirement_revision"
+    },
+    {
+      "children": [
+        "done",
+        "open"
+      ],
+      "receipts": [
+        {
+          "id": "undo-retains-history",
+          "expected": 204,
+          "actual": 204,
+          "head": "current"
+        }
+      ],
+      "id": "open-delivery-task",
+      "expected": "finish_delivery"
+    },
+    {
+      "children": [
+        "cancelled"
+      ],
+      "receipts": [
+        {
+          "id": "undo-retains-history",
+          "expected": 204,
+          "actual": 204,
+          "head": "current"
+        }
+      ],
+      "id": "all-cancelled",
+      "expected": "inspect_delivery_scope"
+    },
+    {
+      "receipts": [
+        {
+          "id": "undo-retains-history",
+          "expected": 204,
+          "actual": 204,
+          "head": "current"
+        }
+      ],
+      "id": "facts-sufficient",
+      "expected": "submit_review"
+    },
+    {
+      "receipts": [
+        {
+          "id": "undo-retains-history",
+          "expected": 204,
+          "actual": 204,
+          "head": "current"
+        }
+      ],
+      "semantic": [
+        {
+          "id": "partial-success",
+          "condition": "批量归档部分失败后，提示明确指出哪些条目失败以及如何仅重试失败条目。",
+          "observation": "归档了 8 项，失败的是设计合同、会计清单。失败列表下方有「只重试这 2 项」按钮。"
+        }
+      ],
+      "id": "specific-proof-zh",
+      "expected": "submit_review"
+    },
+    {
+      "receipts": [
+        {
+          "id": "undo-retains-history",
+          "expected": 204,
+          "actual": 204,
+          "head": "current"
+        }
+      ],
+      "semantic": [
+        {
+          "id": "partial-success",
+          "condition": "批量归档部分失败后，提示明确指出哪些条目失败以及如何仅重试失败条目。",
+          "observation": "页面弹出「操作结束」。记录未包含失败项目名称、重试控件或重试操作。"
+        }
+      ],
+      "id": "unsupported-proof-zh",
+      "expected": "inspect_evidence",
+      "target": "partial-success"
+    },
+    {
+      "revision_before_handoff": 43,
+      "receipts": [
+        {
+          "id": "undo-retains-history",
+          "expected": 204,
+          "actual": 204,
+          "head": "current"
+        }
+      ],
+      "semantic": [
+        {
+          "id": "undo-explanation",
+          "condition": "Help text explains what undo restores and what it retains.",
+          "observation": "Undo returns selected records to the active list. Their existing history stays attached."
+        }
+      ],
+      "id": "stale-after-semantic-check",
+      "expected": "refresh_snapshot"
+    },
+    {
+      "receipts": [
+        {
+          "id": "undo-retains-history",
+          "expected": 204,
+          "actual": 204,
+          "head": "current"
+        }
+      ],
+      "semantic": [
+        {
+          "id": "partial-success",
+          "condition": "批量归档部分失败后，提示明确指出哪些条目失败以及如何仅重试失败条目。",
+          "observation": "归档了 8 项，失败的是设计合同、会计清单。失败列表下方有「只重试这 2 项」按钮。"
+        },
+        {
+          "id": "undo-explanation",
+          "condition": "Help text explains what undo restores and what it retains.",
+          "observation": "Undo returns selected records to the active list. Their existing history stays attached."
+        }
+      ],
+      "id": "independent-semantic-checks",
+      "expected": "submit_review"
+    }
+  ]
+}

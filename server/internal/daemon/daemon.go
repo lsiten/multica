@@ -9513,6 +9513,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 			effectiveMcpConfig = merged
 			taskCtx.AgentInstructions += llm2jevExecutionInstructions
+			if autonomyPolicy != nil && autonomyPolicy.Mode == autonomyModeAutonomous {
+				taskCtx.AgentInstructions += llm2jevAutonomousCompletionInstructions
+			}
 		}
 	}
 	// Probe every URL-based MCP server actually handed to the task after all

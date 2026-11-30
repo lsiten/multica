@@ -49,6 +49,13 @@ func (d *Daemon) startTaskConfiguredJevMCP(ctx context.Context, task Task, provi
 	if err := cfg.Validate(); err != nil {
 		return nil, nil, fmt.Errorf("invalid workspace Jev config: %w", err)
 	}
+	if !providerSupportsLLM2JevMCP(provider) {
+		if cfg.Source == "agent_context" && llm2jevMCPUnavailableReason(task, provider) == "" {
+			return nil, nil, nil
+		}
+		cleanup := registerTaskMCPReadinessProviderUnavailable(d, task, llm2jevMCPName, "task", "provider_unavailable")
+		return nil, &configuredJevMCPSet{readinessCleanup: cleanup}, nil
+	}
 	effective := task
 	agentCopy := *task.Agent
 	env := map[string]string{}
@@ -127,11 +134,7 @@ func (d *Daemon) startTaskConfiguredJevMCP(ctx context.Context, task Task, provi
 		}
 		return nil, nil, err
 	}
-	configured := &configuredJevMCPSet{inner: set, lease: lease, logger: logger}
-	if reason := llm2jevMCPUnavailableReason(effective, provider); reason != "" {
-		configured.readinessCleanup = registerTaskMCPReadinessProviderUnavailable(d, task, llm2jevMCPName, "task", reason)
-	}
-	return config, configured, nil
+	return config, &configuredJevMCPSet{inner: set, lease: lease, logger: logger}, nil
 }
 
 func configuredJevSource(cfg *protocol.WorkspaceJevConfig) string {

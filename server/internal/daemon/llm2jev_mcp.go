@@ -40,7 +40,9 @@ var (
 	errCompletionGoalMismatch = errors.New("llm2jev: completion goal is not bound to this task")
 )
 
-const llm2jevExecutionInstructions = "\nManaged decision tools are available through the daemon Jev broker. Task routes and mcp-N diagnostic instance IDs are ephemeral and replaced for every run or daemon restart; never require an old instance ID to reappear. Diagnose only this run: match task_id in daemon readiness (and workspace/agent/issue/chat when present), or call the capability tool through this run’s configured MCP connection. A ready instance for another run or a daemon broker alone does not prove this run or its provider is healthy. Finished runs have no live endpoint to restore. Call multica_llm2jev_capabilities first and use the advertised input schemas and examples; replace all example placeholders with actual task data. Use multica_jev_systemone for typed choice, score, or noul questions when advertised; otherwise use multica_llm2jev_evaluate for candidate comparisons. In BOTH modes, use multica_llm2jev_verify_completion to verify completion: criteria and evidence must be arrays of nonempty strings describing actual acceptance conditions and observed results. You may omit task_id and goal because this task-scoped service supplies their defaults. If provided, use the current run ID and include a goal_anchor, not another task identity. For retryable parameter errors, correct the reported fields using the returned input_schema and example_arguments; never blindly repeat invalid input or invent evidence. Preserve actual provider probabilities when returned; never treat uncertain or a tool error as success. Continue routine work within the task scope without asking for per-step authorization; pause for missing required information, a policy, permission, or security boundary, an exceeded budget, or a destructive/high-risk action."
+const llm2jevAutonomousCompletionInstructions = "\nAutonomous tasks require a successful multica_llm2jev_verify_completion result before finishing."
+
+const llm2jevExecutionInstructions = "\nManaged decision tools are available through the daemon Jev broker. Task routes and mcp-N diagnostic instance IDs are ephemeral and replaced for every run or daemon restart; never require an old instance ID to reappear. Diagnose only this run: match task_id in daemon readiness (and workspace/agent/issue/chat when present), or call the capability tool through this run’s configured MCP connection. A ready instance for another run or a daemon broker alone does not prove this run or its provider is healthy. Finished runs have no live endpoint to restore. Use the advertised tool schemas. Call multica_llm2jev_capabilities when you need task anchors or provider details. Use direct checks for facts such as test outcomes and artifact existence. Use multica_jev_systemone for bounded decisions that require interpreting evidence, grouping questions that share evidence in one call; otherwise use multica_llm2jev_evaluate for candidate comparisons. When a completion verification is required or the acceptance evidence needs semantic review, call multica_llm2jev_verify_completion once the evidence is ready. List each acceptance condition separately and cite the observed result for it, such as a test run and exit status or an inspected artifact and relevant finding. Recheck an incomplete or uncertain result after obtaining new evidence. You may omit task_id and goal because this task-scoped service supplies their defaults. If provided, use the current run ID and include a goal_anchor, not another task identity. For retryable parameter errors, correct the reported fields using the returned input_schema and example_arguments; never blindly repeat invalid input or invent evidence. Preserve actual provider probabilities when returned; never treat uncertain or a tool error as success. Continue routine work within the task scope without asking for per-step authorization; pause for missing required information, a policy, permission, or security boundary, an exceeded budget, or a destructive/high-risk action."
 
 type llm2jevMCPSet struct {
 	server     *http.Server
@@ -100,6 +102,7 @@ type llm2jevMCPServer struct {
 	maxCalls           int64
 	callTimeout        time.Duration
 	systemOne          bool
+	systemOneModel     string
 	decisionLogAttrs   []any
 	decisionLogSecrets []string
 	decisionLogPolicy  redactionPolicy
@@ -176,10 +179,21 @@ func startTaskLLM2JevMCPAtWithLimitsAndBroker(lifetimeCtx context.Context, taskI
 		path:   "/" + token, semaphore: make(chan struct{}, maxConcurrent), maxCalls: maxCalls, callTimeout: callTimeout, gate: gate,
 		systemOne: task.Agent.CustomEnv["MULTICA_JEV_SYSTEMONE"] == "1",
 	}
+	if systemOne && configuredJevSource(task.JevConfig) == "remote" {
+		handler.systemOneModel = task.Agent.Model
+	}
 	handler.configureDecisionLogging(task, provider)
 	handler.decisionReporter, _ = lifetimeCtx.Value(jevDecisionReporterContextKey{}).(jevDecisionReportFunc)
 	if broker != nil {
-		endpoint, unregister = broker.register(handler.path, handler)
+		endpoint, unregister = broker.register(handler.path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Broker requests originate outside the task. Keep its budget and
+			// lifecycle while still canceling inference if the client disconnects.
+			ctx, cancelRequest := context.WithCancel(serverCtx)
+			defer cancelRequest()
+			stop := context.AfterFunc(r.Context(), cancelRequest)
+			defer stop()
+			handler.ServeHTTP(w, r.WithContext(ctx))
+		}))
 		if endpoint == "" {
 			cancel()
 			return nil, nil, errors.New("built-in MCP broker is closed")
@@ -198,8 +212,6 @@ func startTaskLLM2JevMCPAtWithLimitsAndBroker(lifetimeCtx context.Context, taskI
 				logger.Warn("llm2jev MCP stopped unexpectedly", "task_id", taskID, "error", serveErr)
 			}
 		}()
-	} else {
-		go func() { <-lifetimeCtx.Done(); set.Close() }()
 	}
 	context.AfterFunc(lifetimeCtx, set.Close)
 	if broker == nil {
@@ -380,7 +392,7 @@ func llm2jevCompletionDescriptor() map[string]any {
 	return map[string]any{
 		"annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": true},
 		"name":        llm2jevMCPCompletionTool,
-		"description": "Verify this task's completion against actual acceptance criteria and observed evidence. task_id and goal default to the current task. Returns satisfied, incomplete, or uncertain; native SystemOne may also return calibrated probabilities.",
+		"description": "Verify this task's completion against actual acceptance criteria and observed evidence. task_id and goal default to the current task. Returns satisfied, incomplete, or uncertain; native SystemOne also reports each criterion’s verdict and provider probability.",
 		"inputSchema": map[string]any{
 			"type": "object", "additionalProperties": false,
 			"properties": map[string]any{
@@ -436,11 +448,12 @@ func (s *llm2jevMCPServer) handleCall(w http.ResponseWriter, r *http.Request, re
 			SupportsChoice        bool           `json:"supports_choice,omitempty"`
 			SupportsScore         bool           `json:"supports_score,omitempty"`
 			SupportsNoul          bool           `json:"supports_noul,omitempty"`
-			Calibrated            bool           `json:"calibrated,omitempty"`
+			Calibrated            bool           `json:"calibrated"`
+			ReturnsProbabilities  bool           `json:"returns_probabilities"`
 		}{Capabilities: llm2jev.SemanticCapabilities(), TaskID: s.taskID, GoalAnchors: append([]string{}, s.goalAnchors...), CompletionExample: s.completionExample(), CompletionInputSchema: s.completionDescriptor()["inputSchema"].(map[string]any)}
 		if s.systemOne {
 			capability.Mode = "system_one"
-			capability.SupportsChoice, capability.SupportsScore, capability.SupportsNoul, capability.Calibrated = true, true, true, true
+			capability.SupportsChoice, capability.SupportsScore, capability.SupportsNoul, capability.ReturnsProbabilities = true, true, true, true
 		}
 		capabilities, _ := json.Marshal(capability)
 		writeLLM2JevMCPResult(w, req.ID, map[string]any{"content": []map[string]any{{"type": "text", "text": string(capabilities)}}})
@@ -499,7 +512,7 @@ func (s *llm2jevMCPServer) handleCall(w http.ResponseWriter, r *http.Request, re
 		result, err = s.evaluate(ctx, params.Arguments)
 	}
 	if err != nil {
-		if s.gate != nil {
+		if completionAttempt != 0 {
 			s.gate.fail(completionAttempt, "verification_call_failed")
 		}
 		failure := map[string]any{
@@ -550,7 +563,7 @@ func jevSystemOneDescriptor() map[string]any {
 	return map[string]any{
 		"annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": true},
 		"name":        jevMCPToolName,
-		"description": "Run the typed SystemOne readout. Questions support Choice (2-255 options), Score, and Noul; calibrated probabilities are returned by providers that support them.",
+		"description": "Evaluate independent Choice, Score, and Noul questions on one shared state. Use Choice for routes and a companion Noul to check that an option applies. Use descriptive Score levels and inspect the probability mass over levels that trigger an action.",
 		"inputSchema": map[string]any{
 			"type": "object", "additionalProperties": false,
 			"properties": map[string]any{
@@ -579,7 +592,7 @@ func (s *llm2jevMCPServer) evaluateSystemOne(ctx context.Context, raw json.RawMe
 	if err := input.Validate(); err != nil {
 		return nil, err
 	}
-	response, err := s.requestSystemOne(ctx, raw)
+	response, err := s.requestSystemOne(ctx, input)
 	if err != nil {
 		return nil, err
 	}
@@ -589,9 +602,16 @@ func (s *llm2jevMCPServer) evaluateSystemOne(ctx context.Context, raw json.RawMe
 	return response, nil
 }
 
-func (s *llm2jevMCPServer) requestSystemOne(ctx context.Context, body []byte) ([]byte, error) {
+func (s *llm2jevMCPServer) requestSystemOne(ctx context.Context, input llm2jev.SystemOneRequest) ([]byte, error) {
 	if err := taskBudgetFromContext(ctx).Check(); err != nil {
 		return nil, err
+	}
+	body, err := json.Marshal(struct {
+		llm2jev.SystemOneRequest
+		Model string `json:"model,omitempty"`
+	}{SystemOneRequest: input, Model: s.systemOneModel})
+	if err != nil {
+		return nil, fmt.Errorf("jev: encode model request: %w", err)
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint, bytes.NewReader(body))
 	if err != nil {
@@ -601,7 +621,6 @@ func (s *llm2jevMCPServer) requestSystemOne(ctx context.Context, body []byte) ([
 		request.Header.Set("Authorization", "Bearer "+s.apiKey)
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Close = true
 	started := time.Now()
 	response, err := s.client.Do(request)
 	if err != nil {
@@ -626,10 +645,6 @@ func (s *llm2jevMCPServer) requestSystemOne(ctx context.Context, body []byte) ([
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, fmt.Errorf("jev: model returned HTTP %d", response.StatusCode)
-	}
-	var decoded any
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return nil, errors.New("jev: provider returned invalid JSON")
 	}
 	return data, nil
 }
@@ -809,66 +824,6 @@ func (s *llm2jevMCPServer) evaluateCompletion(ctx context.Context, raw json.RawM
 		resultPayload["probabilities"] = result.Probabilities
 	}
 	return json.Marshal(resultPayload)
-}
-
-func (s *llm2jevMCPServer) evaluateCompletionSystemOne(ctx context.Context, raw json.RawMessage, attempt uint64) ([]byte, error) {
-	input, err := s.prepareCompletionInput(raw)
-	if err != nil {
-		return nil, err
-	}
-	state, err := json.Marshal(map[string]any{"goal": input.Goal, "criteria": input.Criteria, "evidence": input.Evidence})
-	if err != nil {
-		return nil, fmt.Errorf("jev: encode completion state: %w", err)
-	}
-	question := llm2jev.SystemOneQuestion{
-		Type:         "noul",
-		Instructions: json.RawMessage(`"Are all completion criteria satisfied by the supplied evidence?"`),
-		Criteria:     json.RawMessage(`{"true":"all criteria are satisfied","false":"one or more criteria are not satisfied"}`),
-	}
-	request := llm2jev.SystemOneRequest{State: state, Questions: map[string]llm2jev.SystemOneQuestion{"completion": question}}
-	rawResponse, err := s.requestSystemOne(ctx, marshalSystemOneRequest(request))
-	if err != nil {
-		return nil, err
-	}
-	if err := llm2jev.ValidateSystemOneResponse(rawResponse, request); err != nil {
-		return nil, err
-	}
-	var response struct {
-		Answers map[string]struct {
-			Noul *float64 `json:"noul"`
-		} `json:"answers"`
-	}
-	if err := json.Unmarshal(rawResponse, &response); err != nil || response.Answers["completion"].Noul == nil {
-		return nil, llm2jev.ErrInvalidResponse
-	}
-	probability := *response.Answers["completion"].Noul
-	verdict := llm2jev.CompletionUncertain
-	missing := []string(nil)
-	if probability > 0.5 {
-		verdict = llm2jev.CompletionSatisfied
-	} else if probability < 0.5 {
-		verdict = llm2jev.CompletionIncomplete
-		missing = append([]string(nil), input.Criteria...)
-	}
-	confidence := probability
-	if confidence < 0.5 {
-		confidence = 1 - confidence
-	}
-	result := map[string]any{
-		"mode": "system_one", "calibrated": true,
-		"confidence":    confidence,
-		"probabilities": map[string]float64{"satisfied": probability, "incomplete": 1 - probability},
-		"verdict":       verdict, "missing": missing, "reason_code": "systemone_noul_threshold",
-	}
-	if s.gate != nil {
-		s.gate.recordForAttemptWithDetails(attempt, input.TaskID, input.Goal, input.Criteria, input.Evidence, verdict, "system_one", true, &confidence, map[string]float64{"satisfied": probability, "incomplete": 1 - probability})
-	}
-	return json.Marshal(result)
-}
-
-func marshalSystemOneRequest(value any) []byte {
-	raw, _ := json.Marshal(value)
-	return raw
 }
 
 func (s *llm2jevMCPServer) requestCompletion(ctx context.Context, user string) ([]byte, error) {

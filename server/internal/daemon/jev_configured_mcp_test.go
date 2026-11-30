@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"maps"
@@ -11,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/multica-ai/multica/server/internal/jevmodels"
 	"github.com/multica-ai/multica/server/internal/modelservice"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -101,7 +101,7 @@ type configuredJevTransport func(*http.Request) (*http.Response, error)
 
 func (f configuredJevTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestConfiguredJevUsesSelectedCredentialAndTimeout(t *testing.T) {
+func TestConfiguredJevUsesSelectedModelCredentialAndTimeout(t *testing.T) {
 	for _, tc := range []struct{ name, credentialEnv, authorization string }{
 		{"anonymous remote", "", ""},
 		{"selected remote credential", "JEV_KEY", "Bearer selected-fixture"},
@@ -128,6 +128,15 @@ func TestConfiguredJevUsesSelectedCredentialAndTimeout(t *testing.T) {
 				timeout time.Duration
 			}, 1)
 			server.client.Transport = configuredJevTransport(func(r *http.Request) (*http.Response, error) {
+				var request struct {
+					Model string `json:"model"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					return nil, err
+				}
+				if request.Model != "fixture" {
+					return nil, errors.New("selected remote model missing from model request")
+				}
 				deadline, ok := r.Context().Deadline()
 				if !ok {
 					return nil, errors.New("missing evaluation deadline")
@@ -169,16 +178,14 @@ func TestConfiguredJevUsesSelectedCredentialAndTimeout(t *testing.T) {
 	}
 }
 
-type configuredJevBackend struct{ modelservice.Backend }
-
-func (configuredJevBackend) Acquire(context.Context, jevmodels.Selection, modelservice.Execution) (*modelservice.Lease, error) {
-	return &modelservice.Lease{Endpoint: "http://127.0.0.1:1", Token: "local-fixture"}, nil
-}
-
 func TestConfiguredJevUnsupportedProviderReadinessUsesResolvedConfig(t *testing.T) {
 	for _, source := range []string{"remote", "local", "agent_context"} {
 		t.Run(source, func(t *testing.T) {
-			d := &Daemon{cfg: Config{LLM2JevMaxConcurrency: 1, LLM2JevTimeout: time.Second}, jevModels: configuredJevBackend{}}
+			d := &Daemon{
+				cfg:             Config{LLM2JevMaxConcurrency: 1, LLM2JevTimeout: time.Second},
+				jevModelsErr:    errors.New("model service unavailable"),
+				jevModelRetryAt: time.Now().Add(time.Hour),
+			}
 			task := Task{ID: "configured-readiness", Agent: &AgentData{}, JevConfig: &protocol.WorkspaceJevConfig{Source: source, ModelID: "fixture", TimeoutSeconds: 17}}
 			switch source {
 			case "remote":

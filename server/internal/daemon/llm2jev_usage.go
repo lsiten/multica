@@ -29,6 +29,11 @@ func recordJevCompletionUsage(ctx context.Context, model string, body []byte, ch
 		return budget.Check()
 	}
 	u := response.Usage
+	costKnown := u.CostUSDTicks != nil && *u.CostUSDTicks >= 0
+	var usage agent.TokenUsage
+	if costKnown {
+		usage.CostUSDTicks = *u.CostUSDTicks
+	}
 	// Native SystemOne counts uncached input separately from cached tokens.
 	if u.PromptTokens == nil && u.InputTokens != nil && u.OutputTokens != nil {
 		cached := int64(0)
@@ -37,18 +42,16 @@ func recordJevCompletionUsage(ctx context.Context, model string, body []byte, ch
 		}
 		known := *u.InputTokens >= 0 && *u.OutputTokens >= 0 && cached >= 0
 		if known {
-			budget.RecordUsage("jev", model, agent.TokenUsage{InputTokens: *u.InputTokens, OutputTokens: *u.OutputTokens, CacheReadTokens: cached})
+			usage.InputTokens, usage.OutputTokens, usage.CacheReadTokens = *u.InputTokens, *u.OutputTokens, cached
 		}
-		return budget.ValidateReportedUsage(known, false)
+		if known || costKnown {
+			budget.RecordUsage("jev", model, usage)
+		}
+		return budget.ValidateReportedUsage(known, costKnown)
 	}
 	tokensKnown := u.PromptTokens != nil && u.CompletionTokens != nil && *u.PromptTokens >= 0 && *u.CompletionTokens >= 0 && u.PromptDetails.CachedTokens >= 0 && u.PromptDetails.CachedTokens <= *u.PromptTokens
-	costKnown := u.CostUSDTicks != nil && *u.CostUSDTicks >= 0
-	var usage agent.TokenUsage
 	if tokensKnown {
 		usage.InputTokens, usage.CacheReadTokens, usage.OutputTokens = *u.PromptTokens-u.PromptDetails.CachedTokens, u.PromptDetails.CachedTokens, *u.CompletionTokens
-	}
-	if costKnown {
-		usage.CostUSDTicks = *u.CostUSDTicks
 	}
 	budget.RecordUsage("jev", model, usage)
 	return budget.ValidateReportedUsage(tokensKnown, costKnown)

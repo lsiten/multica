@@ -423,7 +423,7 @@ func TestJevSystemOneMCPVerifiesBoundCompletion(t *testing.T) {
 			t.Fatalf("missing completion question: %+v", request.Questions)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"answers":{"completion":{"type":"noul","noul":0.9}}}`))
+		_, _ = w.Write([]byte(`{"model":"provider-version","answers":{"completion":{"type":"noul","noul":0.9}}}`))
 	}))
 	defer model.Close()
 	task := Task{ID: "systemone-completion", Agent: &AgentData{Model: "decider", CustomEnv: map[string]string{
@@ -451,7 +451,7 @@ func TestJevSystemOneMCPVerifiesBoundCompletion(t *testing.T) {
 	if err := json.Unmarshal([]byte(text), &completion); err != nil {
 		t.Fatal(err)
 	}
-	if completion["verdict"] != "satisfied" || completion["mode"] != "system_one" {
+	if completion["verdict"] != "satisfied" || completion["mode"] != "system_one" || completion["model"] != "provider-version" || completion["calibrated"] != false {
 		t.Fatalf("unexpected completion: %v", completion)
 	}
 	if confidence, ok := completion["confidence"].(float64); !ok || confidence != 0.9 {
@@ -463,8 +463,21 @@ func TestJevSystemOneMCPVerifiesBoundCompletion(t *testing.T) {
 	if !ok || !satisfiedOK || !incompleteOK || satisfied < 0.899 || incomplete < 0.099 || incomplete > 0.101 {
 		t.Fatalf("systemone probabilities = %#v", completion["probabilities"])
 	}
-	if got := set.completionVerification(); !got.Verified {
+	if got := set.completionVerification(); !got.Verified || got.Calibrated {
 		t.Fatalf("completion gate not verified: %+v", got)
+	}
+	endpoint := llm2jevMCPURL(t, config)
+	failed := callLLM2JevMCP(t, endpoint, "tools/call", map[string]any{
+		"name": jevMCPToolName, "arguments": map[string]any{"state": "invalid decision with no questions"},
+	})
+	if got := set.completionVerification(); failed["error_code"] != "invalid_request" || !got.Verified {
+		t.Fatalf("unrelated decision error changed completion: %v / %+v", failed, got)
+	}
+	failed = callLLM2JevMCP(t, endpoint, "tools/call", map[string]any{
+		"name": llm2jevMCPCompletionTool, "arguments": map[string]any{"criteria": []string{"new condition"}},
+	})
+	if got := set.completionVerification(); failed["error_code"] != "invalid_request" || got.Verified {
+		t.Fatalf("failed completion attempt kept old verification: %v / %+v", failed, got)
 	}
 }
 

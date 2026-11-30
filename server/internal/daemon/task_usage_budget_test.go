@@ -136,3 +136,18 @@ func TestTaskBudgetRejectsUnobservableProvider(t *testing.T) {
 		t.Fatal("Codex cannot enforce live dollar limits")
 	}
 }
+
+func TestTaskBudgetNativeJevChargesReportedCost(t *testing.T) {
+	ctx, budget, cancel := newTaskUsageBudget(t.Context(), &AutonomyPolicy{MaxCostUSDTicks: 10})
+	defer cancel(nil)
+	report := []byte(`{"usage":{"input_tokens":20,"output_tokens":1,"cost_usd_ticks":6}}`)
+	if err := recordJevCompletionUsage(ctx, "fixture", report, true); err != nil {
+		t.Fatalf("first reported request is within budget: %v", err)
+	}
+	if err := recordJevCompletionUsage(ctx, "fixture", report, true); !errors.Is(err, errTaskCostLimit) {
+		t.Fatalf("combined reported cost should exceed budget: %v", err)
+	}
+	if !errors.Is(budget.Check(), errTaskCostLimit) {
+		t.Fatalf("expected cost limit in owner budget: %v", budget.Check())
+	}
+}
