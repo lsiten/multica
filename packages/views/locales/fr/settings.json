@@ -1,5 +1,14 @@
 {
   "test_devices": {
+    "added": "Ajoutés",
+    "available": "Non ajoutés",
+    "platform_filter": "Système d’exploitation",
+    "all_platforms": "Tous les systèmes",
+    "type_filter": "Type d’appareil",
+    "all_types": "Tous les types",
+    "virtual_type": "Appareil virtuel",
+    "empty": "Aucun appareil correspondant.",
+    "add_success": "{{name}} a été ajouté",
     "local_host": "Cet ordinateur",
     "manage_hosts": "Gérer les runtimes",
     "driver_pending": "Pilote de test requis",
@@ -7,7 +16,6 @@
     "scan": "Détecter les appareils",
     "scanning": "Détection en cours…",
     "loading": "Chargement des appareils…",
-    "empty": "Aucun appareil de test détecté.",
     "busy": "En cours d’utilisation",
     "last_online": "Dernière connexion {{time}}",
     "add": "Ajouter l’appareil",

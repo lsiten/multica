@@ -488,6 +488,8 @@ Store a scenario in a JSON file and run `multica e2e web-scenario <file.json>` f
 
 ### Native scenarios
 
+Open **Settings → Connections & extensions → Runtime environments → Test hosts and devices**. The panel automatically detects devices on the selected online runtime. Use **Discover devices** to refresh after connecting a device. **Add device** registers it in the workspace. To configure access, use **Manage access** after adding it. Filter both lists by operating system or device type. The virtual device filter includes simulators and virtual machines.
+
 Run `multica e2e device-scenario <file.json>` from an active task with an authorized test device. Version 1 supports ordered `click` and `assert_text` steps. The last step must assert visible text. Set `capture: true` to request a screenshot of the final matched control when permitted.
 
 ```json

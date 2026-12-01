@@ -1,5 +1,14 @@
 {
   "test_devices": {
+    "added": "已添加",
+    "available": "未添加",
+    "platform_filter": "操作系统",
+    "all_platforms": "全部系统",
+    "type_filter": "设备类型",
+    "all_types": "全部类型",
+    "virtual_type": "虚拟设备",
+    "empty": "没有符合条件的设备。",
+    "add_success": "已添加 {{name}}",
     "local_host": "本机",
     "manage_hosts": "管理运行时",
     "driver_pending": "需要配置测试驱动",
@@ -7,7 +16,6 @@
     "scan": "检测设备",
     "scanning": "正在检测...",
     "loading": "正在加载设备...",
-    "empty": "未发现测试设备。",
     "busy": "使用中",
     "last_online": "最近在线 {{time}}",
     "add": "添加设备",

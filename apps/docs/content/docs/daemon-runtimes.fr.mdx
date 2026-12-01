@@ -487,6 +487,8 @@ Enregistrez le scénario dans un fichier JSON et exécutez `multica e2e web-scen
 
 ### Scénarios natifs
 
+Ouvrez la section des hôtes et appareils de test dans les paramètres de l’environnement d’exécution. La section détecte automatiquement les appareils de l’environnement en ligne sélectionné. Relancez la détection après avoir connecté un appareil. Ajoutez l’appareil à l’espace de travail, puis gérez ses accès. Les deux listes se filtrent par système d’exploitation et type d’appareil. Le filtre des appareils virtuels inclut les simulateurs et les machines virtuelles.
+
 Exécutez `multica e2e device-scenario <fichier.json>` depuis une tâche active avec un appareil autorisé. La version 1 exécute les actions `click` et `assert_text` dans l’ordre. La dernière étape doit vérifier un texte visible. `capture: true` demande une capture du contrôle final si elle est autorisée.
 
 ```json

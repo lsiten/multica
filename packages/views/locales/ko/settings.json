@@ -1,5 +1,14 @@
 {
   "test_devices": {
+    "added": "추가됨",
+    "available": "추가 안 됨",
+    "platform_filter": "운영체제",
+    "all_platforms": "모든 운영체제",
+    "type_filter": "기기 유형",
+    "all_types": "모든 유형",
+    "virtual_type": "가상 기기",
+    "empty": "일치하는 기기가 없습니다.",
+    "add_success": "{{name}} 추가됨",
     "local_host": "이 컴퓨터",
     "manage_hosts": "런타임 관리",
     "driver_pending": "테스트 드라이버 필요",
@@ -7,7 +16,6 @@
     "scan": "기기 검색",
     "scanning": "검색 중…",
     "loading": "기기 불러오는 중…",
-    "empty": "테스트 기기를 찾지 못했습니다.",
     "busy": "사용 중",
     "last_online": "마지막 온라인 {{time}}",
     "add": "기기 추가",

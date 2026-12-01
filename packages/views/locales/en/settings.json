@@ -1,5 +1,14 @@
 {
   "test_devices": {
+    "added": "Added",
+    "available": "Not added",
+    "platform_filter": "Operating system",
+    "all_platforms": "All systems",
+    "type_filter": "Device type",
+    "all_types": "All types",
+    "virtual_type": "Virtual device",
+    "empty": "No matching devices.",
+    "add_success": "Added {{name}}",
     "local_host": "This computer",
     "manage_hosts": "Manage runtimes",
     "driver_pending": "Test driver required",
@@ -7,7 +16,6 @@
     "scan": "Discover devices",
     "scanning": "Discovering…",
     "loading": "Loading devices…",
-    "empty": "No test devices found.",
     "busy": "In use",
     "last_online": "Last online {{time}}",
     "add": "Add device",

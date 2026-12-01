@@ -1,5 +1,14 @@
 {
   "test_devices": {
+    "added": "已新增",
+    "available": "未新增",
+    "platform_filter": "作業系統",
+    "all_platforms": "所有系統",
+    "type_filter": "裝置類型",
+    "all_types": "所有類型",
+    "virtual_type": "虛擬裝置",
+    "empty": "沒有符合條件的裝置。",
+    "add_success": "已新增 {{name}}",
     "local_host": "本機",
     "manage_hosts": "管理執行環境",
     "driver_pending": "需要設定測試驅動程式",
@@ -7,7 +16,6 @@
     "scan": "偵測裝置",
     "scanning": "正在偵測...",
     "loading": "正在載入裝置...",
-    "empty": "未發現測試裝置。",
     "busy": "使用中",
     "last_online": "最近上線 {{time}}",
     "add": "新增裝置",

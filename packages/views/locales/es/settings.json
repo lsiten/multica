@@ -1,5 +1,14 @@
 {
   "test_devices": {
+    "added": "Añadidos",
+    "available": "Sin añadir",
+    "platform_filter": "Sistema operativo",
+    "all_platforms": "Todos los sistemas",
+    "type_filter": "Tipo de dispositivo",
+    "all_types": "Todos los tipos",
+    "virtual_type": "Dispositivo virtual",
+    "empty": "No hay dispositivos que coincidan.",
+    "add_success": "Se añadió {{name}}",
     "local_host": "Este equipo",
     "manage_hosts": "Gestionar entornos",
     "driver_pending": "Se requiere el controlador de pruebas",
@@ -7,7 +16,6 @@
     "scan": "Buscar dispositivos",
     "scanning": "Buscando…",
     "loading": "Cargando dispositivos…",
-    "empty": "No se encontraron dispositivos de prueba.",
     "busy": "En uso",
     "last_online": "Última conexión {{time}}",
     "add": "Añadir dispositivo",

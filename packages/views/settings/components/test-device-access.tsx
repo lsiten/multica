@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import {
   testDeviceOperations, testDevicePrincipalKinds, type TestDevice, type TestDeviceGrant,
@@ -25,17 +26,49 @@ type DeviceAccessProps = {
   readonly device: TestDevice;
   readonly workspaceId: string;
   readonly workspaceSlug: string;
-  readonly onSaved: (devices: TestDevice[]) => void;
+  readonly onSaved: (saved?: TestDevice) => Promise<void>;
 };
 
 export function TestDeviceAccess(props: DeviceAccessProps) {
+  return props.device.registered
+    ? <ManageTestDevice {...props} />
+    : <QuickAddTestDevice {...props} />;
+}
+
+function QuickAddTestDevice({ device, workspaceId, onSaved }: DeviceAccessProps) {
+  const { t } = useT("settings");
+  const add = useMutation({
+    mutationFn: () => api.updateTestDevice(workspaceId, device.id, {
+      name: device.name,
+      registered: true,
+      expected_revision: device.policy_revision,
+      policy: { allow_automatic: false, requires_confirmation: true, grants: [] },
+    }),
+    onSuccess: async (devices) => {
+      await onSaved(devices.find((item) => item.id === device.id));
+      toast.success(t(($) => $.test_devices.add_success, { name: device.name }));
+    },
+    onError: async (error) => {
+      toast.error(error.message);
+      await onSaved();
+    },
+  });
+  return <Button size="sm" disabled={add.isPending} aria-busy={add.isPending} onClick={() => add.mutate()}>
+    {t(($) => $.test_devices.add)}
+  </Button>;
+}
+
+function ManageTestDevice(props: DeviceAccessProps) {
   const { t } = useT("settings");
   const [open, setOpen] = useState(false);
   const save = useMutation({
     mutationFn: (input: TestDeviceUpdate) => api.updateTestDevice(props.workspaceId, props.device.id, input),
-    onSuccess: (devices) => { props.onSaved(devices); setOpen(false); },
+    onSuccess: async (devices) => {
+      await props.onSaved(devices.find((item) => item.id === props.device.id));
+      setOpen(false);
+    },
   });
-  const action = t(($) => props.device.registered ? $.test_devices.manage : $.test_devices.add);
+  const action = t(($) => $.test_devices.manage);
   return <Dialog open={open} onOpenChange={(next) => {
     if (save.isPending) return;
     if (next) save.reset();

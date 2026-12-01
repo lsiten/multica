@@ -1,5 +1,14 @@
 {
   "test_devices": {
+    "added": "追加済み",
+    "available": "未追加",
+    "platform_filter": "OS",
+    "all_platforms": "すべてのOS",
+    "type_filter": "デバイスの種類",
+    "all_types": "すべての種類",
+    "virtual_type": "仮想デバイス",
+    "empty": "該当するデバイスはありません。",
+    "add_success": "{{name}}を追加しました",
     "local_host": "このコンピューター",
     "manage_hosts": "ランタイムを管理",
     "driver_pending": "テストドライバーが必要",
@@ -7,7 +16,6 @@
     "scan": "デバイスを検出",
     "scanning": "検出中…",
     "loading": "デバイスを読み込み中…",
-    "empty": "テストデバイスが見つかりません。",
     "busy": "使用中",
     "last_online": "最終オンライン {{time}}",
     "add": "デバイスを追加",
