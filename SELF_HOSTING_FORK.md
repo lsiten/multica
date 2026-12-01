@@ -54,6 +54,46 @@ at the public reverse proxy. Route `/api/`, `/auth/`, and `/ws` (with WebSocket
 upgrade) to the backend, and page requests to the web container. Keep existing
 working reverse-proxy rules when upgrading. No desktop artifacts are published.
 
+### Route published applications
+
+Use [application-gateway.conf](deploy/nginx/application-gateway.conf) in the
+Nginx locations that serve published applications. Copy it to
+`/etc/nginx/snippets/multica-application-gateway.conf` in the proxy container
+and define this map once in the `http` context:
+
+```nginx
+map $http_upgrade $multica_app_connection {
+    default upgrade;
+    ''      close;
+}
+```
+
+With `MULTICA_APPLICATION_ORIGIN` unset, include
+[application-path.conf](deploy/nginx/application-path.conf) in the existing
+Multica server block. Set its upstream to the same backend address as the
+existing `/api` location. Keep the full request URI and original Host so the
+backend can match the public origin and application endpoint.
+
+Keep WebSocket upgrades enabled on `/api/daemon/runtimes/.../applications/tunnel/`
+on the main Multica host so the runtime can connect to the gateway.
+
+Apps such as Easel use root-relative paths for assets and APIs. Serve them
+from a dedicated application origin, for example
+`MULTICA_APPLICATION_ORIGIN=https://apps.multica.example.com`. Point the wildcard
+DNS record `*.apps.multica.example.com` to the proxy and configure a matching TLS
+certificate. In the TLS server block for `*.apps.multica.example.com`, use the
+gateway snippet in `location /` with the same backend upstream. That host
+serves each endpoint at its own root, including its `/assets/` and `/api/`
+requests. Open the app again from Multica after switching origins to get a
+launch link for the new host.
+
+Validate changes with `nginx -t` before reloading. For a published endpoint,
+a GET to its `/.__multica/launch` path without a ticket should return the
+gateway's plain-text HTTP 401. Then open it from Multica to verify the
+authenticated page, an asset, and an API request.
+
+### Install or upgrade the containers
+
 Replace `latest` with the successful version tag (for example `v1.2.3`) to pin
 both services. Old `multica-ai` image names and the previous `main` tag must be
 replaced in existing `.env` files. Then run:
