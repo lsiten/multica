@@ -4,7 +4,6 @@ import type {
   MouseEvent as ReactMouseEvent,
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
-  WheelEvent as ReactWheelEvent,
 } from "react";
 
 export interface MirrorVideoPoint {
@@ -42,7 +41,7 @@ export function MirrorVideo({
   readonly onPointerUp?: (point: MirrorVideoPoint, event: ReactPointerEvent<HTMLVideoElement>) => void;
   readonly onPointerCancel?: (event: ReactPointerEvent<HTMLVideoElement>) => void;
   readonly onDoubleClick?: (point: MirrorVideoPoint, event: ReactMouseEvent<HTMLVideoElement>) => void;
-  readonly onWheel?: (point: MirrorVideoPoint, event: ReactWheelEvent<HTMLVideoElement>) => void;
+  readonly onWheel?: (point: MirrorVideoPoint, event: WheelEvent) => void;
   readonly onKeyDown?: (event: ReactKeyboardEvent<HTMLVideoElement>) => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
@@ -75,6 +74,18 @@ export function MirrorVideo({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reportFrame is an Effect Event.
   }, [stream]);
+  const forwardWheel = useEffectEvent((element: HTMLVideoElement, event: WheelEvent) => {
+    const point = videoPoint(element, event.clientX, event.clientY, fit, zoom);
+    if (point) onWheel?.(point, event);
+  });
+  useEffect(() => {
+    const element = video.current;
+    if (!interactive || !element) return;
+    const handleWheel = (event: WheelEvent) => forwardWheel(element, event);
+    element.addEventListener("wheel", handleWheel, { passive: false });
+    return () => element.removeEventListener("wheel", handleWheel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- forwardWheel is an Effect Event.
+  }, [interactive]);
   return (
     <video
       ref={video}
@@ -85,25 +96,24 @@ export function MirrorVideo({
       aria-label={label}
       tabIndex={interactive ? 0 : undefined}
       onPointerDown={(event) => {
-        const point = videoPoint(event.currentTarget, event.clientX, event.clientY, fit, zoom, pan);
+        const point = videoPoint(event.currentTarget, event.clientX, event.clientY, fit, zoom);
         if (point) onPointerDown?.(point, event);
       }}
       onPointerMove={(event) => {
-        const point = videoPoint(event.currentTarget, event.clientX, event.clientY, fit, zoom, pan);
+        const point = videoPoint(event.currentTarget, event.clientX, event.clientY, fit, zoom);
         if (point) onPointerMove?.(point, event);
       }}
       onPointerUp={(event) => {
-        const point = videoPoint(event.currentTarget, event.clientX, event.clientY, fit, zoom, pan);
+        const point = videoPoint(event.currentTarget, event.clientX, event.clientY, fit, zoom);
         if (point) onPointerUp?.(point, event);
+        else onPointerCancel?.(event);
       }}
       onPointerCancel={onPointerCancel}
+      onLostPointerCapture={onPointerCancel}
+      onContextMenu={interactive ? (event) => event.preventDefault() : undefined}
       onDoubleClick={(event) => {
-        const point = videoPoint(event.currentTarget, event.clientX, event.clientY, fit, zoom, pan);
+        const point = videoPoint(event.currentTarget, event.clientX, event.clientY, fit, zoom);
         if (point) onDoubleClick?.(point, event);
-      }}
-      onWheel={(event) => {
-        const point = videoPoint(event.currentTarget, event.clientX, event.clientY, fit, zoom, pan);
-        if (point) onWheel?.(point, event);
       }}
       onKeyDown={onKeyDown}
       style={{
@@ -127,7 +137,6 @@ function videoPoint(
   clientY: number,
   fit: "contain" | "cover" | "actual",
   zoom: number,
-  pan: { readonly x: number; readonly y: number },
 ): MirrorVideoPoint | null {
   if (video.videoWidth <= 0 || video.videoHeight <= 0) return null;
   const rect = video.getBoundingClientRect();
@@ -145,8 +154,8 @@ function videoPoint(
   }
   width *= zoom;
   height *= zoom;
-  const centerX = rect.left + rect.width / 2 + pan.x;
-  const centerY = rect.top + rect.height / 2 + pan.y;
+  const centerX = rect.left + rect.width / 2;
+  const centerY = rect.top + rect.height / 2;
   return normalized(clientX, clientY, centerX - width / 2, centerY - height / 2, width, height);
 }
 

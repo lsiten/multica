@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import {
   RUNTIME_MIRROR_CHANNEL,
+  RUNTIME_MIRROR_KEYBOARD_CHANNEL,
   readRuntimeMirrorWindowContext,
 } from "../shared/runtime-mirror-window";
 import { AUTH_SESSION_STATE_CHANNEL } from "../shared/auth-session";
@@ -30,6 +31,7 @@ function createRuntimeMirrorPreloadAPI() {
         .find((argument) => argument.startsWith("--multica-locale="))
         ?.slice("--multica-locale=".length) ?? "en",
     runtimeConfig: runtimeConfig(ipcRenderer.sendSync("runtime-config:get")),
+    setMirrorKeyboardCapture: (active: boolean) => ipcRenderer.send(RUNTIME_MIRROR_KEYBOARD_CHANNEL, active),
     reportAuthSession: (accountId: string | null) =>
       ipcRenderer.send(AUTH_SESSION_STATE_CHANNEL, accountId),
     close: (): Promise<boolean> =>

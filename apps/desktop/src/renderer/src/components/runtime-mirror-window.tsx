@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, type CSSProperties } from "react";
-import { CoreProvider } from "@multica/core/platform";
+import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
+import { CoreProvider, setCurrentWorkspace } from "@multica/core/platform";
 import { pickLocale } from "@multica/core/i18n";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceList } from "@multica/core/workspace";
@@ -59,16 +59,27 @@ function FloatingMirrorContent({
   const user = useAuthStore((state) => state.user);
   const authStatus = useAuthStore((state) => state.status);
   const context = bridge.context;
+  const mirrorPlatform = useMemo(() => ({
+    setKeyboardCapture: (active: boolean) => bridge.setMirrorKeyboardCapture?.(active),
+  }), [bridge]);
   const { workspaces, ready } = useWorkspaceList({
     enabled: authStatus === "authenticated",
   });
   const scope = context?.scope;
+  const workspace = user?.id === scope?.accountId
+    ? workspaces.find((entry) => entry.id === scope?.workspaceId)
+    : undefined;
+  const workspaceId = workspace?.id ?? null;
+  const workspaceSlug = workspace?.slug ?? null;
+  useLayoutEffect(() => {
+    setCurrentWorkspace(workspaceSlug, workspaceId);
+    return () => setCurrentWorkspace(null, null);
+  }, [workspaceSlug, workspaceId]);
   const query = useQuery({
     ...runtimeListOptions(scope?.workspaceId ?? ""),
     enabled:
       !!scope &&
-      user?.id === scope.accountId &&
-      workspaces.some((workspace) => workspace.id === scope.workspaceId),
+      !!workspace,
   });
   const runtime = query.data?.find(
     (entry) =>
@@ -97,10 +108,7 @@ function FloatingMirrorContent({
     if (
       authStatus === "authenticated" &&
       (user?.id !== scope?.accountId ||
-        (ready &&
-          !workspaces.some(
-            (workspace) => workspace.id === scope?.workspaceId,
-          )) ||
+        (ready && !workspace) ||
         (query.isSuccess && !runtime))
     )
       void bridge.close();
@@ -109,7 +117,7 @@ function FloatingMirrorContent({
     user,
     scope,
     ready,
-    workspaces,
+    workspace,
     query.isSuccess,
     runtime,
     bridge,
@@ -165,8 +173,8 @@ function FloatingMirrorContent({
         </Button>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {runtime && scope ? (
-          <MirrorPlatformProvider value={{}}><MirrorSurface
+        {runtime && scope && workspace ? (
+          <MirrorPlatformProvider value={mirrorPlatform}><MirrorSurface
             key={JSON.stringify(scope)}
             scope={scope}
             runtime={runtime}

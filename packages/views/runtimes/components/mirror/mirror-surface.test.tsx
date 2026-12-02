@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { RuntimeDevice, VscreenScope } from "@multica/core/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -55,7 +55,24 @@ const source = {
 };
 
 const sourceQuery = vi.fn(async () => ({ sources: [source] }));
-vi.mock("@multica/core/api", () => ({ vscreenErrorReason: () => null }));
+const chatApi = vi.hoisted(() => ({
+  createChatSession: vi.fn(),
+  sendChatMessage: vi.fn(),
+  getPendingChatTask: vi.fn(),
+  listChatMessages: vi.fn(),
+  listTaskMessages: vi.fn(),
+}));
+vi.mock("@multica/core/api", () => ({
+  api: chatApi,
+  getApi: () => chatApi,
+  vscreenErrorReason: () => null,
+}));
+vi.mock("@multica/core/workspace/queries", () => ({
+  agentListOptions: () => ({
+    queryKey: ["agents"],
+    queryFn: async () => [{ id: "agent", name: "Test agent", runtime_id: "runtime" }],
+  }),
+}));
 vi.mock("@multica/core/permissions", () => ({
   useCurrentMember: () => ({ role: "owner" }),
 }));
@@ -87,13 +104,13 @@ const videoFixture = vi.hoisted(() => {
     packetLossPercent: 0.5,
     roundTripTimeMs: 25,
   };
-  return { healthy, stats: healthy, profile: vi.fn(), reason: null as string | null };
+  return { healthy, stats: healthy, profile: vi.fn(), reason: null as string | null, stream: null as MediaStream | null };
 });
 vi.mock("./use-video-session", () => ({
   useVideoSession: (_scope: unknown, _binding: unknown, _retry: unknown, profile: string) => {
     videoFixture.profile(profile);
     return {
-      stream: null,
+      stream: videoFixture.stream,
       state: "streaming",
       reason: videoFixture.reason,
       quality: {
@@ -119,7 +136,6 @@ let platformOpenFloating:
 vi.mock("./mirror-platform", () => ({
   useMirrorPlatform: () => ({ openFloating: platformOpenFloating }),
 }));
-vi.mock("./mirror-video", () => ({ MirrorVideo: () => null }));
 const mirrorControl = vi.hoisted(() => ({
   status: { state: "view_only" } as Record<string, unknown>,
   pending: false,
@@ -155,6 +171,7 @@ describe("MirrorSurface canvas-first viewing", () => {
     sourceQuery.mockClear();
     videoFixture.stats = videoFixture.healthy;
     videoFixture.reason = null;
+    videoFixture.stream = null;
     videoFixture.profile.mockClear();
     mirrorControl.status = { state: "view_only" };
     for (const method of [
@@ -252,7 +269,7 @@ describe("MirrorSurface canvas-first viewing", () => {
     expect(screen.getAllByRole("status")).toHaveLength(1);
   });
 
-  it("keeps fullscreen and floating-window actions operable", async () => {
+  it("uses fullscreen input and keeps AI run history across viewing modes", async () => {
     const originalRequestFullscreen = HTMLElement.prototype.requestFullscreen;
     const originalExitFullscreen = Object.getOwnPropertyDescriptor(
       document,
@@ -285,23 +302,76 @@ describe("MirrorSurface canvas-first viewing", () => {
     });
     platformOpenFloating = vi.fn(async () => undefined);
     try {
+      const taskId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      videoFixture.stream = {} as MediaStream;
+      mirrorControl.status = { state: "controlling" };
+      chatApi.createChatSession.mockResolvedValue({ id: "session" });
+      chatApi.sendChatMessage.mockResolvedValue({ task_id: taskId });
+      chatApi.getPendingChatTask.mockResolvedValue({ task_id: taskId, status: "running" });
+      chatApi.listChatMessages.mockResolvedValue([]);
+      chatApi.listTaskMessages.mockResolvedValue([
+        { task_id: taskId, type: "tool_use", seq: 1, tool: "desktop_click" },
+      ]);
       renderSurface();
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Enter full screen" }),
-      );
-      expect(requestFullscreen).toHaveBeenCalledOnce();
-      await screen.findByRole("button", { name: "Exit full screen" });
       await act(async () =>
         fireEvent.click(
           screen.getByRole("button", { name: "Open presentation view" }),
         ),
       );
-      expect(platformOpenFloating).toHaveBeenCalledWith(
-        scope,
-        "Fixture runtime",
+      expect(platformOpenFloating).toHaveBeenCalledWith(scope, "Fixture runtime");
+      const video = await screen.findByLabelText("Live screen from Fixture runtime");
+      const instruction = screen.getByRole("textbox", { name: "Instruction" });
+      fireEvent.keyDown(video, { key: "a" });
+      expect(mirrorControl.send).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Enter full screen" }));
+      expect(requestFullscreen).toHaveBeenCalledOnce();
+      expect(screen.queryByRole("tabpanel")).not.toBeInTheDocument();
+      fireEvent.keyDown(video, { key: "a" });
+      expect(mirrorControl.send).toHaveBeenCalledExactlyOnceWith({
+        source: source.source, action: "press", key: "a",
+      });
+
+      expect(screen.getByRole("textbox", { name: "Instruction" })).toBe(instruction);
+      fireEvent.change(instruction, { target: { value: "Open the settings" } });
+      const surface = screen.getByRole("region", { name: "Runtime screen" });
+      const inspectorToggle = within(surface).getByRole("button", { name: "Mirror inspector" });
+      fireEvent.click(inspectorToggle);
+      const sidebar = screen.getByRole("complementary", { name: "Mirror inspector" });
+      const sidebarInstruction = within(sidebar).getByRole("textbox", { name: "Instruction" });
+      expect(screen.getByRole("textbox", { name: "Instruction" })).toBe(sidebarInstruction);
+      expect(sidebarInstruction).toHaveValue("Open the settings");
+      fireEvent.click(within(surface).getByRole("button", { name: "Screen source" }));
+      expect(await within(surface).findByRole("option", { name: /Display 1/ })).toBeInTheDocument();
+      fireEvent.keyDown(within(surface).getByRole("option", { name: /Display 1/ }), { key: "Escape" });
+      expect(within(sidebar).getByRole("tab", { name: "AI", selected: true })).toBeInTheDocument();
+      fireEvent.keyDown(sidebarInstruction, { key: "b" });
+      expect(mirrorControl.send).toHaveBeenCalledOnce();
+      fireEvent.keyDown(sidebarInstruction, { key: "Enter", isComposing: true });
+      expect(chatApi.sendChatMessage).not.toHaveBeenCalled();
+      fireEvent.keyDown(sidebarInstruction, { key: "Enter" });
+      const sidebarLog = await within(sidebar).findByRole("log");
+      expect(await within(sidebarLog).findByText("desktop_click")).toBeInTheDocument();
+
+      fireEvent.change(sidebarInstruction, { target: { value: "Next instruction" } });
+      fireEvent.click(inspectorToggle);
+      expect(screen.queryByRole("tabpanel")).not.toBeInTheDocument();
+      expect(screen.getByRole("textbox", { name: "Instruction" })).toHaveValue("Next instruction");
+      expect(await within(screen.getByRole("log")).findByText("desktop_click")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "AI" }));
+      expect(screen.queryByRole("log")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "AI" }));
+      expect(within(screen.getByRole("log")).getByText("desktop_click")).toBeInTheDocument();
+      expect(chatApi.createChatSession).toHaveBeenCalledWith(
+        expect.objectContaining({ agent_id: "agent" }),
+        { workspaceId: scope.workspaceId },
       );
+      expect(chatApi.sendChatMessage).toHaveBeenCalledWith(
+        "session", "Open the settings", undefined, undefined, undefined, source,
+      );
+
       fireEvent.click(screen.getByRole("button", { name: "Exit full screen" }));
       expect(exitFullscreen).toHaveBeenCalledOnce();
+      expect(await screen.findByText("desktop_click")).toBeInTheDocument();
     } finally {
       Object.defineProperty(
         HTMLElement.prototype,

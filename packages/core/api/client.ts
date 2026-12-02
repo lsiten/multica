@@ -5652,11 +5652,11 @@ export class ApiClient {
       project_id?: string | null;
       squad_id?: string | null;
     },
-    workspaceSlug?: string,
+    workspace?: WorkspaceScope,
   ): Promise<ChatSession> {
     return this.fetch("/api/chat/sessions", {
       method: "POST",
-      headers: workspaceHeader(workspaceSlug),
+      headers: workspaceHeader(workspace),
       body: JSON.stringify(data),
     });
   }

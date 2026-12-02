@@ -41,6 +41,7 @@ function PopoverContent({
   sideOffset = 4,
   anchor,
   keepMounted,
+  container,
   ...props
 }: PopoverPrimitive.Popup.Props &
   Pick<
@@ -51,10 +52,10 @@ function PopoverContent({
   // modal (confirm dialog / transcript) that opens on click: without it the
   // popup unmounts the moment focus leaves for the dialog, tearing the dialog
   // down with it.
-  Pick<PopoverPrimitive.Portal.Props, "keepMounted">) {
+  Pick<PopoverPrimitive.Portal.Props, "keepMounted" | "container">) {
   const ownerRef = useContextMenuOwnerRef()
   return (
-    <PopoverPrimitive.Portal keepMounted={keepMounted}>
+    <PopoverPrimitive.Portal keepMounted={keepMounted} container={container}>
       <PopoverPrimitive.Positioner
         ref={ownerRef}
         align={align}

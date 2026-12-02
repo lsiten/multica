@@ -8,6 +8,7 @@ import {
   Notification,
   screen,
 } from "electron";
+import { RUNTIME_MIRROR_KEYBOARD_CHANNEL } from "../shared/runtime-mirror-window";
 import { homedir } from "os";
 import { join } from "path";
 import { pathToFileURL } from "url";
@@ -446,8 +447,11 @@ function installLocaleRefresh(window: BrowserWindow): void {
   });
 }
 
+const mirrorKeyboardReleases = new WeakMap<Electron.WebContents, () => void>();
+
 function installWindowShortcutHandler(window: BrowserWindow): void {
   window.webContents.on("before-input-event", (event, input) => {
+    if (mirrorKeyboardReleases.has(window.webContents)) return;
     const result = handleAppShortcut(input, window.webContents);
     if (result === "close-tab") {
       event.preventDefault();
@@ -955,6 +959,30 @@ if (!gotTheLock) {
     installDevToolbarToggle({
       enabled: is.dev && Boolean(viteEnv.VITE_DEV_TOOLBAR),
       preferencesPath: devToolbarPreferencesPath(app.getPath("userData")),
+    });
+
+    ipcMain.on(RUNTIME_MIRROR_KEYBOARD_CHANNEL, (event, active: unknown) => {
+      const contents = event.sender;
+      if (
+        typeof active !== "boolean" ||
+        event.senderFrame !== contents.mainFrame ||
+        !BrowserWindow.fromWebContents(contents)
+      ) return;
+      if (!active) {
+        mirrorKeyboardReleases.get(contents)?.();
+        return;
+      }
+      if (mirrorKeyboardReleases.has(contents)) return;
+      const release = () => {
+        contents.setIgnoreMenuShortcuts(false);
+        contents.off("leave-html-full-screen", release);
+        contents.off("did-start-loading", release);
+        mirrorKeyboardReleases.delete(contents);
+      };
+      mirrorKeyboardReleases.set(contents, release);
+      contents.on("leave-html-full-screen", release);
+      contents.on("did-start-loading", release);
+      contents.setIgnoreMenuShortcuts(true);
     });
 
     ipcMain.on(RENDERER_ROUTE_CONTEXT_CHANNEL, (event, context: unknown) => {

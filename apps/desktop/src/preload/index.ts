@@ -2,7 +2,7 @@ import type { DesktopNetworkAPI } from "../shared/network-preferences";
 import { LOCAL_VOICE_CHANNEL, type LocalVoiceAPI } from "../shared/local-voice";
 declare global { interface Window { localVoiceAPI?: LocalVoiceAPI } }
 import { exposeRuntimeMirrorAPI } from "./runtime-mirror";
-import { RUNTIME_MIRROR_ARGUMENT, RUNTIME_MIRROR_CHANNEL, type RuntimeMirrorWindowRequest } from "../shared/runtime-mirror-window";
+import { RUNTIME_MIRROR_ARGUMENT, RUNTIME_MIRROR_CHANNEL, RUNTIME_MIRROR_KEYBOARD_CHANNEL, type RuntimeMirrorWindowRequest } from "../shared/runtime-mirror-window";
 import { contextBridge, ipcRenderer } from "electron";
 import { NAVIGATION_CONFIRM_CHANNEL } from "../shared/navigation-confirmation";
 import { installWindowCloseCheck } from "./window-close";
@@ -188,6 +188,7 @@ const desktopAPI = {
   saveRuntimeConfig: (config: RuntimeConfig): Promise<RuntimeConfig> => ipcRenderer.invoke("runtime-config:save", config),
   pickAppIcon: (): Promise<string | null> => ipcRenderer.invoke("runtime-config:pick-icon"),
   restartApp: (): Promise<void> => ipcRenderer.invoke("runtime-config:restart"),
+  setMirrorKeyboardCapture: (active: boolean) => ipcRenderer.send(RUNTIME_MIRROR_KEYBOARD_CHANNEL, active),
   openRuntimeMirror: (request: RuntimeMirrorWindowRequest): Promise<boolean> => ipcRenderer.invoke(RUNTIME_MIRROR_CHANNEL, "open", request),
   /** App version + normalized OS. Read once at preload time so the renderer
    *  can use it synchronously when initializing the API client. */

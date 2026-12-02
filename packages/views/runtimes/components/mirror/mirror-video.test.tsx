@@ -91,3 +91,35 @@ describe("MirrorVideo first frame", () => {
     }
   });
 });
+
+it("forwards wheel events at the transformed video coordinates and suppresses local scrolling", () => {
+  const onWheel = vi.fn((point: { x: number; y: number }, event: WheelEvent) => {
+    expect(point).toEqual({ x: 0.5, y: 0.5 });
+    event.preventDefault();
+  });
+  const { getByLabelText } = render(
+    <MirrorVideo
+      stream={new MediaStream()}
+      label="Remote display"
+      ready
+      interactive
+      pan={{ x: 40, y: 20 }}
+      onFrame={vi.fn()}
+      onWheel={onWheel}
+    />,
+  );
+  const video = getByLabelText("Remote display");
+  Object.defineProperties(video, {
+    videoWidth: { value: 1600 },
+    videoHeight: { value: 900 },
+    clientWidth: { value: 160 },
+    clientHeight: { value: 90 },
+    getBoundingClientRect: { value: () => new DOMRect(40, 20, 160, 90) },
+  });
+  const wheel = new WheelEvent("wheel", {
+    clientX: 120, clientY: 65, deltaY: 12, cancelable: true,
+  });
+  fireEvent(video, wheel);
+  expect(onWheel).toHaveBeenCalledOnce();
+  expect(wheel.defaultPrevented).toBe(true);
+});

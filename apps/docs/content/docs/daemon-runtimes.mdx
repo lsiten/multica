@@ -254,7 +254,11 @@ On the runtime detail page, open the actions menu and choose **Delete runtime**.
 
 ## Runtime screen mirror
 
-Runtime screen mirroring is read-only. The viewer can select a physical or system display and watch live H.264 video; it cannot send pointer or keyboard input, request takeover, select an app window, or return control to a run.
+Select a physical or system display to watch it live. On Web and Desktop, use **Request control** to send mouse and keyboard input when control is granted.
+
+In full screen, use the floating toolbar to open the inspector. The inspector overlays the picture and can be closed to uncover the display. While you have control, click the display to send keyboard input to the remote computer. Some system shortcuts are reserved by your device or browser. Press **Esc** or select **Stop control** to release control.
+
+The AI input, execution steps, and replies appear in the inspector’s **AI** tab when the inspector is open. Close the inspector to move them to the lower-right corner. Switching positions keeps your draft and the current viewing session’s history. The conversation is also saved in Chat.
 
 The mirror event history records when viewing starts and stops.
 
@@ -284,7 +288,7 @@ Desktop and CLI releases install `agent-desktop` v1.3.1 under `~/.multica/tools/
 
 ### Source compatibility
 
-Only physical and system sources are accepted. If a newer client receives a virtual source from an older server, the source catalog is treated as unavailable and the page remains read-only. Older clients that still contain control controls receive no control grant from the current server.
+Only physical and system sources are accepted. If a newer client receives a virtual source from an older server, the source catalog is treated as unavailable and the page remains read-only.
 
 ### Verification
 

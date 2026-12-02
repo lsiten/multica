@@ -56,6 +56,7 @@ interface DesktopAPI {
   saveRuntimeConfig: (config: RuntimeConfig) => Promise<RuntimeConfig>;
   pickAppIcon: () => Promise<string | null>;
   restartApp: () => Promise<void>;
+  setMirrorKeyboardCapture: (active: boolean) => void;
   openRuntimeMirror: (request: RuntimeMirrorWindowRequest) => Promise<boolean>;
   /** App version + normalized OS, captured synchronously at preload time. */
   appInfo: {

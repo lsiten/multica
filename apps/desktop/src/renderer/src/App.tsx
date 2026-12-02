@@ -444,6 +444,7 @@ function handleSessionExpired() {
 }
 
 const mirrorPlatform: MirrorPlatform = {
+  setKeyboardCapture: (active) => window.desktopAPI.setMirrorKeyboardCapture?.(active),
   networkDiagnostics: <MirrorNetworkSettings />,
   openFloating: async (scope, title) => {
     const opened = await window.desktopAPI.openRuntimeMirror({ scope, title });

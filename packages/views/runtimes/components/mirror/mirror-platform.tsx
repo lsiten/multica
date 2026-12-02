@@ -3,6 +3,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import type { VscreenScope } from "@multica/core/types";
 
 export interface MirrorPlatform {
+  readonly setKeyboardCapture?: (active: boolean) => void;
   readonly networkDiagnostics?: ReactNode;
   readonly openFloating?: (scope: VscreenScope, title: string) => Promise<void>;
 }

@@ -1,4 +1,5 @@
 import type { VscreenScope } from "@multica/core/types";
+export const RUNTIME_MIRROR_KEYBOARD_CHANNEL = "runtime-mirror:keyboard-capture";
 export const RUNTIME_MIRROR_CHANNEL = "runtime-mirror:window";
 export type RuntimeMirrorWindowContext = {
   readonly kind: "runtime-mirror";

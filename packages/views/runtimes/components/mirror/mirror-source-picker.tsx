@@ -24,6 +24,7 @@ export function MirrorSourcePicker({
   selected,
   enabled,
   compact,
+  portalContainer,
   onOpenChange,
   onSelect,
 }: {
@@ -31,6 +32,7 @@ export function MirrorSourcePicker({
   readonly selected: string;
   readonly enabled: boolean;
   readonly compact: boolean;
+  readonly portalContainer?: HTMLElement | null;
   readonly onOpenChange?: (open: boolean) => void;
   readonly onSelect: (key: string) => void;
 }) {
@@ -69,7 +71,7 @@ export function MirrorSourcePicker({
         <span className="truncate">{selectedLabel}</span>
         <ChevronDown className="ml-auto size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-80 p-2">
+      <PopoverContent container={portalContainer} align="start" className="w-80 p-2">
         <div className="px-2 pb-1 pt-1">
           <p className="text-caption font-semibold">{t(($) => $.vscreen.source)}</p>
           <p className="text-caption text-muted-foreground">{t(($) => $.vscreen.source_picker_hint)}</p>
