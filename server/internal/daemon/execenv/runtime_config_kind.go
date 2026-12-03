@@ -6,9 +6,8 @@ package execenv
 // flag that once gated it against a legacy verbose brief was retired in
 // MUL-4297, so this is now the only brief).
 //
-// Five kinds, mutually exclusive in practice. classifyTask documents the
-// tiebreak rule that applies if a future caller accidentally violates the
-// mutex.
+// Kinds are mutually exclusive in practice. classifyTask documents the
+// tiebreak rule for overlapping context.
 type taskKind int
 
 const (
@@ -41,7 +40,8 @@ const (
 // classifyTask maps a TaskContextForEnv to the single taskKind the slim
 // brief should be assembled for. Precedence (documented for the tiebreak
 // case, although the daemon never sets two specific-kind flags at once):
-// chat → doc discussion → quick-create → autopilot run-only → issue.
+// human follow-up → project supervision → chat → doc discussion →
+// quick-create → autopilot run-only → issue.
 //
 // Deliberately does not read ctx.TriggerCommentID: the classification must
 // not vary across runs of the same resumed session, or the brief's bytes
@@ -79,4 +79,20 @@ func classifyTask(ctx TaskContextForEnv) taskKind {
 // other three kinds never do.
 func (k taskKind) hasIssueContext() bool {
 	return k == kindIssue
+}
+
+func (k taskKind) showsExecutionResources(coordinatesChatWork bool) bool {
+	switch k {
+	case kindIssue, kindAutopilotRunOnly, kindDocComment:
+		return true
+	case kindChat:
+		return !coordinatesChatWork
+	case kindQuickCreate, kindHumanFollowup, kindProjectSupervision:
+		return false
+	}
+	return false
+}
+
+func (ctx TaskContextForEnv) showsExecutionResources() bool {
+	return !ctx.ProjectUnavailable && classifyTask(ctx).showsExecutionResources(ctx.CoordinatesChatWork)
 }

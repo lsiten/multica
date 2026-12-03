@@ -42,7 +42,7 @@ func TestPrivateProjectChatClaimDropsContextAfterRemoval(t *testing.T) {
 			addProjectMemberRow(t, projectID, testUserID)
 			agentID := createHandlerTestAgent(t, "PrivateChatClaimAgent", []byte("[]"))
 			runtimeID := handlerTestRuntimeID(t)
-			sessionID := dbfx.ChatSession(t, agentID, testutil.Cols{"creator_id": member, "project_id": projectID})
+			sessionID := dbfx.ChatSession(t, agentID, testutil.Cols{"creator_id": member, "project_id": projectID, "runtime_id": runtimeID, "session_id": "prior-private-session", "work_dir": "/example/private-project"})
 			dbfx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content) VALUES ($1, 'user', 'hello')`, sessionID)
 			taskID := dbfx.Task(t, agentID, testutil.Cols{
 				"runtime_id": runtimeID, "priority": 1000, "chat_session_id": sessionID,
@@ -73,6 +73,9 @@ func TestPrivateProjectChatClaimDropsContextAfterRemoval(t *testing.T) {
 					ProjectID          string `json:"project_id"`
 					ProjectTitle       string `json:"project_title"`
 					ProjectDescription string `json:"project_description"`
+					ProjectUnavailable bool   `json:"project_unavailable"`
+					PriorSessionID     string `json:"prior_session_id"`
+					PriorWorkDir       string `json:"prior_work_dir"`
 				} `json:"task"`
 			}
 			if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
@@ -82,6 +85,12 @@ func TestPrivateProjectChatClaimDropsContextAfterRemoval(t *testing.T) {
 				t.Fatalf("claimed task = %+v, want %s", resp.Task, taskID)
 			}
 			if tc.removed {
+				if !resp.Task.ProjectUnavailable {
+					t.Fatal("removed project was treated as an unbound chat")
+				}
+				if resp.Task.PriorSessionID != "" || resp.Task.PriorWorkDir != "" {
+					t.Fatalf("revoked project still supplied prior execution context")
+				}
 				if resp.Task.ProjectID != "" || resp.Task.ProjectTitle != "" || resp.Task.ProjectDescription != "" {
 					t.Fatalf("claim after removal carries the private project: %+v", resp.Task)
 				}

@@ -59,19 +59,29 @@ func TestRunTaskProjectSupervisionUsesNeutralDirectory(t *testing.T) {
 	}
 }
 
-func TestProjectSupervisionCannotCheckoutRepository(t *testing.T) {
-	// Given a live coordination credential, even if the URL is otherwise allowed.
+func TestScopedTasksCannotCheckoutRepository(t *testing.T) {
 	d, _, cleanup := newLeaderReuseTestDaemon(t)
 	t.Cleanup(cleanup)
-	d.registerActiveRepoCheckoutTask("supervision-token", activeRepoCheckoutTask{CoordinationOnly: true, WorkspaceID: "ws-leader", TaskID: "supervision", WorkDir: t.TempDir()})
-	req := httptest.NewRequest(http.MethodPost, "/repo/checkout", strings.NewReader(`{"url":"https://example.invalid/project.git"}`))
-	req.Header.Set("Authorization", "Bearer supervision-token")
-	response := httptest.NewRecorder()
-	// When the coordinator requests a code checkout.
-	d.repoCheckoutHandler().ServeHTTP(response, req)
-	// Then deny before resolving or creating repository storage.
-	if response.Code != http.StatusForbidden {
-		t.Fatalf("checkout status=%d body=%s", response.Code, response.Body.String())
+	for _, tc := range []struct {
+		name   string
+		task   activeRepoCheckoutTask
+		status int
+	}{
+		{"supervision", activeRepoCheckoutTask{CoordinationOnly: true}, http.StatusForbidden},
+		{"coordinating chat", activeRepoCheckoutTask{CoordinatesChatWork: true}, http.StatusForbidden},
+		{"unavailable project", activeRepoCheckoutTask{ProjectUnavailable: true}, http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.task.WorkspaceID, tc.task.TaskID, tc.task.WorkDir = "ws-leader", "scoped", t.TempDir()
+			d.registerActiveRepoCheckoutTask("scope-token", tc.task)
+			req := httptest.NewRequest(http.MethodPost, "/repo/checkout", strings.NewReader(`{"url":"https://example.invalid/project.git"}`))
+			req.Header.Set("Authorization", "Bearer scope-token")
+			response := httptest.NewRecorder()
+			d.repoCheckoutHandler().ServeHTTP(response, req)
+			if response.Code != tc.status {
+				t.Fatalf("checkout status=%d body=%s", response.Code, response.Body.String())
+			}
+		})
 	}
 }
 

@@ -167,6 +167,22 @@ func TestApplicationServiceGrantClosesLiveControlAndData(t *testing.T) {
 			case <-time.After(4 * time.Second):
 				t.Fatal("revoked control socket remained open")
 			}
+			if scenario == "expiry" {
+				// The socket deadline uses the server clock. HTTP authorization
+				// uses PostgreSQL's clock, which may still be just before expiry.
+				deadline := time.Now().Add(time.Second)
+				for {
+					var expired bool
+					f.fx.QueryRow(t, "SELECT expires_at <= clock_timestamp() FROM application_service_grant WHERE token_hash=$1", auth.HashToken(f.grant.Token)).Scan(&expired)
+					if expired {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("grant did not expire according to PostgreSQL")
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+			}
 			testutil.Call(t, f.router.ServeHTTP, applicationServiceRequest("POST", f.path("/applications/sync"), f.grant.Token, f.body())).Want(401)
 			if renewed.Token != "" && scenario != "operation_reduction" {
 				connection := f.dial(t, server, "control", renewed.Token)

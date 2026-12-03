@@ -48,6 +48,30 @@ func TestSkillReceiptIncludesWrittenSupportingFiles(t *testing.T) {
 	}
 }
 
+func TestSkillReceiptUsesPrivateContextDirectory(t *testing.T) {
+	env := &Environment{WorkDir: t.TempDir(), ContextDir: t.TempDir(), SkillDirectories: map[string]string{}}
+	dir := skillsDirPath(env.ContextDir, "kiro")
+	userDir := filepath.Join(dir, "check")
+	if err := os.MkdirAll(userDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userDir, "SKILL.md"), []byte("user-owned"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	skills := []SkillContextForEnv{{ID: "bound", Name: "check", Content: "check"}}
+	if err := writeSkillFilesTracked(dir, skills, nil, env.SkillDirectories); err != nil {
+		t.Fatal(err)
+	}
+	primary, err := os.ReadFile(filepath.Join(env.SkillDirectories["bound"], "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := env.SkillReceipts("kiro", skills)[0]
+	if !receipt.Available || receipt.Bytes != len(primary) || receipt.Path != "<task context>/"+SkillDeliveryLocation(env.ContextDir, "kiro")+"/check-multica/SKILL.md" {
+		t.Fatalf("receipt did not find the materialized skill: %+v", receipt)
+	}
+}
+
 func TestSkillReceiptUsesRuntimeHome(t *testing.T) {
 	for _, tc := range []struct{ provider, display string }{
 		{"codex", "$CODEX_HOME/skills"},

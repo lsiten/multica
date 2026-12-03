@@ -50,10 +50,9 @@ import (
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
-// ErrRepoNotConfigured is returned by ensureRepoReady when the requested repo
-// URL is not present in the workspace's repo configuration after a fresh
-// server refresh.
-var ErrRepoNotConfigured = errors.New("repo is not configured for this workspace")
+// ErrRepoNotConfigured means checkout found no matching repository in the
+// task's claim or, for an unbound task, the refreshed workspace settings.
+var ErrRepoNotConfigured = errors.New("repo is not configured for this task")
 
 // ErrNoRuntimesToRegister is returned by registerRuntimesForWorkspace when
 // the daemon has nothing to host on a workspace — typically a custom-only
@@ -3859,27 +3858,28 @@ func repoIdentity(rawURL string) string {
 
 var scpLikeURL = regexp.MustCompile(`^(?:[^@\s/]+@)?([^:\s/]+):(.+)$`)
 
-// resolveWorkspaceRepoURL returns the registered URL to use for cache and
-// checkout operations. Exact matches take precedence across both sources;
-// aliases prefer workspace bindings, then task repositories.
-func (d *Daemon) resolveWorkspaceRepoURL(workspaceID, repoURL string) string {
+// resolveTaskRepoURL uses the claim's repository set for a project-bound run.
+// A workspace-only run can use live workspace bindings. Cached project
+// repositories shared by tasks are never a source of checkout authority.
+func (d *Daemon) resolveTaskRepoURL(task activeRepoCheckoutTask, repoURL string) string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	ws, ok := d.workspaces[workspaceID]
+	ws, ok := d.workspaces[task.WorkspaceID]
 	if !ok {
 		return ""
+	}
+	identity := repoIdentity(repoURL)
+	if task.ProjectBound {
+		repos := ws.taskRepoRefs[task.TaskID]
+		if _, allowed := repos[repoURL]; allowed {
+			return repoURL
+		}
+		return repoURLForIdentity(repos, identity)
 	}
 	if _, allowed := ws.allowedRepoURLs[repoURL]; allowed {
 		return repoURL
 	}
-	if _, allowed := ws.taskRepoURLs[repoURL]; allowed {
-		return repoURL
-	}
-	identity := repoIdentity(repoURL)
-	if registeredURL := repoURLForIdentity(ws.allowedRepoURLs, identity); registeredURL != "" {
-		return registeredURL
-	}
-	return repoURLForIdentity(ws.taskRepoURLs, identity)
+	return repoURLForIdentity(ws.allowedRepoURLs, identity)
 }
 
 // Legacy bindings and task repositories can contain equivalent URLs. Choose
@@ -3905,7 +3905,7 @@ func repoURLForIdentity[V any](repos map[string]V, identity string) string {
 // stale while the caller runs git and filesystem work on each repo in turn,
 // which is exactly the window in which a workspace can re-attach one.
 //
-// It mirrors resolveWorkspaceRepoURL by unioning both sources: allowedRepoURLs
+// Cache retention uses both sources: allowedRepoURLs
 // (workspace-level bindings) and taskRepoURLs (project repos the server
 // surfaced through a task claim, which never appear in GetWorkspaceRepos).
 // Missing the second set would make the GC evict repos that tasks actively
@@ -3973,8 +3973,8 @@ func (d *Daemon) workspaceCoAuthoredByEnabled(workspaceID string) bool {
 }
 
 // registerTaskRepos merges task-scoped repos (e.g. project github_repo
-// resources lifted into resp.Repos by the claim handler) into the workspace's
-// allowlist and kicks off a cache sync for any URLs that aren't yet cached.
+// resources lifted into resp.Repos by the claim handler) into the cache
+// inventory and starts a sync for repositories that are not cached.
 //
 // It's safe to call with the workspace's own repos — duplicates are
 // idempotent. Called from runTask before the agent spawns so
@@ -4593,7 +4593,8 @@ func (d *Daemon) convergeWorkspaceRuntimesToZero(ctx context.Context, workspaceI
 
 // ensureRepoReady returns the registered URL after refreshing authorization
 // and preparing its cache. Callers must carry that URL through the checkout.
-func (d *Daemon) ensureRepoReady(ctx context.Context, workspaceID, repoURL string) (string, error) {
+func (d *Daemon) ensureRepoReady(ctx context.Context, task activeRepoCheckoutTask, repoURL string) (string, error) {
+	workspaceID := task.WorkspaceID
 	if d.repoCache == nil {
 		return "", fmt.Errorf("repo cache not initialized")
 	}
@@ -4621,7 +4622,7 @@ func (d *Daemon) ensureRepoReady(ctx context.Context, workspaceID, repoURL strin
 	//     a sibling goroutine on a concurrent cold-miss already refreshed
 	//     and populated the cache. We can skip the duplicate refresh — the
 	//     sibling's refresh is fresh enough for our gate read.
-	registeredURL := d.resolveWorkspaceRepoURL(workspaceID, repoURL)
+	registeredURL := d.resolveTaskRepoURL(task, repoURL)
 	cacheHitOnEntry := registeredURL != "" && d.repoCache.Lookup(workspaceID, registeredURL) != ""
 
 	if err := ws.repoRefreshMu.Lock(ctx); err != nil {
@@ -4629,7 +4630,7 @@ func (d *Daemon) ensureRepoReady(ctx context.Context, workspaceID, repoURL strin
 	}
 	defer ws.repoRefreshMu.Unlock()
 
-	registeredURL = d.resolveWorkspaceRepoURL(workspaceID, repoURL)
+	registeredURL = d.resolveTaskRepoURL(task, repoURL)
 	if !cacheHitOnEntry && registeredURL != "" && d.repoCache.Lookup(workspaceID, registeredURL) != "" {
 		return registeredURL, nil
 	}
@@ -4639,7 +4640,7 @@ func (d *Daemon) ensureRepoReady(ctx context.Context, workspaceID, repoURL strin
 		return "", fmt.Errorf("refresh workspace repos: %w", err)
 	}
 
-	registeredURL = d.resolveWorkspaceRepoURL(workspaceID, repoURL)
+	registeredURL = d.resolveTaskRepoURL(task, repoURL)
 	if registeredURL == "" {
 		return "", ErrRepoNotConfigured
 	}
@@ -4648,7 +4649,11 @@ func (d *Daemon) ensureRepoReady(ctx context.Context, workspaceID, repoURL strin
 		return registeredURL, nil
 	}
 
-	syncErr := d.syncWorkspaceReposContext(ctx, workspaceID, resp.Repos)
+	repos := resp.Repos
+	if task.ProjectBound {
+		repos = []RepoData{{URL: registeredURL}}
+	}
+	syncErr := d.syncWorkspaceReposContext(ctx, workspaceID, repos)
 	if err := ctx.Err(); err != nil {
 		return "", context.Cause(ctx)
 	}
@@ -8979,7 +8984,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// in the per-workspace allowlist and the local cache, otherwise
 	// `multica repo checkout` would reject project-only URLs that aren't also
 	// bound at the workspace level.
-	if task.ProjectSupervisionPrompt == "" {
+	if task.ProjectSupervisionPrompt == "" && !task.coordinatesChatWork() && !task.ProjectUnavailable {
 		d.registerTaskRepos(task.WorkspaceID, task.ID, task.Repos)
 		defer d.clearTaskRepoRefs(task.WorkspaceID, task.ID)
 	}
@@ -9078,6 +9083,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		AgentID:                          task.AgentID,
 		AgentName:                        agentName,
 		AgentInstructions:                instructions,
+		CoordinatesChatWork:              task.Agent.CoordinatesChatWork,
 		AgentSkills:                      convertSkillsForEnv(skills),
 		DisabledRuntimeSkills:            convertDisabledRuntimeSkillsForEnv(task.Agent, task.RuntimeID, provider),
 		Repos:                            convertReposForEnv(task.Repos),
@@ -9086,6 +9092,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ProjectTitle:                     task.ProjectTitle,
 		ProjectDescription:               task.ProjectDescription,
 		ProjectArchived:                  task.ProjectArchived,
+		ProjectUnavailable:               task.ProjectUnavailable,
 		ProjectResources:                 convertProjectResourcesForEnv(task.ProjectResources),
 		ChatSessionID:                    task.ChatSessionID,
 		DocID:                            task.DocID,
@@ -10584,13 +10591,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// fields or ambient process environment. Register only for the provider
 	// execution window and always remove the credential afterwards.
 	d.registerActiveRepoCheckoutTask(agentToken, activeRepoCheckoutTask{
-		CoordinationOnly: task.ProjectSupervisionPrompt != "",
-		WorkspaceID:      task.WorkspaceID,
-		TaskID:           task.ID,
-		AgentID:          task.AgentID,
-		AgentName:        task.Agent.Name,
-		WorkDir:          env.WorkDir,
-		IssueID:          task.IssueID,
+		CoordinationOnly:    task.ProjectSupervisionPrompt != "",
+		ProjectUnavailable:  task.ProjectUnavailable,
+		ProjectBound:        task.ProjectID != "",
+		CoordinatesChatWork: task.coordinatesChatWork(),
+		WorkspaceID:         task.WorkspaceID,
+		TaskID:              task.ID,
+		AgentID:             task.AgentID,
+		AgentName:           task.Agent.Name,
+		WorkDir:             env.WorkDir,
+		IssueID:             task.IssueID,
 	})
 	defer d.clearActiveRepoCheckoutTask(agentToken)
 	defer d.trackLocalEnvironmentTask(ctx, env.RootDir, localenv.Task{
@@ -10621,6 +10631,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		Prompt:               prompt,
 		RuntimeBrief:         runtimeBrief,
 		InlineBrief:          execOpts.SystemPrompt != "",
+		BriefInPrompt:        env.ContextDir != "",
 		BriefWritten:         runtimeBriefWritten,
 		ResumedSession:       execOpts.ResumeSessionID != "",
 		MCPConfig:            mcpConfig,
@@ -10772,11 +10783,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if briefErr != nil {
 			taskLog.Warn("execenv: re-inject cold runtime config for fresh retry failed (non-fatal)", "error", briefErr)
 		} else {
-			runtimeBrief = freshBrief
 			runtimeBriefWritten = true
-			if providerNeedsInlineSystemPrompt(provider) && env.ContextDir == "" {
-				execOpts.SystemPrompt = runtimeBrief
-			}
+		}
+		runtimeBrief = freshBrief
+		if providerNeedsInlineSystemPrompt(provider) && env.ContextDir == "" {
+			execOpts.SystemPrompt = runtimeBrief
 		}
 		freshPrompt, freshSkills := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
 		if env.ContextDir != "" {
@@ -10788,10 +10799,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		receiptInput.Prompt = freshPrompt
 		receiptInput.RuntimeBrief = freshBrief
 		receiptInput.InlineBrief = execOpts.SystemPrompt != ""
-		if receiptInput.InlineBrief {
-			// A failed file rewrite leaves the prior inline payload in use.
-			receiptInput.RuntimeBrief = execOpts.SystemPrompt
-		}
+		receiptInput.BriefInPrompt = env.ContextDir != ""
 		receiptInput.BriefWritten = runtimeBriefWritten
 		receiptInput.ResumedSession = false
 		receiptInput.FreshRetry = true

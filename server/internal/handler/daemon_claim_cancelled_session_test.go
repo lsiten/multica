@@ -368,6 +368,46 @@ func TestPinTaskSession_LateCancelledPinAdvancesChatPointer(t *testing.T) {
 	}
 }
 
+func TestClaimTask_ChatRejectsPreviouslyStoredCrossProjectPointer(t *testing.T) {
+	agent, runtime, daemon := createRuntimeGuardAgent(t, t.Context())
+	oldProject := createChatProjectTestProject(t, testWorkspaceID, "Old stored pointer project", "")
+	session := dbfx.ChatSession(t, agent, testutil.Cols{
+		"runtime_id": runtime, "session_id": "old-project-session", "work_dir": "/old-project",
+	})
+	old := dbfx.Task(t, agent, testutil.Cols{
+		"runtime_id": runtime, "chat_session_id": session, "status": "cancelled",
+		"session_id": "old-project-session", "work_dir": "/old-project", "completed_at": testutil.Raw("now()"),
+	})
+	dbfx.Exec(t, `UPDATE agent_task_queue SET context=jsonb_build_object('project_id',$2::text) WHERE id=$1`, old, oldProject)
+	dbfx.Task(t, agent, testutil.Cols{"runtime_id": runtime, "chat_session_id": session, "status": "queued"})
+
+	task := claimTaskForRuntimeGuard(t, runtime, daemon)
+	if task.PriorSessionID != "" || task.PriorWorkDir != "" {
+		t.Fatal("claim resumed a stale pointer left by an older build")
+	}
+}
+
+func TestPinTaskSession_LateCancelledPinCannotCrossProject(t *testing.T) {
+	agent, runtime, daemon := createRuntimeGuardAgent(t, t.Context())
+	projectA := createChatProjectTestProject(t, testWorkspaceID, "Original cancelled project", "")
+	projectB := createChatProjectTestProject(t, testWorkspaceID, "Current chat project", "")
+	session := createChatSessionWithProjectForTest(t, agent, projectB)
+	task := dbfx.Task(t, agent, testutil.Cols{
+		"runtime_id": runtime, "chat_session_id": session, "status": "cancelled",
+		"started_at": testutil.Raw("now()"), "completed_at": testutil.Raw("now()"),
+	})
+	dbfx.Exec(t, `UPDATE agent_task_queue SET context=jsonb_build_object('project_id',$2::text) WHERE id=$1`, task, projectA)
+
+	pinTaskSessionViaAPI(t, task, daemon, "old-project-session", "/old-project")
+	row, err := testHandler.Queries.GetChatSession(t.Context(), parseUUID(session))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.SessionID.Valid || row.WorkDir.Valid {
+		t.Fatal("cancelled task repinned a conversation from another project")
+	}
+}
+
 // TestPinTaskSession_LateCancelledPinYieldsToNewerTurn is the guard on the
 // path above: once a NEWER turn has recorded a session of its own, a straggler
 // pin for the cancelled turn must not drag the conversation backwards.

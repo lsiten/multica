@@ -99,7 +99,6 @@ func TestBuildMetaSkillContentIssueBodyFormatting(t *testing.T) {
 
 	fixtures := map[string]TaskContextForEnv{
 		"issue":        {IssueID: "i-1"},
-		"autopilot":    {AutopilotRunID: "r-1"},
 		"quick-create": {QuickCreatePrompt: "create an issue"},
 		"chat":         {ChatSessionID: "c-1"},
 	}
@@ -151,7 +150,7 @@ func TestBuildMetaSkillContentSlimKindMatrix(t *testing.T) {
 		{"## Background Task Safety", allKinds},
 		{"## Agent Identity", allKinds},
 		{"## Available Commands", allKinds},
-		{"## Issue Body Formatting", allKinds},
+		{"## Issue Body Formatting", map[taskKind]bool{kindIssue: true, kindQuickCreate: true, kindChat: true}},
 		{"### Workflow", allKinds},
 		{"## Important: Always Use the `multica` CLI", allKinds},
 		{"## Output", allKinds},
@@ -246,6 +245,8 @@ func TestQuickCreateBriefOwnsRunAndOutputRules(t *testing.T) {
 	})
 
 	for _, want := range []string{
+		"multica human-request create --body-file <UTF-8 JSON file>",
+		"then end the run without creating an issue",
 		// exactly one create, no retry — a retry would duplicate the issue
 		"Run exactly one `" + multicaCLICommand() + " issue create --output json` invocation",
 		"Do not retry for any reason",

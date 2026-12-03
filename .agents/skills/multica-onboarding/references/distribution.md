@@ -14,7 +14,8 @@ multica-onboarding/
 ├── assets/multica-cli/
 │   ├── SKILL.md
 │   ├── LICENSE
-│   └── agents/openai.yaml
+│   ├── agents/openai.yaml
+│   └── references/                # CLI 读取、需求、写入和鉴权工作流
 └── references/
     ├── distribution.md
     ├── cli-install.md

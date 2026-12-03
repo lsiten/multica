@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -8,6 +9,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -216,6 +219,39 @@ func TestChatSupplementQueueChoiceAndOldDaemon(t *testing.T) {
 		if sent.Steered || !sent.Queued || sent.TaskID == taskID {
 			t.Fatalf("queue fallback: %+v", sent)
 		}
+	}
+}
+
+func TestChatSupplementStaysInItsOriginalProjectScope(t *testing.T) {
+	session, taskID, _ := newChatSupplementFixture(t, true)
+	projectA := createChatProjectTestProject(t, testWorkspaceID, "Original steering project", "")
+	projectB := createChatProjectTestProject(t, testWorkspaceID, "Replacement steering project", "")
+	dbfx.Exec(t, `UPDATE chat_session SET project_id=$2 WHERE id=$1`, session, projectA)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET context=jsonb_build_object('project_id',$2::text) WHERE id=$1`, taskID, projectA)
+	guidance := sendChatGuidance(t, session, map[string]any{"steer": true, "content": "guidance for the original project"})
+	if !guidance.Steered {
+		t.Fatal("same-project guidance should steer")
+	}
+	dbfx.Exec(t, `UPDATE chat_session SET project_id=$2 WHERE id=$1`, session, projectB)
+	next := sendChatGuidance(t, session, map[string]any{"steer": true, "content": "task for the replacement project"})
+	if next.Steered || !next.Queued || next.TaskID == taskID {
+		t.Fatalf("replacement-project message went to the old turn: %+v", next)
+	}
+	if _, err := testHandler.Queries.ClaimNextChatTaskSupplement(t.Context(), parseUUID(taskID)); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("old runtime received pending guidance after project switch: %v", err)
+	}
+	task, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requeued, err := service.RequeueChatTaskSupplements(t.Context(), testHandler.Queries, task, pgtype.UUID{})
+	if err != nil || len(requeued) != 0 {
+		t.Fatalf("old guidance crossed into the new project: count=%d err=%v", len(requeued), err)
+	}
+	var status string
+	dbfx.QueryRow(t, `SELECT status FROM chat_task_supplement WHERE message_id=$1`, guidance.MessageID).Scan(&status)
+	if status != "withdrawn" {
+		t.Fatalf("out-of-scope guidance status = %q", status)
 	}
 }
 

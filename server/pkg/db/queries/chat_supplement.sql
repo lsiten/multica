@@ -1,7 +1,10 @@
 -- name: LockRunningChatTaskForSupplement :one
 SELECT t.* FROM agent_task_queue t
 JOIN task_supplement_capability cap ON cap.task_id = t.id
+JOIN chat_session cs ON cs.id = t.chat_session_id
 WHERE t.chat_session_id = @chat_session_id AND t.status = 'running'
+  AND cs.project_id::text IS NOT DISTINCT FROM NULLIF(t.context->>'project_id', '')
+  AND cs.squad_id IS NOT DISTINCT FROM t.squad_id
   AND t.regenerate_quick_actions_for IS NULL
   AND cap.capability = 'task-supplement-v1'
   AND NOT EXISTS (SELECT 1 FROM channel_chat_session_binding b WHERE b.chat_session_id = t.chat_session_id)
@@ -17,7 +20,10 @@ VALUES (@task_id, @message_id, @chat_session_id, @workspace_id, @author_id, 'pen
 WITH next AS MATERIALIZED (
     SELECT s.message_id FROM chat_task_supplement s
     JOIN agent_task_queue t ON t.id = s.task_id
+    JOIN chat_session cs ON cs.id = t.chat_session_id
     WHERE s.task_id = @task_id AND s.status = 'pending' AND t.status = 'running'
+      AND cs.project_id::text IS NOT DISTINCT FROM NULLIF(t.context->>'project_id', '')
+      AND cs.squad_id IS NOT DISTINCT FROM t.squad_id
     ORDER BY s.created_at, s.message_id
     LIMIT 1 FOR UPDATE OF s SKIP LOCKED
 ), claimed AS (

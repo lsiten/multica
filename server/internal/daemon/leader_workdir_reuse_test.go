@@ -491,7 +491,7 @@ func writeChatManagedEnvProvenance(t *testing.T, workDir, workspaceID, chatSessi
 
 func emptyRepositoryScope(t *testing.T) string {
 	t.Helper()
-	scope, err := execenv.RepositoryScopeFingerprint(nil, nil)
+	scope, err := execenv.RepositoryScopeFingerprint(nil, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

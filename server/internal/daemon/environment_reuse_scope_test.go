@@ -78,3 +78,31 @@ func TestAutomationRunsReuseCodeOnlyWithinTheirWorkline(t *testing.T) {
 		t.Fatalf("automation worklines crossed: %+v %v", other, err)
 	}
 }
+
+func TestChatCoordinationDoesNotReuseFormerExecutionWorkdir(t *testing.T) {
+	d, _, cleanup := newLeaderReuseTestDaemon(t)
+	t.Cleanup(cleanup)
+	task := leaderReuseTestTask("code-chat")
+	task.IssueID, task.IsLeaderTask, task.ChatSessionID = "", false, "project-chat"
+	execution, err := d.runTask(t.Context(), task, "claude", 0, d.logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLifecycleFile(t, filepath.Join(execution.WorkDir, "code.txt"), "original code")
+
+	task.ID, task.PriorWorkDir = "coordination-chat", execution.WorkDir
+	task.Agent.CoordinatesChatWork = true
+	coordination, err := d.runTask(t.Context(), task, "claude", 0, d.logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sameDir(t, coordination.WorkDir, execution.WorkDir) {
+		t.Fatal("coordination reused the previous execution directory")
+	}
+
+	task.ID, task.PriorWorkDir = "coordination-followup", coordination.WorkDir
+	next, err := d.runTask(t.Context(), task, "claude", 0, d.logger)
+	if err != nil || !sameDir(t, next.WorkDir, coordination.WorkDir) {
+		t.Fatalf("matching coordination workline did not continue: %+v %v", next, err)
+	}
+}

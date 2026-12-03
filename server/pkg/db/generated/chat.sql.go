@@ -50,6 +50,8 @@ SET session_id = t.session_id,
 FROM agent_task_queue t
 WHERE t.id = $1
   AND t.chat_session_id = cs.id
+  AND cs.project_id::text IS NOT DISTINCT FROM NULLIF(t.context->>'project_id', '')
+  AND cs.squad_id IS NOT DISTINCT FROM t.squad_id
   AND t.status = 'cancelled'
   AND t.session_id IS NOT NULL
   AND t.runtime_id IS NOT NULL
@@ -174,6 +176,48 @@ func (q *Queries) ChatSessionHasUserMessage(ctx context.Context, chatSessionID p
 	return has_user_message, err
 }
 
+const chatSessionResumePointerMatchesScope = `-- name: ChatSessionResumePointerMatchesScope :one
+SELECT COALESCE((
+    SELECT $1::uuid::text IS NOT DISTINCT FROM NULLIF(t.context->>'project_id', '')
+       AND $2::uuid IS NOT DISTINCT FROM t.squad_id
+    FROM agent_task_queue t
+    WHERE t.chat_session_id = $3
+      AND t.context ? 'project_id'
+      AND t.runtime_id IS NOT DISTINCT FROM $4::uuid
+      AND (
+          ($5::text IS NOT NULL AND t.session_id = $5::text)
+          OR ($5::text IS NULL AND $6::text IS NOT NULL AND t.work_dir = $6::text)
+      )
+    ORDER BY t.created_at DESC, t.id DESC
+    LIMIT 1
+), TRUE)::boolean
+`
+
+type ChatSessionResumePointerMatchesScopeParams struct {
+	ProjectID     pgtype.UUID `json:"project_id"`
+	SquadID       pgtype.UUID `json:"squad_id"`
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+	RuntimeID     pgtype.UUID `json:"runtime_id"`
+	SessionID     pgtype.Text `json:"session_id"`
+	WorkDir       pgtype.Text `json:"work_dir"`
+}
+
+// Older builds could leave a pointer from a different project on the chat.
+// Keep legacy pointers without a recorded owner, but reject a proven mismatch.
+func (q *Queries) ChatSessionResumePointerMatchesScope(ctx context.Context, arg ChatSessionResumePointerMatchesScopeParams) (bool, error) {
+	row := q.db.QueryRow(ctx, chatSessionResumePointerMatchesScope,
+		arg.ProjectID,
+		arg.SquadID,
+		arg.ChatSessionID,
+		arg.RuntimeID,
+		arg.SessionID,
+		arg.WorkDir,
+	)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const clearChatMessageChannelMediaPending = `-- name: ClearChatMessageChannelMediaPending :exec
 UPDATE chat_message
 SET channel_media_pending_until = NULL
@@ -192,21 +236,24 @@ func (q *Queries) ClearChatMessageChannelMediaPending(ctx context.Context, arg C
 
 const clearChatSessionProjectByProject = `-- name: ClearChatSessionProjectByProject :exec
 UPDATE chat_session
-SET project_id = NULL,
-    selected_project_id = CASE WHEN selected_project_id = $1 THEN NULL ELSE selected_project_id END
-WHERE project_id = $1 AND workspace_id = $2
+SET project_id = CASE WHEN project_id = $1 THEN NULL ELSE project_id END,
+    selected_project_id = CASE WHEN selected_project_id = $1 THEN NULL ELSE selected_project_id END,
+    session_id = CASE WHEN project_id = $1 THEN NULL ELSE session_id END,
+    work_dir = CASE WHEN project_id = $1 THEN NULL ELSE work_dir END,
+    runtime_id = CASE WHEN project_id = $1 THEN NULL ELSE runtime_id END
+WHERE workspace_id = $2 AND (project_id = $1 OR selected_project_id = $1)
 `
 
 type ClearChatSessionProjectByProjectParams struct {
-	SelectedProjectID pgtype.UUID `json:"selected_project_id"`
-	WorkspaceID       pgtype.UUID `json:"workspace_id"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
 // Project references are intentionally soft (no database FK). Keep chat
 // history while removing the context selection when a project is deleted.
 // Do not touch updated_at: context cleanup is not chat activity.
 func (q *Queries) ClearChatSessionProjectByProject(ctx context.Context, arg ClearChatSessionProjectByProjectParams) error {
-	_, err := q.db.Exec(ctx, clearChatSessionProjectByProject, arg.SelectedProjectID, arg.WorkspaceID)
+	_, err := q.db.Exec(ctx, clearChatSessionProjectByProject, arg.ProjectID, arg.WorkspaceID)
 	return err
 }
 
@@ -1109,8 +1156,10 @@ WITH retired_sessions AS (
     SELECT DISTINCT r.retired_session_id AS session_id
     FROM agent_task_queue r
     WHERE r.chat_session_id = $1
-      AND r.context->>'project_id' IS NOT DISTINCT FROM (
-        SELECT project_id::text FROM chat_session WHERE id = $1
+      AND EXISTS (
+        SELECT 1 FROM chat_session cs WHERE cs.id = r.chat_session_id
+          AND cs.project_id::text IS NOT DISTINCT FROM NULLIF(r.context->>'project_id', '')
+          AND cs.squad_id IS NOT DISTINCT FROM r.squad_id
       )
       AND (
         $2::bigint IS NULL
@@ -1125,8 +1174,10 @@ WITH retired_sessions AS (
     SELECT MAX(t.completed_at) AS at
     FROM agent_task_queue t
     WHERE t.chat_session_id = $1
-      AND t.context->>'project_id' IS NOT DISTINCT FROM (
-        SELECT project_id::text FROM chat_session WHERE id = $1
+      AND EXISTS (
+        SELECT 1 FROM chat_session cs WHERE cs.id = t.chat_session_id
+          AND cs.project_id::text IS NOT DISTINCT FROM NULLIF(t.context->>'project_id', '')
+          AND cs.squad_id IS NOT DISTINCT FROM t.squad_id
       )
       AND (
         $2::bigint IS NULL
@@ -1145,8 +1196,10 @@ WITH retired_sessions AS (
         t.completed_at
     FROM agent_task_queue t
     WHERE t.chat_session_id = $1
-      AND t.context->>'project_id' IS NOT DISTINCT FROM (
-        SELECT project_id::text FROM chat_session WHERE id = $1
+      AND EXISTS (
+        SELECT 1 FROM chat_session cs WHERE cs.id = t.chat_session_id
+          AND cs.project_id::text IS NOT DISTINCT FROM NULLIF(t.context->>'project_id', '')
+          AND cs.squad_id IS NOT DISTINCT FROM t.squad_id
       )
       AND (
         $2::bigint IS NULL
@@ -4891,7 +4944,8 @@ WHERE chat_session.id = $4
       SELECT 1 FROM agent_task_queue
       WHERE agent_task_queue.id = $5
         AND context ? 'project_id'
-        AND chat_session.project_id IS NOT DISTINCT FROM NULLIF(context->>'project_id', '')::uuid
+        AND chat_session.project_id::text IS NOT DISTINCT FROM NULLIF(context->>'project_id', '')
+        AND chat_session.squad_id IS NOT DISTINCT FROM agent_task_queue.squad_id
     )
   )
 `

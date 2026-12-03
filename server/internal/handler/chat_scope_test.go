@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -31,7 +32,7 @@ func TestChatTaskExecutionScopeMatches(t *testing.T) {
 	tests[2].task.Context = []byte(`{"project_id":"00000000-0000-0000-0000-000000000001"}`)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := chatTaskExecutionScopeMatches(test.task, test.projectID, test.squadID); got != test.wantMatch {
+			if got := service.ChatTaskExecutionScopeMatches(test.task, db.ChatSession{ProjectID: test.projectID, SquadID: test.squadID}, false); got != test.wantMatch {
 				t.Fatalf("scope match = %v, want %v", got, test.wantMatch)
 			}
 		})

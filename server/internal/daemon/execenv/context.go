@@ -280,15 +280,14 @@ func (p ProjectResourceForEnv) MarshalJSON() ([]byte, error) {
 }
 
 // writeProjectResources writes .multica/project/resources.json into the
-// working directory when the task carries project context. The file is
-// always written when a project is attached (even with zero resources) so
-// agents can rely on its presence as a signal that a project exists.
+// task context when the run exposes execution resources. Execution runs
+// with an attached project get the file even when the resource list is empty.
 //
 // manifest, when non-nil, is populated with the .multica/project chain
 // of created directories and the resources.json file so CleanupSidecars
 // can undo them on local_directory teardown.
 func writeProjectResources(workDir string, ctx TaskContextForEnv, manifest *sidecarManifest) error {
-	if ctx.ProjectID == "" && len(ctx.ProjectResources) == 0 {
+	if !ctx.showsExecutionResources() || ctx.ProjectID == "" && len(ctx.ProjectResources) == 0 {
 		return nil
 	}
 	dir := filepath.Join(workDir, ".multica", "project")

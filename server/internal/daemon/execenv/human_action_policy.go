@@ -5,7 +5,7 @@ import "strings"
 func writeHumanActionPolicy(b *strings.Builder, issueRun bool) {
 	b.WriteString("## Requests for human action\n\n")
 	if issueRun {
-		b.WriteString("For an unfinished issue, report the exact next work after posting its final results and setting its final status, as the last write before ending the run: `multica issue next-step <issue> --body-file <JSON>`. Read the current issue revision and provide kind (needs_information/manual_action/awaiting_decision/review/continue/blocked), a concise summary, actor_type (member/agent/unknown), actor_id when known, missing fields and evidence. Manual actions and decisions must reference this run's formal human request_id. A completed run is not a completed issue. Never invent a reviewer or blocker from a title; use unknown when ownership is not established.\n\n")
+		b.WriteString("A completed run is not a completed issue. Record the handoff for unfinished work at the final workflow step.\n\n")
 	} else {
 		b.WriteString("This run is not bound to an issue. Deliver the handoff in this chat or run result; when authorized to manage issues, record remaining work in their comments. The structured issue handoff endpoint only accepts the authenticated issue run, so do not call it for issues merely mentioned or managed from this conversation. A rejected status or handoff write is a reporting error, not proof that product work is blocked.\n\n")
 	}

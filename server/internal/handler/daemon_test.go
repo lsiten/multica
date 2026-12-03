@@ -326,6 +326,43 @@ func TestClaimTaskByRuntime_ChatIntroGateClearsAfterUserReplies(t *testing.T) {
 	}
 }
 
+func TestClaimTaskByRuntime_ReportsChatCoordinationForBuiltinMika(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	for _, tc := range []struct {
+		name        string
+		displayName string
+		builtin     bool
+	}{
+		{name: "renamed built-in", displayName: "Coordinator", builtin: true},
+		{name: "regular agent named Mika", displayName: "Mika"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			runtimeID := createClaimReclaimRuntime(t, ctx, tc.name)
+			agentID, _ := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, tc.displayName)
+			if tc.builtin {
+				markAsMika(t, agentID)
+			}
+			sessionID := dbfx.ChatSession(t, agentID, testutil.Cols{"runtime_id": runtimeID})
+			taskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "chat_session_id": sessionID})
+			req := newOwnerDaemonRequest("POST", "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", nil)
+			req = withURLParam(req, "runtimeId", runtimeID)
+			var body struct {
+				Task *AgentTaskResponse `json:"task"`
+			}
+			testutil.Call(t, testHandler.ClaimTaskByRuntime, req).Want(http.StatusOK).JSON(&body)
+			if body.Task == nil || body.Task.ID != taskID || body.Task.Agent == nil {
+				t.Fatalf("claim did not return agent data for %s", taskID)
+			}
+			if got := body.Task.Agent.CoordinatesChatWork; got != tc.builtin {
+				t.Errorf("coordinates_chat_work = %v, want %v", got, tc.builtin)
+			}
+		})
+	}
+}
+
 func TestClaimTaskByRuntime_ReclaimsStaleDispatchedTask(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")

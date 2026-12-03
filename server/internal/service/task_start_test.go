@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -16,8 +17,17 @@ type startReplayDB struct {
 }
 
 func (m *startReplayDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	m.calls++
-	return &mockRow{err: m.startErr}
+	switch {
+	case strings.HasPrefix(sql, "-- name: LockChatSessionForTask "):
+		return &mockRow{err: pgx.ErrNoRows} // non-chat task
+	case strings.HasPrefix(sql, "-- name: LockTaskForExecution "):
+		return &mockRow{task: &db.AgentTaskQueue{Status: "dispatched"}}
+	case strings.HasPrefix(sql, "-- name: StartAgentTaskWithSupplement "):
+		m.calls++
+		return &mockRow{err: m.startErr}
+	default:
+		return &mockRow{err: errors.New("unexpected start query")}
+	}
 }
 
 func TestStartTaskLegacyDoesNotAcknowledgeReplayOrDatabaseFailure(t *testing.T) {
@@ -26,7 +36,7 @@ func TestStartTaskLegacyDoesNotAcknowledgeReplayOrDatabaseFailure(t *testing.T) 
 		svc := &TaskService{Queries: db.New(store)}
 		got, err := svc.StartTask(context.Background(), testUUID(1))
 		if got != nil || !errors.Is(err, want) || store.calls != 1 {
-			t.Fatalf("legacy start: task=%v err=%v queries=%d", got, err, store.calls)
+			t.Fatalf("legacy start: task=%v err=%v transition attempts=%d", got, err, store.calls)
 		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -302,6 +303,11 @@ func TestDeleteProject_ClearsChatSessionContext(t *testing.T) {
 	projectID := createChatProjectTestProject(t, testWorkspaceID, "Deleted chat project", "")
 	agentID := createHandlerTestAgent(t, "DeletedChatProjectAgent", []byte("[]"))
 	sessionID := createChatSessionWithProjectForTest(t, agentID, projectID)
+	runtimeID := handlerTestRuntimeID(t)
+	dbfx.Exec(t, `UPDATE chat_session SET session_id='deleted-project-session', work_dir='/deleted-project', runtime_id=$2 WHERE id=$1`, sessionID, runtimeID)
+	activeProject := createChatProjectTestProject(t, testWorkspaceID, "Other active chat project", "")
+	otherSession := createChatSessionWithProjectForTest(t, agentID, activeProject)
+	dbfx.Exec(t, `UPDATE chat_session SET selected_project_id=$2, session_id='active-session', work_dir='/active', runtime_id=$3 WHERE id=$1`, otherSession, projectID, runtimeID)
 
 	w := httptest.NewRecorder()
 	req := withURLParam(
@@ -314,14 +320,19 @@ func TestDeleteProject_ClearsChatSessionContext(t *testing.T) {
 		t.Fatalf("DeleteProject: expected 204, got %d: %s", w.Code, w.Body.String())
 	}
 
-	var storedProjectID *string
-	if err := testPool.QueryRow(context.Background(), `
-		SELECT project_id::text FROM chat_session WHERE id = $1
-	`, sessionID).Scan(&storedProjectID); err != nil {
-		t.Fatalf("load chat session after project delete: %v", err)
+	row, err := testHandler.Queries.GetChatSession(t.Context(), parseUUID(sessionID))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if storedProjectID != nil {
-		t.Fatalf("project_id = %v after project delete, want null", storedProjectID)
+	if row.ProjectID.Valid || row.SelectedProjectID.Valid || row.SessionID.Valid || row.WorkDir.Valid || row.RuntimeID.Valid {
+		t.Fatal("deleting the bound project left stale chat context or execution pointers")
+	}
+	other, err := testHandler.Queries.GetChatSession(t.Context(), parseUUID(otherSession))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.SelectedProjectID.Valid || uuidToString(other.ProjectID) != activeProject || other.SessionID.String != "active-session" || other.WorkDir.String != "/active" || uuidToString(other.RuntimeID) != runtimeID {
+		t.Fatal("deleting the selected project changed another project's execution context")
 	}
 }
 
@@ -415,5 +426,99 @@ func TestClaimTaskByRuntime_ChatProjectContext(t *testing.T) {
 	}
 	if len(response.Task.Repos) != 1 || response.Task.Repos[0].URL != projectRepoURL || response.Task.Repos[0].Ref != projectRepoRef {
 		t.Fatalf("repos = %+v, want project repo only", response.Task.Repos)
+	}
+}
+
+func TestClaimChatTaskDoesNotInheritProjectAfterSwitch(t *testing.T) {
+	setHandlerTestWorkspaceRepos(t, []map[string]string{{"url": "https://example.invalid/workspace.git"}})
+	oldProject := createChatProjectTestProject(t, testWorkspaceID, "Original project", "Original project context")
+	newProject := createChatProjectTestProject(t, testWorkspaceID, "Replacement project", "Replacement project context")
+
+	for _, tc := range []struct {
+		name     string
+		snapshot any
+	}{
+		{"from another project", oldProject},
+		{"from an unbound chat", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := createHandlerTestAgent(t, "Chat project switch", []byte("[]"))
+			runtime := handlerTestRuntimeID(t)
+			session := createChatSessionWithProjectForTest(t, agent, newProject)
+			dbfx.Exec(t, `UPDATE agent_runtime SET status = 'online', last_seen_at = now() WHERE id = $1`, runtime)
+			dbfx.Exec(t, `UPDATE chat_session SET session_id = 'replacement-session', work_dir = '/replacement/workdir' WHERE id = $1`, session)
+			dbfx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content) VALUES ($1, 'user', 'Check the release')`, session)
+			t.Cleanup(func() {
+				testPool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id = $1`, session)
+			})
+			var taskID string
+			dbfx.QueryRow(t, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority, chat_session_id, context)
+				VALUES ($1, $2, 'queued', 1000, $3, jsonb_build_object('project_id', $4::text))
+				RETURNING id`, agent, runtime, session, tc.snapshot).Scan(&taskID)
+			t.Cleanup(func() {
+				testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+			})
+
+			w := httptest.NewRecorder()
+			req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+runtime+"/claim", nil), "runtimeId", runtime)
+			testHandler.ClaimTaskByRuntime(w, req)
+			var response struct {
+				Task *AgentTaskResponse `json:"task"`
+			}
+			if w.Code != http.StatusOK || json.NewDecoder(w.Body).Decode(&response) != nil || response.Task != nil {
+				t.Fatalf("stale task was not rejected: status=%d task=%+v", w.Code, response.Task)
+			}
+			var status string
+			dbfx.QueryRow(t, `SELECT status FROM agent_task_queue WHERE id = $1`, taskID).Scan(&status)
+			if status != "failed" {
+				t.Fatalf("stale task status = %s, want failed", status)
+			}
+		})
+	}
+}
+
+func TestStartChatTaskRejectsProjectSwitchAfterClaim(t *testing.T) {
+	oldProject := createChatProjectTestProject(t, testWorkspaceID, "Project at claim", "")
+	newProject := createChatProjectTestProject(t, testWorkspaceID, "Project after claim", "")
+	for _, tc := range []struct {
+		name   string
+		status string
+		legacy bool
+	}{
+		{"current daemon", "dispatched", false},
+		{"legacy daemon", "dispatched", true},
+		{"waiting for local directory", "waiting_local_directory", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := createHandlerTestAgent(t, "Chat start project switch", []byte("[]"))
+			runtime := handlerTestRuntimeID(t)
+			session := createChatSessionWithProjectForTest(t, agent, oldProject)
+			var taskID string
+			var generation time.Time
+			dbfx.QueryRow(t, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, chat_session_id, context, dispatched_at)
+				VALUES ($1, $2, $3, $4, jsonb_build_object('project_id', $5::text), now())
+				RETURNING id, dispatched_at`, agent, runtime, tc.status, session, oldProject).Scan(&taskID, &generation)
+			t.Cleanup(func() {
+				testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+			})
+			dbfx.Exec(t, `UPDATE chat_session SET project_id = $2 WHERE id = $1`, session, newProject)
+
+			var body any
+			if !tc.legacy {
+				body = map[string]string{"runtime_id": runtime, "dispatched_at": generation.Format(time.RFC3339Nano)}
+			}
+			req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/tasks/"+taskID+"/start", body), "taskId", taskID)
+			w := httptest.NewRecorder()
+			testHandler.StartTask(w, req)
+			if w.Code != http.StatusConflict {
+				t.Fatalf("stale start returned %d: %s", w.Code, w.Body.String())
+			}
+			var status string
+			var started bool
+			dbfx.QueryRow(t, `SELECT status, started_at IS NOT NULL FROM agent_task_queue WHERE id = $1`, taskID).Scan(&status, &started)
+			if status != "failed" || started {
+				t.Fatalf("task after rejected start = %s, started=%v", status, started)
+			}
+		})
 	}
 }

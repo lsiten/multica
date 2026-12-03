@@ -27,9 +27,6 @@ func ProtectSharedLocalDirectory(parent context.Context, path string) (func() er
 // the shared checkout's native instruction files.
 func InjectIsolatedRuntimeConfig(contextDir, provider string, ctx TaskContextForEnv) (string, error) {
 	brief, err := InjectRuntimeConfig(contextDir, provider, ctx)
-	if err != nil {
-		return "", err
-	}
 	skills := skillsDirPath(contextDir, provider)
 	switch provider {
 	case "codex":
@@ -39,6 +36,12 @@ func InjectIsolatedRuntimeConfig(contextDir, provider string, ctx TaskContextFor
 	case "qwenpaw":
 		skills = filepath.Join(filepath.Dir(contextDir), "qwenpaw-workspace", "skills")
 	}
-	brief += fmt.Sprintf("\n## Task context locations\n\nThis run's context files are under %q. Read project resources at %q. Load bound skills from %q by opening each skill's SKILL.md; these per-run skills may not be auto-discovered from the shared code directory. Keep these paths separate from the code working directory.\n", contextDir, filepath.Join(contextDir, ".multica", "project", "resources.json"), skills)
-	return brief, nil
+	brief += fmt.Sprintf("\n## Task context locations\n\nThis run's context files are under %q, separate from the code working directory.\n", contextDir)
+	if ctx.showsExecutionResources() && (ctx.ProjectID != "" || len(ctx.ProjectResources) > 0) {
+		brief += fmt.Sprintf("Read project resources at %q when needed.\n", filepath.Join(contextDir, ".multica", "project", "resources.json"))
+	}
+	if len(ctx.AgentSkills) > 0 {
+		brief += fmt.Sprintf("Per-run skills may not be discovered from the shared code directory. Open SKILL.md under %q only for the skill the member selected or one whose description matches this task. Read its supporting files as needed.\n", skills)
+	}
+	return brief, err
 }

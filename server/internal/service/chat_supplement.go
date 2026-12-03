@@ -23,6 +23,18 @@ func requeueChatTaskSupplements(ctx context.Context, q *db.Queries, task db.Agen
 	if err != nil {
 		return nil, fmt.Errorf("lock undelivered chat supplements: %w", err)
 	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	session, err := q.GetChatSession(ctx, task.ChatSessionID)
+	if err != nil {
+		return nil, fmt.Errorf("load chat scope for undelivered supplements: %w", err)
+	}
+	if !ChatTaskExecutionScopeMatches(task, session, false) {
+		// The messages stay in the transcript, but must not be run under a
+		// different project or squad through the ordinary fallback queue.
+		return nil, q.WithdrawChatTaskSupplementsByTasks(ctx, []pgtype.UUID{task.ID})
+	}
 	if waitForDelivery {
 		for _, row := range rows {
 			if row.Status == "delivering" {

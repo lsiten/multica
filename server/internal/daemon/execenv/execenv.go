@@ -171,6 +171,7 @@ type TaskContextForEnv struct {
 	AgentID                       string // unique ID of the dispatched agent
 	AgentName                     string
 	AgentInstructions             string // agent identity/persona instructions, injected into CLAUDE.md
+	CoordinatesChatWork           bool   // the server assigns implementation to issue runs for this agent's chat
 	AgentSkills                   []SkillContextForEnv
 	DisabledRuntimeSkills         []RuntimeSkillRefForEnv
 	Repos                         []RepoContextForEnv     // workspace repos available for checkout
@@ -179,6 +180,7 @@ type TaskContextForEnv struct {
 	ProjectTitle                  string                  // human-readable project title
 	ProjectDescription            string                  // durable project-level context, rendered into the brief's Project Context section
 	ProjectArchived               bool                    // project is archived; rendered as a note in the Project Context section
+	ProjectUnavailable            bool                    // a bound project could not be resolved for this run
 	ProjectResources              []ProjectResourceForEnv // resources attached to the project
 	ChatSessionID                 string                  // non-empty for chat tasks
 	DocID                         string                  // non-empty for doc discussion tasks (MUL-9933)

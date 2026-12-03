@@ -3,6 +3,10 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -88,6 +92,21 @@ func TestClaimTaskByRuntime_ChatRolloutMissingDisclosesGap(t *testing.T) {
 	probe := claimOneTaskForRuntime(t, runtimeID, "chat-gap-claim-test")
 	if !probe.Task.PriorSessionResumeUnavailable {
 		t.Fatalf("expected chat claim to disclose the continuity gap; response task=%+v", *probe.Task)
+	}
+}
+
+func TestChatRolloutGapDoesNotFollowProjectSwitch(t *testing.T) {
+	agent, runtime, _ := createRuntimeGuardAgent(t, t.Context())
+	oldProject := createChatProjectTestProject(t, testWorkspaceID, "Previous rollout project", "")
+	session := dbfx.ChatSession(t, agent)
+	old := dbfx.Task(t, agent, testutil.Cols{
+		"runtime_id": runtime, "chat_session_id": session, "status": "completed",
+		"started_at": testutil.Raw("now()"), "completed_at": testutil.Raw("now()"), "session_rollout_missing": true,
+	})
+	dbfx.Exec(t, `UPDATE agent_task_queue SET context=jsonb_build_object('project_id',$2::text) WHERE id=$1`, old, oldProject)
+	_, err := testHandler.Queries.GetLatestChatTaskRolloutMissing(t.Context(), db.GetLatestChatTaskRolloutMissingParams{ChatSessionID: parseUUID(session)})
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("an old-project rollout affected the new scope: %v", err)
 	}
 }
 

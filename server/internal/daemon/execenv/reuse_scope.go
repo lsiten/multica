@@ -13,8 +13,12 @@ import (
 // RepositoryScopeFingerprint excludes presentation text and normalizes order
 // and JSON formatting. Repository refs and resource configuration remain part
 // of the identity, so another checkout cannot inherit a prior working tree.
-func RepositoryScopeFingerprint(repos []RepoContextForEnv, resources []ProjectResourceForEnv) (string, error) {
+func RepositoryScopeFingerprint(repos []RepoContextForEnv, resources []ProjectResourceForEnv, neutralWorkdir bool) (string, error) {
 	items := make([]string, 0, len(repos)+len(resources))
+	if neutralWorkdir {
+		// Avoid reopening an environment created before this run was restricted.
+		items = append(items, "neutral-workdir")
+	}
 	for _, repo := range repos {
 		data, err := json.Marshal(struct{ URL, Ref string }{strings.TrimSpace(repo.URL), strings.TrimSpace(repo.Ref)})
 		if err != nil {

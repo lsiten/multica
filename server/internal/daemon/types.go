@@ -178,7 +178,8 @@ type Task struct {
 	GroupCollaborationPhase       string                       `json:"group_collaboration_phase,omitempty"`
 	GroupCollaborationLeadPlan    string                       `json:"group_collaboration_lead_plan,omitempty"`
 	GroupCollaborationReports     string                       `json:"group_collaboration_reports,omitempty"`
-	ProjectArchived               bool                         `json:"project_archived,omitempty"`        // project is archived; the brief says so
+	ProjectArchived               bool                         `json:"project_archived,omitempty"` // project is archived; the brief says so
+	ProjectUnavailable            bool                         `json:"project_unavailable,omitempty"`
 	DocsEnabled                   bool                         `json:"docs_enabled,omitempty"`            // the server's docs_v1 flag. Absent on servers predating it, which reads as false: the brief leaves out the `multica doc` and mention://doc lines
 	ChatSkillMessage              *string                      `json:"chat_skill_message,omitempty"`      // verified member-authored input only; excludes system kickoff and agent messages
 	ChatResumeMessage             *string                      `json:"chat_resume_message,omitempty"`     // input excluding guidance already in PriorSessionID
@@ -269,6 +270,7 @@ type AgentData struct {
 	ID                    string                     `json:"id"`
 	Name                  string                     `json:"name"`
 	Instructions          string                     `json:"instructions"`
+	CoordinatesChatWork   bool                       `json:"coordinates_chat_work,omitempty"`
 	Skills                []SkillData                `json:"skills,omitempty"`
 	SkillRefs             []SkillRefData             `json:"skill_refs,omitempty"`
 	CustomEnv             map[string]string          `json:"custom_env,omitempty"`
@@ -418,4 +420,8 @@ type PluginHookTool struct {
 	Name           string          `json:"name"`
 	Description    string          `json:"description"`
 	InputSchema    json.RawMessage `json:"input_schema,omitempty"`
+}
+
+func (task Task) coordinatesChatWork() bool {
+	return task.ChatSessionID != "" && task.Agent != nil && task.Agent.CoordinatesChatWork
 }

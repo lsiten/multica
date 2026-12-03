@@ -2436,7 +2436,7 @@ func TestIsolatedPrepareCarriesTheStateFinalizeNeeds(t *testing.T) {
 	wt := first.LocalWorktree
 	expectedOwner := testBranchOwner
 	var err error
-	expectedOwner.RepositoryScope, err = RepositoryScopeFingerprint(nil, nil)
+	expectedOwner.RepositoryScope, err = RepositoryScopeFingerprint(nil, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -60,6 +60,9 @@ func TestHumanRequestQuickCreateCaptureTransfer(t *testing.T) {
 	if failure != nil || len(claim.QuickCreateSourceContext) == 0 || claim.HumanResponsePrompt == "" {
 		t.Fatalf("captured continuation could not claim its source and decision: failure=%+v claim=%+v", failure, claim)
 	}
+	if claim.QuickCreatePrompt != "create from captured comment" {
+		t.Fatalf("the verified response must travel separately from the original quick-create input")
+	}
 }
 
 func TestHumanRequestRevisedRequestInbox(t *testing.T) {

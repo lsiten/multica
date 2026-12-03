@@ -10,6 +10,9 @@ import (
 
 func TestTraecliBriefLoadsSkillsFromFiles(t *testing.T) {
 	t.Parallel()
+	platform := platformSkillFixture()
+	const tailDomain = "manage custom theme packs"
+	platform.Description = strings.Repeat("domain, ", 31) + tailDomain
 	for _, kind := range []TaskContextForEnv{
 		{IssueID: "issue-1"},
 		{ChatSessionID: "chat-1"},
@@ -18,7 +21,7 @@ func TestTraecliBriefLoadsSkillsFromFiles(t *testing.T) {
 	} {
 		kind.AgentSkills = []SkillContextForEnv{
 			{Name: "Review Helper", Description: "Use when reviewing code.", Content: "Private review instructions."},
-			platformSkillFixture(),
+			platform,
 		}
 		brief := buildMetaSkillContent("traecli", kind)
 		for _, want := range []string{
@@ -29,6 +32,7 @@ func TestTraecliBriefLoadsSkillsFromFiles(t *testing.T) {
 			"- **review-helper** — Use when reviewing code. (file: `.traecli/skills/review-helper/SKILL.md`)",
 			"read `.traecli/skills/multica-platform/SKILL.md` and open the reference(s)",
 			"for the domains your task touches",
+			tailDomain + " (file: `.traecli/skills/multica-platform/SKILL.md`)",
 		} {
 			if !strings.Contains(brief, want) {
 				t.Errorf("%v brief missing %q", classifyTask(kind), want)

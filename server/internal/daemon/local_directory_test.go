@@ -925,6 +925,12 @@ func TestChatTaskSkipsPathMutexButKeepsAssignment(t *testing.T) {
 	worker := Task{ID: "worker-task", IssueID: "issue-1", ProjectResources: resources}
 	chat := Task{ID: "chat-task", ChatSessionID: "sess-1", ProjectResources: resources}
 
+	coordinator := chat
+	coordinator.Agent = &AgentData{CoordinatesChatWork: true}
+	if assignment, err := localDirectoryAssignmentForTask(coordinator, daemonID); err != nil || assignment != nil {
+		t.Fatalf("coordinating chat must run outside project code: %v, %v", assignment, err)
+	}
+
 	// Property 1: the chat task still binds to the user's directory.
 	chatAssignment, err := localDirectoryAssignmentForTask(chat, daemonID)
 	if err != nil {

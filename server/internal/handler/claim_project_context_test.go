@@ -93,13 +93,14 @@ type claimProjectFields struct {
 	ProjectTitle       string                `json:"project_title"`
 	ProjectDescription string                `json:"project_description"`
 	ProjectResources   []ProjectResourceData `json:"project_resources"`
+	ProjectUnavailable bool                  `json:"project_unavailable"`
 }
 
-// An issue whose project_id points at another workspace's project must degrade
-// to workspace context. Before MUL-6547 the issue branch used GetProject, which
+// An issue whose project_id points at another workspace must keep its project
+// unavailable without selecting a replacement repository. Before MUL-6547 the issue branch used GetProject, which
 // has no workspace predicate, so the foreign project's title, description,
 // repository URL and local path were all serialized into the claim.
-func TestClaimTask_IssueProjectInForeignWorkspace_DegradesToWorkspaceRepos(t *testing.T) {
+func TestClaimTask_IssueProjectInForeignWorkspace_DoesNotSubstituteRepos(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
@@ -146,8 +147,8 @@ func TestClaimTask_IssueProjectInForeignWorkspace_DegradesToWorkspaceRepos(t *te
 	if len(resp.Task.ProjectResources) != 0 {
 		t.Errorf("project_resources = %+v, want none", resp.Task.ProjectResources)
 	}
-	if len(resp.Task.Repos) != 1 || resp.Task.Repos[0].URL != localFallbackRepoURL {
-		t.Fatalf("repos = %+v, want only the local workspace fallback", resp.Task.Repos)
+	if !resp.Task.ProjectUnavailable || len(resp.Task.Repos) != 0 {
+		t.Fatalf("unavailable project = %v, repos = %+v", resp.Task.ProjectUnavailable, resp.Task.Repos)
 	}
 }
 
@@ -155,7 +156,7 @@ func TestClaimTask_IssueProjectInForeignWorkspace_DegradesToWorkspaceRepos(t *te
 // rather than an issue row, and used the same unscoped GetProject. It needs its
 // own assertion: a requester who edits the stored project_id must not be able to
 // pull another tenant's resources into the claim.
-func TestClaimTask_QuickCreateProjectInForeignWorkspace_DegradesToWorkspaceRepos(t *testing.T) {
+func TestClaimTask_QuickCreateProjectInForeignWorkspace_RejectsUnavailableSelection(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
@@ -183,24 +184,31 @@ func TestClaimTask_QuickCreateProjectInForeignWorkspace_DegradesToWorkspaceRepos
 		testWorkspaceID, daemonID)
 	req = withURLParam(req, "runtimeId", runtimeID)
 	w := testutil.Call(t, testHandler.ClaimTaskByRuntime, req).Want(http.StatusOK)
-
-	var resp struct {
+	assertNoForeignContext(t, w.Text(), foreignProjectID, localFallbackRepoURL)
+	var claim struct {
 		Task *claimProjectFields `json:"task"`
 	}
-	w.JSON(&resp)
-	if resp.Task == nil {
-		t.Fatal("expected task in response")
+	w.JSON(&claim)
+	if claim.Task != nil {
+		t.Fatalf("unavailable project must never be dispatched: %+v", claim.Task)
 	}
-	assertNoForeignContext(t, w.Text(), foreignProjectID)
+	var status string
+	dbfx.QueryRow(t, "SELECT status FROM agent_task_queue WHERE agent_id = $1", agentID).Scan(&status)
+	if status != "failed" {
+		t.Fatalf("quick-create status = %q, want failed without an alternate project", status)
+	}
+}
 
-	if resp.Task.ProjectID != "" {
-		t.Errorf("quick-create project_id = %q, want empty for an out-of-workspace project", resp.Task.ProjectID)
+func TestArchivedProjectClaimDoesNotInheritWorkspaceRepos(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
 	}
-	if len(resp.Task.ProjectResources) != 0 {
-		t.Errorf("quick-create project_resources = %+v, want none", resp.Task.ProjectResources)
-	}
-	if len(resp.Task.Repos) != 1 || resp.Task.Repos[0].URL != localFallbackRepoURL {
-		t.Fatalf("quick-create repos = %+v, want only the local workspace fallback", resp.Task.Repos)
+	setHandlerTestWorkspaceRepos(t, []map[string]string{{"url": localFallbackRepoURL}})
+	projectID := dbfx.Project(t, "Archived work")
+	dbfx.Exec(t, "UPDATE project SET archived_at = now() WHERE id = $1", projectID)
+	claim, err := testHandler.resolveClaimProjectContext(context.Background(), parseUUID(projectID), parseUUID(testWorkspaceID))
+	if err != nil || !claim.Archived || claim.ProjectID != projectID || len(claim.Repos) != 0 {
+		t.Fatalf("archived project claim = %+v, error = %v", claim, err)
 	}
 }
 

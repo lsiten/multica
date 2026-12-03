@@ -78,9 +78,12 @@ RETURNING *;
 -- history while removing the context selection when a project is deleted.
 -- Do not touch updated_at: context cleanup is not chat activity.
 UPDATE chat_session
-SET project_id = NULL,
-    selected_project_id = CASE WHEN selected_project_id = $1 THEN NULL ELSE selected_project_id END
-WHERE project_id = $1 AND workspace_id = $2;
+SET project_id = CASE WHEN project_id = $1 THEN NULL ELSE project_id END,
+    selected_project_id = CASE WHEN selected_project_id = $1 THEN NULL ELSE selected_project_id END,
+    session_id = CASE WHEN project_id = $1 THEN NULL ELSE session_id END,
+    work_dir = CASE WHEN project_id = $1 THEN NULL ELSE work_dir END,
+    runtime_id = CASE WHEN project_id = $1 THEN NULL ELSE runtime_id END
+WHERE workspace_id = $2 AND (project_id = $1 OR selected_project_id = $1);
 
 -- name: UpdateChatSessionSelectedProject :one
 UPDATE chat_session
@@ -92,6 +95,24 @@ RETURNING *;
 -- name: GetChatSession :one
 SELECT * FROM chat_session
 WHERE id = $1;
+
+-- name: ChatSessionResumePointerMatchesScope :one
+-- Older builds could leave a pointer from a different project on the chat.
+-- Keep legacy pointers without a recorded owner, but reject a proven mismatch.
+SELECT COALESCE((
+    SELECT sqlc.narg(project_id)::uuid::text IS NOT DISTINCT FROM NULLIF(t.context->>'project_id', '')
+       AND sqlc.narg(squad_id)::uuid IS NOT DISTINCT FROM t.squad_id
+    FROM agent_task_queue t
+    WHERE t.chat_session_id = sqlc.arg(chat_session_id)
+      AND t.context ? 'project_id'
+      AND t.runtime_id IS NOT DISTINCT FROM sqlc.narg(runtime_id)::uuid
+      AND (
+          (sqlc.narg(session_id)::text IS NOT NULL AND t.session_id = sqlc.narg(session_id)::text)
+          OR (sqlc.narg(session_id)::text IS NULL AND sqlc.narg(work_dir)::text IS NOT NULL AND t.work_dir = sqlc.narg(work_dir)::text)
+      )
+    ORDER BY t.created_at DESC, t.id DESC
+    LIMIT 1
+), TRUE)::boolean;
 
 -- name: GetChatSessionInWorkspace :one
 SELECT * FROM chat_session
@@ -377,7 +398,8 @@ WHERE chat_session.id = sqlc.arg('id')
       SELECT 1 FROM agent_task_queue
       WHERE agent_task_queue.id = sqlc.narg('task_id')
         AND context ? 'project_id'
-        AND chat_session.project_id IS NOT DISTINCT FROM NULLIF(context->>'project_id', '')::uuid
+        AND chat_session.project_id::text IS NOT DISTINCT FROM NULLIF(context->>'project_id', '')
+        AND chat_session.squad_id IS NOT DISTINCT FROM agent_task_queue.squad_id
     )
   );
 
@@ -442,6 +464,8 @@ SET session_id = t.session_id,
 FROM agent_task_queue t
 WHERE t.id = sqlc.arg('task_id')
   AND t.chat_session_id = cs.id
+  AND cs.project_id::text IS NOT DISTINCT FROM NULLIF(t.context->>'project_id', '')
+  AND cs.squad_id IS NOT DISTINCT FROM t.squad_id
   AND t.status = 'cancelled'
   AND t.session_id IS NOT NULL
   AND t.runtime_id IS NOT NULL
@@ -1625,8 +1649,10 @@ WITH retired_sessions AS (
     SELECT DISTINCT r.retired_session_id AS session_id
     FROM agent_task_queue r
     WHERE r.chat_session_id = sqlc.arg('chat_session_id')
-      AND r.context->>'project_id' IS NOT DISTINCT FROM (
-        SELECT project_id::text FROM chat_session WHERE id = sqlc.arg('chat_session_id')
+      AND EXISTS (
+        SELECT 1 FROM chat_session cs WHERE cs.id = r.chat_session_id
+          AND cs.project_id::text IS NOT DISTINCT FROM NULLIF(r.context->>'project_id', '')
+          AND cs.squad_id IS NOT DISTINCT FROM r.squad_id
       )
       AND (
         sqlc.narg('channel_context_revision')::bigint IS NULL
@@ -1641,8 +1667,10 @@ WITH retired_sessions AS (
     SELECT MAX(t.completed_at) AS at
     FROM agent_task_queue t
     WHERE t.chat_session_id = sqlc.arg('chat_session_id')
-      AND t.context->>'project_id' IS NOT DISTINCT FROM (
-        SELECT project_id::text FROM chat_session WHERE id = sqlc.arg('chat_session_id')
+      AND EXISTS (
+        SELECT 1 FROM chat_session cs WHERE cs.id = t.chat_session_id
+          AND cs.project_id::text IS NOT DISTINCT FROM NULLIF(t.context->>'project_id', '')
+          AND cs.squad_id IS NOT DISTINCT FROM t.squad_id
       )
       AND (
         sqlc.narg('channel_context_revision')::bigint IS NULL
@@ -1661,8 +1689,10 @@ WITH retired_sessions AS (
         t.completed_at
     FROM agent_task_queue t
     WHERE t.chat_session_id = sqlc.arg('chat_session_id')
-      AND t.context->>'project_id' IS NOT DISTINCT FROM (
-        SELECT project_id::text FROM chat_session WHERE id = sqlc.arg('chat_session_id')
+      AND EXISTS (
+        SELECT 1 FROM chat_session cs WHERE cs.id = t.chat_session_id
+          AND cs.project_id::text IS NOT DISTINCT FROM NULLIF(t.context->>'project_id', '')
+          AND cs.squad_id IS NOT DISTINCT FROM t.squad_id
       )
       AND (
         sqlc.narg('channel_context_revision')::bigint IS NULL

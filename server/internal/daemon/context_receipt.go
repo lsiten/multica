@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
@@ -138,6 +139,7 @@ type contextReceiptInput struct {
 	Prompt         string
 	RuntimeBrief   string
 	InlineBrief    bool
+	BriefInPrompt  bool
 	BriefWritten   bool
 	ResumedSession bool
 	FreshRetry     bool
@@ -150,12 +152,17 @@ type contextReceiptInput struct {
 }
 
 func buildContextReceipt(in contextReceiptInput) ContextReceipt {
+	taskPrompt := in.Prompt
+	var briefInPrompt bool
+	if in.BriefInPrompt && in.RuntimeBrief != "" {
+		taskPrompt, briefInPrompt = strings.CutPrefix(in.Prompt, runtimeBriefPrefix(in.RuntimeBrief))
+	}
 	r := ContextReceipt{
 		SchemaVersion:  ContextReceiptSchemaVersion,
 		Runtime:        in.Provider,
 		RuntimeVersion: in.RuntimeVersion,
 		Model:          in.Model,
-		PromptBytes:    len(in.Prompt),
+		PromptBytes:    len(taskPrompt),
 		BriefBytes:     len(in.RuntimeBrief),
 		ResumedSession: in.ResumedSession,
 		FreshRetry:     in.FreshRetry,
@@ -176,7 +183,7 @@ func buildContextReceipt(in contextReceiptInput) ContextReceipt {
 		SHA256: receiptHash(in.RuntimeBrief),
 	}
 	switch {
-	case in.InlineBrief:
+	case briefInPrompt || in.InlineBrief && in.RuntimeBrief != "":
 		// Inline wins over the file: providerNeedsInlineSystemPrompt exists
 		// because these runtimes do not read the file the daemon also writes.
 		brief.Delivery, brief.Load = ReceiptDeliveryInline, ReceiptLoadDelivered
@@ -223,8 +230,8 @@ func buildContextReceipt(in contextReceiptInput) ContextReceipt {
 
 	r.Sources = append(r.Sources, ContextReceiptSource{
 		Kind:     ReceiptKindTaskPrompt,
-		Bytes:    len(in.Prompt),
-		SHA256:   receiptHash(in.Prompt),
+		Bytes:    len(taskPrompt),
+		SHA256:   receiptHash(taskPrompt),
 		Delivery: ReceiptDeliveryPrompt,
 		Load:     ReceiptLoadDelivered,
 	})

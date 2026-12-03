@@ -19,7 +19,7 @@ func repositoryScopeForTask(task Task) (string, error) {
 		}
 		return task.physicalRepositoryScope, nil
 	}
-	return execenv.RepositoryScopeFingerprint(convertReposForEnv(task.Repos), convertProjectResourcesForEnv(task.ProjectResources))
+	return execenv.RepositoryScopeFingerprint(convertReposForEnv(task.Repos), convertProjectResourcesForEnv(task.ProjectResources), task.ProjectUnavailable || task.coordinatesChatWork())
 }
 
 func managedScopeForTask(task Task) (execenv.ManagedEnvProvenance, error) {

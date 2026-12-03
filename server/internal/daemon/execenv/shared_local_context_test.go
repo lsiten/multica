@@ -10,7 +10,7 @@ import (
 func TestIsolatedLocalContextsDoNotOverwriteSharedInstructionsOrSkills(t *testing.T) {
 	code := t.TempDir()
 	writeFile(t, filepath.Join(code, "CLAUDE.md"), "user instructions\n")
-	params := PrepareParams{WorkspacesRoot: t.TempDir(), WorkspaceID: "workspace", TaskID: turnOneTask, Provider: "claude", LocalWorkDir: code, IsolateLocalContext: true, Task: TaskContextForEnv{AgentID: "first", IssueID: "first-issue", AgentSkills: []SkillContextForEnv{{Name: "Task skill", Content: "first skill"}}}}
+	params := PrepareParams{WorkspacesRoot: t.TempDir(), WorkspaceID: "workspace", TaskID: turnOneTask, Provider: "claude", LocalWorkDir: code, IsolateLocalContext: true, Task: TaskContextForEnv{AgentID: "first", IssueID: "first-issue", ProjectID: "project", AgentSkills: []SkillContextForEnv{{Name: "Task skill", Content: "first skill"}}}}
 	first, err := Prepare(params, worktreeTestLogger())
 	if err != nil {
 		t.Fatal(err)
@@ -18,6 +18,9 @@ func TestIsolatedLocalContextsDoNotOverwriteSharedInstructionsOrSkills(t *testin
 	brief, err := InjectIsolatedRuntimeConfig(first.ContextDir, params.Provider, params.Task)
 	if err != nil || !strings.Contains(brief, first.ContextDir) || !strings.Contains(brief, filepath.Join(first.ContextDir, ".multica", "project", "resources.json")) {
 		t.Fatalf("isolated context is not discoverable: %s %v", brief, err)
+	}
+	if !strings.Contains(brief, "only for the skill the member selected or one whose description matches this task") {
+		t.Fatal("private prompt did not bound Skill loading")
 	}
 	firstSkill := filepath.Join(first.ContextDir, ".claude", "skills", "task-skill", "SKILL.md")
 	before, err := os.ReadFile(firstSkill)
@@ -50,6 +53,17 @@ func TestIsolatedLocalContextsDoNotOverwriteSharedInstructionsOrSkills(t *testin
 	}
 	first.ReleaseLock()
 	second.ReleaseLock()
+}
+
+func TestCoordinationContextDoesNotPublishRepositorySidecar(t *testing.T) {
+	dir := t.TempDir()
+	ctx := TaskContextForEnv{ChatSessionID: "chat", CoordinatesChatWork: true, ProjectID: "project"}
+	if err := writeProjectResources(dir, ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".multica", "project", "resources.json")); !os.IsNotExist(err) {
+		t.Fatalf("coordination unexpectedly exposed the project sidecar: %v", err)
+	}
 }
 
 func TestSharedTaskGuardPreservesExistingMarker(t *testing.T) {

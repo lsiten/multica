@@ -519,7 +519,7 @@ func TestIssueWorkflowHonorsAgentIdentity(t *testing.T) {
 		"If your role is delegation-only, perform the allowed delegation work and stop once that outcome is delivered",
 		// The blocked end-state keeps its own comment carve-out: an agent
 		// whose identity forbids comments must still be able to mark blocked.
-		"post a comment explaining the blocker unless your Agent Identity forbids issue comments",
+		"Include the blocker in the result from step 4.",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("issue brief missing identity-bound workflow text %q\n---\n%s", want, out)

@@ -2414,7 +2414,9 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		forceRecheck = append(forceRecheck, ruid)
 	}
 
-	if req.ForceClaim { forceRecheck = authorized }
+	if req.ForceClaim {
+		forceRecheck = authorized
+	}
 	claimed, forceRechecked, err := h.TaskService.ClaimTasksForRuntimes(r.Context(), authorized, maxTasks, forceRecheck...)
 	if err != nil {
 		slog.Warn("claim tasks failed", append(logger.RequestAttrs(r), "error", err)...)
@@ -3331,6 +3333,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// place a claimed task's agent payload is assembled.
 	if agent.SystemKey.String == service.MikaSystemKey {
 		resp.Agent.Instructions = service.ComposeMikaInstructions(agent.Name, agent.Instructions)
+		resp.Agent.CoordinatesChatWork = true
 	}
 	if useSkillRefs {
 		_, skillRefs, err := h.TaskService.LoadAgentSkillBundles(r.Context(), task.AgentID, agent.SystemKey.String, legacySkillRedirects)
@@ -4004,10 +4007,18 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		resp.ChatNoticeLocale = h.qoderChatNoticeLocale(r.Context(), runtime, *task, cs, resp.ChatChannelType, resp.ChatType)
 		// A web chat can opt into the same durable project context as an
 		// issue-bound task.
+		if !service.ChatTaskExecutionScopeMatches(*task, cs, true) {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+				h.failClaimedTaskBeforeLaunch(r.Context(), task, service.ErrChatTaskScopeChanged.Error(), taskfailure.ReasonInvalidTaskIdentity, "error_chat_scope_changed", http.StatusConflict, "chat execution scope changed")
+		}
 		chatProjectID, projectErr := h.chatRunProjectID(r.Context(), cs, *task, agent.OwnerID)
 		var projectCtx claimProjectContext
 		if projectErr == nil {
-			projectCtx, projectErr = h.resolveClaimProjectContext(r.Context(), chatProjectID, cs.WorkspaceID)
+			if cs.ProjectID.Valid && !chatProjectID.Valid {
+				projectCtx.Unavailable = true
+			} else {
+				projectCtx, projectErr = h.resolveClaimProjectContext(r.Context(), chatProjectID, cs.WorkspaceID)
+			}
 		}
 		if projectErr != nil {
 			slog.Error("chat claim: load project context failed; preserving task for redelivery",
@@ -4035,7 +4046,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			resp.SquadID = uuidToString(squad.ID)
 			resp.SquadName = squad.Name
 		}
-		chatScopeMatches := chatTaskExecutionScopeMatches(*task, cs.ProjectID, cs.SquadID)
+		chatScopeMatches := !projectCtx.Unavailable && service.ChatTaskExecutionScopeMatches(*task, cs, false)
 		if !chatScopeMatches {
 			// The task was enqueued under a different project generation than the
 			// session currently carries. Do not trust either pointer field read
@@ -4045,20 +4056,35 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			resp.PriorSessionID = ""
 			resp.PriorWorkDir = ""
 		}
-		if chatScopeMatches && !task.RerunOfTaskID.Valid && !task.ForceFreshSession && !task.ChannelContextRevision.Valid {
-			// Resume chat sessions only when the stored pointer was produced
-			// by the same runtime as the claiming task. When the chat_session
-			// pointer is missing (legacy NULL runtime_id), stale (last task
-			// failed before reporting completion), or runtime-mismatched, fall
-			// back to the most recent task row that recorded a session_id —
-			// otherwise a single failed turn would silently drop the entire
-			// conversation memory on the next message. The fallback also
-			// requires runtime to match.
-			if cs.SessionID.Valid && cs.RuntimeID.Valid && cs.RuntimeID == task.RuntimeID {
-				resp.PriorSessionID = cs.SessionID.String
+		if chatScopeMatches && !task.RerunOfTaskID.Valid && !task.ForceFreshSession && !task.ChannelContextRevision.Valid &&
+			(cs.SessionID.Valid || cs.WorkDir.Valid) {
+			pointerMatchesScope, err := h.Queries.ChatSessionResumePointerMatchesScope(r.Context(), db.ChatSessionResumePointerMatchesScopeParams{
+				ChatSessionID: cs.ID, ProjectID: cs.ProjectID, SquadID: cs.SquadID,
+				RuntimeID: cs.RuntimeID, SessionID: cs.SessionID, WorkDir: cs.WorkDir,
+			})
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+					h.rejectClaimSourceLoad(r.Context(), task, err, "chat resume scope", uuidToString(cs.ID))
 			}
-			if cs.WorkDir.Valid {
-				resp.PriorWorkDir = cs.WorkDir.String
+			if !pointerMatchesScope {
+				resp.PriorSessionID = ""
+				resp.PriorWorkDir = ""
+				resp.PriorSessionResumeUnavailable = true
+			} else {
+				// Resume chat sessions only when the stored pointer was produced
+				// by the same runtime as the claiming task. When the chat_session
+				// pointer is missing (legacy NULL runtime_id), stale (last task
+				// failed before reporting completion), or runtime-mismatched, fall
+				// back to the most recent task row that recorded a session_id —
+				// otherwise a single failed turn would silently drop the entire
+				// conversation memory on the next message. The fallback also
+				// requires runtime to match.
+				if cs.SessionID.Valid && cs.RuntimeID.Valid && cs.RuntimeID == task.RuntimeID {
+					resp.PriorSessionID = cs.SessionID.String
+				}
+				if cs.WorkDir.Valid {
+					resp.PriorWorkDir = cs.WorkDir.String
+				}
 			}
 		}
 		// Resolve the user-message input batch for this run. A task-owned
@@ -4428,13 +4454,16 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 			// When the user picked a project in the modal, surface its title
 			// and resources to the daemon so the agent has the same context
-			// it would for an issue-bound task. A prompt-supplied project id
-			// that does not parse is treated as no project at all.
+			// it would for an issue-bound task. Reject an unavailable
+			// selection rather than creating an issue somewhere else.
 			var quickCreateProjectID pgtype.UUID
 			if qc.ProjectID != "" {
-				if parsed, err := util.ParseUUID(qc.ProjectID); err == nil {
-					quickCreateProjectID = parsed
+				parsed, parseErr := util.ParseUUID(qc.ProjectID)
+				if parseErr != nil {
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+						h.failClaimedTaskBeforeLaunch(r.Context(), task, "The selected project is unavailable. Choose a project and try again.", taskfailure.ReasonInvalidTaskIdentity, "error_project_unavailable", http.StatusConflict, "selected project unavailable")
 				}
+				quickCreateProjectID = parsed
 			}
 			projectCtx, projectErr := h.resolveClaimProjectContext(r.Context(), quickCreateProjectID, parseUUID(qc.WorkspaceID))
 			if projectErr != nil {
@@ -4447,6 +4476,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					status:  http.StatusInternalServerError,
 					message: "failed to load project context",
 				}
+			}
+			if projectCtx.Unavailable || projectCtx.Archived {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+					h.failClaimedTaskBeforeLaunch(r.Context(), task, "The selected project is unavailable for new issues. Choose an active project and try again.", taskfailure.ReasonInvalidTaskIdentity, "error_project_unavailable", http.StatusConflict, "selected project unavailable")
 			}
 			projectCtx.applyTo(&resp)
 
@@ -4543,6 +4576,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		projectContext, err := h.resolveClaimProjectContext(r.Context(), projectID, parseUUID(resp.WorkspaceID))
 		if err != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{outcome: "error_project", status: http.StatusConflict, message: "supervision project unavailable"}
+		}
+		if projectContext.Unavailable || projectContext.Archived {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+				h.failClaimedTaskBeforeLaunch(r.Context(), task, "The project is unavailable for supervision.", taskfailure.ReasonInvalidTaskIdentity, "error_project_unavailable", http.StatusConflict, "supervision project unavailable")
 		}
 		projectContext.applyTo(&resp)
 		resp.ProjectSupervisionPrompt = coordination.Prompt
@@ -5209,6 +5246,17 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 		task, err = h.TaskService.StartTaskForClaim(r.Context(), claim, offered)
 	}
 	if err != nil {
+		if errors.Is(err, service.ErrChatTaskScopeChanged) {
+			if legacy {
+				claim = db.LockAgentTaskStartClaimParams{ID: startTask.ID, RuntimeID: startTask.RuntimeID, DispatchedAt: startTask.DispatchedAt}
+			}
+			if settleErr := h.TaskService.FailUnstartedChatClaim(r.Context(), claim); settleErr != nil && !errors.Is(settleErr, pgx.ErrNoRows) {
+				writeError(w, http.StatusInternalServerError, "failed to settle task after chat project change")
+				return
+			}
+			writeError(w, http.StatusConflict, service.ErrChatTaskScopeChanged.Error())
+			return
+		}
 		if errors.Is(err, service.ErrInvalidCodeWorkspaceSelection) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -6648,11 +6696,11 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 			// in order, so the conversion is checked by the compiler and breaks
 			// loudly if the query ever stops returning the whole row.
 			h.Bus.Publish(events.Event{
-				Type:               protocol.EventTaskMessage,
-				WorkspaceID:        workspaceID,
-				ActorType:          "system",
-				TaskID:             taskID,
-				ChatSessionID:      chatSessionID,
+				Type:                  protocol.EventTaskMessage,
+				WorkspaceID:           workspaceID,
+				ActorType:             "system",
+				TaskID:                taskID,
+				ChatSessionID:         chatSessionID,
 				ChatSessionOwnerID:    scope.ChatSessionOwnerID,
 				Payload:               taskMessageToPayload(db.TaskMessage(m), taskID, uuidToString(task.IssueID), chatSessionID),
 				ToolDetailsRestricted: audience.restricted,
@@ -7765,36 +7813,4 @@ func (h *Handler) GetAutopilotRunGCCheck(w http.ResponseWriter, r *http.Request)
 		"status":       run.Status,
 		"completed_at": run.CompletedAt.Time,
 	})
-}
-
-// chatTaskProjectScopeMatchesProject compares the immutable project snapshot
-// stamped into a chat task with the session's current project. A missing
-// project is a valid unscoped legacy value; malformed JSON or a malformed
-// project id fails closed so an old pointer cannot cross a project boundary.
-func chatTaskProjectScopeMatchesProject(task db.AgentTaskQueue, projectID pgtype.UUID) bool {
-	var contextData struct {
-		ProjectID *string `json:"project_id"`
-	}
-	if len(task.Context) == 0 {
-		return !projectID.Valid
-	}
-	if err := json.Unmarshal(task.Context, &contextData); err != nil {
-		return false
-	}
-	if contextData.ProjectID == nil || strings.TrimSpace(*contextData.ProjectID) == "" {
-		return !projectID.Valid
-	}
-	parsed, err := uuid.Parse(strings.TrimSpace(*contextData.ProjectID))
-	if err != nil {
-		return false
-	}
-	return parsed.String() == uuidToString(projectID)
-}
-
-func chatTaskExecutionScopeMatches(task db.AgentTaskQueue, projectID, squadID pgtype.UUID) bool {
-	if !chatTaskProjectScopeMatchesProject(task, projectID) {
-		return false
-	}
-	return task.SquadID.Valid == squadID.Valid &&
-		(!task.SquadID.Valid || task.SquadID == squadID)
 }

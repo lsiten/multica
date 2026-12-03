@@ -962,8 +962,8 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := qtx.ClearChatSessionProjectByProject(r.Context(), db.ClearChatSessionProjectByProjectParams{
-		SelectedProjectID: project.ID,
-		WorkspaceID:       project.WorkspaceID,
+		ProjectID:   project.ID,
+		WorkspaceID: project.WorkspaceID,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to clear project chat context")
 		return

@@ -184,6 +184,24 @@ func TestBuildContextReceiptLoadStates(t *testing.T) {
 	}
 }
 
+func TestContextReceiptCountsPrivateBriefOnlyOnce(t *testing.T) {
+	const brief = "Private workflow"
+	const taskPrompt = "Task input"
+	prompt := prependRuntimeBrief(taskPrompt, nil, brief)
+	receipt := buildContextReceipt(contextReceiptInput{
+		Provider: "codex", WorkDir: t.TempDir(), Prompt: prompt,
+		RuntimeBrief: brief, BriefInPrompt: true, BriefWritten: true,
+	})
+	source := receiptSource(t, receipt, ReceiptKindRuntimeBrief, "")
+	if source.Delivery != ReceiptDeliveryInline || source.Load != ReceiptLoadDelivered || source.Path != "" {
+		t.Fatalf("private brief reported as the wrong transport: %+v", source)
+	}
+	task := receiptSource(t, receipt, ReceiptKindTaskPrompt, "")
+	if task.Bytes != len(taskPrompt) || task.SHA256 != receiptHash(taskPrompt) || receipt.PromptBytes != len(taskPrompt) {
+		t.Fatalf("private brief was counted with the task prompt: %+v", task)
+	}
+}
+
 func TestBuildContextReceiptOmitsEmptySections(t *testing.T) {
 	r := buildContextReceipt(contextReceiptInput{Provider: "claude", WorkDir: t.TempDir(), ExistingInstructions: ""})
 	for _, kind := range []string{ReceiptKindAgentInstructions, ReceiptKindProjectDescription, ReceiptKindExistingInstructions, ReceiptKindSkill} {

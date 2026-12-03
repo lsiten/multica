@@ -839,6 +839,26 @@ var repoCheckoutModes = []struct {
 // Re-running checkout from inside the checkout it created, as an agent whose
 // shell stayed there does, reuses that checkout instead of nesting a new
 // worktree on a new branch inside it (MUL-9099).
+func TestProjectCheckoutUsesOnlyItsClaimedRepositories(t *testing.T) {
+	own := createDaemonTestRepo(t)
+	other := createDaemonTestRepo(t)
+	h := newRepoCheckoutHarness(t, false, own, other)
+	const token = "mat_repo_checkout_test"
+	const workspace = "ws-1"
+	h.d.registerTaskRepos(workspace, "other-project", []RepoData{{URL: other}})
+	h.d.registerTaskRepos(workspace, "task-1", []RepoData{{URL: own}})
+	t.Cleanup(h.d.waitBackgroundSyncs)
+	h.d.registerActiveRepoCheckoutTask(token, activeRepoCheckoutTask{
+		WorkspaceID: workspace, TaskID: "task-1", WorkDir: h.root, ProjectBound: true,
+	})
+	if status, _, body := h.checkout(t, other, h.root, false); status != http.StatusBadRequest {
+		t.Fatalf("another project's cached repository: status=%d body=%s", status, body)
+	}
+	if status, _, body := h.checkout(t, own, h.root, false); status != http.StatusOK {
+		t.Fatalf("own claimed repository: status=%d body=%s", status, body)
+	}
+}
+
 func TestRepoCheckoutFromInsideExistingCheckoutReusesIt(t *testing.T) {
 	t.Parallel()
 

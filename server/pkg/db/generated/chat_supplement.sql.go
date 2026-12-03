@@ -41,7 +41,10 @@ const claimNextChatTaskSupplement = `-- name: ClaimNextChatTaskSupplement :one
 WITH next AS MATERIALIZED (
     SELECT s.message_id FROM chat_task_supplement s
     JOIN agent_task_queue t ON t.id = s.task_id
+    JOIN chat_session cs ON cs.id = t.chat_session_id
     WHERE s.task_id = $1 AND s.status = 'pending' AND t.status = 'running'
+      AND cs.project_id::text IS NOT DISTINCT FROM NULLIF(t.context->>'project_id', '')
+      AND cs.squad_id IS NOT DISTINCT FROM t.squad_id
     ORDER BY s.created_at, s.message_id
     LIMIT 1 FOR UPDATE OF s SKIP LOCKED
 ), claimed AS (
@@ -172,7 +175,10 @@ func (q *Queries) ListChatGuidanceInProviderSession(ctx context.Context, arg Lis
 const lockRunningChatTaskForSupplement = `-- name: LockRunningChatTaskForSupplement :one
 SELECT t.id, t.agent_id, t.issue_id, t.status, t.priority, t.dispatched_at, t.started_at, t.completed_at, t.result, t.error, t.created_at, t.context, t.runtime_id, t.session_id, t.work_dir, t.trigger_comment_id, t.chat_session_id, t.autopilot_run_id, t.attempt, t.max_attempts, t.parent_task_id, t.failure_reason, t.trigger_summary, t.force_fresh_session, t.is_leader_task, t.wait_reason, t.initiator_user_id, t.handoff_note, t.prepare_lease_expires_at, t.squad_id, t.runtime_mcp_overlay, t.escalation_for_task_id, t.fire_at, t.originator_user_id, t.runtime_connected_apps, t.coalesced_comment_ids, t.delivered_comment_ids, t.chat_input_task_id, t.chat_finalize_deferred_at, t.originator_source, t.delegated_from_task_id, t.retry_of_task_id, t.rerun_of_task_id, t.rule_version_id, t.trigger_evidence_kind, t.trigger_evidence_ref_id, t.accountable_user_id, t.session_rollout_missing, t.retired_session_id, t.quick_actions_disabled, t.regenerate_quick_actions_for, t.branch_name, t.durable_work_dir, t.channel_context_revision, t.comment_thread_id, t.cancelled_by_type, t.cancelled_by_id, t.cancelled_by_name, t.issue_snapshot, t.workflow_step, t.usage_squad_id, t.doc_id, t.doc_thread_id, t.doc_comment_id, t.transcript_purged_at, t.transcript_purged_by, t.work_dir_missing FROM agent_task_queue t
 JOIN task_supplement_capability cap ON cap.task_id = t.id
+JOIN chat_session cs ON cs.id = t.chat_session_id
 WHERE t.chat_session_id = $1 AND t.status = 'running'
+  AND cs.project_id::text IS NOT DISTINCT FROM NULLIF(t.context->>'project_id', '')
+  AND cs.squad_id IS NOT DISTINCT FROM t.squad_id
   AND t.regenerate_quick_actions_for IS NULL
   AND cap.capability = 'task-supplement-v1'
   AND NOT EXISTS (SELECT 1 FROM channel_chat_session_binding b WHERE b.chat_session_id = t.chat_session_id)

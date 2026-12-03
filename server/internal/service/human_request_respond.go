@@ -357,7 +357,6 @@ func (s *TaskService) enqueueDetachedHumanResponse(ctx context.Context, q *db.Qu
 		if qc.RequesterID != util.UUIDToString(memberID) {
 			return db.AgentTaskQueue{}, ErrHumanRequestForbidden
 		}
-		qc.Prompt += "\n" + text
 		raw, err := json.Marshal(qc)
 		if err != nil {
 			return db.AgentTaskQueue{}, err

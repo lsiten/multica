@@ -165,13 +165,16 @@ type repoCheckoutRequest struct {
 }
 
 type activeRepoCheckoutTask struct {
-	WorkspaceID      string
-	TaskID           string
-	IssueID          string
-	AgentID          string
-	AgentName        string
-	WorkDir          string
-	CoordinationOnly bool
+	WorkspaceID         string
+	TaskID              string
+	IssueID             string
+	AgentID             string
+	AgentName           string
+	WorkDir             string
+	CoordinationOnly    bool
+	ProjectUnavailable  bool
+	ProjectBound        bool
+	CoordinatesChatWork bool
 }
 
 // registerActiveRepoCheckoutTask binds checkout identity to the active task.
@@ -708,6 +711,14 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 			http.Error(w, "project supervision cannot create code checkouts; delegate implementation to an issue run", http.StatusForbidden)
 			return
 		}
+		if activeTask.ProjectUnavailable {
+			http.Error(w, "the task's selected project is unavailable; choose the correct project before checking out code", http.StatusConflict)
+			return
+		}
+		if activeTask.CoordinatesChatWork {
+			http.Error(w, "this agent coordinates in chat; delegate implementation to an issue run", http.StatusForbidden)
+			return
+		}
 
 		var req repoCheckoutRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -753,7 +764,7 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 			return
 		}
 
-		registeredURL, err := d.ensureRepoReady(r.Context(), req.WorkspaceID, req.URL)
+		registeredURL, err := d.ensureRepoReady(r.Context(), activeTask, req.URL)
 		if err != nil {
 			if r.Context().Err() != nil {
 				d.logger.Debug("repo checkout readiness cancelled", "url", req.URL, "error", err)

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -84,10 +85,10 @@ func TestChatTaskProjectScopeMismatchDoesNotReusePointer(t *testing.T) {
 	projectA := parseUUID("11111111-1111-1111-1111-111111111111")
 	projectB := parseUUID("22222222-2222-2222-2222-222222222222")
 	task := db.AgentTaskQueue{Context: []byte(`{"project_id":"11111111-1111-1111-1111-111111111111"}`)}
-	if !chatTaskProjectScopeMatchesProject(task, projectA) {
+	if !service.ChatTaskProjectScopeMatches(task, projectA, false) {
 		t.Fatal("same project scope must be reusable")
 	}
-	if chatTaskProjectScopeMatchesProject(task, projectB) {
+	if service.ChatTaskProjectScopeMatches(task, projectB, false) {
 		t.Fatal("different project scope must not reuse session or workdir")
 	}
 }

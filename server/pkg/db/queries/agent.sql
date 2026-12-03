@@ -1362,8 +1362,13 @@ LIMIT 1;
 -- whether the most recent terminal task on this chat session withheld its Codex
 -- session because the rollout was missing. When true the next chat claim resumed
 -- an older session (or none), so it must disclose the continuity gap.
-SELECT COALESCE(session_rollout_missing, FALSE) FROM agent_task_queue
-WHERE chat_session_id = sqlc.arg('chat_session_id')
+SELECT COALESCE(t.session_rollout_missing, FALSE) FROM agent_task_queue t
+WHERE t.chat_session_id = sqlc.arg('chat_session_id')
+  AND EXISTS (
+    SELECT 1 FROM chat_session cs WHERE cs.id = t.chat_session_id
+      AND cs.project_id::text IS NOT DISTINCT FROM NULLIF(t.context->>'project_id', '')
+      AND cs.squad_id IS NOT DISTINCT FROM t.squad_id
+  )
   AND (
     sqlc.narg('channel_context_revision')::bigint IS NULL
     OR COALESCE(channel_context_revision, 1) = sqlc.narg('channel_context_revision')::bigint

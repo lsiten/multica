@@ -38,7 +38,7 @@ type PhysicalPrepareParams struct {
 
 // PhysicalPreparationInput derives public physical facts inside the trusted task owner.
 func PhysicalPreparationInput(params PrepareParams) (PhysicalPrepareParams, error) {
-	fingerprint, err := RepositoryScopeFingerprint(params.Task.Repos, params.Task.ProjectResources)
+	fingerprint, err := RepositoryScopeFingerprint(params.Task.Repos, params.Task.ProjectResources, params.Task.ProjectUnavailable || params.Task.ChatSessionID != "" && params.Task.CoordinatesChatWork)
 	if err != nil {
 		return PhysicalPrepareParams{}, err
 	}

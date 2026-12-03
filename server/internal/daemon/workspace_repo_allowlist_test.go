@@ -4,11 +4,11 @@ import (
 	"testing"
 )
 
-// TestResolveWorkspaceRepoURLMatchesAcrossURLForms pins the normalization that
+// TestResolveTaskRepoURLMatchesAcrossURLForms pins the normalization that
 // lets a checkout request in one URL form match a repo registered in another
 // (http vs ssh vs scp shorthand). Agents routinely paste the HTTP address
 // from the Git host's web UI while the workspace registers the SSH form.
-func TestResolveWorkspaceRepoURLMatchesAcrossURLForms(t *testing.T) {
+func TestResolveTaskRepoURLMatchesAcrossURLForms(t *testing.T) {
 	d := newGCTestDaemon(t, nil)
 
 	const wsID = "11111111-1111-1111-1111-111111111111"
@@ -43,8 +43,8 @@ func TestResolveWorkspaceRepoURLMatchesAcrossURLForms(t *testing.T) {
 		{"default https port", "https://gitlab.example.com:443/group/project.git", registered},
 		{"default ssh port", "ssh://git@gitlab.example.com:22/group/project.git", registered},
 		{"default git port", "git://gitlab.example.com:9418/group/project.git", registered},
-		{"exact task repo form", taskURL, taskURL},
-		{"https form of task repo keeps non-default port", "https://gitlab.example.com:2222/group/task-only.git", taskURL},
+		{"cached task repo remains outside workspace scope", taskURL, ""},
+		{"cached task repo alias stays outside workspace scope", "https://gitlab.example.com:2222/group/task-only.git", ""},
 		{"same host path without the task repo's port", "https://gitlab.example.com/group/task-only.git", ""},
 		{"non-default https port", "https://gitlab.example.com:8443/group/project.git", ""},
 		{"http using https port is not default", "http://gitlab.example.com:443/group/project.git", ""},
@@ -58,36 +58,36 @@ func TestResolveWorkspaceRepoURLMatchesAcrossURLForms(t *testing.T) {
 		{"empty URL", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := d.resolveWorkspaceRepoURL(wsID, tc.url)
+			got := d.resolveTaskRepoURL(activeRepoCheckoutTask{WorkspaceID: wsID}, tc.url)
 			if got != tc.want {
-				t.Errorf("resolveWorkspaceRepoURL(%q) = %q, want %q", tc.url, got, tc.want)
+				t.Errorf("resolveTaskRepoURL(%q) = %q, want %q", tc.url, got, tc.want)
 			}
 		})
 	}
 
-	if d.resolveWorkspaceRepoURL("22222222-2222-2222-2222-222222222222", registered) != "" {
+	if d.resolveTaskRepoURL(activeRepoCheckoutTask{WorkspaceID: "unwatched"}, registered) != "" {
 		t.Error("an unwatched workspace must not allow the repo")
 	}
 }
 
-func TestResolveWorkspaceRepoURLPrefersExactThenStableSource(t *testing.T) {
+func TestResolveTaskRepoURLPrefersExactThenStableSource(t *testing.T) {
 	d := newGCTestDaemon(t, nil)
 	const workspaceURL = "https://gitlab.example.com/group/project.git"
 	const taskURL = "git@gitlab.example.com:group/project.git"
 	ws := newWorkspaceState("ws-1", nil, "", []RepoData{{URL: workspaceURL}}, nil)
 	ws.taskRepoURLs = map[string]struct{}{taskURL: {}}
 	d.workspaces["ws-1"] = ws
-	if got := d.resolveWorkspaceRepoURL("ws-1", taskURL); got != taskURL {
-		t.Fatalf("exact task URL = %q, want %q", got, taskURL)
+	if got := d.resolveTaskRepoURL(activeRepoCheckoutTask{WorkspaceID: "ws-1"}, taskURL); got != workspaceURL {
+		t.Fatalf("workspace alias = %q, want %q", got, workspaceURL)
 	}
 	const alias = "ssh://git@gitlab.example.com/group/project.git"
-	if got := d.resolveWorkspaceRepoURL("ws-1", alias); got != workspaceURL {
+	if got := d.resolveTaskRepoURL(activeRepoCheckoutTask{WorkspaceID: "ws-1"}, alias); got != workspaceURL {
 		t.Fatalf("alias = %q, want workspace binding %q", got, workspaceURL)
 	}
 	// Old workspace data can contain aliases that the settings UI now dedupes.
 	ws.allowedRepoURLs[taskURL] = struct{}{}
 	for range 50 {
-		if got := d.resolveWorkspaceRepoURL("ws-1", alias); got != taskURL {
+		if got := d.resolveTaskRepoURL(activeRepoCheckoutTask{WorkspaceID: "ws-1"}, alias); got != taskURL {
 			t.Fatalf("ambiguous alias = %q, want lexically first URL %q", got, taskURL)
 		}
 	}

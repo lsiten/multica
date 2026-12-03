@@ -4584,10 +4584,19 @@ func (s *TaskService) StartTask(ctx context.Context, taskID pgtype.UUID, capabil
 	var task db.AgentTaskQueue
 	var change *qoderIssueChange
 	err := s.runInTx(ctx, func(q *db.Queries) error {
+		if err := lockChatSessionForTaskWrite(ctx, q, taskID); err != nil {
+			return err
+		}
 		if err := LockExecutionCallback(ctx, q, taskID); err != nil {
 			return err
 		}
-		var err error
+		candidate, err := q.LockTaskForExecution(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		if err := checkChatTaskStartScope(ctx, q, candidate); err != nil {
+			return err
+		}
 		task, err = q.StartAgentTaskWithSupplement(ctx, db.StartAgentTaskWithSupplementParams{TaskID: taskID, EnableTaskSupplement: offered.Supplement, EnableProcessCleanup: offered.ProcessCleanup})
 		if err != nil {
 			return err
@@ -4620,6 +4629,9 @@ func (s *TaskService) StartTaskForClaim(ctx context.Context, claim db.LockAgentT
 	}
 	defer tx.Rollback(ctx)
 	qtx := s.Queries.WithTx(tx)
+	if err := lockChatSessionForTaskWrite(ctx, qtx, claim.ID); err != nil {
+		return nil, err
+	}
 	task, err := qtx.LockAgentTaskStartClaim(ctx, claim)
 	if err != nil {
 		return nil, fmt.Errorf("lock task start claim: %w", err)
@@ -4630,6 +4642,9 @@ func (s *TaskService) StartTaskForClaim(ctx context.Context, claim db.LockAgentT
 	var change *qoderIssueChange
 	replay := task.Status == "running"
 	if !replay {
+		if err := checkChatTaskStartScope(ctx, qtx, task); err != nil {
+			return nil, err
+		}
 		var offered TaskStartCapabilities
 		if len(capabilities) > 0 {
 			offered = capabilities[0]
@@ -5348,6 +5363,10 @@ func (s *TaskService) FailTask(ctx context.Context, taskID pgtype.UUID, errMsg, 
 // CompleteTaskWithTransition. The bool is false for an idempotent replay that
 // observed an already-terminal row.
 func (s *TaskService) FailTaskWithTransition(ctx context.Context, taskID pgtype.UUID, report protocol.TaskFailRequest) (*db.AgentTaskQueue, bool, error) {
+	return s.failTaskWithTransition(ctx, taskID, report, nil)
+}
+
+func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.UUID, report protocol.TaskFailRequest, unstartedClaim *db.LockAgentTaskStartClaimParams) (*db.AgentTaskQueue, bool, error) {
 	// Strip bytes PostgreSQL cannot store before anything else reads errMsg, so
 	// the classifier, the transaction and every downstream consumer see the one
 	// text we will actually persist (GH #7098). Kept at the service boundary
@@ -5428,6 +5447,15 @@ func (s *TaskService) FailTaskWithTransition(ctx context.Context, taskID pgtype.
 		}
 		if err := LockExecutionCallback(ctx, qtx, taskID); err != nil {
 			return err
+		}
+		if unstartedClaim != nil {
+			candidate, err := qtx.LockAgentTaskStartClaim(ctx, *unstartedClaim)
+			if err != nil {
+				return err
+			}
+			if candidate.Status == "running" {
+				return pgx.ErrNoRows
+			}
 		}
 		t, err := qtx.FailAgentTask(ctx, db.FailAgentTaskParams{
 			ID:             taskID,

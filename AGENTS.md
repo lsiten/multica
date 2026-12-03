@@ -33,6 +33,8 @@ Multica is a task management platform where people and agents collaborate on iss
 
 Use `Makefile`, workspace `package.json` files, and `pnpm-workspace.yaml` for current commands and versions. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and worktree operations.
 
+When changing Skill entry points, workspace Skill content, or agent briefs, follow the [Agent Skill writing guide](docs/engineering/agent-skill-writing-guide.md) for rule ownership, loading, and verification.
+
 - Provider runs are owned by the daemon and use the provider backend lifecycle, including supported warm-session reuse. Do not add a separate Multica worker process for each run. Environment preparation helpers and application, mirror, gateway, and model services have separate lifecycles.
 - Use the checkout's managed environment: `make up`, `make status`, `make down`. `make down` preserves data; `make destroy` removes the environment and its data.
 - Local-directory tasks may edit concurrently. Keep run-specific briefs, skills, and task context outside shared code directories; directory occupancy alone must not block execution. Review merges still check active writers.

@@ -1,6 +1,7 @@
 package execenv
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
@@ -23,16 +24,17 @@ func availableCommandsSection(t *testing.T, brief string) string {
 	return rest
 }
 
-// availableCommandsKinds is every task kind that renders the full (non
-// quick-create) Available Commands section. The section is shared verbatim
-// across them, so a pointer it carries has to resolve in each one, not only in
-// the issue brief.
+// availableCommandsKinds covers the distinct command catalogs.
 var availableCommandsKinds = map[string]TaskContextForEnv{
 	"issue":        {IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve"},
 	"issue-reply":  {IssueID: "issue-1", TriggerCommentID: "c-1", AgentID: "a-1", AgentName: "Eve"},
 	"chat":         {ChatSessionID: "chat-1", AgentID: "a-1", AgentName: "Eve"},
 	"chat-slack":   {ChatSessionID: "chat-1", ChatChannelType: ChannelTypeSlack, AgentID: "a-1", AgentName: "Eve"},
 	"autopilot":    {AutopilotRunID: "run-1", AutopilotID: "ap-1", AgentID: "a-1", AgentName: "Eve"},
+	"follow-up":    {HumanFollowupPrompt: "verified", AgentID: "a-1", AgentName: "Eve"},
+	"quick-create": {QuickCreatePrompt: "create", AgentID: "a-1", AgentName: "Eve"},
+	"supervision":  {ProjectSupervisionPrompt: "coordinate", AgentID: "a-1", AgentName: "Eve"},
+	"doc-comment":  {DocID: "doc-1", AgentID: "a-1", AgentName: "Eve"},
 	"squad-leader": {IssueID: "issue-1", IsSquadLeader: true, AgentID: "a-1", AgentName: "Eve"},
 }
 
@@ -43,12 +45,13 @@ var availableCommandsKinds = map[string]TaskContextForEnv{
 // the fact; the removed parts (wakeup condition catalogue, PR snapshot
 // mechanics, actor-filter recipe) are covered where the pointer leads.
 //
-// Every kind and provider is checked: chat and autopilot carry the same
-// section but no Workflow or Comment Formatting, so a rule kept only as a
-// pointer into those sections would silently disappear there.
+// The complete catalog is reserved for issue-bound work.
 func TestAvailableCommandsKeepsCompressedContracts(t *testing.T) {
 	t.Parallel()
 	for kind, ctx := range availableCommandsKinds {
+		if classifyTask(ctx) != kindIssue {
+			continue
+		}
 		for _, provider := range []string{"claude", "codex"} {
 			kind, ctx, provider := kind, ctx, provider
 			t.Run(kind+"/"+provider, func(t *testing.T) {
@@ -118,10 +121,8 @@ func TestAvailableCommandsKeepsCompressedContracts(t *testing.T) {
 	}
 }
 
-// TestAvailableCommandsReferencesResolveInEveryKind fails when the shared
-// Available Commands section points at a brief section or workflow step that
-// the rendering kind does not have. A pointer that resolves in the issue brief
-// but not in chat or autopilot silently drops the rule it stands in for.
+// TestAvailableCommandsReferencesResolveInEveryKind checks that each catalog's
+// own brief contains any internal section or workflow cross-reference.
 func TestAvailableCommandsReferencesResolveInEveryKind(t *testing.T) {
 	t.Parallel()
 	headingRef := regexp.MustCompile("`(##+ [^`]+)`")
@@ -141,5 +142,48 @@ func TestAvailableCommandsReferencesResolveInEveryKind(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestRuntimeBriefScopesCommandExamplesToTheRun(t *testing.T) {
+	const checkout = "multica repo checkout <url>"
+	const assign = "multica issue assign <id>"
+	const update = "multica issue update <id>"
+	const issueRead = "multica issue list --output json"
+	const workspaceRepo = "https://example.com/workspace/repo.git"
+	const projectRepo = "https://example.com/project/repo.git"
+
+	for _, tc := range []struct {
+		name          string
+		ctx           TaskContextForEnv
+		with, without []string
+	}{
+		{"issue implementation", TaskContextForEnv{IssueID: "issue"}, []string{assign, update, checkout}, nil},
+		{"issue with unavailable project", TaskContextForEnv{IssueID: "issue", ProjectUnavailable: true}, []string{assign, update}, []string{checkout, workspaceRepo, projectRepo}},
+		{"ordinary chat", TaskContextForEnv{ChatSessionID: "chat"}, []string{issueRead, checkout}, []string{assign, update}},
+		{"chat with unavailable project", TaskContextForEnv{ChatSessionID: "chat", ProjectUnavailable: true}, []string{issueRead}, []string{checkout, workspaceRepo, projectRepo}},
+		{"coordinating chat", TaskContextForEnv{ChatSessionID: "chat", CoordinatesChatWork: true}, []string{issueRead}, []string{checkout, workspaceRepo, projectRepo, assign, update}},
+		{"coordinator assigned an issue", TaskContextForEnv{IssueID: "issue", CoordinatesChatWork: true}, []string{checkout, assign}, nil},
+		{"run-only autopilot", TaskContextForEnv{AutopilotRunID: "run"}, nil, []string{assign, update}},
+		{"human follow-up", TaskContextForEnv{HumanFollowupPrompt: "decision"}, nil, []string{checkout, workspaceRepo, projectRepo, assign, update}},
+		{"document discussion", TaskContextForEnv{DocID: "doc", DocsEnabled: true}, []string{"multica doc get"}, []string{assign, update}},
+		{"quick create", TaskContextForEnv{QuickCreatePrompt: "create"}, []string{"multica issue create --title"}, []string{checkout, workspaceRepo, projectRepo, assign, update}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.ctx.Repos = []RepoContextForEnv{{URL: workspaceRepo}}
+			tc.ctx.ProjectID = "project"
+			tc.ctx.ProjectResources = []ProjectResourceForEnv{{ResourceType: "github_repo", ResourceRef: json.RawMessage(`{"url":"` + projectRepo + `"}`)}}
+			brief := buildMetaSkillContent("codex", tc.ctx)
+			for _, command := range tc.with {
+				if !strings.Contains(brief, command) {
+					t.Errorf("brief omitted %q", command)
+				}
+			}
+			for _, command := range tc.without {
+				if strings.Contains(brief, command) {
+					t.Errorf("brief advertised %q outside this run's command catalog", command)
+				}
+			}
+		})
 	}
 }

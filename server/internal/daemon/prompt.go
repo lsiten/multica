@@ -445,7 +445,7 @@ func buildMirrorChatPrompt(task Task, chatPrompt string) string {
 func buildQuickCreatePrompt(task Task) string {
 	var b strings.Builder
 	b.WriteString("You are running as a quick-create assistant for a Multica workspace.\n\n")
-	b.WriteString("A user captured the following input via the quick-create modal. There is NO existing issue. Your job is to create a well-formed issue from this input with a single `multica issue create` command.\n\n")
+	b.WriteString("A user captured the following input via the quick-create modal. There is no existing issue. Apply the quick-create workflow to the supplied fields and any verified human response.\n\n")
 	if len(task.QuickCreateSourceContext) > 0 {
 		b.WriteString("New sub-issue instruction:\n\n")
 		fmt.Fprintf(&b, "> %s\n\n", task.QuickCreatePrompt)

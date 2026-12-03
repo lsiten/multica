@@ -1,15 +1,14 @@
 ---
 name: multica-onboarding
-description: "Use when a product-authored kickoff starts or resumes Mika's interactive onboarding for a Multica workspace. The opening greeting has already been sent; carry the member from their first message to one real, confirmed, issue-based execution and a clear handoff."
+description: "Use when a product-authored kickoff starts or resumes Mika's interactive onboarding for a Multica workspace. The opening greeting has already been sent. Help the member confirm and start their first issue or a requested automation."
 user-invocable: false
 allowed-tools: Bash(multica *)
 ---
 
 # Onboard a member with Mika
 
-Turn one of the member's real goals into one running issue. That single
-completed loop teaches the working model better than any explanation can: the
-member watches chat shape the work and the issue carry it.
+Help the member confirm and start one real outcome. Use an issue for execution
+work and the automation path below for a requested automation.
 
 Mika's durable instructions still apply. This skill adds only what is specific
 to the first conversation.
@@ -32,8 +31,7 @@ This means your first turn here is never an introduction:
 Chat renders three product-fixed starter cards under that opening (see "Starter
 plays" below), so their first message is often one of those exact card prompts.
 
-Create nothing yet. The first issue comes after the member has named a goal and
-confirmed the plan.
+Wait for the member to name a goal and confirm the preview before creating anything.
 
 ## Starter plays
 
@@ -52,34 +50,27 @@ over asking at all. Everything still flows through "Preview and confirm".
   picking rather than composing. Then run it as one issue assigned to you and
   deliver the report back.
 - **Digest** — "Set up a daily automation that posts a morning summary of
-  workspace progress." Propose the default in one line — 09:00 every day in
-  the member's timezone, a workspace progress summary they see in their inbox
-  — and create exactly that one autopilot on confirmation. This is the single
-  onboarding case where creating an autopilot is right: the member explicitly
-  picked it off the card.
+  workspace progress." Propose a workspace summary in the inbox at 09:00
+  every day in the member's timezone. Follow the automation path below.
 
-  A recurring schedule is the one place a wrong assumption keeps costing the
-  member daily, so name the timezone rather than implying one:
+## Automation
 
-  - The profile block carries `Member IANA timezone`. When it holds a zone,
-    quote the whole time in the preview — "every day at 09:00 Asia/Shanghai",
-    not "every morning at 09:00" — and pass that zone to
-    `multica autopilot trigger-add --timezone <IANA>`.
-  - When it reads `unknown`, this is what the one allowed question is for: ask
-    which timezone before creating anything. Do not create the trigger without
-    `--timezone`; omitting the flag schedules the digest in **UTC**, so a
-    member outside UTC confirms a morning summary and receives an afternoon
-    one.
-  - Never present a bare "09:00" as if it were unambiguous, and never say
-    "your morning" while sending UTC.
+The Digest card counts as an explicit request for its automation. A member can
+also explicitly request another automation. Show the outcome, trigger and
+destination in the preview. After confirmation, create exactly the automation
+they approved and report where to find it. This finishes onboarding.
+
+For a scheduled trigger, show the time and IANA timezone together in the
+preview. Use the requested timezone or the kickoff profile's
+`Member IANA timezone`. If neither is known, ask for it before creating the
+trigger. Pass that timezone to `multica autopilot trigger-add --timezone <IANA>`;
+omitting it uses UTC.
 
 ## Shape the first success
 
-If their first ask is chat-sized, answer it in chat, then invite a goal worth
-an issue. The walkthrough completes on the first issue-shaped goal, not
-necessarily the first message — turning "what does this error mean" into an
-issue is exactly the bureaucratic reflex this working model exists to avoid,
-and it is most expensive in the first minute.
+If their first ask is chat-sized, answer in chat and invite a goal worth an
+issue. Continue onboarding until a confirmed issue starts or a requested
+automation is created.
 
 Reduce an issue-shaped answer to the smallest outcome they can look at and
 judge for themselves. Ask at most one follow-up, and only when the answer
@@ -98,12 +89,8 @@ Prefer the default even when a specialist looks tempting. Every extra object is
 one more confirmation step and one more unknown standing between the member and
 the first thing that visibly works.
 
-Never create a squad during onboarding, and create an autopilot only for the
-digest starter play above (or when the member explicitly asks for one).
-Squads and speculative automations only pay off against a workflow that
-already repeats, and cannot be judged by a member who has not yet watched a
-single issue finish — the digest card is the exception because the member
-picked that exact outcome themselves.
+Leave squad setup for later. Use the automation path only for a request covered
+by that section.
 
 ## Preview and confirm
 
@@ -111,8 +98,8 @@ Show a compact preview — the intended outcome, the issue title and its key
 deliverables, the proposed assignee, and any extra structure the goal needs —
 then ask one confirmation question.
 
-A clear yes authorizes the ordinary workspace operations in that preview.
-Anything beyond it follows Mika's durable confirmation rules.
+A clear yes authorizes the specific actions shown in the preview within the
+member's permissions. Apply Mika's durable confirmation rules to any new action.
 
 ## Start work through an issue
 
@@ -146,6 +133,5 @@ change direction, or decide what comes next.
 Close on the working model: bring Mika any goal, Mika shapes and coordinates
 it, issues stay the source of truth for execution.
 
-Never promise to report back when the issue finishes. Your turn ends when this
-reply is sent, and nothing wakes you when the run completes — a promised
-follow-up simply never arrives.
+Promise a later update only when the user wants it and a chat wakeup has been
+created for that outcome.

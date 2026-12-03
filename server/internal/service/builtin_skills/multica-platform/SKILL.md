@@ -39,26 +39,21 @@ Read the invariants below, then open the reference(s) your task actually needs
 | `references/runtimes.md` | Runtimes, daemons, `repo checkout`, and the task CLI boundary |
 | `references/chat.md` | Chat: reading the current conversation (`chat history`, `chat thread [id]`), sending a message (`chat send`, with @-mentions in a group chat), and group chat — creating a (standalone or project-bound) group and managing its participants |
 | `references/requirements.md` | Requirement documents, confirmation, breakdown, acceptance, and opt-in Jev progress advice |
-| `references/sub-issues.md` | Sub-issues: whether to split an issue at all, `todo` vs `backlog` children, serial chains, stages and the parent wakeups they drive |
 | `references/environments.md` | Local environments in the issue sidebar: writing `.multica/environments.toml`, `multica env start` / `stop` / `list`, detected servers |
 | `references/skill-import.md` | Importing a skill into this workspace from a URL or a local archive; editing a workspace skill's content without overwriting someone else's save (`--base-revision`) |
 | `references/themes.md` | Building or changing a Multica app theme: the format, the checker, delivering to Desktop's themes folder or as a `.zip` |
 | `references/inbox.md` | Going through the runtime owner's inbox for them: listing unread notifications, marking read or unread, archiving, snoozing, bulk clean-up (`multica inbox`) |
 
-Open what the task needs. A single-domain task usually needs one; a task that
-crosses domains needs each domain it touches — creating a squad, assigning it an
-issue, then writing a mention needs `squads.md`, `issues.md` and `mentions.md`,
-and skipping one of those means acting on a contract you have not read.
-
-What is never right is reading all of them because you are not sure. Each
-reference states its own contracts in full and none depends on another, so
-pick by domain and skip the rest.
+Open only the references for the operations you will perform. A task that
+crosses domains needs each domain it touches. For example, creating a squad,
+assigning it an issue and mentioning it requires the squads, issues and mentions
+references.
 
 ## Invariants
 
 These hold across every reference and are not repeated there.
 
-**Match the installed CLI capability.** This skill ships with the corresponding CLI. Older builds may lack `issue wakeup` or `project supervision`; an unknown command or flag means you must check `multica version` and update the CLI. Do not improvise another write path. Project coordination also requires a daemon advertising `project-supervision-v1`.
+**Match the installed CLI capability.** Check `multica version` and the command's `--help` when a command or flag is unavailable. Report a required upgrade instead of improvising a write path. Project coordination also requires a daemon advertising `project-supervision-v1`.
 
 **Read before you write.** Start with the read-only commands the reference you
 opened names — most domains have a `list` and a `get` that take `--output json`

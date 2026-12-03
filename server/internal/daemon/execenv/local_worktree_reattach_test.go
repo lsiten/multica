@@ -48,7 +48,7 @@ func TestColdLocalWorktreeReattachesAndDeliversNextCommit(t *testing.T) {
 				t.Fatal(err)
 			}
 			next := LocalWorktreeParams{LocalPath: repo, EnvRoot: env.RootDir, AgentName: "J", TaskID: "second", ConversationKey: "MUL-42", ConversationID: "issue", WorkspaceID: "workspace", AgentID: "agent", RuntimeID: "runtime", RetainCheckout: true}
-			next.RepositoryScope, err = RepositoryScopeFingerprint(nil, nil)
+			next.RepositoryScope, err = RepositoryScopeFingerprint(nil, nil, false)
 			if err != nil {
 				t.Fatal(err)
 			}

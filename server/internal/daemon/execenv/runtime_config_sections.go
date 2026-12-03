@@ -257,70 +257,6 @@ func sanitizeBriefCodeToken(s string) string {
 	return s
 }
 
-// writeAvailableCommands emits the slim Available Commands section.
-// MUL-8292 cut it from ~4.4k back to ~3.4k bytes: each bullet keeps the
-// signature and the behaviour needed at the call site, and points to
-// `--help` / the multica-platform references for the rest (wakeup condition
-// catalogue, PR snapshot mechanics, actor filters, repeated file rules).
-// TestAvailableCommandsKeepsCompressedContracts pins what stayed. Every
-// test-asserted substring is
-// preserved: each `multica issue …` command name, all three `comment add`
-// input modes, `--description-file <path>`, `--parent ""`, the
-// `Next reply cursor` / `Next thread cursor` stderr labels, the "core
-// agent loop and common issue create/update tasks" intro phrase, and
-// `multica issue comment add --help`.
-//
-// MUL-6966 retired the three `issue metadata` discovery lines: the brief
-// no longer teaches the KV bag anywhere, so advertising the commands here
-// would be the last thing still recruiting writes to a surface we are
-// winding down. The CLI itself is untouched and still reachable via
-// `multica issue --help`.
-//
-// The fold-aware `--full` flag from MUL-3555 is documented inline on the
-// comment-list bullet so the slim brief preserves the same agent
-// behaviour as the legacy brief on that path.
-func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv) {
-	b.WriteString("## Available Commands\n\n")
-	if ctx.ProjectSupervisionPrompt != "" {
-		b.WriteString("This is a coordination-only run in a daemon-owned scratch directory. Project directories and repository references are context, not an instruction to open, clone, edit, or clean them. Delegate implementation to an issue run through the bounded supervision actions. Use `multica project supervision get <project-id> --output json` for classified backlog and the captured checked version. Read task, issue, agent and squad evidence as needed. Writes are restricted to `multica project supervision apply <project-id> --body-file actions.json` and `multica project supervision report <project-id> --body-file report.json`. Run `multica project supervision --help` and load the multica-platform projects reference for JSON contracts. Use the current task ID in your report. Make one bounded batch, report, then end; never poll or sleep.\n\n")
-		return
-	}
-	b.WriteString("Prefer `--output json` for structured data. The default brief lists only the core agent loop and common issue create/update tasks; for everything else run `multica --help` or `multica <command> --help`.\n\n")
-	b.WriteString("`--output json` writes JSON to stdout; confirmations and warnings go to stderr. Do not merge them (`2>&1`) into anything that parses the output — that makes a write that SUCCEEDED look like it failed and invites a duplicate retry.\n\n")
-	b.WriteString("### Core\n")
-	b.WriteString("- `multica issue get <id> --output json` — full issue.\n")
-	b.WriteString("- `multica issue comment list <issue-id> [--roots-only] [--summary] [--thread <comment-id> [--tail N] | --recent N] [--since <RFC3339>] [--compact] --output json` — thread-aware comment reads. Read in two bounded steps: scan with `--roots-only --summary`, then expand one thread with `--thread <id> --tail N`. Careful with `--recent N`: it caps THREADS, not comments, and can return the whole history on a small issue. Resolved-thread folding, paging cursors, and full flag semantics: `--help`.\n")
-	b.WriteString("- `multica issue create --title \"...\" [--description-file <path>] [--priority X] [--status X] [--assignee X | --assignee-id <uuid>] [--parent <issue-id>] [--stage N] [--project <project-id>] [--due-date <YYYY-MM-DD>] [--attachment <path>]` — create an issue. Put agent-authored long descriptions in `--description-file <path>` (heredoc stdin can swallow trailing flags, #4182); write that file inside your working directory, never `/tmp` or shared paths.\n")
-	b.WriteString("- `multica issue update <id> [--title X] [--description-file <path> [--description-base-revision N]] [--priority X] [--status X] [--assignee X] [--parent <issue-id>] [--stage N] [--project <project-id>] [--due-date <YYYY-MM-DD>]` — update fields; pass `--parent \"\"` to clear parent.\n")
-	b.WriteString("- `multica issue edit-description <id> --old <exact text> --new <text>` (`--old-file` / `--new-file` for multi-line text or anything with code or quotes) — change part of a description with this, so the rest, including what people are typing live, is kept; a whole new `--description-file` on `issue update` should carry `--description-base-revision <description_revision from issue get>`, so edits made since are merged in or the write is refused — never silently overwritten.\n")
-	b.WriteString("- `multica issue assign <id> (--to X | --to-id <uuid> | --unassign)` — change ownership; assigning to an agent can start a run.\n")
-	writeIssueStatusCommand(b, ctx)
-	b.WriteString(duplicateOfCommandLine)
-	b.WriteString("- `multica issue wakeup <create|list|get|update|disable|trigger|delete|runs|events>` — persist an event, condition or time wakeup on this issue, then finish the current run. When the platform can check the fact itself, use one `--until-*` condition so no run starts before it holds; check the rule's `last_error` for missing PR links or snapshots, which are retried automatically. Conditions, PR rules and actor filters: `multica issue wakeup create --help` and the multica-platform issues reference.\n")
-	b.WriteString("- `multica issue children <id> [--output json]` — list a parent's sub-issues grouped by stage.\n")
-	if ctx.DocsEnabled {
-		b.WriteString("- `multica doc list|search|get|create|edit|update|move|history|restore|comment|folder` — workspace docs and folders (`doc folder list|create|update|move`); `doc search <query>` matches titles and content; people may be editing a doc live, so change part of it with `doc edit <id> --old <exact text> --new <text>` (`--old-file` / `--new-file` for multi-line text or anything with code or quotes); `doc update` rewrites the whole doc and needs `--base-revision` from `multica doc get`; `doc comment list <id>` shows the open review threads on a doc and `doc comment add <id> --parent <comment-id>` replies in one; `doc history` / `doc restore` read and roll back versions (details: `multica doc update --help`, `multica doc edit --help`).\n")
-	}
-	b.WriteString("- `multica issue comment add <issue-id> [--content \"...\" | --content-file <path> | --content-stdin] [--parent <comment-id>] [--attachment <path>]` — post a comment. Agent-authored bodies MUST use `--content-file` with a file inside your working directory; full flags: `multica issue comment add --help`.\n")
-	b.WriteString("- `multica repo checkout <url> [--ref <branch-or-sha>] [--fresh]` — repository checkout on a dedicated branch; re-running it keeps a checkout that has uncommitted or unpushed work, or is already on this task's branch, and only fetches; a clean, fully pushed checkout on another branch starts over on a new branch. `--fresh` discards uncommitted and untracked files for a new branch; commits stay on the old branch, so push any you still need first.\n\n")
-	b.WriteString("Commits use the user's configured Git identity; keep it unless asked. For a requested override in a managed checkout use `git config --worktree user.name` / `user.email` — plain or `--local` config can leak into a shared cache; never change the global identity.\n\n")
-	// refs/stash belongs to the shared repository cache, not to a worktree, so
-	// every agent checkout of one repo pushes and pops the same list (MUL-8989:
-	// a `git stash pop` applied another agent's edits).
-	b.WriteString(sharedStashRule)
-	// Squad maintenance is squad-leader surface: an agent that leads no squad
-	// has no squad to change roles in, so this shipped to every run as dead
-	// weight (MUL-5442). IsSquadLeader is a PER-TASK role (the daemon derives
-	// it from the claim's is_leader_task / squad_id), so gating brief content
-	// on it does cost byte-stability across runs of one session whenever the
-	// role flips. That is an owner-accepted tradeoff, not an open action item;
-	// the decision is recorded in MUL-5811.
-	if ctx.IsSquadLeader {
-		b.WriteString("### Squad maintenance\n")
-		b.WriteString("- `multica squad member set-role <squad-id> --member-id <id> --member-type <agent|member> --role <role> [--output json]` — change role in place (use this instead of remove+add).\n\n")
-	}
-}
-
 // sharedStashRule keeps agents off the stash list in managed checkouts and
 // names the two ways to set changes aside that stay inside one checkout.
 const sharedStashRule = "Managed checkouts of one repo share a single `git stash` list, so `git stash pop` can apply another agent's changes: never use `git stash` / `git stash pop` there. To set changes aside, make a temporary commit, or keep the SHA from `git stash create` and restore it with `git stash apply <sha>`.\n\n"
@@ -419,22 +355,7 @@ func writeIssueStatusCommand(b *strings.Builder, ctx TaskContextForEnv) {
 	}
 }
 
-// writeAvailableCommandsQuickCreate emits a minimal Available Commands
-// section for quick-create runs. Quick-create's hard guardrails forbid
-// every CLI other than `multica issue create`, so listing more would just
-// tempt the model to bend the guardrail.
-func writeAvailableCommandsQuickCreate(b *strings.Builder) {
-	b.WriteString("## Available Commands\n\n")
-	b.WriteString("**Use `--output json` for structured data.** For anything beyond `issue create`, run `multica --help` or `multica <command> --help`.\n\n")
-	b.WriteString("`--output json` writes JSON to stdout; confirmations and warnings go to stderr. Do not merge them (`2>&1`) into anything that parses the output — that makes a write that SUCCEEDED look like it failed and invites a duplicate retry.\n\n")
-	b.WriteString("### Core\n")
-	b.WriteString("- `multica issue create --title \"...\" [--description \"...\" | --description-file <path> | --description-stdin] [--priority X] [--status X] [--assignee X | --assignee-id <uuid> | --assignee-picker] [--parent <issue-id>] [--stage N] [--project <project-id>] [--due-date <YYYY-MM-DD>] [--attachment <path>]` — Create a new issue; `--attachment` may be repeated. Inline `--description \"...\"` is only for a short single-line body with no code, quotes, backticks or `$()`. Anything multi-line, or carrying code snippets / file paths / quotes / backticks / `$()` — which quick-create descriptions usually are — MUST go to a file, because the shell rewrites or truncates rich text passed inline (MUL-2904). Prefer `--description-file <path>` over `--description-stdin` (flags after a HEREDOC terminator can be silently swallowed, #4182). Write that file inside your working directory (e.g. `./description.md`), never `/tmp` or shared paths, and treat a failed write as fatal — never run `--description-file` against a file whose write did not succeed. The CLI rejects a path outside the workdir so a stale file from another run can't leak in (MUL-4252).\n\n")
-}
-
-// writeIssueBodyFormatting emits the default Markdown hierarchy for issue
-// descriptions. It is shared by every task kind because issue creation and
-// updates can be requested from issue, chat, autopilot, and quick-create
-// surfaces.
+// writeIssueBodyFormatting emits the default Markdown hierarchy for issue authors.
 func writeIssueBodyFormatting(b *strings.Builder) {
 	b.WriteString("## Issue Body Formatting\n\n")
 	b.WriteString("An issue title already serves as its H1. By default, do not add a Markdown H1 (`# ...`) to an issue body or description; start with prose or `##` subheadings. Only add an H1 when the user specifically requests one.\n\n")
@@ -543,20 +464,31 @@ func writeRepositories(b *strings.Builder, ctx TaskContextForEnv) {
 // issue inherits it from its project, while a chat receives it from the
 // project selected on the chat session.
 func writeProjectContext(b *strings.Builder, ctx TaskContextForEnv) {
+	if ctx.ProjectUnavailable {
+		b.WriteString("## Project Context\n\nThe task's selected project is unavailable. Do not substitute a workspace repository or another project. Continue work that does not depend on that project, or report the missing binding if it is required.\n\n")
+		return
+	}
 	if ctx.ProjectID == "" && len(ctx.ProjectResources) == 0 {
 		return
 	}
 	b.WriteString("## Project Context\n\n")
 	if ctx.ProjectTitle != "" {
-		fmt.Fprintf(b, "The active project for this task is **%s**.\n\n", ctx.ProjectTitle)
+		fmt.Fprintf(b, "This task is scoped to **%s**.\n\n", ctx.ProjectTitle)
 	}
 	if ctx.ProjectArchived {
 		b.WriteString("This project is **archived**: existing issues stay readable and editable, but it accepts no new issues — the API returns 409 `project_archived` for `--project` writes into it. Finish the work at hand; do not restore the project unless the user asks.\n\n")
 	}
 	if desc := strings.TrimSpace(ctx.ProjectDescription); desc != "" {
-		b.WriteString("Project description — durable context the project owner set for work in this project:\n\n")
+		if ctx.ProjectArchived {
+			b.WriteString("Archived project description — historical context for work explicitly scoped to this project:\n\n")
+		} else {
+			b.WriteString("Project description — durable context for work in this project:\n\n")
+		}
 		b.WriteString(desc)
 		b.WriteString("\n\n")
+	}
+	if !ctx.showsExecutionResources() {
+		return
 	}
 	if len(ctx.ProjectResources) > 0 {
 		b.WriteString("Project resources (also written to `.multica/project/resources.json`):\n\n")
@@ -630,14 +562,14 @@ func writeWorkflowHeader(b *strings.Builder) {
 // Room shape is run context rather than an agent/provider invariant, so it is
 // emitted by daemon.BuildPrompt instead of fragmenting this cached brief across
 // group, direct, and unknown-audience chat sessions (MUL-5377, MUL-5442).
-func writeWorkflowChat(b *strings.Builder) {
+func writeWorkflowChat(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("**You are in chat mode.**\n\n")
-	b.WriteString("- Respond conversationally and helpfully to the user's message\n")
-	b.WriteString("- You have full access to the `multica` CLI to look up issues, workspace info, members, agents, etc.\n")
-	b.WriteString("- If asked about issues, use `multica issue list --output json` or `multica issue get <id> --output json`\n")
-	b.WriteString("- If asked about the workspace, use `multica workspace get --output json`\n")
-	b.WriteString("- If asked to perform actions (create issues, update status, etc.), use the appropriate CLI commands\n")
-	b.WriteString("- If the task requires code changes, use `multica repo checkout <url>` to get the code first. Use `--ref <branch-or-sha>` when you need an exact revision\n")
+	b.WriteString("- Use the `multica` CLI for workspace actions within your role, the request's scope, and your granted permissions.\n")
+	if ctx.CoordinatesChatWork {
+		b.WriteString("- Coordinate implementation through an issue. Use chat to clarify scope and report the handoff.\n")
+	} else if ctx.showsExecutionResources() {
+		b.WriteString("- When your role and the request authorize code work in chat, use `multica repo checkout <url>`. Pass `--ref <branch-or-sha>` when you need an exact revision.\n")
+	}
 	b.WriteString("- When you act toward someone else for the user (ask a person or agent something, hand off work, request a review, send an email or message) and they want the outcome back (a decision, an answer, a review, work done), or whenever you promise to report back later, create a chat wakeup before you reply — read `multica chat wakeup create --help` first. If they only wanted someone told, don't; when unsure, ask in your reply\n")
 	b.WriteString("- Keep responses concise and direct\n\n")
 }
@@ -658,18 +590,16 @@ func writeWorkflowDocComment(b *strings.Builder) {
 func writeWorkflowQuickCreate(b *strings.Builder) {
 	b.WriteString("**This task was triggered by quick-create.** There is NO existing Multica issue. The per-turn user message carries this run's field values — what to put in the title, description, assignee, project and parent. It does not restate the rules below; they hold for the run whatever that message says, and they still hold if it never arrived.\n\n")
 	b.WriteString("Hard guardrails:\n")
-	fmt.Fprintf(b, "- Run exactly one `%s issue create --output json` invocation, then exit. Do not retry for any reason, even on a non-zero exit — the issue may already exist, and a second attempt would create a duplicate.\n", multicaCLICommand())
-	b.WriteString("- Do NOT call `multica issue get`, `multica issue status`, or `multica issue comment add` for this task — there is no issue to query, transition, or comment on. The platform writes the user's success/failure inbox notification automatically based on whether `multica issue create` succeeded.\n")
+	b.WriteString("- If essential information or an explicit authorization is missing, send one actionable request with `multica human-request create --body-file <UTF-8 JSON file>`, then end the run without creating an issue. The platform queues a continuation for a recorded answer. Apply the verified response to the original request and honor a rejection.\n")
+	fmt.Fprintf(b, "- When the issue is ready and authorized: Run exactly one `%s issue create --output json` invocation, then exit. Do not retry for any reason, even on a non-zero exit — the issue may already exist, and a second attempt would create a duplicate.\n", multicaCLICommand())
+	b.WriteString("- Do NOT call `multica issue get`, `multica issue status`, or `multica issue comment add` for this task — there is no issue to query, transition, or comment on.\n")
 	b.WriteString("- On success, read the created issue's `identifier` (preferred) or `id` (fallback) from the JSON response, then print exactly one line and exit: `Created <identifier-or-id>: <title>`. No commentary, no follow-up tool calls. Do not scrape human-readable output, and never assume a workspace issue prefix such as `MUL-` — workspaces can set their own.\n")
 	b.WriteString("- On a CLI error or a JSON parse error, exit with that error as the only output. Do not retry.\n\n")
 }
 
-// AutopilotIssueCommandsGuard is the run-only autopilot issue-command boundary,
-// shared verbatim by the runtime brief (writeWorkflowAutopilot) and the
-// per-turn prompt (daemon.buildAutopilotPrompt). Both land in the same context
-// window; MUL-5696 found the two hand-maintained copies had drifted into an
-// unconditional ban on one surface and a conditional one on the other.
-const AutopilotIssueCommandsGuard = "Do not run `multica issue get`, `multica issue comment add`, or `multica issue status` for this run unless the autopilot instructions explicitly tell you to create or update an issue"
+// AutopilotIssueCommandsGuard belongs in the brief. The per-turn prompt supplies
+// the specific autopilot instructions that authorize its reads and writes.
+const AutopilotIssueCommandsGuard = "Read issue data when the autopilot instructions require it. Create, comment on, or change an issue only when those instructions explicitly request that write"
 
 // writeWorkflowAutopilot emits the autopilot run-only workflow.
 //
@@ -722,11 +652,17 @@ func writeWorkflowIssue(b *strings.Builder, ctx TaskContextForEnv) {
 		b.WriteString("3. If any part of what this turn will produce is what the issue itself asks for, set `in_progress` FIRST (skip when the issue is already `in_progress`, or when your Agent Identity forbids status writes): the board should show the issue being worked while you work, not only after. The kind of activity — research, design, planning, review — never decides this; only whether the output is part of THIS issue's ask. Then complete " + step3Rest)
 	}
 	if ctx.IsSquadLeader {
-		b.WriteString("4. **Post your final results as a comment** (unless your outcome is `no_action` — see the no_action rule in your Squad Operating Protocol): post it with `multica issue comment add` using the platform-correct non-inline mode from ## Comment Formatting (never inline `--content`). When the per-turn user message carries a triggering comment, reply in its thread with the `--parent` value it gives you for THIS turn (never one from an earlier turn); when it lists several threads, post one reply per thread. With no triggering comment, post a new top-level comment. Your results are only visible to the user if posted via this CLI call; text in your terminal or run logs is NOT delivered.\n")
+		b.WriteString("If your outcome is `no_action`, follow the Squad Operating Protocol and skip steps 4–6.\n\n")
+		b.WriteString("4. **Post your final results as a comment** (unless your outcome is `no_action` — see the no_action rule in your Squad Operating Protocol): post it with `multica issue comment add` using the platform-correct non-inline mode from ## Comment Formatting (never inline `--content`). When the per-turn user message carries a triggering comment, reply in its thread with the `--parent` value it gives you for THIS turn (never one from an earlier turn); when it lists several threads, post one reply per thread. With no triggering comment, post a new top-level comment. Terminal output and run logs are not delivered to the user.\n")
 	} else {
-		b.WriteString("4. **Post your final results as a comment — this step is mandatory**: post it with `multica issue comment add` using the platform-correct non-inline mode from ## Comment Formatting (never inline `--content`). When the per-turn user message carries a triggering comment, reply in its thread with the `--parent` value it gives you for THIS turn (never one from an earlier turn); when it lists several threads, post one reply per thread. With no triggering comment, post a new top-level comment. `## Output` states why this call is the only delivery channel.\n")
+		b.WriteString("4. **Post your final results as a comment — this step is mandatory**: post it with `multica issue comment add` using the platform-correct non-inline mode from ## Comment Formatting (never inline `--content`). When the per-turn user message carries a triggering comment, reply in its thread with the `--parent` value it gives you for THIS turn (never one from an earlier turn); when it lists several threads, post one reply per thread. With no triggering comment, post a new top-level comment. See `## Output` for delivery details.\n")
 	}
-	b.WriteString("6. For an unfinished issue, after all final comments and status writes, read its current revision and run `multica issue next-step <issue> --body-file <JSON>` with the exact remaining work, actor, missing information and evidence. This is the final handoff; it does not post another comment.\n\n")
+	b.WriteString("   A human request that already posted the actionable issue comment satisfies this step. Reuse it.\n")
+	writeFinalIssueStatus(b, ctx)
+	b.WriteString("6. For an unfinished issue, read the current issue revision after the final comment or human request and any status write. As the last write, run `multica issue next-step <issue> --body-file <JSON>` with kind (needs_information/manual_action/awaiting_decision/review/continue/blocked), summary, issue_revision, actor_type (member/agent/unknown), missing fields and evidence. Provide actor_id for a verified member or for yourself as the reporting agent. Use actor_type unknown without an ID if no owner is verified. For manual work and decisions, use the request recipient as the member actor and put this run's pending human request ID in request_id. This records the handoff without posting another comment.\n\n")
+}
+
+func writeFinalIssueStatus(b *strings.Builder, ctx TaskContextForEnv) {
 	if ctx.HasProjectWorkflow && ctx.ProjectWorkflowStatusMap {
 		b.WriteString("5. Before exiting, confirm the issue's status in `[Project workflow]` matches where things actually stand.\n\n")
 		writeIssueStatusRulesForStatusMap(b, ctx)
@@ -743,7 +679,7 @@ func writeWorkflowIssue(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("Status reflects the state the ISSUE is in, not your run's lifecycle — keep it true at every point in the turn, not only at checkpoints: write the new value the moment your work changes it, mid-turn included. Write only when the new value differs from the current one, whoever the assignee is:\n\n")
 	b.WriteString("- You delivered what the issue itself asks for and it awaits acceptance → `in_review`. Delivering an issue assigned to you — including a sub-issue in a chain or stage — always lands here; stage barriers and parent notifications depend on that signal. `done` stays human.\n")
 	b.WriteString("- The issue's work continues beyond this turn — you dispatched sub-issues, or delivered one part with more underway → `in_progress`.\n")
-	b.WriteString("- You cannot proceed without something you are missing → `blocked`, and post a comment explaining the blocker unless your Agent Identity forbids issue comments.\n")
+	b.WriteString("- You cannot proceed without something you are missing → `blocked`. Include the blocker in the result from step 4.\n")
 	if ctx.IsSquadLeader {
 		b.WriteString("- Squad leader: dispatching members is not delivery — a dispatch turn leaves the parent `in_progress`, and it moves to `in_review` only on the later turn (a member update or stage-barrier re-trigger) where you confirm the overall goal is met.\n")
 	}
@@ -834,12 +770,6 @@ func writeSubIssueCreation(b *strings.Builder, ctx TaskContextForEnv) {
 // import; the brief's rendered-output tests pin the two together.
 const platformSkillName = "multica-platform"
 
-// platformSkillDomains is the domain list from the platform skill's
-// description, repeated in the brief's recall hint for agents that never read
-// the skill listing. TestPlatformSkillDomainsMatchDescription keeps it equal to
-// the description, so a new reference cannot ship without reaching the brief.
-const platformSkillDomains = "issues/PRs, requirements, issue wakeups, handoffs, agent collaboration, coordination, chats, notifications, sub-issues, batch, saved views, comment charts/files, mentions, inbox, docs, agents, squads, autopilots, projects, runtimes, local environments, skill import, themes"
-
 // subIssueContractsSkill returns how the brief should refer to the skill
 // carrying the sub-issue contracts, and whether any such skill is installed.
 //
@@ -885,15 +815,9 @@ func writeSkills(b *strings.Builder, provider string, ctx TaskContextForEnv) {
 	}
 	b.WriteString("\n")
 	platformSlug, _ := builtinSlug(skills, platformSkillName)
-	// One recall hint for the platform skill, because it is the only listed
-	// skill whose trigger is "the platform itself" rather than a task the
-	// agent already knows it is doing. Its single description now covers eight
-	// domains that used to advertise one apiece, so an agent reaching for a
-	// Multica contract has one name to guess instead of eight — this line is
-	// what keeps that consolidation from costing recall, and it must therefore
-	// name the skill that actually holds those contracts.
+	// Native discovery supplies the capabilities from the Skill's metadata.
 	if platformSlug != "" {
-		b.WriteString("For a Multica platform action this brief does not fully cover — " + platformSkillDomains + " — load the `" + platformSlug + "` skill and open the reference(s) its routing table names for the domains your task touches.\n\n")
+		b.WriteString("For a Multica platform action this brief does not fully cover, load the `" + platformSlug + "` skill and open the reference(s) its routing table names for the domains your task touches.\n\n")
 	}
 }
 
@@ -906,7 +830,11 @@ func writeTraecliSkills(b *strings.Builder, skills []SkillContextForEnv) {
 	b.WriteString("When a task matches a skill's description, use your file tools to read its `SKILL.md` before following its instructions. Resolve relative references to supporting files, including `references/` and `scripts/`, from that skill's directory.\n\n")
 	for _, skill := range skills {
 		// Keep the routing hint bounded; the full instructions stay in SKILL.md.
-		const maxDescriptionRunes = 240
+		maxDescriptionRunes := 240
+		if skill.BuiltinName == platformSkillName {
+			// TRAE needs room for the platform domains supplied by the bundle.
+			maxDescriptionRunes = 384
+		}
 		description := []rune(strings.Join(strings.Fields(skill.Description), " "))
 		if len(description) > maxDescriptionRunes {
 			description = append(description[:maxDescriptionRunes-1], '…')
@@ -919,7 +847,7 @@ func writeTraecliSkills(b *strings.Builder, skills []SkillContextForEnv) {
 	}
 	b.WriteString("\n")
 	if platformSlug != "" {
-		b.WriteString("For a Multica platform action this brief does not fully cover — " + platformSkillDomains + " — read `" + skillPath(platformSlug) + "` and open the reference(s) its routing table names for the domains your task touches.\n\n")
+		b.WriteString("For a Multica platform action this brief does not fully cover, read `" + skillPath(platformSlug) + "` and open the reference(s) its routing table names for the domains your task touches.\n\n")
 	}
 }
 
@@ -1015,14 +943,14 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 	b.WriteString("## Output\n\n")
 	switch kind {
 	case kindHumanFollowup:
-		b.WriteString("This is a human-request follow-up. Complete only the original task scope and the server-verified decision in the per-turn message. Your final output is captured as this follow-up run result. There is no assigned issue to comment on.\n\n")
+		b.WriteString("Your final output is captured as the follow-up run result. There is no assigned issue to comment on.\n\n")
 	case kindProjectSupervision:
 		b.WriteString("This is a short project coordination run. Use the scoped project supervision action and report commands. The project panel records the verified outcome. There is no patrol issue or issue comment to create.\n\n")
 	case kindAutopilotRunOnly:
 		b.WriteString("This is a run-only autopilot task, so there may be no issue comment to post. Your final assistant output is captured automatically as the autopilot run result. Keep it concise and state the outcome.\n\n")
 		b.WriteString("**Delivering files here:** this surface is text-only — the run result carries no attachments. Describe what you produced; do not link its path.\n")
 	case kindQuickCreate:
-		b.WriteString("This is a quick-create task. There is NO existing issue to comment on. Your final stdout is captured automatically, and the platform turns it into the user's success or `quick_create_failed` inbox item based on whether `multica issue create` succeeded. What to print in each case is stated once, under `## Workflow`.\n\n")
+		b.WriteString("This is a quick-create task. There is NO existing issue to comment on. The platform captures final stdout for the creation result. A delivered human request is the result while the run waits for an answer. See `## Workflow` for the output in each case.\n\n")
 		b.WriteString("**Delivering files here:** your stdout is text-only. A file that belongs to the new issue goes on the `multica issue create` call itself via `--attachment <path>`; never put its path in the description or in your stdout line.\n")
 	case kindDocComment:
 		b.WriteString("⚠️ **Your result MUST be delivered as one reply in the doc discussion, with the `multica doc comment add` command the per-turn user message gives you.** The user does NOT see your terminal output or run logs — only the discussion.\n\n")
@@ -1058,10 +986,11 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 		}
 	default:
 		if ctx.IsSquadLeader {
-			b.WriteString("⚠️ **Final results MUST be delivered via `multica issue comment add`** — unless your outcome is `no_action`, which your Squad Operating Protocol states in full. For every other outcome (`action`, `failed`) a comment is mandatory. The user does NOT see your terminal output or run logs — only comments on the issue.\n\n")
+			b.WriteString("⚠️ **Final results MUST be delivered via `multica issue comment add`** — unless your outcome is `no_action`, which your Squad Operating Protocol states in full. For `action` and `failed`, deliver the comment as described in Workflow step 4. The user does NOT see your terminal output or run logs — only comments on the issue.\n\n")
 		} else {
 			b.WriteString("⚠️ **Final results MUST be delivered via `multica issue comment add`.** The user does NOT see your terminal output or run logs — only comments on the issue.\n\n")
 		}
+		b.WriteString("A human request that posts the actionable issue comment satisfies the comment requirement.\n\n")
 		b.WriteString("**Post only your final result, before this turn exits — one comment, or one reply per thread when the per-turn message lists several threads.** Do NOT post progress updates or plans along the way. Only a scheduled wakeup check whose `[WAKEUP]` block offers `multica issue wakeup checkin` may check in instead of commenting, when it found nothing that needs a reply.\n\n")
 		b.WriteString("Keep comments concise and natural — state the outcome, not the process.\n\n")
 		b.WriteString("**Delivering files here:** pass `--attachment <path>` to `multica issue comment add` (repeatable) — the only way a screenshot or artifact reaches the reader.\n")
@@ -1071,30 +1000,8 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 	writeDeliveryInvariant(b)
 }
 
-// buildMetaSkillContentSlim is the post-MUL-3560 brief assembler.
-// Called from buildMetaSkillContent (runtime_config.go). The
-// `runtime_brief_slim` flag that once gated it was retired in MUL-4297.
-//
-// The Section × Kind matrix encoded below (skip = elide section, keep
-// = always emit, △ = data-driven inside the helper):
-//
-//	Section               | comment | assign | autopilot | quick_create | chat | doc_comment
-//	----------------------+---------+--------+-----------+--------------+------+------------
-//	Available Commands    |   full  |  full  |   full    |   minimal    | full |    full
-//	Issue Body Formatting |    ✓    |   ✓    |     ✓     |      ✓       |  ✓   |     ✓
-//	Comment Formatting    |    ✓    |   ✓    |     —     |      —       |  —   |     —
-//	Repositories          |    △    |   △    |     △     |      —       |  △   |     △
-//	Project Context       |    △    |   △    |     △     |      △       |  △   |     △
-//	Instruction Precedence|    —    |   ✓    |     —     |      —       |  —   |     —
-//	Sub-issue Creation    |    ✓    |   ✓    |     —     |      —       |  —   |     —
-//	Skills                |    ✓    |   ✓    |     ✓    |      ✓       |  ✓   |     ✓
-//	Mentions              |    ✓    |   ✓    |     —     |      —       |  —   |     ✓
-//	Attachments           |    ✓    |   ✓    |     —     |      —       |  —   |     —
-//
-// Always-on rows — Header, Background Task Safety, Agent Identity,
-// Requesting User, Workspace Context, Connected Apps,
-// Workflow, Always Use CLI, Output — are shared by every kind and emitted
-// unconditionally (or gated by their own data preconditions).
+// buildMetaSkillContentSlim assembles the stable brief from the run type, role,
+// and workspace configuration. Trigger details belong in the per-turn prompt.
 func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) string {
 	var b strings.Builder
 	kind := classifyTask(ctx)
@@ -1112,21 +1019,20 @@ func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) string {
 	writeAgentIdentity(&b, ctx)
 	writeRequestingUser(&b, ctx)
 	writeWorkspaceContext(&b, ctx)
-	writeHumanActionPolicy(&b, kind.hasIssueContext() && ctx.IssueID != "")
-
-	switch kind {
-	case kindQuickCreate:
-		writeAvailableCommandsQuickCreate(&b)
-	default:
-		writeAvailableCommands(&b, ctx)
+	if kind != kindQuickCreate {
+		writeHumanActionPolicy(&b, kind.hasIssueContext() && ctx.IssueID != "")
 	}
-	writeIssueBodyFormatting(&b)
+
+	writeTaskCommands(&b, kind, ctx)
+	if kind == kindIssue || kind == kindQuickCreate || kind == kindChat {
+		writeIssueBodyFormatting(&b)
+	}
 
 	if kind == kindIssue {
 		writeCommentFormatting(&b)
 	}
 
-	if kind != kindQuickCreate {
+	if ctx.showsExecutionResources() {
 		writeRepositories(&b, ctx)
 	}
 
@@ -1139,15 +1045,15 @@ func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) string {
 	writeWorkflowHeader(&b)
 	switch kind {
 	case kindChat:
-		writeWorkflowChat(&b)
+		writeWorkflowChat(&b, ctx)
 	case kindDocComment:
 		writeWorkflowDocComment(&b)
 	case kindQuickCreate:
 		writeWorkflowQuickCreate(&b)
 	case kindHumanFollowup:
-		b.WriteString("This is a human-request follow-up. Complete only the original task scope and the server-verified decision in the per-turn message. Your final output is captured as this follow-up run result. There is no assigned issue to comment on.\n\n")
+		b.WriteString("This is a human-request follow-up. Complete only the original task scope and the server-verified decision in the per-turn message.\n\n")
 	case kindProjectSupervision:
-		b.WriteString("Inspect only the bound project's supervision snapshot. Apply a small batch through the supervision API, report action/wait/blocked/needs_human with the supplied checked version, then end. Do not poll or sleep; the server retains pending facts and waits for capacity.\n\n")
+		b.WriteString("Inspect the bound project’s supervision snapshot. Use the scoped commands above to apply an eligible batch and report action, wait, blocked, or needs_human with the supplied checked version.\n\n")
 	case kindAutopilotRunOnly:
 		writeWorkflowAutopilot(&b)
 	case kindIssue:

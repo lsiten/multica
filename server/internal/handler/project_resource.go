@@ -1009,6 +1009,7 @@ type claimProjectContext struct {
 	Title       string
 	Description string
 	Archived    bool
+	Unavailable bool
 	Resources   []ProjectResourceData
 	Repos       []RepoData
 }
@@ -1021,9 +1022,8 @@ func (c claimProjectContext) applyTo(resp *AgentTaskResponse) {
 	resp.ProjectTitle = c.Title
 	resp.ProjectDescription = c.Description
 	resp.ProjectArchived = c.Archived
-	if len(c.Resources) > 0 {
-		resp.ProjectResources = c.Resources
-	}
+	resp.ProjectUnavailable = c.Unavailable
+	resp.ProjectResources = c.Resources
 	resp.Repos = c.Repos
 }
 
@@ -1041,15 +1041,13 @@ func (c claimProjectContext) applyTo(resp *AgentTaskResponse) {
 //     fallback is what lets a transient DB error silently run an agent against
 //     the wrong repository (the same rule the chat-input load follows,
 //     MUL-4351).
-//   - A project that resolves to no row IS "no project": the reference is stale,
-//     deleted, or points outside this workspace, and the claim degrades to
-//     workspace context.
+//   - An unresolved project reference remains distinct from an unbound task.
+//     Report the unavailable binding without exposing an ID or substituting repos.
 //
 // Repo precedence: project-bound github_repo resources override workspace repos
 // when present. Mixing both would just confuse the agent — if a project
-// explicitly attached its repos, those are the authoritative set. With no
-// project, no github_repo resources, or a stale reference, the workspace repos
-// are the fallback.
+// explicitly attached its repos, those are the authoritative set. Workspace
+// repos are the fallback for an unbound task or an active project without repos.
 func (h *Handler) resolveClaimProjectContext(ctx context.Context, projectID, workspaceID pgtype.UUID) (claimProjectContext, error) {
 	var out claimProjectContext
 
@@ -1074,13 +1072,13 @@ func (h *Handler) resolveClaimProjectContext(ctx context.Context, projectID, wor
 			}
 			out.Resources, out.Repos = projectResourcesForClaim(rows)
 		case errors.Is(err, pgx.ErrNoRows):
-			// Stale/deleted/foreign reference: degrade to workspace context.
+			return claimProjectContext{Unavailable: true}, nil
 		default:
 			return claimProjectContext{}, fmt.Errorf("get project: %w", err)
 		}
 	}
 
-	if len(out.Repos) > 0 {
+	if len(out.Repos) > 0 || out.Archived {
 		return out, nil
 	}
 

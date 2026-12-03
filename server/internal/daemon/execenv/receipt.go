@@ -89,7 +89,12 @@ type SkillReceipt struct {
 // rewriting and collision-free names. It reads only files declared by the
 // skill, not neighboring user-installed skills or runtime-generated files.
 func (e *Environment) SkillReceipts(provider string, skills []SkillContextForEnv) []SkillReceipt {
-	dir := skillsDirPath(e.WorkDir, provider)
+	workContext := e.WorkDir
+	if e.ContextDir != "" {
+		workContext = e.ContextDir
+	}
+	dir := skillsDirPath(workContext, provider)
+	location := SkillDeliveryLocation(workContext, provider)
 	switch provider {
 	case "codex":
 		dir = filepath.Join(e.CodexHome, "skills")
@@ -97,12 +102,23 @@ func (e *Environment) SkillReceipts(provider string, skills []SkillContextForEnv
 		dir = filepath.Join(e.HermesHome, "skills")
 	case "qwenpaw":
 		dir = filepath.Join(e.QwenpawWorkspace, "skills")
+	default:
+		if e.ContextDir != "" {
+			location = "<task context>/" + location
+		}
 	}
 	receipts := make([]SkillReceipt, 0, len(skills))
 	for _, skill := range skills {
+		relativeDir := skill.Name
+		if installed := e.SkillDirectories[skill.ID]; installed != "" {
+			if rel, err := filepath.Rel(dir, installed); err == nil && filepath.IsLocal(rel) && rel != "." {
+				relativeDir = rel
+			}
+		}
+		skillDir := filepath.Join(dir, relativeDir)
 		r := SkillReceipt{
 			Name: skill.Name,
-			Path: SkillDeliveryLocation(e.WorkDir, provider) + "/" + skill.Name + "/SKILL.md",
+			Path: location + "/" + filepath.ToSlash(relativeDir) + "/SKILL.md",
 		}
 		paths := map[string]struct{}{"SKILL.md": {}}
 		for _, f := range skill.Files {
@@ -119,7 +135,7 @@ func (e *Environment) SkillReceipts(provider string, skills []SkillContextForEnv
 		hash := sha256.New()
 		available := true
 		for _, path := range ordered {
-			data, err := os.ReadFile(filepath.Join(dir, skill.Name, filepath.FromSlash(path)))
+			data, err := os.ReadFile(filepath.Join(skillDir, filepath.FromSlash(path)))
 			if err != nil {
 				available = false
 				break
