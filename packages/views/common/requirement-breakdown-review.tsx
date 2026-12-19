@@ -1,5 +1,6 @@
 "use client";
 
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useState } from "react";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { issueRouteRef } from "@multica/core/paths/paths";
@@ -49,8 +50,8 @@ export function RequirementBreakdownReview({ request, disabled, onSubmit }: {
             href={paths.issueDetail(issueRouteRef({ id: item.existing_issue_id, identifier: undefined }))}>
             {t(($) => $.requirement.plan_existing, { title: item.title })}
           </AppLink> : edit && <div className="flex items-center gap-2">
-            <input type="checkbox" aria-label={t(($) => $.requirement.plan_include, { title: item.title })} checked={edit.include}
-              disabled={disabled} onChange={(event) => setDraft({ ...draft, [item.key]: { ...edit, include: event.target.checked } })} />
+            <Checkbox aria-label={t(($) => $.requirement.plan_include, { title: item.title })} checked={edit.include}
+              disabled={disabled} onCheckedChange={(checked) => setDraft({ ...draft, [item.key]: { ...edit, include: checked } })} />
             <Input aria-label={t(($) => $.requirement.plan_title, { title: item.title })} maxLength={180} value={edit.title}
               disabled={disabled || !edit.include}
               onChange={(event) => setDraft({ ...draft, [item.key]: { ...edit, title: event.target.value } })} />
@@ -77,8 +78,8 @@ export function RequirementBreakdownReview({ request, disabled, onSubmit }: {
             {t(($) => $.requirement.plan_depends, { tasks: item.depends_on.map(key => titles.get(key) ?? key).join(" · ") })}
           </p>}
           {item.owner === "agent" && edit?.include && <label className="flex items-center gap-2">
-            <input type="checkbox" checked={edit.start} disabled={disabled}
-              onChange={(event) => setDraft({ ...draft, [item.key]: { ...edit, start: event.target.checked } })} />
+            <Checkbox checked={edit.start} disabled={disabled}
+              onCheckedChange={(checked) => setDraft({ ...draft, [item.key]: { ...edit, start: checked } })} />
             {t(($) => $.requirement.plan_start)}
           </label>}
         </li>;

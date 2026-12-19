@@ -3,7 +3,7 @@
   "productName": "Multica",
   "version": "1.0.177",
   "private": true,
-  "description": "Multica Desktop — native desktop client for the Multica platform.",
+  "description": "Multica Desktop — native desktop client for Multica.",
   "homepage": "https://multica.ai",
   "repository": {
     "type": "git",

@@ -378,7 +378,6 @@
     "placeholder_named": "Écrire à {{name}}…",
     "placeholder_default": "Rédiger un message…",
     "send_tooltip": "Envoyer",
-    "queue_send_tooltip": "Mettre le message en file d'attente",
     "stop_tooltip": "Arrêter",
     "send_failed_toast": "Échec de l'envoi du message",
     "send_blocked_toast": "Message non envoyé — vous n'avez plus la permission d'utiliser cet agent",
@@ -520,7 +519,8 @@
       "continue": "Continuer",
       "continuing": "Continuation…",
       "continue_aria": "Continuer ce message",
-      "local_directory_missing": "Le dossier local lié à ce projet n'existe plus sur la machine de l'agent, donc l'exécution n'a jamais démarré. Restaurez le dossier, puis réessayez. Pour utiliser un autre dossier, ouvrez le projet dans l'application de bureau de cette machine, retirez l'ancien dossier dans Ressources, puis liez le nouveau via Ajouter → Dossier local... : un navigateur ne peut pas choisir de dossier."
+      "local_directory_missing": "Le dossier local lié à ce projet n'existe plus sur la machine de l'agent, donc l'exécution n'a jamais démarré. Restaurez le dossier, puis réessayez. Pour utiliser un autre dossier, ouvrez le projet dans l'application de bureau de cette machine, retirez l'ancien dossier dans Ressources, puis liez le nouveau via Ajouter → Dossier local... : un navigateur ne peut pas choisir de dossier.",
+      "provider_content_filter": "Le filtre de contenu du fournisseur du modèle a bloqué cette exécution. La même requête serait sans doute bloquée à nouveau : reformulez-la ou vérifiez les paramètres de filtrage de contenu du fournisseur."
     },
     "tools_other": "{{count}} outils",
     "tool_result_named": "Résultat de {{tool}} : ",
@@ -540,7 +540,9 @@
     "jump_to_latest": "Aller au plus récent",
     "new_reply": "Nouvelle réponse",
     "tools_one": "{{count}} tool",
-    "process_steps_one": "{{count}} step"
+    "process_steps_one": "{{count}} step",
+    "quick_actions_edit": "Modifier",
+    "quick_actions_send": "Envoyer"
   },
   "session_history": {
     "untitled": "Sans titre",
@@ -561,16 +563,12 @@
     },
     "stop_dialog": {
       "title": "Arrêter cette exécution ?",
-      "description_with_title": "L'exécution en cours de l'agent dans « {{title}} » sera annulée. Les résultats partiels resteront dans la discussion.",
-      "description_default": "L'exécution en cours de l'agent sera annulée. Les résultats partiels resteront dans la discussion.",
       "cancel": "Laisser tourner",
       "confirm": "Arrêter l'exécution",
       "confirming": "Arrêt..."
     },
     "delete_dialog": {
       "title": "Supprimer la discussion",
-      "description_with_title": "« {{title}} » et ses messages seront définitivement supprimés. Cette action est irréversible.",
-      "description_default": "Cette session de discussion et ses messages seront définitivement supprimés. Cette action est irréversible.",
       "cancel": "Annuler",
       "confirm": "Supprimer",
       "confirming": "Suppression..."
@@ -602,13 +600,7 @@
   },
   "empty_state": {
     "first_time_title": "Discutez avec vos agents",
-    "first_time_intro": "✨ Ils connaissent votre espace de travail —",
-    "first_time_pillars": "tâches, projets, skills",
-    "first_time_pillars_suffix": ".",
     "first_time_actions": "Demandez un résumé, planifiez votre journée, ou confiez une tâche rapide.",
-    "returning_title_named": "Bonjour, je suis {{name}}",
-    "returning_title_default": "Bienvenue sur Multica",
-    "returning_subtitle": "Essayez de demander",
     "chat_with_named": "Discuter avec {{name}}"
   },
   "conversation_starters": {
@@ -689,7 +681,6 @@
     "you_prefix": "Vous : ",
     "no_messages": "Aucun message pour l'instant",
     "no_response_preview": "Aucune réponse textuelle",
-    "quick_agents": "Agents fréquents",
     "add": "Ajouter",
     "waiting": "En attente de réponse",
     "pin": "Épingler",

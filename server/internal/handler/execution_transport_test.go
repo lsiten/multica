@@ -150,7 +150,7 @@ func TestExecutionTransportForeignEntitiesAndRollback(t *testing.T) {
 			copyHandler := *testHandler
 			copyHandler.TxStarter = rollbackOnCommitTxStarter{pool: testPool}
 			router := chi.NewRouter()
-			router.Use(middleware.DaemonAuth(testHandler.Queries, nil, nil, nil))
+			router.Use(middleware.DaemonAuth(testHandler.Queries, nil, nil))
 			registerExecutionTransportRoutes(router, &copyHandler)
 			testutil.Call(t, router.ServeHTTP, executionRequest("POST", f.path(op), f.grant.Token, f.body(op))).Want(500)
 			f.assertUnchanged(t, op)
@@ -314,7 +314,7 @@ func TestExecutionTransportExpiryBeforeCommitRollsBack(t *testing.T) {
 			h := *testHandler
 			h.TxStarter = executionTransportPausedStarter{target: target, entered: entered, release: release}
 			router := chi.NewRouter()
-			router.Use(middleware.DaemonAuth(testHandler.Queries, nil, nil, nil))
+			router.Use(middleware.DaemonAuth(testHandler.Queries, nil, nil))
 			registerExecutionTransportRoutes(router, &h)
 			f.fx.Exec(t, "UPDATE execution_grant SET expires_at=clock_timestamp()+interval '700 milliseconds' WHERE token_hash=$1", auth.HashToken(f.grant.Token))
 			done := make(chan *httptest.ResponseRecorder, 1)

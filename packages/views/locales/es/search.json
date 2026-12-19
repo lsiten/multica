@@ -37,7 +37,8 @@
     "send_feedback": "Enviar comentarios",
     "switch_to_light": "Switch to Light Theme",
     "switch_to_dark": "Switch to Dark Theme",
-    "use_system_theme": "Use System Theme"
+    "use_system_theme": "Use System Theme",
+    "cycle_page_width": "Cambiar ancho de página"
   },
   "toast": {
     "link_copied": "Enlace copiado",
@@ -119,7 +120,8 @@
     "archive": "Archivar",
     "mark_unread": "Marcar como no leído",
     "mark_all_read": "Marcar toda la bandeja de entrada como leída",
-    "archive_all_read": "Archivar todos los elementos leídos de la bandeja de entrada"
+    "archive_all_read": "Archivar todos los elementos leídos de la bandeja de entrada",
+    "mark_done_archive": "Marcar como completado y archivar"
   },
   "chat": {
     "link_project": "Vincular a proyecto...",
@@ -160,7 +162,10 @@
     "agent": "Agente",
     "autopilot": "Automatización",
     "squad": "Squad",
-    "member": "Miembro"
+    "member": "Miembro",
+    "doc": "Documento",
+    "chat": "Chat",
+    "view": "Vista"
   },
   "footer": {
     "navigate": "Navegar",

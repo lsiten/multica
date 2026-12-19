@@ -38,6 +38,7 @@ export default defineConfig({
       "components/project/project-file-action-menu.test.ts",
       "components/project/project-handoff-progress.test.ts",
       "components/issue/run-cancel-button.test.ts",
+      "components/issue/standby-banner.test.ts",
       "components/inbox/inbox-screen.test.ts",
       "components/issue/timeline-list.test.ts",
     ],

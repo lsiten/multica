@@ -1,3 +1,4 @@
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { issueRouteRef } from "@multica/core/paths/paths";
 import { useState } from "react";
 import type { ManagedWorktree } from "@multica/core/types/managed-worktree";
@@ -20,7 +21,7 @@ export function RuntimeEnvironmentResources({ rows, workspaceSlug }: { rows: rea
   return <div className="space-y-4">
     <WorktreeInventorySummary rows={rows} />
     <label className="flex items-center gap-2 text-body">
-      <input type="checkbox" checked={grouped} onChange={(event) => setGrouped(event.target.checked)} />
+      <Checkbox checked={grouped} onCheckedChange={(checked) => setGrouped(checked)} />
       {t(($) => $.desktop.worktrees.group_by_agent)}
     </label>
     <div className="max-h-[32rem] space-y-3 overflow-y-auto">

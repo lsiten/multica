@@ -123,7 +123,7 @@ func (h *Handler) GetApplicationBoard(w http.ResponseWriter, r *http.Request) {
 		}
 		runtimeID := uuidToString(instance.RuntimeID)
 		runtime, exists := runtimeByID[runtimeID]
-		canManage := exists && canUseRuntimeForAgent(member, runtime)
+		canManage := exists && h.canUseRuntimeForAgent(r, member, runtime)
 		metrics := map[string]float64{}
 		if err = json.Unmarshal(instance.Metrics, &metrics); err != nil {
 			h.applicationError(w, err)

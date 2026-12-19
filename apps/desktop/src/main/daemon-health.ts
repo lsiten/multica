@@ -25,6 +25,11 @@ const daemonHealthSchema = z.object({
   server_url: optionalText,
   cli_version: optionalText,
   active_task_count: z.number().int().nonnegative().optional().catch(undefined),
+  codex_inherit_user_hooks: z.boolean().optional().catch(undefined),
+  codex_hooks_env_override: z.boolean().optional().catch(undefined),
+  running_task_count: queueMetric.optional(),
+  active_tasks: z.array(z.unknown()).optional().catch(undefined),
+  recent_tasks: z.array(z.unknown()).optional().catch(undefined),
   agents: z.array(z.string()).catch([]),
   workspaces: z.array(z.unknown()).catch([]),
   // Missing on older daemons; the current daemon always owns all five roles.

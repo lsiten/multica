@@ -35,13 +35,12 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 		t0 := time.Now()
 		agent, err := qtx.GetAgentForTaskClaim(ctx, agentID)
 		getAgentMs = time.Since(t0).Milliseconds()
-		if errors.Is(err, pgx.ErrNoRows) {
-			outcome = "agent_unavailable"
-			return nil
-		}
 		if err != nil {
 			outcome = "error_get_agent"
-			return fmt.Errorf("agent not found: %w", err)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("agent not found: %w", err)
+			}
+			return fmt.Errorf("lock agent for task claim: %w", err)
 		}
 		claimRuntimeID := runtimeID
 		if !claimRuntimeID.Valid {
@@ -117,7 +116,6 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 			AgentID:          agentID,
 			RuntimeID:        claimRuntimeID,
 			PrepareLeaseSecs: prepareLeaseDuration.Seconds(),
-			RuntimeStaleSecs: RuntimeClaimFreshnessSeconds,
 		})
 		claimAgentMs = time.Since(t0).Milliseconds()
 		if err != nil {

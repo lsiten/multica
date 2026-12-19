@@ -115,7 +115,7 @@ func (h *Handler) dispatchReservedTestDevice(w http.ResponseWriter, r *http.Requ
 		return true
 	}
 	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{WorkspaceID: workspace, UserID: lease.MemberUserID})
-	if err != nil || !canUseRuntimeForAgent(member, runtime) {
+	if err != nil || !h.canUseRuntimeForAgent(r, member, runtime) {
 		writeError(w, http.StatusForbidden, "test device runtime permission was revoked")
 		return true
 	}

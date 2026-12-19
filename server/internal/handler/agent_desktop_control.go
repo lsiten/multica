@@ -33,7 +33,7 @@ func (h *Handler) RequestAgentDesktopControl(w http.ResponseWriter, r *http.Requ
 	}
 	userID := requestUserID(r)
 	now := time.Now()
-	if canEditRuntime(member, rt) {
+	if h.canEditRuntime(r, member, rt) {
 		existing := h.mirrorControls.status(uuidToString(rt.ID), userID, true, now)
 		if existing.State != "view_only" {
 			writeJSON(w, http.StatusOK, mirrorControlResponse(existing))
@@ -64,7 +64,7 @@ func (h *Handler) GetAgentDesktopControl(w http.ResponseWriter, r *http.Request)
 	status := h.mirrorControls.status(
 		uuidToString(rt.ID),
 		requestUserID(r),
-		canEditRuntime(member, rt),
+		h.canEditRuntime(r, member, rt),
 		time.Now(),
 	)
 	if status.State == "ended" && status.Lease != nil {
@@ -84,7 +84,7 @@ func (h *Handler) ApproveAgentDesktopControl(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	if !canEditRuntime(member, rt) {
+	if !h.canEditRuntime(r, member, rt) {
 		writeError(w, http.StatusForbidden, "only runtime owners and workspace admins can approve control")
 		return
 	}
@@ -110,7 +110,7 @@ func (h *Handler) DenyAgentDesktopControl(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if !canEditRuntime(member, rt) {
+	if !h.canEditRuntime(r, member, rt) {
 		writeError(w, http.StatusForbidden, "only runtime owners and workspace admins can deny control")
 		return
 	}
@@ -161,7 +161,7 @@ func (h *Handler) StopAgentDesktopControl(w http.ResponseWriter, r *http.Request
 		return
 	}
 	lease := h.mirrorControls.end(uuidToString(rt.ID), requestUserID(r))
-	if lease == nil && canEditRuntime(member, rt) {
+	if lease == nil && h.canEditRuntime(r, member, rt) {
 		lease = h.mirrorControls.end(uuidToString(rt.ID), "")
 	}
 	if lease == nil {

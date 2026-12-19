@@ -398,7 +398,10 @@ func (s *ProjectSupervisionService) releaseReady(ctx context.Context, q *db.Quer
 			kind = pgtype.Text{String: "project_supervision", Valid: true}
 			ref = project.ID
 		}
-		overlay := s.Tasks.buildRuntimeMCPOverlay(ctx, row.ConfiguredBy, agent)
+		overlay, err := s.Tasks.buildRuntimeMCPOverlay(ctx, row.ConfiguredBy, agent)
+		if err != nil {
+			return nil, err
+		}
 		task, err := q.CreateAgentTask(ctx, db.CreateAgentTaskParams{ID: dbid.NewV7(), AgentID: agent.ID, RuntimeID: agent.RuntimeID, IssueID: issue.ID, Priority: priorityToInt(issue.Priority), SquadID: squad, IsLeaderTask: pgtype.Bool{Bool: squad.Valid, Valid: squad.Valid}, OriginatorUserID: row.ConfiguredBy, AccountableUserID: row.ConfiguredBy, OriginatorSource: source, DelegatedFromTaskID: parent, TriggerEvidenceKind: kind, TriggerEvidenceRefID: ref, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps})
 		if err != nil {
 			return nil, err
@@ -535,7 +538,10 @@ func (s *ProjectSupervisionService) Apply(ctx context.Context, project db.Projec
 			if reserved >= int64(config.MaxInFlight) {
 				return 0, ErrProjectExecutionCapacity
 			}
-			overlay := s.Tasks.buildRuntimeMCPOverlay(ctx, row.ConfiguredBy, agent)
+			overlay, err := s.Tasks.buildRuntimeMCPOverlay(ctx, row.ConfiguredBy, agent)
+			if err != nil {
+				return 0, err
+			}
 			run, e := q.CreateAgentTask(ctx, db.CreateAgentTaskParams{ID: dbid.NewV7(), AgentID: agent.ID, RuntimeID: agent.RuntimeID, IssueID: issue.ID, Priority: priorityToInt(issue.Priority), SquadID: squad, IsLeaderTask: pgtype.Bool{Bool: squad.Valid, Valid: squad.Valid}, ForceFreshSession: pgtype.Bool{Bool: true, Valid: true}, HandoffNote: pgtype.Text{String: action.Kind + ": " + action.Reason, Valid: true}, OriginatorUserID: row.ConfiguredBy, AccountableUserID: row.ConfiguredBy, OriginatorSource: pgtype.Text{String: "delegation", Valid: true}, DelegatedFromTaskID: task.ID, TriggerEvidenceKind: pgtype.Text{String: "project_supervision", Valid: true}, TriggerEvidenceRefID: project.ID, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps})
 			if e != nil {
 				return 0, e

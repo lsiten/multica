@@ -25,13 +25,15 @@ import { MeetingRecorder } from "./meeting-recorder";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 import { useChatStore, DRAFT_NEW_SESSION } from "@multica/core/chat";
 import { getCurrentSlug } from "@multica/core/platform";
+import { getCurrentWsId } from "@multica/core/platform";
 import { attachmentToDraftUpload, type DraftUpload } from "@multica/core/drafts";
 import { createLogger } from "@multica/core/logger";
+import { hasActiveSkillRef } from "@multica/core/markdown";
 import { formatShortcut, useShortcut, type ShortcutChord } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
 import { escapeMarkdownLabel } from "../../editor/utils/escape-markdown-label";
-import type { Attachment, ChatAutonomyPolicyOverride, ChatMessage, Project, Squad } from "@multica/core/types";
+import type { AgentSkillSummary, Attachment, ChatAutonomyPolicyOverride, ChatMessage, Project, Squad } from "@multica/core/types";
 import { ChatInputContext } from "./chat-input-context";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { useT } from "../../i18n";
@@ -101,6 +103,14 @@ interface ChatInputProps {
   } | null;
   /** Fired after the request has replaced both the stored and live draft. */
   onConversationStarterApplied?: () => void;
+  /** Text to put into the draft for editing, never sent. An empty draft takes
+   * it as is; an existing draft keeps its content and gets it appended. */
+  draftInsertRequest?: {
+    id: number;
+    content: string;
+  } | null;
+  /** Consumes the request even when the composer cannot take it right now. */
+  onDraftInsertApplied?: () => void;
   /**
    * Fired when — and only when — the restore's content/attachments were written
    * into the draft. A restore the composer cannot apply yet (the user has work
@@ -141,6 +151,9 @@ interface ChatInputProps {
   /** Name of the currently selected agent, used in the placeholder. */
   agentName?: string;
   agentId?: string;
+  /** Skills the `/` picker lists. Omitted for composers that are not talking
+   *  to a workspace agent (Agent Builder), which then have no `/` picker. */
+  slashSkills?: AgentSkillSummary[];
   /** Rendered at the bottom-left of the input bar — typically the agent picker. */
   leftAdornment?: ReactNode;
   /** Chat @ suggestions: current/recent issue/project entries. */
@@ -201,6 +214,8 @@ export function ChatInput({
   restoreDraftRequest,
   conversationStarterRequest,
   onConversationStarterApplied,
+  draftInsertRequest,
+  onDraftInsertApplied,
   onRestoreDraftApplied,
   uploadEnabled: uploadAllowed,
   onStop,
@@ -215,6 +230,7 @@ export function ChatInput({
   agentRuntimeRequired,
   agentName,
   agentId,
+  slashSkills,
   leftAdornment,
   contextItems,
   pageContext,
@@ -323,6 +339,7 @@ export function ChatInput({
   const hasNothingToSend = isEmpty && !inputDraft.trim() && annotations.length === 0 && references.length === 0;
   const appliedRestoreIdRef = useRef<string | null>(null);
   const appliedConversationStarterIdRef = useRef<number | null>(null);
+  const appliedDraftInsertIdRef = useRef<number | null>(null);
   const editorKey = editorKeyOverride ?? CHAT_COMPOSER_EDITOR_KEY;
 
   // Leaving the page drops what was attached to it, so coming back later
@@ -351,6 +368,38 @@ export function ChatInput({
   // `draftKey` answers "what is selected"; this answers "what is loaded". Every
   // write the editor drives must use the latter.
   const editorDraftKeyRef = useRef(draftKey);
+  const uploadPlaceholdersRef = useRef(new Map<string, {
+    seen: Set<string>;
+    present: Set<string>;
+  }>());
+
+  // Pending placeholders do not serialize into markdown. Only an id actually
+  // shown and then removed from this document establishes deletion. Defer the
+  // store prune until settlement or leaving the draft so undo can restore it.
+  const pruneDeletedPendingUploads = useCallback((key: string) => {
+    const placeholders = uploadPlaceholdersRef.current.get(key);
+    if (!placeholders) return;
+    const { seen, present } = placeholders;
+    const uploads = useChatStore.getState().inputDraftAttachments[key] ?? EMPTY_UPLOADS;
+    for (const upload of uploads) {
+      if (
+        upload.status === "uploading" &&
+        seen.has(upload.clientUploadId) &&
+        !present.has(upload.clientUploadId)
+      ) {
+        useChatStore.getState().removeInputDraftUpload(key, upload.clientUploadId);
+      }
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    const placeholders = uploadPlaceholdersRef.current;
+    return () => {
+      for (const key of placeholders.keys()) {
+        pruneDeletedPendingUploads(key);
+      }
+    };
+  }, [pruneDeletedPendingUploads]);
 
   // Write a document into a draft slot: text, plus a prune of the attachments
   // its body no longer references (deleting an image's markdown drops the
@@ -367,8 +416,8 @@ export function ChatInput({
       if (uploads.length === 0) return;
       // Prune only COMPLETED uploads the body no longer references — deleting
       // an image's markdown drops the staged upload with it. Placeholders
-      // (uploading / failed / interrupted) have no body reference yet; the
-      // status chips are their only UI, so they must survive every keystroke.
+      // (uploading / failed / interrupted) have no body reference yet. Pending
+      // deletions are reconciled from the live document when leaving the draft.
       const referenced = uploads.filter(
         (u) => u.status !== "uploaded" || isAttachmentReferenced(markdown, u.attachment),
       );
@@ -427,6 +476,10 @@ export function ChatInput({
   } = useCoordinatedUploads(uploadBinding, storeUploads, {}, uploadGate, editorRef, {
     resolveUploadTarget: () => makeUploadBinding(editorDraftKeyRef.current),
     liveRegistryKey: `chat:${loadedDraftKey}`,
+    isUploadPlaceholderDeleted: (id) => {
+      const placeholders = uploadPlaceholdersRef.current.get(editorDraftKeyRef.current);
+      return placeholders?.seen.has(id) === true && !placeholders.present.has(id);
+    },
   });
 
   const voiceScope = JSON.stringify([historyWorkspaceId, draftKey, agentId, editorKey]);
@@ -476,6 +529,8 @@ export function ChatInput({
       logger.debug("input.draft flush on key change", { from: loadedKey, to: draftKey });
       commitDraft(loadedKey, pending);
     }
+    pruneDeletedPendingUploads(loadedKey);
+    uploadPlaceholdersRef.current.delete(loadedKey);
     editorDraftKeyRef.current = draftKey;
     setLoadedDraftKey(draftKey);
     if (!deferredAdoptRef.current) return;
@@ -484,7 +539,7 @@ export function ChatInput({
     logger.debug("input.draft adopting after upload settled", { key: draftKey });
     editorRef.current?.adoptContent(incoming);
     setIsEmpty(!incoming.trim());
-  }, [draftKey, uploadGate.uploading, commitDraft]);
+  }, [draftKey, uploadGate.uploading, commitDraft, pruneDeletedPendingUploads]);
 
   // Grab keyboard focus when the owner bumps `focusRequest` (a new chat was
   // started) so the user can type immediately. The editor's `focus()` latches
@@ -657,6 +712,7 @@ export function ChatInput({
       // activeSessionId synchronously, so reading it after onSend would point
       // at the new session and leave the old draft orphaned.
       const keyAtSend = draftKey;
+      const workspaceIdAtSend = getCurrentWsId();
       // Stale-submit guard (MUL-5181 P0): snapshot the sent draft's persisted
       // value, flushing the editor's pending debounce first so pre-submit
       // typing is inside the snapshot. A late success may only clear what it
@@ -671,6 +727,9 @@ export function ChatInput({
       const commitInput = (options?: { extraDraftKeys?: string[]; clearEditor?: boolean }) => {
         if (committed) return;
         committed = true;
+        // The success fallback below also calls commitInput. Draft keys can
+        // match across workspaces even when the drafts have different owners.
+        if (getCurrentWsId() !== workspaceIdAtSend) return;
         // `clearEditor === false` means the owner sent fire-and-forget while the
         // user had already navigated to another session. The editor instance is
         // shared across sessions, so it now shows (and the user may be typing
@@ -764,6 +823,39 @@ export function ChatInput({
     if (canSubmitNow && !gate.isBlocked()) void submit();
   };
 
+  // Same once-per-click consumption as a starter, but nothing is sent. Text
+  // already in the draft stays, including an upload still in flight: its
+  // placeholder never reaches the markdown, so replacing the document would
+  // drop it. Appending through the editor keeps it and commits via onUpdate.
+  useLayoutEffect(() => {
+    if (!draftInsertRequest) return;
+    if (appliedDraftInsertIdRef.current === draftInsertRequest.id) return;
+    appliedDraftInsertIdRef.current = draftInsertRequest.id;
+    onDraftInsertApplied?.();
+    if (disabled || noAgent || editorDraftKeyRef.current !== draftKey) return;
+
+    const editor = editorRef.current;
+    if (!editor) return;
+    const pending = editor.flushPendingUpdate();
+    if (pending != null) commitDraft(draftKey, pending);
+    const draft = useChatStore.getState();
+    const hasDraft =
+      !!editor.getMarkdown().trim() ||
+      !!(draft.inputDrafts[draftKey] ?? "").trim() ||
+      (draft.inputDraftAttachments[draftKey]?.length ?? 0) > 0 ||
+      editor.hasActiveUploads();
+    const { content } = draftInsertRequest;
+    if (!content.trim()) return;
+    if (hasDraft) {
+      if (!editor.insertMarkdownAtEnd(content)) return;
+    } else {
+      commitDraft(draftKey, content);
+      editor.adoptContent(content);
+    }
+    setIsEmpty(false);
+    editor.focus("end");
+  }, [commitDraft, disabled, draftInsertRequest, draftKey, noAgent, onDraftInsertApplied]);
+
   const placeholder = agentAccessRevoked
     ? t(($) => $.input.placeholder_access_revoked)
     : noAgent
@@ -790,8 +882,7 @@ export function ChatInput({
     !isProjectUpdating;
   const showRunHint = isRunning && allowSubmitWhileRunning && canSteerWhileRunning !== undefined
     && canSubmitNow && !hasNothingToSend && !humanReply.bound;
-  const willSteer = canSteerWhileRunning && draftUploads.length === 0
-    && !inputDraft.includes("](slash://skill/");
+  const willSteer = canSteerWhileRunning && !hasActiveSkillRef(inputDraft);
   const showStop = !!onStop && (isRunning || stopping);
   const showSend = !voiceActive && (!showStop || canSendInRun);
   const stopLabel = t(($) => stopping ? $.workspace.stopping : $.input.stop_tooltip);
@@ -987,11 +1078,21 @@ export function ChatInput({
             onUploadFile={uploadEnabled ? handleUpload : undefined}
             pasteAsFileThreshold={PASTE_AS_FILE_THRESHOLD}
             onUploadingChange={uploadGate.onUploadingChange}
+            onUploadPlaceholdersChange={(uploadIds) => {
+              const key = editorDraftKeyRef.current;
+              const seen = uploadPlaceholdersRef.current.get(key)?.seen ?? new Set<string>();
+              for (const id of uploadIds) seen.add(id);
+              uploadPlaceholdersRef.current.set(key, { seen, present: new Set(uploadIds) });
+            }}
             attachments={draftAttachments}
             debounceMs={100}
             mentionMode={contextItems ? "context" : "default"}
             mentionContextItems={contextItems}
-            enableSlashCommands
+            enableSlashCommands={slashSkills !== undefined}
+            slashCommandMode="blocks"
+            disableSkills={slashSkills === undefined}
+            skillPickerMode="execute"
+            slashSkills={slashSkills}
             // The bubble menu carries the only affordance that can strip
             // formatting — "Normal text" (setParagraph) plus the mark/list
             // toggles. Once a `# ` input rule or a Markdown/HTML paste turns a

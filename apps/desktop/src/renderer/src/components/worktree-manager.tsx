@@ -1,3 +1,4 @@
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useMemo, useState } from "react";
 import { FolderX, Loader2, RefreshCw } from "@multica/ui/icons";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -174,7 +175,7 @@ export function WorktreeManager({ status }: { status: DaemonStatus }) {
           </DialogHeader>
           <div className="max-h-48 overflow-y-auto break-all font-mono text-caption text-muted-foreground">{pending?.map((row) => <p key={row.path}>{row.path}</p>)}</div>
           {singleDiscard && <label className="flex items-start gap-2 text-body text-destructive">
-            <input type="checkbox" checked={discardChanges} disabled={cleanup.isPending} onChange={(event) => setDiscardChanges(event.target.checked)} />
+            <Checkbox checked={discardChanges} disabled={cleanup.isPending} onCheckedChange={(checked) => setDiscardChanges(checked)} />
             {t(($) => $.desktop.worktrees.discard_changes)}
           </label>}
           <DialogFooter>

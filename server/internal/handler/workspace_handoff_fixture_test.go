@@ -42,7 +42,7 @@ func workspaceHandoffTestHandler() *Handler {
 
 func workspaceHandoffTestRouter(h *Handler) http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.Auth(h.Queries, nil, nil, nil))
+	r.Use(middleware.Auth(h.Queries, nil, nil))
 	r.Use(middleware.RequireWorkspaceMember(h.Queries))
 	r.Route("/api/local-reviews", func(r chi.Router) {
 		r.Use(RequireHumanActor)

@@ -71,6 +71,6 @@ func (s *TaskService) FailUnstartedChatClaim(ctx context.Context, claim db.LockA
 	_, _, err := s.failTaskWithTransition(ctx, claim.ID, protocol.TaskFailRequest{
 		Error:         ErrChatTaskScopeChanged.Error(),
 		FailureReason: taskfailure.ReasonInvalidTaskIdentity.String(),
-	}, &claim)
+	}, nil, &claim)
 	return err
 }

@@ -18,7 +18,7 @@ vi.mock("expo-secure-store", () => ({
   deleteItemAsync: async (key: string) => { storage.delete(key); },
 }));
 vi.mock("@/data/auth-store", () => ({ useAuthStore: { getState: () => ({ user: { id: "owner-1" } }) } }));
-vi.mock("@/data/workspace-store", () => ({ getCurrentSlug: () => "other-workspace" }));
+vi.mock("@/data/workspace-store", () => ({ getCurrentSlug: () => "other-workspace", getCurrentWorkspaceId: () => null }));
 
 const source = {
   workspaceId: "workspace-1",

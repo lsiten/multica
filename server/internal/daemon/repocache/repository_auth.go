@@ -53,15 +53,19 @@ func (c *Cache) repositoryContext(ctx context.Context, workspaceID, repoURL stri
 }
 
 func gitEnvironmentForContext(ctx context.Context) []string {
+	return gitEnvironmentWithSafeDirectory(repositoryEnvironment(ctx))
+}
+
+func repositoryEnvironment(ctx context.Context) []string {
 	auth, scoped := ctx.Value(repositoryAuthContextKey{}).(map[string]string)
 	if !scoped {
-		return gitEnv()
+		return os.Environ()
 	}
 	environment := GitEnvironment(os.Environ())
 	for key, value := range auth {
 		environment = append(environment, key+"="+value)
 	}
-	return gitEnvironmentWithSafeDirectory(environment)
+	return environment
 }
 
 func redactRepositoryAuthOutput(ctx context.Context, output []byte) []byte {

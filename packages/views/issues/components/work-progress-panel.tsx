@@ -1,4 +1,5 @@
 "use client";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { issueRouteRef } from "@multica/core/paths/paths";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -90,7 +91,7 @@ export function WorkProgressPanel({ scope, currentProjectId, showSummary = true,
     <div className="flex flex-wrap items-center gap-2" aria-label={t($ => $.work_progress.filters_label)}>
       {FILTERS.filter(value => scope.type === "project" || value !== "requirements").map(value => <Button key={value} size="sm" variant={filter === value ? "secondary" : "ghost"} aria-pressed={filter === value} onClick={() => updateFilter("work_filter", value === "all" ? "" : value)}>{filterLabels[value]}</Button>)}
       <label className="flex min-w-0 items-center gap-2 text-caption"><span>{t($ => $.work_progress.assignee)}</span><select className="h-[var(--button-height-sm)] max-w-48 rounded-md border bg-background px-2 text-caption focus-visible:outline focus-visible:outline-ring" value={assignee} onChange={event => updateFilter("work_assignee", event.target.value)}><option value="">{t($ => $.work_progress.all_assignees)}</option><optgroup label={t($ => $.work_progress.members)}>{members.data?.map(member => <option key={member.user_id} value={`member:${member.user_id}`}>{member.name}</option>)}</optgroup><optgroup label={t($ => $.work_progress.agents)}>{agents.data?.map(agent => <option key={agent.id} value={`agent:${agent.id}`}>{agent.name}</option>)}</optgroup><optgroup label={t($ => $.work_progress.squads)}>{squads.data?.map(squad => <option key={squad.id} value={`squad:${squad.id}`}>{squad.name}</option>)}</optgroup></select></label>
-      <label className="flex items-center gap-2 text-caption"><input type="checkbox" checked={mine} onChange={event => updateFilter("work_mine", event.target.checked ? "true" : "")} />{t($ => $.work_progress.mine)}</label>
+      <label className="flex items-center gap-2 text-caption"><Checkbox checked={mine} onCheckedChange={(checked) => updateFilter("work_mine", checked ? "true" : "")} />{t($ => $.work_progress.mine)}</label>
       <Button size="sm" variant="outline" disabled={query.isFetching} aria-busy={query.isFetching} onClick={() => void query.refetch()}>{t($ => $.work_progress.refresh)}</Button>
     </div>
     {view && showSummary && <WorkProgressSummary summary={view.summary} complete={view.complete} />}

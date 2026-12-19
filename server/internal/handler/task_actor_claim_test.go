@@ -29,7 +29,7 @@ type taskActorFixture struct {
 
 func taskActorRouter(h *Handler, afterAuth func(http.Handler) http.Handler) http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.Auth(h.Queries, nil, nil, nil))
+	r.Use(middleware.Auth(h.Queries, nil, nil))
 	if afterAuth != nil {
 		r.Use(afterAuth)
 	}
@@ -106,7 +106,7 @@ func (f taskActorFixture) mint(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = testHandler.TaskService.FinalizeTaskClaim(t.Context(), task, db.CreateTaskTokenParams{TokenHash: auth.HashToken(token), TaskID: task.ID, AgentID: task.AgentID, WorkspaceID: parseUUID(f.workspace), UserID: parseUUID(f.user), ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true}}, nil, false, nil, nil)
+	_, err = testHandler.TaskService.FinalizeTaskClaim(t.Context(), task, db.CreateTaskTokenParams{TokenHash: auth.HashToken(token), TaskID: task.ID, AgentID: task.AgentID, WorkspaceID: parseUUID(f.workspace), UserID: parseUUID(f.user), ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true}}, service.CommentDeliveryReceipt{}, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestTaskActorStaleFinalizerAndMintFailurePreserveCurrentToken(t *testing.T)
 		return db.CreateTaskTokenParams{TokenHash: hash, TaskID: old.ID, AgentID: old.AgentID, WorkspaceID: parseUUID(f.workspace), UserID: parseUUID(f.user), ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true}}
 	}
 	staleHash := auth.HashToken("fixture-stale-finalizer-" + uuid.NewString())
-	if _, err = testHandler.TaskService.FinalizeTaskClaim(t.Context(), old, params(staleHash), nil, false, nil, nil); err == nil {
+	if _, err = testHandler.TaskService.FinalizeTaskClaim(t.Context(), old, params(staleHash), service.CommentDeliveryReceipt{}, false, nil, nil); err == nil {
 		t.Fatal("stale finalizer minted into new claim")
 	}
 	if count := f.fx.Count(t, "SELECT count(*) FROM task_token WHERE token_hash=$1", staleHash); count != 0 {
@@ -316,7 +316,7 @@ func TestTaskActorStaleFinalizerAndMintFailurePreserveCurrentToken(t *testing.T)
 	}
 	failedHash := auth.HashToken("fixture-failed-finalizer-" + uuid.NewString())
 	svc := &service.TaskService{Queries: testHandler.Queries, TxStarter: rollbackOnCommitTxStarter{pool: testPool}}
-	if _, err = svc.FinalizeTaskClaim(t.Context(), next, params(failedHash), nil, false, nil, nil); err == nil {
+	if _, err = svc.FinalizeTaskClaim(t.Context(), next, params(failedHash), service.CommentDeliveryReceipt{}, false, nil, nil); err == nil {
 		t.Fatal("forced rollback succeeded")
 	}
 	if count := f.fx.Count(t, "SELECT count(*) FROM task_token WHERE token_hash=$1", failedHash); count != 0 {

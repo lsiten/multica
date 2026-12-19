@@ -28,7 +28,7 @@ func lockApplicationUntil(ctx context.Context, lock *sync.Mutex) error {
 	return nil
 }
 
-func (d *Daemon) stopUnavailableWorkspaceApplications(ctx context.Context, available map[string]string) {
+func (d *Daemon) stopUnavailableWorkspaceApplications(ctx context.Context, available map[string]WorkspaceInfo) {
 	if d.applicationProcessMode() {
 		d.applicationProcessMu.Lock()
 		client := d.applicationProcess

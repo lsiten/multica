@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +17,29 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
+
+var (
+	testSentCodesMu sync.Mutex
+	testSentCodes   = map[string]string{}
+)
+
+func recordTestVerificationCode(to, code string) error {
+	testSentCodesMu.Lock()
+	testSentCodes[strings.ToLower(strings.TrimSpace(to))] = code
+	testSentCodesMu.Unlock()
+	return nil
+}
+
+func lastSentVerificationCode(t *testing.T, email string) string {
+	t.Helper()
+	testSentCodesMu.Lock()
+	code := testSentCodes[strings.ToLower(strings.TrimSpace(email))]
+	testSentCodesMu.Unlock()
+	if code == "" {
+		t.Fatalf("no verification code captured for %s", email)
+	}
+	return code
+}
 
 var testHandler *Handler
 var testPool *pgxpool.Pool
@@ -71,6 +96,7 @@ func TestMain(m *testing.M) {
 	go hub.Run()
 	bus := events.New()
 	emailSvc := service.NewEmailService()
+	emailSvc.SetVerificationCodeSender(recordTestVerificationCode)
 	testHandler = New(queries, pool, hub, bus, emailSvc, nil, nil, analytics.NoopClient{}, Config{AllowSignup: true})
 	// httptest.NewRequest defaults RemoteAddr to 192.0.2.1, so every webhook
 	// test in the suite shares one IP bucket. With the production default

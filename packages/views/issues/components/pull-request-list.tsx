@@ -47,6 +47,7 @@ import {
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { cn } from "@multica/ui/lib/utils";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { useStatusLabel } from "../utils/status-label";
 import { StatusIcon } from "./status-icon";
@@ -361,9 +362,9 @@ type VerdictTone = "red" | "amber" | "green" | "violet" | "muted";
 // 11px copy on a 10% tint keeps AA contrast. Merged is a pull request state,
 // so it follows the theme's --pr-merged.
 const TONE_CLASS: Record<VerdictTone, string> = {
-  red: "bg-destructive/10 text-destructive",
-  amber: "bg-warning/10 text-warning",
-  green: "bg-success/10 text-success",
+  red: "bg-destructive/10 text-destructive dark:bg-destructive/15",
+  amber: "bg-warning/10 text-warning dark:bg-warning/15",
+  green: "bg-success/10 text-success dark:bg-success/15",
   violet: "bg-pr-merged/10 text-pr-merged-text dark:bg-pr-merged-dark/15 dark:text-pr-merged-dark",
   muted: "bg-muted text-muted-foreground",
 };
@@ -567,7 +568,11 @@ function VerdictPill({
       )}
     >
       {/* A stale snapshot can't vouch that the checks are still running. */}
-      <Icon className={cn("size-3 shrink-0", pill.spin && !stale ? "motion-safe:animate-spin" : null)} />
+      {pill.spin && !stale ? (
+        <Spinner icon={Icon} aria-hidden className="size-3 motion-reduce:animate-none" />
+      ) : (
+        <Icon className="size-3 shrink-0" />
+      )}
       {pill.label}
     </span>
   );
@@ -586,7 +591,7 @@ function PullRequestProblems({
     ...(verdict.conflicting
       ? [{ key: "conflict", icon: TriangleAlert, className: "text-warning", label: t(($) => $.detail.pull_request_merge_conflicting) }]
       : []),
-    ...verdict.names.map((name) => ({ key: `check:${name}`, icon: XCircle, className: "text-rose-600 dark:text-rose-400", label: name })),
+    ...verdict.names.map((name) => ({ key: `check:${name}`, icon: XCircle, className: "text-destructive", label: name })),
   ];
   if (items.length === 0) return null;
   const shown = items.slice(0, PROBLEM_LIMIT);

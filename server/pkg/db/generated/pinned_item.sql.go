@@ -69,8 +69,7 @@ func (q *Queries) DeletePinnedItem(ctx context.Context, arg DeletePinnedItemPara
 }
 
 const deletePinnedItemsByItem = `-- name: DeletePinnedItemsByItem :exec
-DELETE FROM pinned_item
-WHERE item_type = $1 AND item_id = $2
+DELETE FROM pinned_item WHERE item_type = $1 AND item_id = $2
 `
 
 type DeletePinnedItemsByItemParams struct {

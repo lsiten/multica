@@ -8,6 +8,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/mirror"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -77,7 +78,7 @@ func (h *Handler) refreshViewerCredential(ctx context.Context, record *mirror.Vi
 	if err != nil {
 		return err
 	}
-	if !canUseRuntimeForAgent(member, rt) || !rt.DaemonID.Valid || rt.DaemonID.String != record.DaemonID || rt.Status != "online" {
+	if !service.RuntimeAllowsUser(rt, member.UserID) || !rt.DaemonID.Valid || rt.DaemonID.String != record.DaemonID || rt.Status != "online" {
 		return mirror.ErrSessionIdentityMismatch
 	}
 	if record.TaskID != "" {

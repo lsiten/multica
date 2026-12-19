@@ -19,9 +19,10 @@ import { AddBlockerIssueModal } from "./add-blocker-issue";
 import { AddProjectIssueModal } from "./add-project-issue";
 import { RenameIssueModal } from "./rename-issue";
 import { RenameProjectModal } from "./rename-project";
-import { getProjectFoldersExtension } from "../extensions";
+import { getProjectFoldersExtension, getSecretScanningExtension } from "../extensions";
 import { DeleteIssueConfirmModal } from "./delete-issue-confirm";
 import { RunConfirmModal } from "./run-confirm";
+import { InboxSnoozeDialog } from "../inbox/components/inbox-snooze-dialog";
 import { WorkflowHandoffModal } from "./workflow-handoff";
 import { LimitRecoveryDialog } from "./limit-recovery-dialog";
 
@@ -277,6 +278,17 @@ export function ModalRegistry() {
           />
         );
         break;
+      case "inbox-snooze":
+        activeModal = (
+          <InboxSnoozeDialog
+            key={sessionKey}
+            open={isOpen}
+            onClose={close}
+            onOpenChangeComplete={handleOpenChangeComplete}
+            onSnooze={currentData?.onSnooze as (until: Date) => void}
+          />
+        );
+        break;
       case "issue-workflow-handoff":
         activeModal = (
           <WorkflowHandoffModal
@@ -292,12 +304,14 @@ export function ModalRegistry() {
   }
 
   const FoldersHost = getProjectFoldersExtension()?.Host;
+  const SecretScanningHost = getSecretScanningExtension()?.Host;
 
   return (
     <>
       {activeModal}
       <LimitRecoveryDialog />
       {FoldersHost && <FoldersHost />}
+      {SecretScanningHost && <SecretScanningHost />}
     </>
   );
 }

@@ -60,8 +60,6 @@
     "load_failed": "加载失败，请重试。",
     "record_unavailable": "记录已删除，或你已没有访问权限。",
     "loading": "加载中...",
-    "saving": "保存中...",
-    "sending": "发送中...",
     "offline": "离线",
     "empty": "暂无内容",
     "error": "出现错误"
@@ -90,5 +88,10 @@
     "submitting": "正在提交回复...",
     "submit_failed": "无法确认回复是否提交成功。请刷新此请求后重试。",
     "refresh": "刷新请求"
+  },
+  "error_boundary": {
+    "title": "出错了",
+    "message": "这个页面出了问题，点“重试”重新加载。",
+    "back_to_inbox": "回到收件箱"
   }
 }

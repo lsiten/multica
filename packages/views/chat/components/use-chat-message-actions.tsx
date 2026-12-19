@@ -8,7 +8,8 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@multica/ui/components/ui/dialog";
 import { useLocale, useT } from "../../i18n";
 import { canonicalAnswerText } from "../lib/copy-text";
-import type { ChatController } from "./use-chat-controller";
+import type { useChatController } from "./use-chat-controller";
+type ChatController = ReturnType<typeof useChatController>;
 
 type Controller = Pick<ChatController, "wsId" | "activeSessionId" | "activeAgent" | "isAgentArchived" | "isAgentAccessRevoked" | "isSessionArchived" | "handleStartNewChat" | "requestInputFocus">;
 

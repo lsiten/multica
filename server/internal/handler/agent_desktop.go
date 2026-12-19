@@ -33,7 +33,7 @@ func (h *Handler) OpenAgentDesktopPermissionGuide(w http.ResponseWriter, r *http
 	if !ok {
 		return
 	}
-	if !canEditRuntime(member, rt) {
+	if !h.canEditRuntime(r, member, rt) {
 		writeError(w, http.StatusForbidden, "only runtime owners and workspace admins can open the permission guide")
 		return
 	}

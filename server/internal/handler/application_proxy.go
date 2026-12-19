@@ -262,7 +262,7 @@ func (h *Handler) GetApplicationLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	runtime, err := h.Queries.GetAgentRuntimeForWorkspace(r.Context(), db.GetAgentRuntimeForWorkspaceParams{ID: instance.RuntimeID, WorkspaceID: workspaceID})
-	if err != nil || !canUseRuntimeForAgent(member, runtime) {
+	if err != nil || !h.canUseRuntimeForAgent(r, member, runtime) {
 		h.applicationError(w, application.ErrForbidden)
 		return
 	}

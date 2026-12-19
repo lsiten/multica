@@ -1,5 +1,6 @@
 "use client";
 
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -68,8 +69,8 @@ export function AddBlockerIssueModal({
       error={mutation.isError ? mutation.error.message : undefined}
       pending={mutation.isPending}
       controls={<label className="flex items-center gap-2 px-3 py-2 text-caption">
-        <input type="checkbox" disabled={mutation.isPending || !!replaceBlockerId} checked={requiresDelivery}
-          onChange={(event) => setDeliveryChecked(event.target.checked)} />
+        <Checkbox disabled={mutation.isPending || !!replaceBlockerId} checked={requiresDelivery}
+          onCheckedChange={(checked) => setDeliveryChecked(checked)} />
         {t(($) => $.relations.requires_delivery)}
       </label>}
       closeOnSelect={false}

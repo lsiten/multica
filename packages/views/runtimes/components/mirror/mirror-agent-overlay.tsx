@@ -1,5 +1,6 @@
 "use client";
 
+import { isImeComposing } from "@multica/core/utils";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getApi } from "@multica/core/api";
@@ -136,7 +137,8 @@ export function MirrorAgentOverlay({
           value={instruction}
           onChange={(event) => setInstruction(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+            if (isImeComposing(event)) return;
+            if (event.key !== "Enter" || event.shiftKey) return;
             event.preventDefault();
             event.currentTarget.form?.requestSubmit();
           }}

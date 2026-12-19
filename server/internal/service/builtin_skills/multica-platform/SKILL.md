@@ -29,13 +29,14 @@ Read the invariants below, then open the reference(s) your task actually needs
 | `references/batch-changes.md` | Changing many issues at once (`issue batch update`, `issue delete <id>... --dry-run`): label and property operations, per-issue results, dry runs |
 | `references/dependencies.md` | Making one issue wait for another (`--blocked-by`, `--remove-blocked-by`), finding waiting work (`issue list --blocked`), blockers vs the `blocked` status |
 | `references/sub-issues.md` | Sub-issues: whether to split an issue at all, `todo` vs `backlog` children, ordering them with stages, and the parent wakeups stages drive |
+| `references/questions.md` | Asking a person for a decision with a question card (`multica issue question ask`): the JSON format, where to ask, ending the turn, how the answer arrives |
 | `references/mentions.md` | Writing a `mention://` link: which types enqueue a run, which are inert, why one silently did nothing; steering another agent's running turn (`comment add --steer`) |
 | `references/notifications.md` | Personal inbox notification bots: platform credentials, workspace scope, delivery and test-send boundaries |
-| `references/docs.md` | Docs (the workspace knowledge base): reading, searching, editing a doc people may be editing live, folders, review comment threads, version history and restore, which doc actions are human-only |
+| `references/docs.md` | Docs (the workspace knowledge base / SSOT): when to create a doc vs deliver on an issue, reading, searching, editing a doc people may be editing live, folders, review comment threads, version history and restore, which doc actions are human-only |
 | `references/agents.md` | Creating, copying or debugging an agent definition: fields, secrets, MCP config, skill binding |
-| `references/squads.md` | Squads: leader routing, roster, recording leader activity, why a squad did or did not run |
+| `references/squads.md` | Squads: leader routing, roster, member briefs and handoff mode (`leader` / `direct`), recording leader activity, why a squad did or did not run |
 | `references/autopilots.md` | Autopilots: schedule / webhook / manual triggers, `create_issue` vs `run_only`, why one did not fire |
-| `references/projects.md` | Projects and their durable resources (`github_repo`, `local_directory`, worktree mode); project workflows — status columns, handoffs, a `[Project workflow]` block in your prompt, reading or changing a workflow (`multica workflow`, `multica project workflow`) |
+| `references/projects.md` | Projects and their durable resources (`github_repo`, `local_directory`, worktree mode); project workflows — status columns, handoffs, a `[Project workflow]` block in your prompt, reading or changing a workflow (`multica workflow`, `multica project workflow`); progress, activity and overview (`multica project progress` / `activity` / `overview`) |
 | `references/runtimes.md` | Runtimes, daemons, `repo checkout`, and the task CLI boundary |
 | `references/chat.md` | Chat: reading the current conversation (`chat history`, `chat thread [id]`), sending a message (`chat send`, with @-mentions in a group chat), and group chat — creating a (standalone or project-bound) group and managing its participants |
 | `references/requirements.md` | Requirement documents, confirmation, breakdown, acceptance, and opt-in Jev progress advice |
@@ -44,10 +45,15 @@ Read the invariants below, then open the reference(s) your task actually needs
 | `references/themes.md` | Building or changing a Multica app theme: the format, the checker, delivering to Desktop's themes folder or as a `.zip` |
 | `references/inbox.md` | Going through the runtime owner's inbox for them: listing unread notifications, marking read or unread, archiving, snoozing, bulk clean-up (`multica inbox`) |
 
-Open only the references for the operations you will perform. A task that
-crosses domains needs each domain it touches. For example, creating a squad,
-assigning it an issue and mentioning it requires the squads, issues and mentions
-references.
+Open what the task needs. A single-domain task usually needs one; a task that
+crosses domains needs each domain it touches — creating a squad, assigning it an
+issue, then writing a mention needs `squads.md`, `issues.md` and `mentions.md`,
+and skipping one of those means acting on a contract you have not read.
+
+What is never right is reading all of them because you are not sure. Pick by
+domain and skip the rest; when a reference you opened points at another for
+part of a contract (stages and `--blocked-by` dependencies, direct-handoff
+mentions and squads), open that one too.
 
 ## Invariants
 
@@ -86,7 +92,7 @@ busy issue costs more than the answer is worth and still buries the reply
 bodies where triggers and instructions actually live. One exception, and it is
 narrower than it looks: when the per-turn message hands you a `--since` delta
 read, that read is the bounded scan — the server already computed which
-comments are new, so running it returns exactly those and nothing else. To page older threads use `--before` / `--before-id` (the `X-Multica-Next-Before` cursors on stderr); `--recent N` caps THREADS, not comments, and `--full` is the only way to unfold a resolved thread (root + conclusion, dropped count reported).
+comments are new, so it returns only comments after that anchor (up to 2,000).
 
 ## When behavior looks wrong
 

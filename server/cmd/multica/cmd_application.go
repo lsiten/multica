@@ -15,7 +15,7 @@ import (
 )
 
 func applicationCommand() *cobra.Command {
-	group := &cobra.Command{Use: "application", Short: "Manage project applications and compositions"}
+	group := &cobra.Command{GroupID: groupRuntime, Use: "application", Short: "Manage project applications and compositions"}
 	for _, action := range []string{"list", "get", "create", "update", "delete", "plan"} {
 		action := action
 		use, args := action+" <application-id>", exactArgs(1)

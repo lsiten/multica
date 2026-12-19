@@ -18,6 +18,8 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
+const RuntimeClaimFreshnessSeconds = 150.0
+
 type ProjectSupervisionService struct{ Tasks *TaskService }
 
 type ProjectSupervisionView struct {
@@ -486,7 +488,10 @@ func (s *ProjectSupervisionService) check(ctx context.Context, previous db.Proje
 	}
 	prompt := supervisionPrompt(project, snapshot, config, row.DirtyVersion)
 	contextData, _ := json.Marshal(ProjectCoordinationContext{Type: ProjectSupervisionContextType, ProjectID: util.UUIDToString(project.ID), WorkspaceID: util.UUIDToString(project.WorkspaceID), RequesterID: util.UUIDToString(row.ConfiguredBy), PolicyRevision: row.Revision, CheckedVersion: row.DirtyVersion, Fingerprint: snapshot.Fingerprint, Prompt: prompt})
-	overlay := s.Tasks.buildRuntimeMCPOverlay(ctx, row.ConfiguredBy, agent)
+	overlay, err := s.Tasks.buildRuntimeMCPOverlay(ctx, row.ConfiguredBy, agent)
+	if err != nil {
+		return err
+	}
 	task, err := q.CreateProjectCoordinationTask(ctx, db.CreateProjectCoordinationTaskParams{ID: dbid.NewV7(), AgentID: agent.ID, RuntimeID: agent.RuntimeID, Context: contextData, OriginatorUserID: row.ConfiguredBy, TriggerEvidenceRefID: project.ID, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps})
 	if err != nil {
 		return err

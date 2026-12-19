@@ -8,6 +8,7 @@ import { useRegenerateChatQuickActions } from "@multica/core/chat/mutations";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
 import type { Agent, ChatSession } from "@multica/core/types";
 import { ChatAppRequests } from "../../common/app-requests";
+import { ReplyComposer, type useImageReply } from "../../editor/image-reply";
 import { ChatComposer } from "./chat-composer";
 import { ChatMessageList, ChatMessageSkeleton, type ChatMessageEnterTransition } from "./chat-message-list";
 import { ChatWakeupStrip, useChatWakeups } from "./chat-wakeups";
@@ -34,7 +35,8 @@ import { useQuickActionsFailureToast } from "./use-quick-actions-failure-toast";
 import { useChatTaskPreviews } from "./use-chat-task-previews";
 import type { useChatController } from "./use-chat-controller";
 
-export function ChatPageConversation({ controller: c, leading, onArchive, onProjectChange, onStartNewChat, sourceMessageId, enterTransition }: {
+export function ChatPageConversation({ controller: c, reply, leading, onArchive, onProjectChange, onStartNewChat, sourceMessageId, enterTransition }: {
+  readonly reply: ReturnType<typeof useImageReply>;
   readonly controller: ReturnType<typeof useChatController>;
   readonly leading?: ReactNode;
   readonly onArchive: (session: ChatSession) => void;
@@ -133,10 +135,18 @@ export function ChatPageConversation({ controller: c, leading, onArchive, onProj
         onRemove={c.handleRemoveQueuedTask}
         onClear={c.handleClearQueuedTasks}
       />
-      <ChatComposer controller={c} controls={controls} annotations={annotations} inputProps={{
-        ...references.inputProps,
-        onProjectChange,
-      }} />
+      <ReplyComposer reply={reply}>
+        <ChatComposer controller={c} controls={controls} annotations={annotations} inputProps={{
+          ...references.inputProps,
+          onProjectChange,
+          onSend: async (...args) => {
+            const close = reply.dismiss.current;
+            const accepted = await controls.handleSend(...args);
+            if (accepted) close?.();
+            return accepted;
+          },
+        }} />
+      </ReplyComposer>
     </>
   );
 

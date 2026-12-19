@@ -152,8 +152,8 @@ func TestClaimTask_IssueProjectInForeignWorkspace_DoesNotSubstituteRepos(t *test
 	}
 }
 
-// The quick-create branch resolves its project from the task context JSONB
-// rather than an issue row, and used the same unscoped GetProject. It needs its
+// The quick-create branch resolves only project ownership from the task context
+// JSONB (not an issue row), and used the same unscoped GetProject. It needs its
 // own assertion: a requester who edits the stored project_id must not be able to
 // pull another tenant's resources into the claim.
 func TestClaimTask_QuickCreateProjectInForeignWorkspace_RejectsUnavailableSelection(t *testing.T) {

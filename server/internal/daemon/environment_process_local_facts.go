@@ -31,8 +31,10 @@ func (r localEnvironmentReporter) send(ctx context.Context, fact environmentFact
 	}
 	return nil
 }
-func (r localEnvironmentReporter) ReportTaskEnvironments(ctx context.Context, id string, envs []TaskEnvironmentReport) error {
-	return r.send(ctx, environmentFact{Kind: "local_environments", ID: id, Local: &localEnvironmentFactPayload{Environments: envs}}, nil)
+func (r localEnvironmentReporter) ReportTaskEnvironments(ctx context.Context, id string, envs []TaskEnvironmentReport) (bool, error) {
+	var changesOnly bool
+	err := r.send(ctx, environmentFact{Kind: "local_environments", ID: id, Local: &localEnvironmentFactPayload{Environments: envs}}, &changesOnly)
+	return changesOnly, err
 }
 func (r localEnvironmentReporter) ReportTaskEnvironmentConfigs(ctx context.Context, id string, envs []localenv.Declared) error {
 	return r.send(ctx, environmentFact{Kind: "local_declared", ID: id, Local: &localEnvironmentFactPayload{Declared: envs}}, nil)
@@ -72,7 +74,7 @@ func (c *environmentFactCallback) localEnvironmentFact(ctx context.Context, fact
 			break
 		}
 		if fact.Kind == "local_environments" {
-			err = c.daemon.client.ReportTaskEnvironments(ctx, fact.ID, fact.Local.Environments)
+			value, err = c.daemon.client.ReportTaskEnvironments(ctx, fact.ID, fact.Local.Environments)
 		} else {
 			err = c.daemon.client.ReportTaskEnvironmentConfigs(ctx, fact.ID, fact.Local.Declared)
 		}

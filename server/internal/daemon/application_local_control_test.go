@@ -136,7 +136,7 @@ func TestLocalApplicationSplitManagerStartsOfflineWithoutRemoteGrant(t *testing.
 	if _, err = d.runLocalApplication(ctx, input); err != nil {
 		t.Fatal(err)
 	}
-	d.stopUnavailableWorkspaceApplications(ctx, map[string]string{})
+	d.stopUnavailableWorkspaceApplications(ctx, map[string]WorkspaceInfo{})
 	records, err := d.applicationRecords()
 	if err != nil || len(records) != 1 || records[0].Observation.ProcessState != "stopped" {
 		t.Fatalf("offline local runtime survived membership revocation: %+v %v", records, err)

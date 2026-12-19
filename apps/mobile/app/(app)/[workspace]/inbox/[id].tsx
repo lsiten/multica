@@ -149,7 +149,6 @@ export default function InboxNoticeDetail() {
         <ScrollView
           className="flex-1"
           contentContainerClassName="gap-5 px-4 py-5"
-          showsVerticalScrollIndicator={false}
         >
           {item.type === "human_action_requested" && item.details?.human_request_id ? <HumanRequestCard requestId={item.details.human_request_id} fallbackContent={item.body ?? undefined} /> : body ? (
             <Text className="text-base leading-6 text-foreground">

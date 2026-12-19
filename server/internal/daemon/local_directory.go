@@ -110,7 +110,7 @@ func (a *localDirectoryAssignment) ValidateExecutionMode() error {
 // Coordination runs operate from a neutral directory without locking a path
 // that their workers may need.
 func localDirectoryAssignmentForTask(task Task, daemonID string) (*localDirectoryAssignment, error) {
-	if task.IsLeaderTask || task.ProjectSupervisionPrompt != "" || task.ProjectUnavailable || task.coordinatesChatWork() {
+	if task.IsLeaderTask || task.QuickCreatePrompt != "" || task.ProjectSupervisionPrompt != "" || task.ProjectUnavailable || task.coordinatesChatWork() {
 		return nil, nil
 	}
 	return findLocalDirectoryAssignment(task.ProjectResources, daemonID)

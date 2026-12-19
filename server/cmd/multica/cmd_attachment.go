@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -176,8 +177,14 @@ func runAttachmentDownload(cmd *cobra.Command, args []string) error {
 	defer cancel()
 
 	// Fetch attachment metadata (includes signed download_url).
-	var att map[string]any
 	metadataNotFound := false
+	var att struct {
+		LocalRef    string      `json:"local_ref"`
+		ID          string      `json:"id"`
+		Filename    string      `json:"filename"`
+		DownloadURL string      `json:"download_url"`
+		Size        json.Number `json:"size_bytes"`
+	}
 	if err := client.GetJSON(ctx, "/api/attachments/"+args[0], &att); err != nil {
 		if !isAttachmentNotFound(err) {
 			return fmt.Errorf("get attachment: %w", err)
@@ -189,7 +196,7 @@ func runAttachmentDownload(cmd *cobra.Command, args []string) error {
 		metadataNotFound = true
 	}
 
-	downloadURL := strVal(att, "download_url")
+	downloadURL := att.DownloadURL
 	if downloadURL == "" {
 		if !metadataNotFound {
 			return fmt.Errorf("attachment has no download URL")
@@ -205,7 +212,7 @@ func runAttachmentDownload(cmd *cobra.Command, args []string) error {
 		downloadURL = "/api/attachments/" + args[0] + "/download"
 	}
 
-	filename := filepath.Base(strVal(att, "filename"))
+	filename := filepath.Base(att.Filename)
 	if filename == "" || filename == "." {
 		filename = args[0]
 	}
@@ -216,12 +223,22 @@ func runAttachmentDownload(cmd *cobra.Command, args []string) error {
 	// through server storage. Any miss — the ref is absent, the file lives
 	// where the work_dir alone cannot name it, or the read fails — falls
 	// back to the signed download below, exactly as before.
-	data, readLocalOK := localAttachmentBytes(att)
+	data, readLocalOK := localAttachmentBytes(map[string]any{"local_ref": att.LocalRef, "size_bytes": att.Size.String()})
 	if !readLocalOK {
 		var derr error
 		data, derr = client.DownloadFile(ctx, downloadURL)
 		if derr != nil {
 			return fmt.Errorf("download file: %w", derr)
+		}
+	}
+
+	if att.Size != "" {
+		expected, err := att.Size.Int64()
+		if err != nil {
+			return fmt.Errorf("invalid attachment size: %w", err)
+		}
+		if int64(len(data)) != expected {
+			return fmt.Errorf("download file: expected %d bytes, received %d", expected, len(data))
 		}
 	}
 
@@ -249,9 +266,9 @@ func runAttachmentDownload(cmd *cobra.Command, args []string) error {
 
 	// Also print as JSON for --output json compatibility.
 	return cli.PrintJSON(os.Stdout, map[string]any{
-		"id":       strVal(att, "id"),
+		"id":       att.ID,
 		"filename": filename,
 		"path":     abs,
-		"size":     strVal(att, "size_bytes"),
+		"size":     att.Size.String(),
 	})
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
@@ -162,9 +163,9 @@ function SandboxSettingsForm({ status, disabled, onSubmit }: {
       <Label className="grid gap-1.5 sm:col-span-2">{t(($) => status.has_api_key ? $.sandbox_testing.replace_key : $.sandbox_testing.api_key)}<Input name="api_key" type="password" autoComplete="new-password" maxLength={4096} disabled={disabled} /></Label>
       <Label className="grid gap-1.5 sm:col-span-2">{t(($) => $.sandbox_testing.web_origins)}<Input name="web_origins" placeholder="https://staging.example.com" defaultValue={status.web_origins.join(", ")} disabled={disabled} /></Label>
     </div>
-    <Label className="flex items-center gap-2"><input type="checkbox" name="use_server_proxy" defaultChecked={status.use_server_proxy} disabled={disabled} />{t(($) => $.sandbox_testing.use_server_proxy)}</Label>
-    <Label className="flex items-center gap-2"><input type="checkbox" name="disabled" defaultChecked={status.disabled} disabled={disabled} />{t(($) => $.sandbox_testing.disabled)}</Label>
-    <Label className="flex items-center gap-2"><input type="checkbox" name="e2e_disabled" defaultChecked={status.e2e_disabled} disabled={disabled} />{t(($) => $.sandbox_testing.disable_e2e)}</Label>
+    <Label className="flex items-center gap-2"><Checkbox value="on" name="use_server_proxy" defaultChecked={status.use_server_proxy} disabled={disabled} />{t(($) => $.sandbox_testing.use_server_proxy)}</Label>
+    <Label className="flex items-center gap-2"><Checkbox value="on" name="disabled" defaultChecked={status.disabled} disabled={disabled} />{t(($) => $.sandbox_testing.disabled)}</Label>
+    <Label className="flex items-center gap-2"><Checkbox value="on" name="e2e_disabled" defaultChecked={status.e2e_disabled} disabled={disabled} />{t(($) => $.sandbox_testing.disable_e2e)}</Label>
     <Button size="sm" type="submit" disabled={disabled}>{t(($) => $.environments.policy.save)}</Button>
   </form>;
 }

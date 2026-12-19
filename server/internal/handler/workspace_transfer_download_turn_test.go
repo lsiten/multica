@@ -56,7 +56,7 @@ func verifyWorkspaceDownloadTURNPolicy(t *testing.T, policy string, cancelDuring
 	})
 
 	router := chi.NewRouter()
-	router.Use(middleware.Auth(f.handler.Queries, nil, nil, nil))
+	router.Use(middleware.Auth(f.handler.Queries, nil, nil))
 	router.Use(middleware.RequireWorkspaceMember(f.handler.Queries))
 	router.Use(RequireHumanActor)
 	router.Post(workspaceDownloadPath, f.handler.SignalWorkspaceDownload)

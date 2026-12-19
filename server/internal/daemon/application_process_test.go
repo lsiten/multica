@@ -661,7 +661,7 @@ func TestApplicationProcessRevocationJoinsPreparingHost(t *testing.T) {
 	d.mu.Unlock()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	d.stopUnavailableWorkspaceApplications(ctx, map[string]string{})
+	d.stopUnavailableWorkspaceApplications(ctx, map[string]WorkspaceInfo{})
 	inventory, err := child.inventory(ctx)
 	if err != nil || inventory.Runtimes != 0 {
 		t.Fatalf("revoked child runtime still active: %+v %v", inventory, err)

@@ -179,7 +179,7 @@ func (h *Handler) CreatePin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		member, ok := h.workspaceMember(w, r, workspaceID)
-		if !ok || !canUseRuntimeForAgent(member, runtime) {
+		if !ok || !h.canUseRuntimeForAgent(r, member, runtime) {
 			if ok {
 				writeError(w, http.StatusNotFound, "runtime not found")
 			}

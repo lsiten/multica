@@ -16,7 +16,7 @@ import (
 
 func init() {
 	rootCmd.AddCommand(newSandboxCommand())
-	command := &cobra.Command{Use: "e2e", Short: "Run end-to-end tests in OpenSandbox"}
+	command := &cobra.Command{GroupID: groupRuntime, Use: "e2e", Short: "Run end-to-end tests in OpenSandbox"}
 	command.AddCommand(&cobra.Command{
 		Use: "web <url> <expected-text>", Short: "Assert visible text on an approved Web target", Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -162,7 +162,7 @@ func runWebE2ECommand(cmd *cobra.Command, input protocol.SandboxWebTestRequest) 
 }
 
 func newSandboxCommand() *cobra.Command {
-	command := &cobra.Command{Use: "sandbox", Short: "Run isolated commands from an active Multica task"}
+	command := &cobra.Command{GroupID: groupRuntime, Use: "sandbox", Short: "Run isolated commands from an active Multica task"}
 	var desktop bool
 	run := &cobra.Command{
 		Use: "run -- <command> [args...]", Args: cobra.MinimumNArgs(1), Short: "Execute a command in a disposable OpenSandbox sandbox",

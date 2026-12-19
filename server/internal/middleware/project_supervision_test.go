@@ -26,7 +26,7 @@ func TestCoordinationTaskTokenFencesWrites(t *testing.T) {
 	task := f.Task(t, agent, testutil.Cols{"status": "running", "runtime_id": rt, "context": testutil.Raw(fmt.Sprintf(`'{"type":"project_supervision","project_id":"%s","workspace_id":"%s"}'::jsonb`, project, workspace))})
 	const token = "mat_coordination-test"
 	f.Insert(t, "task_token", testutil.Cols{"token_hash": auth.HashToken(token), "task_id": task, "agent_id": agent, "workspace_id": workspace, "user_id": user, "expires_at": testutil.Raw("now()+interval '1 hour'")})
-	middleware := Auth(db.New(pool), nil, nil, nil)
+	middleware := Auth(db.New(pool), nil, nil)
 	acceptedWrites := 0
 	handler := middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Task-ID") != task || r.Header.Get("X-Agent-ID") != agent {

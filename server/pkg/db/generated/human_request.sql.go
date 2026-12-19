@@ -758,7 +758,7 @@ const setHumanResponseTaskContext = `-- name: SetHumanResponseTaskContext :one
 UPDATE agent_task_queue SET context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
     'human_response', jsonb_build_object('request_id', $1::text, 'revision', $2::bigint,
     'source_task_id', $3::text, 'prompt', $4::text))
-WHERE id = $5 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, work_dir_missing
+WHERE id = $5 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, work_dir_missing
 `
 
 type SetHumanResponseTaskContextParams struct {
@@ -845,6 +845,7 @@ func (q *Queries) SetHumanResponseTaskContext(ctx context.Context, arg SetHumanR
 		&i.DocCommentID,
 		&i.TranscriptPurgedAt,
 		&i.TranscriptPurgedBy,
+		&i.FirstDispatchedAt,
 		&i.WorkDirMissing,
 	)
 	return i, err
@@ -854,14 +855,14 @@ const updateHumanRequestComment = `-- name: UpdateHumanRequestComment :one
 WITH changed AS (
     UPDATE comment AS c SET content = $1, revision = c.revision + 1, updated_at = now()
     WHERE c.human_request_id = $2 AND c.workspace_id = $3 AND c.deleted_at IS NULL
-    RETURNING c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.human_request_id
+    RETURNING c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id, c.human_request_id
 ), touched AS (
     UPDATE issue SET revision = issue.revision + 1,
         last_activity_at = GREATEST(COALESCE(issue.last_activity_at, issue.updated_at), now())
     FROM changed WHERE issue.id = changed.issue_id AND issue.workspace_id = changed.workspace_id
     RETURNING issue.id
 )
-SELECT changed.id, changed.issue_id, changed.author_type, changed.author_id, changed.content, changed.type, changed.created_at, changed.updated_at, changed.parent_id, changed.workspace_id, changed.resolved_at, changed.resolved_by_type, changed.resolved_by_id, changed.source_task_id, changed.quick_action_id, changed.via_plugin_id, changed.revision, changed.recovery_settled_at, changed.deleted_at, changed.suppressed_agent_ids, changed.human_request_id FROM changed CROSS JOIN (SELECT count(*) FROM touched) AS owner_update
+SELECT changed.id, changed.issue_id, changed.author_type, changed.author_id, changed.content, changed.type, changed.created_at, changed.updated_at, changed.parent_id, changed.workspace_id, changed.resolved_at, changed.resolved_by_type, changed.resolved_by_id, changed.source_task_id, changed.quick_action_id, changed.via_plugin_id, changed.revision, changed.recovery_settled_at, changed.deleted_at, changed.suppressed_agent_ids, changed.pinned_at, changed.pinned_by_type, changed.pinned_by_id, changed.actor_source, changed.actor_source_label, changed.question, changed.question_answer, changed.question_answered_at, changed.question_answer_comment_id, changed.human_request_id FROM changed CROSS JOIN (SELECT count(*) FROM touched) AS owner_update
 `
 
 type UpdateHumanRequestCommentParams struct {
@@ -871,27 +872,36 @@ type UpdateHumanRequestCommentParams struct {
 }
 
 type UpdateHumanRequestCommentRow struct {
-	ID                 pgtype.UUID        `json:"id"`
-	IssueID            pgtype.UUID        `json:"issue_id"`
-	AuthorType         string             `json:"author_type"`
-	AuthorID           pgtype.UUID        `json:"author_id"`
-	Content            string             `json:"content"`
-	Type               string             `json:"type"`
-	CreatedAt          pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
-	ParentID           pgtype.UUID        `json:"parent_id"`
-	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
-	ResolvedAt         pgtype.Timestamptz `json:"resolved_at"`
-	ResolvedByType     pgtype.Text        `json:"resolved_by_type"`
-	ResolvedByID       pgtype.UUID        `json:"resolved_by_id"`
-	SourceTaskID       pgtype.UUID        `json:"source_task_id"`
-	QuickActionID      pgtype.UUID        `json:"quick_action_id"`
-	ViaPluginID        pgtype.UUID        `json:"via_plugin_id"`
-	Revision           int64              `json:"revision"`
-	RecoverySettledAt  pgtype.Timestamptz `json:"recovery_settled_at"`
-	DeletedAt          pgtype.Timestamptz `json:"deleted_at"`
-	SuppressedAgentIds []pgtype.UUID      `json:"suppressed_agent_ids"`
-	HumanRequestID     pgtype.UUID        `json:"human_request_id"`
+	ID                      pgtype.UUID        `json:"id"`
+	IssueID                 pgtype.UUID        `json:"issue_id"`
+	AuthorType              string             `json:"author_type"`
+	AuthorID                pgtype.UUID        `json:"author_id"`
+	Content                 string             `json:"content"`
+	Type                    string             `json:"type"`
+	CreatedAt               pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt               pgtype.Timestamptz `json:"updated_at"`
+	ParentID                pgtype.UUID        `json:"parent_id"`
+	WorkspaceID             pgtype.UUID        `json:"workspace_id"`
+	ResolvedAt              pgtype.Timestamptz `json:"resolved_at"`
+	ResolvedByType          pgtype.Text        `json:"resolved_by_type"`
+	ResolvedByID            pgtype.UUID        `json:"resolved_by_id"`
+	SourceTaskID            pgtype.UUID        `json:"source_task_id"`
+	QuickActionID           pgtype.UUID        `json:"quick_action_id"`
+	ViaPluginID             pgtype.UUID        `json:"via_plugin_id"`
+	Revision                int64              `json:"revision"`
+	RecoverySettledAt       pgtype.Timestamptz `json:"recovery_settled_at"`
+	DeletedAt               pgtype.Timestamptz `json:"deleted_at"`
+	SuppressedAgentIds      []pgtype.UUID      `json:"suppressed_agent_ids"`
+	PinnedAt                pgtype.Timestamptz `json:"pinned_at"`
+	PinnedByType            pgtype.Text        `json:"pinned_by_type"`
+	PinnedByID              pgtype.UUID        `json:"pinned_by_id"`
+	ActorSource             pgtype.Text        `json:"actor_source"`
+	ActorSourceLabel        pgtype.Text        `json:"actor_source_label"`
+	Question                []byte             `json:"question"`
+	QuestionAnswer          []byte             `json:"question_answer"`
+	QuestionAnsweredAt      pgtype.Timestamptz `json:"question_answered_at"`
+	QuestionAnswerCommentID pgtype.UUID        `json:"question_answer_comment_id"`
+	HumanRequestID          pgtype.UUID        `json:"human_request_id"`
 }
 
 func (q *Queries) UpdateHumanRequestComment(ctx context.Context, arg UpdateHumanRequestCommentParams) (UpdateHumanRequestCommentRow, error) {
@@ -918,6 +928,15 @@ func (q *Queries) UpdateHumanRequestComment(ctx context.Context, arg UpdateHuman
 		&i.RecoverySettledAt,
 		&i.DeletedAt,
 		&i.SuppressedAgentIds,
+		&i.PinnedAt,
+		&i.PinnedByType,
+		&i.PinnedByID,
+		&i.ActorSource,
+		&i.ActorSourceLabel,
+		&i.Question,
+		&i.QuestionAnswer,
+		&i.QuestionAnsweredAt,
+		&i.QuestionAnswerCommentID,
 		&i.HumanRequestID,
 	)
 	return i, err

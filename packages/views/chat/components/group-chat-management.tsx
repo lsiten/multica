@@ -1,5 +1,6 @@
 "use client";
 
+import { isImeComposing } from "@multica/core/utils";
 import { useEffect, useMemo, useState } from "react";
 import { Check, Pencil, Save, UserMinus, Users } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
@@ -141,6 +142,7 @@ export function GroupChatManagement({ session, agents }: { session: ChatSession;
               value={title}
               onChange={(event) => setTitle(event.target.value)}
               onKeyDown={(event) => {
+                if (isImeComposing(event)) return;
                 if (event.key === "Enter") void saveTitle();
                 if (event.key === "Escape") {
                   setTitle(session.title ?? "");

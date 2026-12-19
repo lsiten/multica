@@ -29,8 +29,8 @@ export function OfflineBanner({ agentName, availability }: Props) {
   if (availability === "unstable") {
     return (
       <div className={cn(CHAT_GUTTER, "mb-1.5")}>
-        <div className={cn(CHAT_COLUMN, "flex items-center gap-1.5 rounded-md bg-warning/10 px-2.5 py-1.5 text-caption text-warning ring-1 ring-warning/30")}>
-          <AlertCircle className="size-3.5 shrink-0" />
+        <div className={cn(CHAT_COLUMN, "flex items-center gap-1.5 rounded-md bg-warning/10 px-2.5 py-1.5 text-caption text-foreground ring-1 ring-warning/30")}>
+          <AlertCircle className="size-3.5 shrink-0 text-warning" />
           <span className="truncate">
             {t(($) => $.offline_banner.unstable, { name })}
           </span>

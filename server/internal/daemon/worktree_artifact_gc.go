@@ -12,7 +12,7 @@ import (
 
 // Called under the same root reservation, process lock, and read-lease guard as
 // full GC. Failed status lookups never become permission to reclaim artifacts.
-func (d *Daemon) reclaimRetainedGCArtifacts(ctx context.Context, root string, stats *gcStats) {
+func (d *Daemon) reclaimRetainedGCArtifacts(ctx context.Context, root string, stats *gcStats, rc *gcRunContext) {
 	owner, err := d.gcTaskDirOwner(root)
 	if err != nil || d.client == nil || d.cfg.GCArtifactTTL <= 0 {
 		return
@@ -28,14 +28,33 @@ func (d *Daemon) reclaimRetainedGCArtifacts(ctx context.Context, root string, st
 	if !status.CompletedAt.IsZero() && time.Since(status.CompletedAt) <= d.cfg.GCArtifactTTL {
 		return
 	}
-	d.cleanRetainedWorktreeArtifacts(ctx, root, stats)
+	var change gcStats
+	d.collectRetainedArtifacts(ctx, root, &change, rc)
+	recordArtifactCleanup(stats, change.artifactRemoved, change.bytesReclaimed, change.byPattern)
+	if rc != nil && change.artifactRemoved > 0 {
+		rc.report.record(ManualGCItem{Path: root, Action: "remove_artifacts", Reason: "artifact retention expired", Bytes: change.bytesReclaimed, PatternCounts: change.byPattern})
+	}
 }
 
 // Retained deliveries only release known daemon caches or ignored build output
 // inside a repository. A familiar basename alone is not ownership evidence.
 func (d *Daemon) cleanRetainedWorktreeArtifacts(ctx context.Context, root string, stats *gcStats) {
-	removed, bytes, patterns := d.cleanManagedTaskArtifacts(root)
-	recordArtifactCleanup(stats, removed, bytes, patterns)
+	d.collectRetainedArtifacts(ctx, root, stats, nil)
+}
+
+func (d *Daemon) collectRetainedArtifacts(ctx context.Context, root string, stats *gcStats, rc *gcRunContext) {
+	dryRun := rc != nil && rc.dryRun
+	if dryRun {
+		matcher := newArtifactMatcher(nil, execenv.ManagedReclaimableArtifactSubpaths())
+		removed, bytes, patterns, _, paths := d.sweepTaskArtifactsWithMode(ctx, root, matcher, true)
+		for path, size := range paths {
+			rc.dryRunArtifactByte[path] = size
+		}
+		recordArtifactCleanup(stats, removed, bytes, patterns)
+	} else {
+		removed, bytes, patterns := d.cleanManagedTaskArtifacts(root)
+		recordArtifactCleanup(stats, removed, bytes, patterns)
+	}
 	repositories, reason := inspectWorktreeRepositories(ctx, root, d.cfg.WorkspacesRoot)
 	if reason == "unavailable" {
 		return
@@ -58,7 +77,8 @@ func (d *Daemon) cleanRetainedWorktreeArtifacts(ctx context.Context, root string
 			if !entry.IsDir() || path == repository {
 				return nil
 			}
-			pattern, matched := matcher.matchDirectory(root, path, entry)
+			pattern := entry.Name()
+			_, matched := matcher.basenames[pattern]
 			if !matched {
 				return nil
 			}
@@ -74,7 +94,9 @@ func (d *Daemon) cleanRetainedWorktreeArtifacts(ctx context.Context, root string
 				return fs.SkipDir
 			}
 			size := dirSize(path)
-			if err := os.RemoveAll(path); err != nil {
+			if dryRun {
+				rc.dryRunArtifactByte[path] = size
+			} else if err := os.RemoveAll(path); err != nil {
 				d.logger.Warn("gc: ignored artifact removal failed", "path", path, "error", err)
 				return fs.SkipDir
 			}

@@ -190,7 +190,7 @@ func (h *Handler) tryAcquireTestDevice(w http.ResponseWriter, r *http.Request, a
 		}
 		authority := devicepolicy.Use{
 			Principals: principals, Application: request.Application, Operations: operations,
-			RuntimeAllowed: canUseRuntimeForAgent(admission.member, runtime), Automatic: !admission.selection.Valid,
+			RuntimeAllowed: h.canUseRuntimeForAgent(r, admission.member, runtime), Automatic: !admission.selection.Valid,
 		}
 		authorization := policy.Authorize(authority)
 		needsConfirmation := errors.Is(authorization, devicepolicy.ErrConfirmation)

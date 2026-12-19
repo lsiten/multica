@@ -1,4 +1,5 @@
 "use client";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useEffect, useId, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { projectCollaborationGraphOptions, type ProjectCollaborationFilters } from "@multica/core/collaboration";
@@ -72,7 +73,7 @@ export function ProjectCollaborationPanel({projectId,agents,squads}:{projectId:s
    <label className="text-caption">{t($=>$.to_date)} <input type="date" aria-label={t($=>$.to_date)} className={inputClass} min={fromDate} value={toDate} onChange={e=>{setToDate(e.target.value);resetView()}}/></label>
   </div>
   <div className="flex flex-wrap items-center gap-4 text-caption">
-   <label className="flex items-center gap-2"><input type="checkbox" checked={showIndependent} onChange={e=>setIndependentParam(e.target.checked?"1":"")}/>{t($=>$.show_independent)}</label>
+   <label className="flex items-center gap-2"><Checkbox checked={showIndependent} onCheckedChange={(checked) => setIndependentParam(checked?"1":"")}/>{t($=>$.show_independent)}</label>
    {graph&&<span className="text-muted-foreground">{t($=>$.graph_summary,{active:graph.summary.active_count,total:graph.summary.task_count,agents:graph.summary.agent_count})}{graph.summary.run_count!==undefined&&" · "+t($=>$.run_count,{count:graph.summary.run_count})}</span>}
   </div>
   {query.isPending?<p role="status">{t($=>$.loading_more)}</p>:query.isError?<div role="alert" className="text-caption text-destructive">{t($=>$.load_failed)} <Button size="sm" variant="outline" onClick={()=>void query.refetch()}>{t($=>$.retry)}</Button></div>:

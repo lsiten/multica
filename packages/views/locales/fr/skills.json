@@ -24,8 +24,7 @@
       "title": "Aucune correspondance",
       "with_query": "Aucun skill ne correspond à « {{query}} »{{filterSuffix}}.",
       "with_query_filter_suffix": " dans ce filtre",
-      "filter_only": "Aucun skill ne correspond à ce filtre.",
-      "try_different": " Essayez une autre recherche."
+      "filter_only": "Aucun skill ne correspond à ce filtre."
     },
     "list_error": {
       "title": "Impossible de charger les skills",
@@ -47,14 +46,14 @@
     "created": "Création",
     "lock_tooltip": "Lecture seule — seuls le créateur ou un administrateur peuvent modifier",
     "unused": "— inutilisé",
-    "by_creator": "par {{name}}",
     "source_manual": "Créé manuellement",
     "source_runtime_named": "Depuis {{name}}",
     "source_runtime_provider": "Depuis le runtime {{provider}}",
     "source_runtime_unknown": "Depuis un runtime",
     "source_clawhub": "Depuis ClawHub",
     "source_skills_sh": "Depuis Skills.sh",
-    "source_github": "Depuis GitHub"
+    "source_github": "Depuis GitHub",
+    "restricted_tooltip": "Seuls des membres précis peuvent le voir"
   },
   "actions": {
     "row_menu": "Actions",
@@ -284,6 +283,31 @@
         "confirm": "Restaurer",
         "restoring": "Restauration..."
       }
+    },
+    "no_access": {
+      "title": "Vous n'avez pas accès à ce skill",
+      "hint": "Demandez à son créateur ou à un administrateur de l'espace de travail de vous ajouter."
+    },
+    "access": {
+      "title": "Accès",
+      "group_label": "Qui peut voir ce skill",
+      "choice": {
+        "workspace": "Tout le monde",
+        "members": "Membres précis"
+      },
+      "label": {
+        "workspace": "Tout l'espace de travail",
+        "members": "Membres précis"
+      },
+      "picker_title": "Qui peut le voir",
+      "members_empty": "Seuls le créateur et les administrateurs",
+      "members_count_one": "{{count}} membre",
+      "members_count_other": "{{count}} membres",
+      "edit": "Modifier",
+      "members_note": "Le créateur et les administrateurs de l'espace de travail peuvent toujours le voir. Les agents continuent de l'utiliser.",
+      "toast_updated": "Accès défini sur {{access}}",
+      "toast_failed": "Échec de la mise à jour de l'accès",
+      "toast_disabled": "Ce serveur ne permet pas de limiter qui peut voir un skill."
     }
   },
   "create": {
@@ -323,8 +347,6 @@
     "local": {
       "choose_folder": "Choisir un dossier",
       "choose_archive": "Choisir un fichier .skill / .zip",
-      "folder_label": "Dossier",
-      "archive_label": "Archiver",
       "files_other": "{{count}} fichiers",
       "missing_skill_md": "Ce dossier n'est pas un skill : il ne contient pas de fichier SKILL.md.",
       "too_large": "Ce skill est trop volumineux pour être importé.",

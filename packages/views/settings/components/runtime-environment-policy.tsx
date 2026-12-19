@@ -1,3 +1,4 @@
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@multica/core/api";
@@ -43,7 +44,7 @@ function PolicyForm({ status, disabled, onSubmit }: { status: EnvironmentPolicyS
     { name: "free", label: t(($) => $.environments.policy.min_free), value: status.policy.minimum_free_bytes / 1024 ** 3, max: 1048576, step: "any" },
   ];
   return <form className="mt-3 space-y-4" onSubmit={(event) => { event.preventDefault(); onSubmit(new FormData(event.currentTarget)); }}>
-    <Label className="flex items-center gap-2"><input type="checkbox" name="enabled" defaultChecked={status.policy.enabled} disabled={disabled} />{t(($) => $.environments.policy.enabled)}</Label>
+    <Label className="flex items-center gap-2"><Checkbox value="on" name="enabled" defaultChecked={status.policy.enabled} disabled={disabled} />{t(($) => $.environments.policy.enabled)}</Label>
     {!status.effective_enabled && <p className="text-caption text-muted-foreground">{t(($) => $.environments.policy.inactive)}</p>}
     <p className="text-caption text-muted-foreground">{status.task_retention_supported ? t(($) => $.environments.policy.task_retention_help) : t(($) => $.environments.policy.retention_help)}</p>
     <div className="grid gap-3 sm:grid-cols-2">{fields.map((field) => <Label key={field.name} className="grid gap-1.5">{field.label}<Input name={field.name} type="number" required min={0} max={field.max} step={field.step} defaultValue={field.value} disabled={disabled} /></Label>)}</div>

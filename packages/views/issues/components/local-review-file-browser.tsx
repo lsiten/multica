@@ -1,3 +1,4 @@
+import { isImeComposing } from "@multica/core/utils";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { skipToken, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -246,6 +247,7 @@ export function LocalReviewFileBrowser({ request, manifest, accountId, compact =
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
+                if (isImeComposing(event)) return;
                 if (event.key === "Enter" && filteredRows[0]) {
                   event.preventDefault();
                   selectFile(filteredRows[0].path);

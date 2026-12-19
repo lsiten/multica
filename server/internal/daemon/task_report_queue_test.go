@@ -45,7 +45,7 @@ func TestTaskDiagnosticsPersistWithoutWaitingForBackendAndReplayAfterRestart(t *
 	d := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	rows := []TaskMessageData{{Seq: 1, Type: "text", Content: "must survive"}}
 	tokens := []TaskUsageEntry{{Provider: "fixture", Model: "model", InputTokens: 123}}
-	if err := d.client.ReportTaskMessages(context.Background(), "task", rows); err != nil {
+	if _, err := d.client.ReportTaskMessages(context.Background(), "task", rows, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.client.ReportTaskUsage(context.Background(), "task", tokens); err != nil {
@@ -79,7 +79,7 @@ func TestTaskMessageEnqueueReplaysIdenticalIdsAndIsAccountScoped(t *testing.T) {
 	d.terminalReports.bindAccount(d.accountID)
 	rows := []TaskMessageData{{Seq: 1, Content: "original"}}
 	for range 2 {
-		if err := d.client.ReportTaskMessages(t.Context(), "task", rows); err != nil {
+		if _, err := d.client.ReportTaskMessages(t.Context(), "task", rows, 0); err != nil {
 			t.Fatal(err)
 		}
 	}

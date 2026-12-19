@@ -74,9 +74,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	taskLog.Debug("backend started, draining messages")
 
 	// Keep transcript and resume-pointer updates on the daemon client.
-	reportTaskMessages := func(reportCtx context.Context, taskID string, messages []TaskMessageData) error {
-		return d.client.ReportTaskMessages(reportCtx, taskID, messages)
-	}
+	reportTaskMessages := d.client.ReportTaskMessages
 	pinTaskSession := func(pinCtx context.Context, taskID, sessionID, workDir string) error {
 		return d.client.PinTaskSession(pinCtx, taskID, sessionID, workDir)
 	}
@@ -91,7 +89,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 
 	return runProviderExecution(
 		ctx, agentCtx, agentCancel, session, opts, budget, source, taskLog, taskID, codexHome, msgSeq, phaseRecorder,
-		reportTaskMessages, pinTaskSession, subscribeSupplement, claimSupplement, ackSupplement, readyInterval, pollInterval,
+		reportTaskMessages, pinTaskSession, subscribeSupplement, claimSupplement, ackSupplement, readyInterval, pollInterval, d.prepareSupplementWait,
 		idleWindow, toolWindow, startupThreshold,
 	)
 }

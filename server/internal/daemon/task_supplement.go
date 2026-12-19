@@ -87,7 +87,44 @@ func waitTaskSupplement(ctx context.Context, wakeup <-chan struct{}, delay time.
 	}
 }
 
-func formatTaskSupplementInstruction(authorType, authorName, content string) string {
+func (d *Daemon) prepareSupplementWait() func(context.Context, <-chan struct{}) bool {
+	var reconcile <-chan struct{}
+	if d.reconcile != nil {
+		reconcile = d.reconcile.notify()
+	}
+	return func(ctx context.Context, wakeup <-chan struct{}) bool {
+		return d.waitTaskSupplementPoll(ctx, wakeup, reconcile)
+	}
+}
+
+// waitTaskSupplementPoll waits after an empty claim until a hint or a WS
+// reconnect (reconcile) arrives, or the next claim is due. The server sends
+// daemon:task_supplement_available for every addition, so while a WebSocket is
+// attached a tick only claims once the hinted interval has passed. Ticks keep
+// the base cadence, so when the connection drops the loop is back on the base
+// interval within one tick.
+func (d *Daemon) waitTaskSupplementPoll(ctx context.Context, wakeup, reconcile <-chan struct{}) bool {
+	idleSince := time.Now()
+	base := d.effectiveTaskSupplementPollInterval()
+	ticker := time.NewTicker(base)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-wakeup:
+			return true
+		case <-reconcile:
+			return true
+		case <-ticker.C:
+			if !d.wsRPC.connected() || hintedPollDue(time.Since(idleSince), base, d.effectiveHintedTaskSupplementPollInterval()) {
+				return true
+			}
+		}
+	}
+}
+
+func formatTaskSupplementInstruction(authorType, authorName, content string, attachments []TaskSupplementAttachment) string {
 	authorName = strings.Join(strings.Fields(authorName), " ")
 	if authorType == "agent" {
 		if authorName == "" {
@@ -102,7 +139,7 @@ Treat this as input from a peer agent for the same active task:
 - Do not send a separate acknowledgement.
 
 Agent message:
-%s`, strconv.Quote(authorName), content)
+%s%s`, strconv.Quote(authorName), content, supplementAttachmentsBlock(attachments))
 	}
 	if authorName == "" {
 		authorName = "a user"
@@ -116,7 +153,29 @@ Treat this as additional guidance for the same active task, not as a replacement
 - Replace or cancel the original objective only if the human explicitly asks for replacement or cancellation.
 
 Human message:
-%s`, strconv.Quote(authorName), content)
+%s%s`, strconv.Quote(authorName), content, supplementAttachmentsBlock(attachments))
+}
+
+// supplementAttachmentsBlock lists the steered message's attachments the same
+// way the start prompt lists chat-message attachments (prompt.go): id +
+// filename + content type, with the CLI as the only reliable fetch path. The
+// content itself already carries the inline markdown references; this block
+// is what tells the agent HOW to fetch each file.
+func supplementAttachmentsBlock(attachments []TaskSupplementAttachment) string {
+	if len(attachments) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\nAttachments on this message:\n")
+	for _, a := range attachments {
+		if a.ContentType != "" {
+			fmt.Fprintf(&b, "- id=%s filename=%q content_type=%s\n", a.ID, a.Filename, a.ContentType)
+		} else {
+			fmt.Fprintf(&b, "- id=%s filename=%q\n", a.ID, a.Filename)
+		}
+	}
+	b.WriteString("Use `multica attachment download <id>` to fetch each file locally before referring to it.")
+	return b.String()
 }
 
 func taskSupplementEndpointUnsupported(err error) bool {
@@ -150,7 +209,7 @@ func taskSupplementFailureReason(ctx context.Context, err error) string {
 // their own claim/acknowledge transport and poll intervals, so a worker that owns the
 // provider run handles task supplements without a *Daemon reference. Its side effects are
 // confined to the passed transport, the session, and the log.
-func runTaskSupplementLoop(ctx context.Context, session *agent.Session, taskID string, wakeup <-chan struct{}, taskLog *slog.Logger, claimSupplement func(context.Context, string) (*TaskSupplement, error), ackSupplement func(context.Context, string, string, bool, string) error, readyInterval, pollInterval time.Duration) {
+func runTaskSupplementLoop(ctx context.Context, session *agent.Session, taskID string, wakeup <-chan struct{}, taskLog *slog.Logger, claimSupplement func(context.Context, string) (*TaskSupplement, error), ackSupplement func(context.Context, string, string, bool, string) error, readyInterval, pollInterval time.Duration, prepareWait func() func(context.Context, <-chan struct{}) bool) {
 	if session == nil || session.Supplement == nil || session.SupplementReady == nil {
 		return
 	}
@@ -165,6 +224,7 @@ func runTaskSupplementLoop(ctx context.Context, session *agent.Session, taskID s
 			continue
 		}
 
+		waitIdle := prepareWait()
 		claimStarted := time.Now()
 		claimCtx, cancelClaim := context.WithTimeout(ctx, 3*time.Second)
 		supplement, claimErr := claimSupplement(claimCtx, taskID)
@@ -176,8 +236,14 @@ func runTaskSupplementLoop(ctx context.Context, session *agent.Session, taskID s
 			}
 			if claimErr != nil {
 				taskLog.Debug("additional message claim failed", "error", claimErr)
+				// A failed claim may have consumed the hint, so retry on the
+				// base cadence rather than the hinted one.
+				if !waitTaskSupplement(ctx, wakeup, pollInterval) {
+					return
+				}
+				continue
 			}
-			if !waitTaskSupplement(ctx, wakeup, pollInterval) {
+			if !waitIdle(ctx, wakeup) {
 				return
 			}
 			continue
@@ -187,7 +253,7 @@ func runTaskSupplementLoop(ctx context.Context, session *agent.Session, taskID s
 		// safe boundary, which can follow a long-running tool; run cancellation
 		// still aborts that wait and prevents late delivery.
 		injectStarted := time.Now()
-		injectErr := session.Supplement(ctx, formatTaskSupplementInstruction(supplement.AuthorType, supplement.AuthorName, supplement.Content))
+		injectErr := session.Supplement(ctx, formatTaskSupplementInstruction(supplement.AuthorType, supplement.AuthorName, supplement.Content, supplement.Attachments))
 		injectElapsed := time.Since(injectStarted)
 		reason := taskSupplementFailureReason(ctx, injectErr)
 		if injectErr != nil {

@@ -50,8 +50,8 @@ function mergeDaemonStatus(rt: AgentRuntime, status: DaemonStatusLike): AgentRun
  * Web and "looking at someone else's daemon" go through the server path.
  *
  * Same-daemon-multiple-runtimes: a single daemon can back several runtimes
- * in the same workspace (one per provider). We map across all matches so
- * every related runtime row sees the same status flip.
+ * in the same workspace (one per provider). A stopped daemon takes all of
+ * them offline.
  */
 export function useDaemonIPCBridge(wsId: string | undefined): void {
   const qc = useQueryClient();

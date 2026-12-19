@@ -1,5 +1,6 @@
 "use client";
 
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useState } from "react";
 import { errorCode } from "@multica/core/api";
 import type { DeliveryItem, DeliveryRevision, ProjectDelivery } from "@multica/core/api/project-delivery";
@@ -70,16 +71,16 @@ export function DeliveryEditDialog({ projectId, batch, complete = false, require
               const selected = scope.find(candidate => candidate.issue_id === item.id);
               return <li key={item.id} className="flex flex-wrap gap-2 p-1 text-caption">
                 <label className="flex min-w-0 flex-1 items-center gap-2">
-                  <input type="checkbox" checked={!!selected} disabled={save.isPending || (!selected && scope.length >= 100)}
-                    onChange={event => event.target.checked
+                  <Checkbox checked={!!selected} disabled={save.isPending || (!selected && scope.length >= 100)}
+                    onCheckedChange={(checked) => checked
                       ? setScope(current => [...current, { issue_id: item.id, required: true }])
                       : remove(item.id)} />
                   <span className="break-words">{item.identifier} {item.title}</span>
                 </label>
                 {selected && <label className="flex items-center gap-1">
-                  <input type="checkbox" checked={selected.required} disabled={save.isPending}
-                    onChange={event => {
-                      const required = event.target.checked;
+                  <Checkbox checked={selected.required} disabled={save.isPending}
+                    onCheckedChange={(checked) => {
+                      const required = checked;
                       setScope(current => current.map(candidate => candidate.issue_id === item.id ? { ...candidate, required } : candidate));
                     }} />
                   {t(($) => $.delivery.required)}

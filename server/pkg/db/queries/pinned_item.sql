@@ -22,5 +22,4 @@ FROM pinned_item
 WHERE workspace_id = $1 AND user_id = $2;
 
 -- name: DeletePinnedItemsByItem :exec
-DELETE FROM pinned_item
-WHERE item_type = $1 AND item_id = $2;
+DELETE FROM pinned_item WHERE item_type = $1 AND item_id = $2;

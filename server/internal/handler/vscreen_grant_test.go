@@ -106,7 +106,7 @@ func testVscreenManagedViewerRenewal(t *testing.T, version int, replacementEpoch
 	req := withURLParam(newRequestAs(userID, http.MethodPost, "/mirror/sessions", body), "runtimeId", runtimeID)
 	req.Header.Set("Authorization", "Bearer "+token)
 	var created mirrorSessionResponse
-	testutil.Call(t, middleware.Auth(h.Queries, nil, nil, nil)(http.HandlerFunc(h.CreateMirrorSession)).ServeHTTP, req).Want(http.StatusCreated).JSON(&created)
+	testutil.Call(t, middleware.Auth(h.Queries, nil, nil)(http.HandlerFunc(h.CreateMirrorSession)).ServeHTTP, req).Want(http.StatusCreated).JSON(&created)
 	readFrame := func(want string) protocol.Message {
 		t.Helper()
 		select {
@@ -149,7 +149,7 @@ func testVscreenManagedViewerRenewal(t *testing.T, version int, replacementEpoch
 	renew := withURLParams(newRequestAs(userID, http.MethodPost, "/renew", nil), "runtimeId", runtimeID, "sessionId", created.ID)
 	renew.Header.Set("Authorization", "Bearer "+token)
 	if version == 2 {
-		renewHandler := middleware.Auth(h.Queries, nil, nil, nil)(http.HandlerFunc(h.RenewMirrorSession)).ServeHTTP
+		renewHandler := middleware.Auth(h.Queries, nil, nil)(http.HandlerFunc(h.RenewMirrorSession)).ServeHTTP
 		dropSourceQuery <- struct{}{}
 		ctx, cancel := context.WithTimeout(renew.Context(), time.Second)
 		defer cancel()
@@ -195,7 +195,7 @@ func testVscreenManagedViewerRenewal(t *testing.T, version int, replacementEpoch
 		replacement := connectMirrorViewerDaemon(t, &h, identity)
 		go serveCatalog(replacement, replacementEpoch)
 		var failure struct{ Reason string }
-		renewHandler := middleware.Auth(h.Queries, nil, nil, nil)(http.HandlerFunc(h.RenewMirrorSession)).ServeHTTP
+		renewHandler := middleware.Auth(h.Queries, nil, nil)(http.HandlerFunc(h.RenewMirrorSession)).ServeHTTP
 		testutil.Call(t, renewHandler, renew).Want(http.StatusConflict).JSON(&failure)
 		if failure.Reason != "transport" {
 			t.Fatalf("renewal on replaced control connection returned %q, want transport", failure.Reason)

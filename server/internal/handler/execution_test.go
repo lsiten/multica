@@ -33,7 +33,7 @@ type executionFixture struct {
 
 func executionRouter() http.Handler {
 	router := chi.NewRouter()
-	router.Use(middleware.DaemonAuth(testHandler.Queries, nil, nil, nil))
+	router.Use(middleware.DaemonAuth(testHandler.Queries, nil, nil))
 	router.Post("/api/daemon/runtimes/{runtimeId}/execution-supervisor", testHandler.AcquireExecutionSupervisor)
 	router.Post("/api/daemon/runtimes/{runtimeId}/tasks/{taskId}/execution", testHandler.BindTaskExecution)
 	router.Post("/api/daemon/runtimes/{runtimeId}/tasks/{taskId}/execution-grants", testHandler.IssueExecutionGrant)

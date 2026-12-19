@@ -72,6 +72,7 @@ type persistedTerminalTaskReport struct {
 	ApplicationIntentID     string                           `json:"application_intent_id,omitempty"`
 	ApplicationStep         *applicationStepReceipt          `json:"application_step,omitempty"`
 	NoToolCallsStarted      bool                             `json:"no_tool_calls_started,omitempty"`
+	ProcessCleanupCheck     bool                             `json:"process_cleanup_check,omitempty"`
 
 	PermanentRejectionCount   int        `json:"permanent_rejection_count,omitempty"`
 	FirstPermanentRejectionAt *time.Time `json:"first_permanent_rejection_at,omitempty"`
@@ -232,6 +233,7 @@ func persistedTerminalReport(report terminalTaskReport, createdAt time.Time) (pe
 		ApplicationIntentID:     report.applicationIntentID,
 		ApplicationStep:         report.applicationStep,
 		NoToolCallsStarted:      report.noToolCallsStarted,
+		ProcessCleanupCheck:     report.processCleanupCheck,
 	}, nil
 }
 
@@ -289,6 +291,7 @@ func (record persistedTerminalTaskReport) terminalReport() (terminalTaskReport, 
 		applicationIntentID:     record.ApplicationIntentID,
 		applicationStep:         record.ApplicationStep,
 		noToolCallsStarted:      record.NoToolCallsStarted,
+		processCleanupCheck:     record.ProcessCleanupCheck,
 	}, nil
 }
 

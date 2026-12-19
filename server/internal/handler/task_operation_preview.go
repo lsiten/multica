@@ -127,7 +127,7 @@ func (h *Handler) canViewNativePreview(r *http.Request, workspace pgtype.UUID, p
 		return false
 	}
 	rt, err := h.Queries.GetAgentRuntimeForWorkspace(ctx, db.GetAgentRuntimeForWorkspaceParams{WorkspaceID: workspace, ID: device.RuntimeID})
-	return err == nil && rt.Status == "online" && canUseRuntimeForAgent(member, rt)
+	return err == nil && rt.Status == "online" && h.canUseRuntimeForAgent(r, member, rt)
 }
 
 func (relay *localReviewRelay) recordNativePreview(lease db.WorkspaceTestDeviceLease, screenshot []byte) {

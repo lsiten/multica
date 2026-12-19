@@ -1,5 +1,6 @@
 "use client";
 
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { AudioLines } from "@multica/ui/icons";
@@ -140,7 +141,7 @@ export function MeetingsPage({ initialProjectId }: { readonly initialProjectId?:
             <option value="">{t(($) => $.input.meeting_all_agents)}</option>
             {(agents.data ?? []).map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
           </select>
-          <label className="flex items-center gap-1 text-caption text-muted-foreground"><input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} />{t(($) => $.input.meeting_show_archived)}</label>
+          <label className="flex items-center gap-1 text-caption text-muted-foreground"><Checkbox checked={showArchived} onCheckedChange={(checked) => setShowArchived(checked)} />{t(($) => $.input.meeting_show_archived)}</label>
           <label className="sr-only" htmlFor="meeting-agent">{t(($) => $.input.meeting_agent)}</label>
           <select id="meeting-agent" className="h-9 max-w-56 rounded-md border border-input bg-background px-2 text-sm" value={agentId} onChange={(event) => setAgentId(event.target.value)}>
             <option value="">{t(($) => $.input.meeting_agent)}</option>

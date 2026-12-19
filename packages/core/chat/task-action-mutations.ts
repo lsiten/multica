@@ -19,7 +19,7 @@ export function useCancelChatTask(wsId: string, sessionId: string | null) {
     retry: false,
     mutationFn: async ({ taskId, options }: {
       readonly taskId: string;
-      readonly options?: { readonly queuedAction?: "edit" | "remove"; readonly sessionId?: string };
+      readonly options?: Parameters<typeof api.cancelTaskById>[1];
     }) => {
       const result = await api.cancelTaskById(taskId, options);
       if (result.id !== taskId) throw new ChatCancellationReceiptError(taskId, result.id);

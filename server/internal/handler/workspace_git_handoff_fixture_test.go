@@ -60,7 +60,7 @@ func newWorkspaceGitHandoffHTTPFixture(t *testing.T) *workspaceGitHandoffHTTPFix
 
 func workspaceGitHandoffTestRouter(h *Handler) http.Handler {
 	router := chi.NewRouter()
-	router.Use(middleware.Auth(h.Queries, nil, nil, nil))
+	router.Use(middleware.Auth(h.Queries, nil, nil))
 	router.Use(middleware.RequireWorkspaceMember(h.Queries))
 	router.Route("/api/local-reviews", func(r chi.Router) {
 		r.Use(RequireHumanActor)

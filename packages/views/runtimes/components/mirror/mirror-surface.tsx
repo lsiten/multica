@@ -1,5 +1,6 @@
 "use client";
 
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -1007,12 +1008,11 @@ export function MirrorSurface({
             </section>
             <section className={`space-y-2 ${controlling ? "" : "opacity-60"}`}>
               <label className="flex items-start gap-2">
-                <input
-                  type="checkbox"
+                <Checkbox
                   className="mt-0.5"
                   checked={fullscreen || captureKeyboard}
                   disabled={!controlling || fullscreen}
-                  onChange={(event) => setCaptureKeyboard(event.target.checked)}
+                  onCheckedChange={(checked) => setCaptureKeyboard(checked)}
                 />
                 <span><span className="flex items-center gap-1 font-medium"><Keyboard className="size-3.5" />{t(($) => $.vscreen.keyboard_capture)}</span><span className="block text-muted-foreground">{t(($) => $.vscreen.keyboard_capture_hint)}</span></span>
               </label>

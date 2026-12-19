@@ -188,7 +188,7 @@ func (h *Handler) UpdateSquadCollaborationGraph(w http.ResponseWriter, r *http.R
 		return
 	}
 	member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
-	if !ok || !canManageSquad(member, squad) {
+	if !ok || !h.canManageSquad(r, member, squad) {
 		if ok {
 			writeError(w, http.StatusForbidden, "you cannot manage this squad")
 		}

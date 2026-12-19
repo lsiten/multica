@@ -62,7 +62,7 @@ func (h *Handler) ListTestDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	visible := make(map[pgtype.UUID]db.AgentRuntime, len(runtimes))
 	for _, rt := range runtimes {
-		if canUseRuntimeForAgent(member, rt) {
+		if h.canUseRuntimeForAgent(r, member, rt) {
 			visible[rt.ID] = rt
 		}
 	}

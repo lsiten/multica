@@ -497,7 +497,7 @@ func newProjectWorkspaceFileHTTPFixture(t *testing.T, supported bool) *projectWo
 
 func projectWorkspaceFileTestRouter(h *Handler) http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.Auth(h.Queries, nil, nil, nil))
+	r.Use(middleware.Auth(h.Queries, nil, nil))
 	r.Use(middleware.RequireWorkspaceMember(h.Queries))
 	r.With(RequireHumanActor).Post(projectWorkspaceFileTestPath, h.ForwardLocalReview)
 	return r

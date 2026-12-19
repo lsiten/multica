@@ -43,7 +43,7 @@ func applicationServiceRequest(method, path, token string, body any) *http.Reque
 func applicationServiceTestRouter(h *Handler) http.Handler {
 	router := chi.NewRouter()
 	router.Route("/api/daemon", func(r chi.Router) {
-		r.Use(middleware.DaemonAuth(h.Queries, nil, nil, nil))
+		r.Use(middleware.DaemonAuth(h.Queries, nil, nil))
 		r.Get("/runtimes/{runtimeId}/application-service-grants", h.GetApplicationServiceGrantState)
 		r.Post("/runtimes/{runtimeId}/application-service-grants", h.IssueApplicationServiceGrant)
 		r.Post("/runtimes/{runtimeId}/application-service-grants/renew", h.RenewApplicationServiceGrant)
@@ -58,7 +58,7 @@ func applicationServiceTestRouter(h *Handler) http.Handler {
 		r.Post("/tasks/{taskId}/start", h.StartTask)
 		r.Post("/runtimes/{runtimeId}/execution-supervisor", h.AcquireExecutionSupervisor)
 	})
-	router.With(middleware.Auth(h.Queries, nil, nil, nil)).Get("/api/account", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
+	router.With(middleware.Auth(h.Queries, nil, nil)).Get("/api/account", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
 	router.Post("/api/application-connections/resolve", h.ResolveApplicationConnection)
 	return router
 }

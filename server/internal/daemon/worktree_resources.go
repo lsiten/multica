@@ -276,7 +276,7 @@ func (d *Daemon) scanWorktreeCaches(ctx context.Context, root string) ([]worktre
 			if !entry.IsDir() || path == repository {
 				return nil
 			}
-			if _, matched := matcher.matchDirectory(root, path, entry); !matched {
+			if _, matched := matcher.basenames[entry.Name()]; !matched {
 				return nil
 			}
 			relative, err := filepath.Rel(repository, path)

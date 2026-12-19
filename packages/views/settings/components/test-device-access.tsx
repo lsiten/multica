@@ -1,5 +1,6 @@
 "use client";
 
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -126,9 +127,9 @@ function DeviceAccessForm({ device, workspaceId, workspaceSlug, pending, error, 
     });
   }}>
     <Label className="grid gap-1.5">{t(($) => $.test_devices.name)}<Input name="name" defaultValue={device.name} maxLength={180} disabled={pending} /></Label>
-    <Label className="flex items-center gap-2"><input type="checkbox" name="registered" defaultChecked disabled={pending} />{t(($) => $.test_devices.registered)}</Label>
-    <Label className="flex items-center gap-2"><input type="checkbox" name="automatic" defaultChecked={device.policy?.allow_automatic} disabled={pending} />{t(($) => $.test_devices.automatic)}</Label>
-    <Label className="flex items-center gap-2"><input type="checkbox" name="confirmation" defaultChecked={device.policy?.requires_confirmation} disabled={pending} />{t(($) => $.test_devices.confirmation)}</Label>
+    <Label className="flex items-center gap-2"><Checkbox value="on" name="registered" defaultChecked disabled={pending} />{t(($) => $.test_devices.registered)}</Label>
+    <Label className="flex items-center gap-2"><Checkbox value="on" name="automatic" defaultChecked={device.policy?.allow_automatic} disabled={pending} />{t(($) => $.test_devices.automatic)}</Label>
+    <Label className="flex items-center gap-2"><Checkbox value="on" name="confirmation" defaultChecked={device.policy?.requires_confirmation} disabled={pending} />{t(($) => $.test_devices.confirmation)}</Label>
     {directory.error && <p role="alert" className="break-words text-caption text-destructive">{directory.error.message}</p>}
     {grants.map((grant) => {
       const choices = directory.data?.[grant.kind] ?? [];
@@ -152,8 +153,8 @@ function DeviceAccessForm({ device, workspaceId, workspaceSlug, pending, error, 
         <fieldset className="flex flex-wrap gap-x-3 gap-y-1" disabled={pending}>
           <legend className="text-caption">{t(($) => $.test_devices.operations)}</legend>
           {testDeviceOperations.map((operation) => <Label className="flex items-center gap-1.5 text-caption" key={operation}>
-            <input type="checkbox" checked={grant.operations.includes(operation)} onChange={(event) => updateGrant(grant.key, {
-              operations: event.currentTarget.checked ? [...grant.operations, operation] : grant.operations.filter((item) => item !== operation),
+            <Checkbox checked={grant.operations.includes(operation)} onCheckedChange={(checked) => updateGrant(grant.key, {
+              operations: checked ? [...grant.operations, operation] : grant.operations.filter((item) => item !== operation),
             })} />{t(($) => $.test_devices.operation[operation])}
           </Label>)}
         </fieldset>

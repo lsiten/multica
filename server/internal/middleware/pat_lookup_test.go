@@ -28,8 +28,8 @@ func (f failedPATLookup) QueryRow(_ context.Context, query string, _ ...any) pgx
 
 func TestPersonalAccessTokenLookupDistinguishesUnavailableStorage(t *testing.T) {
 	middleware := map[string]func(*db.Queries) func(http.Handler) http.Handler{
-		"client": func(queries *db.Queries) func(http.Handler) http.Handler { return Auth(queries, nil, nil, nil) },
-		"daemon": func(queries *db.Queries) func(http.Handler) http.Handler { return DaemonAuth(queries, nil, nil, nil) },
+		"client": func(queries *db.Queries) func(http.Handler) http.Handler { return Auth(queries, nil, nil) },
+		"daemon": func(queries *db.Queries) func(http.Handler) http.Handler { return DaemonAuth(queries, nil, nil) },
 	}
 	for name, authorize := range middleware {
 		for _, test := range []struct {

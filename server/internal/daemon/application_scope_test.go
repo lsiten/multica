@@ -105,7 +105,7 @@ func TestWorkspaceRevocationDuringPreparationCannotLeaveAServiceBehind(t *testin
 	delete(d.workspaces, command.WorkspaceID)
 	delete(d.runtimeIndex, command.RuntimeID)
 	d.mu.Unlock()
-	d.stopUnavailableWorkspaceApplications(ctx, map[string]string{})
+	d.stopUnavailableWorkspaceApplications(ctx, map[string]WorkspaceInfo{})
 	select {
 	case <-completed:
 	case <-ctx.Done():

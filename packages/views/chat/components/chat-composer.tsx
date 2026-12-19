@@ -9,10 +9,10 @@ import type { ChatAnnotations } from "./use-chat-annotations";
 import type { useChatController } from "./use-chat-controller";
 import type { useChatRunControls } from "./use-chat-run-controls";
 
-type InputOverrides = Pick<ComponentProps<typeof ChatInput>,
-  "hidden" | "references" | "onRemoveReference" | "onOpenReference" | "onReferencesConsumed" |
+type InputOverrides = Partial<Pick<ComponentProps<typeof ChatInput>,
+  "onSend" | "hidden" | "references" | "onRemoveReference" | "onOpenReference" | "onReferencesConsumed" |
   "leftAdornment" | "contextItems" | "pageContext" | "focusRequest" | "onProjectChange"
->;
+>>;
 
 export type RunReceipt = "completed" | "failed";
 
@@ -84,6 +84,9 @@ export function ChatComposer({ controller: c, controls, annotations, inputProps 
       agentRuntimeRequired={!c.isAgentRuntimeBound}
       agentName={c.activeAgent?.name}
       agentId={c.activeAgent?.id}
+      slashSkills={c.slashSkills}
+      draftInsertRequest={c.draftInsertRequest}
+      onDraftInsertApplied={c.handleDraftInsertApplied}
       projects={c.projects}
       projectId={c.activeProjectId}
       onProjectChange={c.handleProjectChange}

@@ -178,7 +178,9 @@ func addTaskUsage(a, b agent.TokenUsage) agent.TokenUsage {
 }
 
 func finalizeTaskBudget(ctx context.Context, policy *AutonomyPolicy, budget *taskUsageBudget, result *TaskResult, err *error) {
-	result.Usage = budget.Entries()
+	if entries := budget.Entries(); len(entries) != 0 || len(result.Usage) != 1 || !result.Usage[0].QuotaRefused {
+		result.Usage = entries
+	}
 	reason, comment := "", ""
 	switch {
 	case errors.Is(budget.Check(), errTaskTokenLimit):

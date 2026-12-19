@@ -25,7 +25,7 @@ describe("execution scope drafts",()=>{
   const client=mount();
   expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button",{name:/执行范围/}));
-  expect(await screen.findByRole("checkbox",{name:/Lead/})).toBeDisabled();
+  expect(await screen.findByRole("checkbox",{name:/Lead/})).toHaveAttribute("aria-disabled", "true");
   fireEvent.click(screen.getByRole("checkbox",{name:"Worker"}));
   expect(api.updateProjectExecutionScopeBindings).not.toHaveBeenCalled();
   await act(async()=>{client.setQueryData(["project-execution-scope-bindings","ws","project"],{...saved,sources:[]})});

@@ -60,8 +60,6 @@
     "load_failed": "Could not load this record. Try again.",
     "record_unavailable": "This record was deleted or you no longer have access.",
     "loading": "Loading...",
-    "saving": "Saving...",
-    "sending": "Sending...",
     "offline": "Offline",
     "empty": "Nothing here yet",
     "error": "Something went wrong"
@@ -90,5 +88,10 @@
     "submitting": "Sending response...",
     "submit_failed": "Could not verify the response. Refresh this request, then retry.",
     "refresh": "Refresh request"
+  },
+  "error_boundary": {
+    "title": "Something went wrong",
+    "message": "This screen hit a problem. Tap Retry to load it again.",
+    "back_to_inbox": "Back to Inbox"
   }
 }

@@ -102,10 +102,6 @@ VALUES ($1, $2, TRUE, $3, now())
 ON CONFLICT (squad_id, project_id) DO UPDATE
 SET active = TRUE, updated_at = now();
 
--- name: CountIssuesByProject :one
-SELECT count(*) FROM issue
-WHERE project_id = $1;
-
 -- name: GetProjectIssueStats :many
 -- done_count counts every terminal issue (done and closed categories) and
 -- keeps that meaning for older clients; completed_count is the done category
@@ -208,3 +204,10 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')::uuid
   )
 ORDER BY a.created_at DESC, a.id DESC
 LIMIT sqlc.arg('row_limit');
+
+-- name: LockAutopilotProject :one
+-- Concurrent saves may share the lock, but archiving must wait until the
+-- autopilot is visible to the archive transaction's pause sweep.
+SELECT archived_at FROM project
+WHERE id = $1 AND workspace_id = $2
+FOR SHARE;

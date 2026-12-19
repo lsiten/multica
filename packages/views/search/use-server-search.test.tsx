@@ -1,47 +1,64 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useServerSearch } from "./use-server-search";
 
-const mocks = vi.hoisted(() => ({ issues: vi.fn(), projects: vi.fn() }));
-vi.mock("@multica/core/search-index", () => ({
-  isLocalSearchReady: () => false,
-  searchIssues: mocks.issues,
-  searchProjects: mocks.projects,
+const index = vi.hoisted(() => ({
+  isLocalSearchReady: vi.fn(() => false),
+  searchIssues: vi.fn(),
+  searchProjects: vi.fn(),
 }));
+vi.mock("@multica/core/search-index", () => index);
+vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ issue_prefix: "MUL" }) }));
+
+import { isWorkspaceIdentifier, useServerSearch } from "./use-server-search";
+
 beforeEach(() => {
   vi.useFakeTimers();
-  mocks.issues.mockReset();
-  mocks.projects.mockReset().mockResolvedValue({ projects: [] });
+  vi.clearAllMocks();
+  index.isLocalSearchReady.mockReturnValue(false);
+  index.searchIssues.mockResolvedValue({ issues: [] });
+  index.searchProjects.mockResolvedValue({ projects: [] });
 });
 afterEach(() => vi.useRealTimers());
 
-describe("useServerSearch failure recovery", () => {
-  it("exposes failure separately from an empty result and retries the same query", async () => {
-    const failure = new Error("unavailable");
-    mocks.issues.mockRejectedValueOnce(failure).mockResolvedValue({ issues: [] });
-    const { result } = renderHook(() => useServerSearch("missing invoice", { projects: true }));
-    await act(() => vi.advanceTimersByTimeAsync(300));
-
-    expect(result.current.error).toBe(failure);
-    act(() => result.current.retry());
-    await act(() => vi.advanceTimersByTimeAsync(300));
-
-    expect(result.current.error).toBeNull();
-    expect(result.current.results.query).toBe("missing invoice");
-    expect(mocks.issues).toHaveBeenCalledTimes(2);
+describe("isWorkspaceIdentifier", () => {
+  it.each([
+    ["MUL-123", true],
+    ["mul-7", true],
+    ["MUL-", false],
+    ["MUL-0", false],
+    ["MUL-12a", false],
+    ["MUL-1234567890", false],
+    ["ABC-123", false],
+    ["MULX-1", false],
+    ["123", false],
+  ])("%s → %s", (q, want) => {
+    expect(isWorkspaceIdentifier(q, "MUL")).toBe(want);
   });
 
-  it("ignores a cancelled query failure after the user has typed another query", async () => {
-    let rejectOld: ((error: Error) => void) | undefined;
-    mocks.issues.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectOld = reject; }))
-      .mockResolvedValue({ issues: [] });
-    const { result, rerender } = renderHook((query) => useServerSearch(query, { projects: false }), { initialProps: "old" });
-    await act(() => vi.advanceTimersByTimeAsync(300));
+  it("never matches without a workspace prefix", () => {
+    expect(isWorkspaceIdentifier("MUL-1", undefined)).toBe(false);
+    expect(isWorkspaceIdentifier("MUL-1", "")).toBe(false);
+  });
+});
 
-    rerender("current");
-    await act(async () => { rejectOld?.(new Error("aborted")); await vi.advanceTimersByTimeAsync(300); });
+describe("server search debounce", () => {
+  it("sends a full identifier without waiting", async () => {
+    renderHook(() => useServerSearch("MUL-123", { projects: false }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(index.searchIssues).toHaveBeenCalledWith(expect.objectContaining({ q: "MUL-123" }));
+  });
 
-    expect(result.current.error).toBeNull();
-    expect(result.current.results.query).toBe("current");
+  it.each(["MUL-", "ABC-123", "123"])("debounces %s", async (q) => {
+    renderHook(() => useServerSearch(q, { projects: false }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(299);
+    });
+    expect(index.searchIssues).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(index.searchIssues).toHaveBeenCalledWith(expect.objectContaining({ q }));
   });
 });

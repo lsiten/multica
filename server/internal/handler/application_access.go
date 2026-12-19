@@ -142,7 +142,7 @@ func (h *Handler) CreateApplicationServiceAccess(w http.ResponseWriter, r *http.
 		return
 	}
 	runtime, err := h.Queries.GetAgentRuntimeForWorkspace(r.Context(), db.GetAgentRuntimeForWorkspaceParams{ID: instance.RuntimeID, WorkspaceID: instance.WorkspaceID})
-	if err != nil || !canUseRuntimeForAgent(member, runtime) {
+	if err != nil || !h.canUseRuntimeForAgent(r, member, runtime) {
 		h.applicationError(w, application.ErrForbidden)
 		return
 	}

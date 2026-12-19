@@ -8,7 +8,7 @@ export const NEW_WORKFLOW_MIDDLE = ["in_progress", "in_review"];
 export type DraftColumn = { id: string; status_key: string } | { id: string; new_name: string; category?: "unstarted" | "started" };
 
 /** What entering a column does, keyed in the draft by column id. */
-export type Handoff = Pick<IssueWorkflowStep, "handler" | "instructions" | "next_status_key" | "back_status_key">;
+export type Handoff = Pick<IssueWorkflowStep, "handler" | "instructions" | "next_status_key" | "back_status_key" | "route_by_instructions">;
 
 export const NO_HANDOFF: Handoff = { handler: { type: "none" }, instructions: "" };
 
@@ -37,7 +37,7 @@ export function draftFrom(workflow: Pick<IssueWorkflow, "name" | "description" |
   const keys = workflow.steps.map((s) => s.status_key);
   const handoffs: Record<string, Handoff> = {};
   for (const s of workflow.steps) {
-    const h = { handler: s.handler, instructions: s.instructions, next_status_key: s.next_status_key, back_status_key: s.back_status_key };
+    const h = { handler: s.handler, instructions: s.instructions, next_status_key: s.next_status_key, back_status_key: s.back_status_key, route_by_instructions: s.route_by_instructions };
     if (hasHandoff(h)) handoffs[s.status_key] = h;
   }
   return {

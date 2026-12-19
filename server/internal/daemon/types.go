@@ -38,9 +38,10 @@ type Runtime struct {
 
 // RepoData holds repository information from the workspace.
 type RepoData struct {
-	URL         string `json:"url"`
-	Description string `json:"description,omitempty"`
-	Ref         string `json:"ref,omitempty"`
+	URL         string   `json:"url"`
+	Description string   `json:"description,omitempty"`
+	Ref         string   `json:"ref,omitempty"`
+	SparsePaths []string `json:"sparse_paths,omitempty"`
 }
 
 // ProjectResourceData mirrors handler.ProjectResourceData — a single project
@@ -64,6 +65,7 @@ type IssueStatusData struct {
 	Name        string `json:"name"`
 	Category    string `json:"category"`
 	Description string `json:"description,omitempty"`
+	ParksAgent  bool   `json:"parks_agent,omitempty"`
 }
 
 // ProjectWorkflowData mirrors the claim payload's project workflow (MUL-7420).
@@ -190,6 +192,12 @@ type Task struct {
 	DocThreadQuote                string                       `json:"doc_thread_quote,omitempty"`        // the doc text the discussion is about
 	DocCommentContent             string                       `json:"doc_comment_content,omitempty"`     // the triggering comment; empty when it was deleted before the claim
 	DocCommentAuthorName          string                       `json:"doc_comment_author_name,omitempty"` // who wrote the triggering comment
+	ParkedStatusKeys              *[]string                    `json:"parked_status_keys,omitempty"`
+	AppsGatewayToken              string                       `json:"apps_gateway_token,omitempty"`      // task-scoped run token minted for daemon-managed CLI app auth sidecars
+	AgentQuestionsEnabled         bool                         `json:"agent_questions_enabled,omitempty"` // whether the server takes agent questions (MUL-7067); current servers always send true. Absent on older servers, or false where an older server's agent_questions flag was off: the brief leaves out `multica issue question ask`
+	TriggerReplyOverride          bool                         `json:"trigger_reply_override,omitempty"`  // when true, route replies to TriggerReplyParentID (or top-level when empty) instead of nesting under TriggerCommentID
+	TriggerReplyParentID          string                       `json:"trigger_reply_parent_id,omitempty"` // explicit --parent target when TriggerReplyOverride is true; empty means top-level comment
+	FirstTurnIssue                json.RawMessage              `json:"first_turn_issue,omitempty"`        // MUL-11514: on a cold start on an issue with no comments, the issue record as `multica issue get <id> --compact --output json` prints it for this run's agent. Present only when the server established both, so it answers workflow steps 1 and 2; absent (old server, any read failed, comments exist, record too large) keeps the opening reads
 
 	ChatSource *protocol.ChatSource `json:"chat_source,omitempty"`
 	// ChatFeishuSource is the Feishu ids of the message a Feishu chat task
@@ -222,6 +230,15 @@ type Task struct {
 	InitiatorID    string `json:"initiator_id,omitempty"`
 	InitiatorName  string `json:"initiator_name,omitempty"`
 	InitiatorEmail string `json:"initiator_email,omitempty"`
+	// Agent Git identity fields (MUL-10855). Omitted by older servers.
+	RuntimeOwnerID       string `json:"runtime_owner_id,omitempty"`
+	AccountableUserID    string `json:"accountable_user_id,omitempty"`
+	InitiatorGitHubLogin string `json:"initiator_github_login,omitempty"`
+	InitiatorGitName     string `json:"initiator_git_name,omitempty"`
+	InitiatorGitEmail    string `json:"initiator_git_email,omitempty"`
+	AgentGitIdentityMode string `json:"agent_git_identity_mode,omitempty"`
+	GitHubBotName        string `json:"github_bot_name,omitempty"`
+	GitHubBotEmail       string `json:"github_bot_email,omitempty"`
 	// AuthToken is the task-scoped credential the server mints at claim time.
 	// The daemon injects it into the spawned agent as MULTICA_TOKEN so the
 	// agent never sees the daemon's own (often workspace-owner) credential.
@@ -241,19 +258,31 @@ type ChatAttachmentMeta struct {
 	ContentType string `json:"content_type,omitempty"`
 }
 
+// TaskSupplementAttachment is one attachment on a steered comment or chat
+// message. The mirror struct on the server side lives in
+// internal/handler/task_supplement.go with the same JSON field names.
+type TaskSupplementAttachment struct {
+	ID          string `json:"id"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type,omitempty"`
+	SizeBytes   int64  `json:"size_bytes,omitempty"`
+}
+
 // CoalescedCommentData mirrors the server-side struct (handler.CoalescedCommentData):
 // the full detail of a comment folded into this run while it was still queued
 // (MUL-4195). The prompt embeds each one directly so the agent addresses every
 // folded comment without assuming they all live in the triggering thread.
 type CoalescedCommentData struct {
-	ID         string `json:"id"`
-	ThreadID   string `json:"thread_id,omitempty"`
-	AuthorType string `json:"author_type,omitempty"`
-	AuthorName string `json:"author_name,omitempty"`
-	Content    string `json:"content"`
-	CreatedAt  string `json:"created_at,omitempty"`
-	EditedAt   string `json:"edited_at,omitempty"` // MUL-8218: set when this comment was edited after the resumed session's run started; empty on old servers / unedited comments
-	Revision   int64  `json:"revision,omitempty"`  // MUL-8218: current revision, sent alongside EditedAt
+	ID                  string `json:"id"`
+	ThreadID            string `json:"thread_id,omitempty"`
+	AuthorType          string `json:"author_type,omitempty"`
+	AuthorName          string `json:"author_name,omitempty"`
+	Content             string `json:"content"`
+	CreatedAt           string `json:"created_at,omitempty"`
+	EditedAt            string `json:"edited_at,omitempty"` // MUL-8218: set when this comment was edited after the resumed session's run started; empty on old servers / unedited comments
+	Revision            int64  `json:"revision,omitempty"`  // MUL-8218: current revision, sent alongside EditedAt
+	ReplyParentOverride bool   `json:"reply_parent_override,omitempty"`
+	ReplyParentID       string `json:"reply_parent_id,omitempty"`
 }
 
 // ParentIssueData mirrors handler.ClaimParentIssue. Identifier is empty when
@@ -284,7 +313,11 @@ type AgentData struct {
 	// the agent record, forwarded verbatim by the claim endpoint. The
 	// daemon decodes provider-specific fields (e.g. openclaw mode +
 	// gateway endpoint, see issue #3260); other backends ignore it.
-	RuntimeConfig         json.RawMessage    `json:"runtime_config,omitempty"`
+	RuntimeConfig json.RawMessage `json:"runtime_config,omitempty"`
+	// AppsOverlayMerged reports that the server merged the Connected Apps
+	// overlay into McpConfig; McpConfigWithoutApps is McpConfig without it.
+	AppsOverlayMerged     bool               `json:"apps_overlay_merged,omitempty"`
+	McpConfigWithoutApps  json.RawMessage    `json:"mcp_config_without_apps,omitempty"`
 	RuntimeConfigOverride json.RawMessage    `json:"runtime_config_override,omitempty"`
 	Identity              *AgentIdentityData `json:"identity,omitempty"`
 }
@@ -317,6 +350,10 @@ type SkillData struct {
 	SizeBytes   int64           `json:"size_bytes,omitempty"`
 	Content     string          `json:"content"`
 	Files       []SkillFileData `json:"files,omitempty"`
+	// Ephemeral marks a skill mounted for this run only by a member's $skill
+	// selection. It is installed like any other skill but never listed in the
+	// runtime brief (MUL-5377); the per-turn prompt names it instead.
+	Ephemeral bool `json:"ephemeral,omitempty"`
 }
 
 // SkillFileData represents a supporting file within a skill.
@@ -336,6 +373,9 @@ type SkillRefData struct {
 	SizeBytes   int64              `json:"size_bytes"`
 	FileCount   int                `json:"file_count"`
 	Files       []SkillFileRefData `json:"files,omitempty"`
+	// Ephemeral has the same meaning as SkillData.Ephemeral. It belongs to
+	// this task's claim, never to the cached bundle, which other tasks share.
+	Ephemeral bool `json:"ephemeral,omitempty"`
 }
 
 type SkillFileRefData struct {
@@ -357,6 +397,7 @@ type TaskUsageEntry struct {
 	// server then leaves the column NULL and the client estimates from the
 	// pricing table instead. See agent.TokenUsage.CostUSDTicks.
 	CostUSDTicks int64 `json:"cost_usd_ticks,omitempty"`
+	QuotaRefused bool  `json:"quota_refused,omitempty"`
 }
 
 // TaskResult is the outcome of executing a task.
@@ -381,6 +422,7 @@ type TaskResult struct {
 	PhysicalPreparationID string `json:"-"`
 	FailureReason         string `json:"-"` // classifier forwarded to FailTask on the blocked path; empty falls back to 'agent_error'
 	NoToolCallsStarted    bool   `json:"-"` // positive evidence from the original prompt
+	ProcessCleanupCheck   bool   `json:"-"`
 	// SessionRolloutMissing is set when the daemon withheld this task's Codex
 	// session because its rollout was not in the store (MUL-5305). Forwarded to
 	// the terminal report so the server clears the resume pointer and flags the

@@ -19,6 +19,9 @@ import { useListColumnCollapsed } from "../layout/app-shell-context";
 import { ListColumn } from "../layout/list-column";
 import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
+import { ImageReplyContext, useImageReply } from "../editor/image-reply";
+import { IssuePeekHost } from "../issues/components/issue-peek";
+import { ChatPeekScope } from "./components/chat-peek-scope";
 import { ChatPageConversation } from "./components/chat-page-conversation";
 import type { ChatMessageEnterTransition } from "./components/chat-message-list";
 import { ChatThreadList } from "./components/chat-thread-list";
@@ -48,6 +51,7 @@ import { useRegisterCommandBarContext } from "../search/register-context";
  */
 export function ChatPage() {
   const { t } = useT("chat");
+  const { t: tIssues } = useT("issues");
   const { pathname, searchParams, push, replace } = useNavigation();
   const workspaceSlug = useRequiredWorkspaceSlug();
   const wsPaths = useWorkspacePaths();
@@ -342,8 +346,11 @@ export function ChatPage() {
     setComposingNew(false);
   };
 
+  const reply = useImageReply();
+  const canSend = !c.isSessionArchived && !c.isAgentArchived && !c.isAgentAccessRevoked && c.isAgentRuntimeBound;
   const conversation = (
     <ChatPageConversation
+      reply={reply}
       controller={c}
       enterTransition={activeTransition}
       onStartNewChat={startNewChat}
@@ -367,6 +374,21 @@ export function ChatPage() {
     />
   );
 
+  // Shift+Click on an issue mention, or Preview on its hover card, opens the
+  // issue beside the conversation; the conversation narrows so both stay
+  // whole. On a phone there is no room for two columns, so it floats instead.
+  const conversationWithPeek = (
+    <IssuePeekHost
+      layout={isCompact ? "float" : "dock"}
+      scopeLabel={tIssues(($) => $.peek.conversation_scope)}
+    >
+      <ChatPeekScope sessionId={c.activeSessionId} messages={c.messages} />
+      <ImageReplyContext value={c.activeAgent && canSend ? { ...reply, agent: c.activeAgent.name } : null}>
+        {conversation}
+      </ImageReplyContext>
+    </IssuePeekHost>
+  );
+
   // -- Compact: list / conversation toggle -----------------------------------
   if (isCompact) {
     if (compactConversation) {
@@ -387,7 +409,7 @@ export function ChatPage() {
               </Button>
             </div>
           )}
-          {conversation}
+          {conversationWithPeek}
         </div>
       );
     }
@@ -417,7 +439,7 @@ export function ChatPage() {
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
         {listCollapsed && !c.currentSession && <PageHeader>{newChatButton}</PageHeader>}
         {hasTarget ? (
-          conversation
+          conversationWithPeek
         ) : noAgentPage ? (
           noAgentState
         ) : (

@@ -4,7 +4,6 @@
     "new_agent": "Nouvel agent",
     "search": "Rechercher des agents",
     "show_archived": "Afficher les archivés ({{count}}) →",
-    "of_total": "{{visible}} sur {{total}}",
     "list_load_failed": "Impossible de charger les agents",
     "list_load_failed_default": "Une erreur est survenue lors de la récupération de la liste des agents.",
     "try_again": "Réessayer",
@@ -21,12 +20,6 @@
     "mine": "Les miens",
     "all": "Tous",
     "archived": "Archivés"
-  },
-  "sort": {
-    "label_recent": "Activité récente",
-    "label_name": "Nom",
-    "label_runs": "Plus d'exécutions",
-    "label_created": "Créés récemment"
   },
   "availability": {
     "all": "Tous",
@@ -46,7 +39,6 @@
     "overflow_aria_one": "{{count}} more agent"
   },
   "archived": {
-    "active_link": "Agents actifs",
     "title": "Agents archivés"
   },
   "empty": {
@@ -65,16 +57,13 @@
     "search_active_filtered": "Aucun agent ne correspond à « {{query}} » dans ce filtre.",
     "no_archived": "Aucun agent archivé pour l'instant.",
     "search_archived": "Aucun agent archivé ne correspond à « {{query}} ».",
-    "no_filter_match": "Aucun agent ne correspond à ce filtre.",
-    "search_runtime_filtered": "Aucun agent sur « {{machine}} » ne correspond à « {{query}} ».",
-    "runtime_filtered": "Aucun agent sur « {{machine}} »."
+    "no_filter_match": "Aucun agent ne correspond à ce filtre."
   },
   "columns": {
     "agent": "Agent",
     "status": "Statut",
     "workload": "Charge",
     "runtime": "Runtime",
-    "activity_7d": "Activité (7 j)",
     "runs": "Exécutions",
     "last_active": "Dernière activité",
     "model": "Modèle",
@@ -88,19 +77,13 @@
     "needs_runtime": "Runtime requis",
     "no_description": "Aucune description",
     "fallback_runtime_cloud": "Cloud",
-    "fallback_runtime_local": "Local",
     "actions_aria": "Actions de la ligne",
     "task_count_other": "{{count}} exécutions",
     "task_count_one": "{{count}} run"
   },
   "activity_tooltip": {
-    "created_today": "Créé aujourd'hui",
-    "created_days_ago_other": "Créé il y a {{count}} jours",
     "last_7_days": "7 derniers jours",
-    "no_activity": "Aucune activité",
     "runs_other": "{{count}} exécutions",
-    "failed_suffix": " · {{count}} en échec ({{percent}} %)",
-    "created_days_ago_one": "Created {{count}} day ago",
     "runs_one": "{{count}} run"
   },
   "row_actions": {
@@ -139,7 +122,8 @@
     "cancel_dialog_impact_one": "This will cancel {{summary}} run.",
     "archive_dialog_mika_note": " L'invite « Commencer avec Mika » ne réapparaîtra pas tant que Mika n'est pas restaurée.",
     "set_access_applies_to_one": "S'applique à {{count}} agent.",
-    "set_access_applies_to_other": "S'applique à {{count}} agents."
+    "set_access_applies_to_other": "S'applique à {{count}} agents.",
+    "set_env": "Variables d'environnement"
   },
   "detail": {
     "back_to_agents_full": "Retour aux agents",
@@ -185,35 +169,24 @@
     "qoder_execution_note": "Le modèle, les outils et les skills se configurent sur l’agent dans Qoder Cloud Agents.",
     "section_access": "Accès",
     "section_properties": "Propriétés",
-    "section_details": "Détails",
-    "section_details_hint": "Informations de propriété et de cycle de vie, en lecture seule.",
-    "section_integrations": "Intégrations",
     "prop_runtime": "Runtime",
     "prop_model": "Modèle",
     "prop_thinking": "Réflexion",
     "prop_speed": "Vitesse",
-    "prop_visibility": "Visibilité",
     "prop_concurrency": "Parallélisme",
     "prop_owner": "Propriétaire",
     "prop_created": "Création",
-    "prop_updated": "Mise à jour",
     "avatar_label": "Avatar",
     "name_label": "Nom",
     "description_label": "Description",
-    "change_avatar_aria": "Changer d'avatar",
-    "avatar_updated_toast": "Avatar mis à jour",
-    "avatar_upload_failed_toast": "Échec de l'envoi de l'avatar",
     "rename_title": "Renommer l'agent",
-    "rename_placeholder": "Nom de l'agent",
     "rename_required": "Le nom est obligatoire",
-    "edit_description_title": "Modifier la description",
     "description_placeholder": "Que fait cet agent ?",
     "cancel": "Annuler",
     "section_skills": "Skills",
     "no_description_placeholder": "Aucune description"
   },
   "overview": {
-    "attention_title": "Des exécutions demandent votre attention",
     "attention_queued_other": "{{count}} exécutions sont en attente car le runtime est indisponible.",
     "agent_context": "Agent",
     "access": "Accès",
@@ -420,6 +393,7 @@
       "next": "Et ensuite",
       "assign_title": "Lui confier une première tâche",
       "mention_title": "Le mentionner dans un ticket",
+      "chat_title": "Discuter avec lui",
       "squad_title": "L'ajouter à une escouade",
       "open_squad_title": "Ouvrir {{squad}}",
       "open_agent": "Ouvrir l'agent",
@@ -474,7 +448,9 @@
     "step_choose": "Choisir un point de départ",
     "step_configure": "Vérifier et configurer",
     "create_and_open": "Créer et ouvrir l'agent",
-    "created": "{{name}} a été créé"
+    "created": "{{name}} a été créé",
+    "duplicate_restricted_skills_notice_one": "{{count}} skill restreint n'est pas copié, car vous n'y avez pas accès.",
+    "duplicate_restricted_skills_notice_other": "{{count}} skills restreints ne sont pas copiés, car vous n'y avez pas accès."
   },
   "create_dialog": {
     "name_label": "Nom",
@@ -483,12 +459,7 @@
     "description_placeholder": "Que fait cet agent ?",
     "access": {
       "private_title": "Moi uniquement",
-      "private_desc": "Vous seul pouvez exécuter cet agent",
-      "public_title": "Partagé",
-      "public_desc": "Choisissez qui peut exécuter cet agent",
-      "public_workspace_option": "Tout le monde dans cet espace de travail",
-      "public_members_group": "Personnes précises",
-      "public_targets_empty_hint": "Choisissez au moins une option ci-dessous — sinon l'agent reste privé."
+      "private_desc": "Vous seul pouvez exécuter cet agent"
     },
     "runtime_label": "Runtime",
     "runtime_filter_mine": "Les miens",
@@ -502,7 +473,6 @@
     "runtime_no_results": "Aucune machine correspondante",
     "runtime_group_online": "{{online}}/{{total}} en ligne",
     "duplicate_copy_suffix": " (copie)",
-    "skill_attach_failed_toast": "Agent créé, mais échec du rattachement des skills : {{error}}",
     "squad_join_failed_toast": "L'agent « {{name}} » a été créé mais n'a pas pu rejoindre le squad : {{error}}. Vous pouvez l'ajouter manuellement depuis Membres.",
     "instructions": {
       "label": "Instructions",
@@ -522,10 +492,7 @@
     },
     "avatar": {
       "change_aria": "Changer d'avatar",
-      "upload_aria": "Envoyer un avatar",
-      "remove_aria": "Supprimer l'avatar",
-      "select_image_toast": "Veuillez sélectionner un fichier image.",
-      "upload_failed_toast": "Échec de l'envoi de l'avatar"
+      "remove_aria": "Supprimer l'avatar"
     }
   },
   "conversation_starters": {
@@ -575,8 +542,6 @@
       "char_count_one": "{{count}} character"
     },
     "env": {
-      "intro_readonly": "Injectées dans le processus de l'agent au lancement. Seuls les propriétaires et administrateurs de l'espace de travail peuvent lire ou modifier les valeurs ; chaque affichage et chaque modification sont consignés dans le journal d'audit de l'espace de travail.",
-      "empty_readonly": "Aucune variable d'environnement configurée.",
       "intro_prefix": "Injectées dans le processus de l'agent au lancement (par exemple ",
       "intro_separator": ", ",
       "intro_suffix": ").",
@@ -631,6 +596,8 @@
       "agent_disabled_badge": "Désactivé pour l'agent",
       "runtime_disabled_badge": "Désactivé dans le runtime",
       "runtime_overridden_badge": "Remplacé par Multica",
+      "runtime_conflict_badge": "Conflit de nom",
+      "runtime_always_loaded_hint": "Antigravity charge ces serveurs à chaque exécution et ils ne peuvent pas être désactivés ici. Si un serveur Multica porte le même nom que l'un d'eux, l'exécution échoue.",
       "workspace_title": "Depuis la bibliothèque de l'espace de travail",
       "workspace_action_failed": "Impossible de mettre à jour les serveurs MCP de cet agent",
       "workspace_removed_toast": "Serveur MCP retiré de cet agent",
@@ -778,19 +745,15 @@
       "empty_title": "Aucun skill assigné",
       "remove_failed_toast": "Échec du retrait du skill",
       "add_dialog_title": "Ajouter un skill",
-      "add_dialog_search_placeholder": "Rechercher des skills",
       "add_dialog_empty": "Tous les skills de l'espace de travail sont déjà assignés.",
-      "add_dialog_no_match": "Aucun skill ne correspond à votre recherche.",
       "add_dialog_empty_partial": "Plus aucun skill à ajouter — cet agent les a tous.",
       "add_dialog_saving": "Ajout…",
       "add_dialog_confirm_default": "Ajouter",
       "add_dialog_confirm_other": "Ajouter {{count}} skills",
       "add_dialog_cancel": "Annuler",
       "add_failed_toast": "Échec de l'ajout du skill",
-      "add_dialog_confirm_one": "Add {{count}} skill"
-    },
-    "integrations": {
-      "members_note": "Consultez et gérez les canaux de messagerie sur la page de l’agent."
+      "add_dialog_confirm_one": "Add {{count}} skill",
+      "restricted_hint": "Cet agent l'utilise toujours, mais vous n'y avez pas accès."
     },
     "activity": {
       "status": {
@@ -899,29 +862,21 @@
   "access": {
     "section_title": "Qui peut exécuter cet agent",
     "tooltip": "Accès · qui peut exécuter cet agent",
-    "trigger_private": "Moi uniquement",
-    "trigger_workspace": "Espace de travail",
     "scope_labels": {
       "workspace": "Espace de travail",
       "specific_people": "Personnes précises",
       "owner_only": "Propriétaire uniquement"
     },
     "trigger_members_empty": "Personnes précises",
-    "trigger_team": "Équipe",
     "private_title": "Moi uniquement",
     "private_desc": "Vous seul pouvez exécuter cet agent",
-    "shared_title": "Partagé",
-    "shared_desc": "Choisissez l'espace de travail ou les personnes précises qui peuvent exécuter cet agent",
     "shared_target_required": "Sélectionnez au moins une personne avant d'enregistrer.",
     "workspace_title": "Tout l'espace de travail",
     "workspace_desc": "Tous les membres de l'espace de travail peuvent exécuter cet agent",
     "members_title": "Personnes précises",
     "members_desc": "Vous et les personnes que vous choisissez pouvez exécuter cet agent",
     "team_title": "Public pour l'équipe",
-    "team_desc": "Accorder l'accès à toute une équipe",
-    "team_coming_soon": "Bientôt disponible",
     "members_group": "Personnes",
-    "public_group": "Accès public",
     "owner_only_readonly": "Seul le propriétaire de l'agent peut modifier qui peut l'exécuter.",
     "members_empty": "Aucun membre de l'espace de travail à choisir",
     "composio_switch_hint": "Attention : cet agent dispose d'applications connectées activées. Le partager permet à toute personne y ayant accès d'utiliser ces applications via cet agent.",
@@ -993,7 +948,6 @@
     "copy_workdir": "Copier le répertoire de travail",
     "copy_project_directory": "Copier le répertoire du projet",
     "close": "Fermer",
-    "fact_created": "Créée {{time}}",
     "fact_took": "A duré {{duration}}",
     "details_input": "Entrée",
     "details_output": "Sortie",
@@ -1034,7 +988,7 @@
     "tool_kind_read": "Lectures",
     "tool_kind_misc": "Autres",
     "trigger_wakeup": "Réveil",
-    "context_receipt_title": "Contexte reçu",
+    "context_receipt_title": "Récapitulatif du contexte",
     "context_receipt_summary_one": "{{count}} source",
     "context_receipt_summary_other": "{{count}} sources",
     "context_receipt_model": "Modèle",
@@ -1044,28 +998,27 @@
     "context_receipt_session_fresh_retry": "Nouvelle session après le refus de la reprise",
     "context_receipt_mcp": "Serveurs MCP",
     "context_receipt_mcp_none": "Aucun",
-    "context_receipt_warning": "{{source}} : {{status}}",
+    "context_receipt_warning": "Échec de la transmission de « {{source}} »",
     "context_receipt_col_source": "Source",
     "context_receipt_col_size": "Taille",
     "context_receipt_col_delivery": "Transmis via",
-    "context_receipt_col_load": "Chargé",
     "context_receipt_same_as_brief": "Comme les instructions d'exécution",
-    "context_receipt_footnote": "Enregistré par le daemon avant le démarrage de l’agent. Seuls les tailles et les hachages courts sont conservés, jamais le contenu. « Vérifié » signifie que le chargement du fichier a été testé avec cette version du runtime. La taille et le hachage des skills couvrent le paquet écrit complet ; les octets des fichiers ne disent pas ce que le modèle a lu.",
+    "context_receipt_footnote": "Le contenu des fichiers n’est pas enregistré. La taille et l’empreinte abrégée de chaque skill couvrent le paquet entier.",
     "context_source_runtime_brief": "Instructions d'exécution",
     "context_source_agent_instructions": "Instructions de l'agent",
     "context_source_project_description": "Description du projet",
     "context_source_existing_instructions": "Instructions du dépôt",
     "context_source_task_prompt": "Prompt du tour",
-    "context_source_skill": "Skill : {{name}}",
+    "context_source_skill": "Skill {{name}}",
     "context_delivery_file": "Fichier",
     "context_delivery_inline": "Prompt système",
     "context_delivery_prompt": "Entrée du tour",
     "context_delivery_embedded": "Dans les instructions d'exécution",
     "context_delivery_none": "Aucun canal",
     "context_load_delivered": "Transmis",
-    "context_load_verified": "Vérifié",
-    "context_load_verified_other_version": "Vérifié en {{version}} seulement",
-    "context_load_unverified": "Non vérifié",
+    "context_load_verified": "Version testée",
+    "context_load_verified_other_version": "Chargement testé sur {{version}}",
+    "context_load_unverified": "Chargement non confirmé",
     "context_load_not_delivered": "Non transmis",
     "outcome_files_one": "{{count}} file",
     "outcome_commands_one": "{{count}} command",
@@ -1080,8 +1033,6 @@
     "purge_done": "Journal de l'exécution effacé",
     "purge_failed": "Impossible d'effacer le journal de l'exécution",
     "purged_by": "Journal effacé par {{name}} · {{time}}",
-    "context_receipt_direct_bytes": "Entrée directe : {{size}}",
-    "context_receipt_file_bytes": "Fichiers sur disque : {{size}}",
     "context_receipt_package": "Paquet",
     "context_receipt_instruction_file_bytes": "Fichiers d’instructions : {{size}}",
     "context_receipt_skill_package_bytes": "Paquets de skills : {{size}}",
@@ -1090,7 +1041,13 @@
     "tool_details_hidden_title": "L'entrée et la sortie de l'outil sont masquées",
     "tool_details_hidden_body": "Seuls le propriétaire de cet agent et les administrateurs de l'espace de travail peuvent les voir.",
     "tool_details_hidden_toolbar": "Détails des outils masqués",
-    "tool_details_restricted_toolbar": "Détails des outils visibles par le propriétaire et les administrateurs uniquement"
+    "tool_details_restricted_toolbar": "Détails des outils visibles par le propriétaire et les administrateurs uniquement",
+    "kind_steer": "Message ajouté",
+    "context_receipt_scope": "Enregistré avant le démarrage. Ce relevé ne permet pas de savoir quels fichiers l’agent a lus.",
+    "context_receipt_col_status": "État",
+    "context_load_written": "Écrit sur le disque",
+    "context_receipt_direct": "Entrée directe",
+    "context_receipt_files": "Fichiers sur disque"
   },
   "task_failure": {
     "cancelled_by_system": "Annulée par le système",
@@ -1136,7 +1093,8 @@
       "user_cancelled": "Annulée par l'utilisateur",
       "cleanup_unconfirmed": "Impossible de confirmer l'arrêt du processus de l'agent",
       "cleanup_blocked": "Exécution précédente peut-être en cours ; relancez",
-      "local_directory_missing": "Le dossier local du projet n'existe plus"
+      "local_directory_missing": "Le dossier local du projet n'existe plus",
+      "agent_error_provider_content_filter": "Bloqué par le filtre de contenu du fournisseur"
     }
   },
   "collaboration": {
@@ -1237,5 +1195,47 @@
   "lifecycle": {
     "danger_zone": "Zone de danger",
     "restore_label": "Restaurer l'agent"
+  },
+  "bulk_env": {
+    "title_set_one": "Définir des variables d'environnement sur {{count}} agent",
+    "title_set_other": "Définir des variables d'environnement sur {{count}} agents",
+    "title_unset_one": "Retirer des variables d'environnement de {{count}} agent",
+    "title_unset_other": "Retirer des variables d'environnement de {{count}} agents",
+    "mode_set": "Définir",
+    "mode_unset": "Retirer",
+    "set_hint": "Collez un fichier .env pour remplir plusieurs lignes. Les variables que vous ne listez pas restent inchangées.",
+    "add_row": "Ajouter une ligne",
+    "invalid_key": "« {{key}} » n'est pas un nom valide. Utilisez des lettres, des chiffres et des tirets bas, sans commencer par un chiffre.",
+    "duplicate_key": "« {{key}} » apparaît deux fois.",
+    "preview_heading": "Après application",
+    "preview_failed": "Impossible de charger l'aperçu. Réessayez.",
+    "preview_retry": "Réessayer",
+    "chip_added": "ajoutée",
+    "chip_overwritten": "remplacée",
+    "chip_removed": "retirée",
+    "unchanged": "Aucun changement",
+    "unchanged_unset": "N'a pas ces variables",
+    "skipped_forbidden": "Ignoré · vous ne pouvez pas modifier cet agent",
+    "skipped_runtime": "Ignoré · son runtime n'accepte pas de variables d'environnement",
+    "skipped_not_found": "Ignoré · introuvable",
+    "skipped_error": "Non mis à jour",
+    "running_note": "En cours · s'applique à la prochaine exécution",
+    "summary_added_one": "{{count}} ajoutée",
+    "summary_added_other": "{{count}} ajoutées",
+    "summary_overwritten_one": "{{count}} remplacée",
+    "summary_overwritten_other": "{{count}} remplacées",
+    "summary_removed_one": "{{count}} retirée",
+    "summary_removed_other": "{{count}} retirées",
+    "summary_skipped_one": "{{count}} ignoré",
+    "summary_skipped_other": "{{count}} ignorés",
+    "apply_set_one": "Appliquer à {{count}} agent",
+    "apply_set_other": "Appliquer à {{count}} agents",
+    "apply_unset_one": "Retirer de {{count}} agent",
+    "apply_unset_other": "Retirer de {{count}} agents",
+    "applied_toast_one": "{{count}} agent mis à jour",
+    "applied_toast_other": "{{count}} agents mis à jour",
+    "partial_toast": "Mis à jour : {{updated}} ; en échec : {{failed}}. Votre saisie est conservée pour réessayer.",
+    "unconfirmed_toast": "Impossible de confirmer le résultat. Vérifiez les variables d'environnement des agents avant de réessayer.",
+    "apply_failed_toast": "Échec de la mise à jour des variables d'environnement"
   }
 }

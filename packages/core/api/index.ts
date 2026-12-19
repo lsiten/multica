@@ -1,15 +1,19 @@
 export {
+  ACCESS_NOT_ALLOWED_CODE,
   ApiClient,
   ApiError,
   BatchOpsUnsupportedError,
   clientErrorMessage,
   dispatchReasonCode,
   errorCode,
+  isAccessNotAllowedError,
   PreviewTooLargeError,
   PreviewUnsupportedError,
+  WORKSPACE_SUBSCRIPTION_ACTIVE_CODE,
 } from "./client";
 export type {
   ApiClientOptions,
+  SessionEndReason,
   ClientRuntimeSnapshot,
   ClientUsageRequest,
 } from "./client";
@@ -27,8 +31,8 @@ export type {
   MirrorAuthorizationWireMessage,
   MirrorVoiceWireMessage,
 } from "./mirror-peer-messages";
-export { DuplicateIssueErrorBodySchema } from "./schemas";
-export type { DuplicateIssueErrorBody } from "./schemas";
+export { DuplicateIssueErrorBodySchema, parseAccountDeletionBlockers, parseAccountDeletionChanged } from "./schemas";
+export type { RuntimeRestart, DuplicateIssueErrorBody } from "./schemas";
 export { WSClient } from "./ws-client";
 export { setApiRequestObserver } from "./request-observer";
 export type { ApiRequestObserver } from "./request-observer";
