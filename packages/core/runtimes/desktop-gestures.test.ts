@@ -5,10 +5,10 @@ import { CameraFrames, moveCamera, DesktopGestures, desktopFrame, fit, remotePoi
 const frame = desktopFrame(400, 400, 2, fit);
 const a = { x: 100, y: 150 };
 const b = { x: 200, y: 200 };
-function setup(mode: Mode, screen = false) {
+function setup(mode: Mode, screen = false, display = frame) {
   vi.useFakeTimers();
   let cursor = { x: 0.5, y: 0.5 };
-  const ops = { mode, screen, frame, pointer: () => cursor, move: (p: Point) => { cursor = p; },
+  const ops = { mode, screen, frame: display, pointer: () => cursor, move: (p: Point) => { cursor = p; },
     send: vi.fn(), navigate: vi.fn(), resetZoom: vi.fn(), haptic: vi.fn() };
   return { ...ops, gestures: new DesktopGestures(ops) };
 }
@@ -58,8 +58,63 @@ it("uses relative pad movement, then clicks and scrolls at that pointer", () => 
   gestures.move([{ x: 100, y: 160 }, { x: 200, y: 210 }], 540);
   gestures.end(560);
   expect(send.mock.calls.map(([event]) => event)).toEqual([
-    { action: "move", x: 0.75, y: 0.5 }, { action: "click", x: 0.75, y: 0.5 },
-    { action: "scroll", x: 0.75, y: 0.5, dx: 0, dy: -10 },
+    { action: "move", x: 0.7, y: 0.5 }, { action: "click", x: 0.7, y: 0.5 },
+    { action: "scroll", x: 0.7, y: 0.5, dx: 0, dy: -10 },
+  ]);
+});
+
+it("tracks fine motion in screen pixels and reverses immediately at the edge", () => {
+  const { gestures, pointer } = setup("pad");
+  gestures.start([a], 0);
+  gestures.move([{ x: 104, y: 154 }], 15);
+  expect(pointer()).toEqual({ x: 0.51, y: 0.52 });
+  gestures.move([{ x: 350, y: 154 }], 30);
+  expect(pointer().x).toBe(0.9999);
+  gestures.move([{ x: 346, y: 154 }], 45);
+  expect(pointer().x).toBeCloseTo(0.9899);
+});
+
+it("moves by the same visible distance when the video is zoomed in", () => {
+  const zoomed = desktopFrame(400, 400, 2, { ...fit, zoom: 2 });
+  const { gestures, pointer } = setup("pad", false, zoomed);
+  gestures.start([a], 0);
+  gestures.move([{ x: a.x + 40, y: a.y + 40 }], 20);
+  expect(pointer()).toEqual({ x: 0.55, y: 0.6 });
+});
+
+it("sends a pending tap before a new swipe so it cannot move the cursor back", () => {
+  const { gestures, send } = setup("pad");
+  gestures.start([a], 0);
+  gestures.end(30);
+  gestures.start([a], 90);
+  gestures.move([b], 100);
+  gestures.end(120);
+  vi.runAllTimers();
+  expect(send.mock.calls).toEqual([
+    [{ action: "click", x: 0.5, y: 0.5 }],
+    [{ action: "move", x: 0.75, y: 0.75 }],
+  ]);
+});
+
+it("keeps the virtual pointer in sync after direct clicks so trackpad moves do not jump back", () => {
+  const { gestures, pointer, send } = setup("direct");
+  gestures.start([a], 0);
+  gestures.end(20);
+  vi.advanceTimersByTime(300);
+  expect(pointer()).toEqual({ x: 0.25, y: 0.25 });
+  for (const at of [400, 500]) {
+    gestures.start([b], at);
+    gestures.end(at + 20);
+  }
+  expect(pointer()).toEqual({ x: 0.5, y: 0.5 });
+  gestures.start([a], 700);
+  gestures.start([a, b], 710);
+  gestures.end(740);
+  expect(pointer()).toEqual({ x: 0.375, y: 0.375 });
+  expect(send.mock.calls).toEqual([
+    [{ action: "click", x: 0.25, y: 0.25 }],
+    [{ action: "double_click", x: 0.5, y: 0.5 }],
+    [{ action: "right_click", x: 0.375, y: 0.375 }],
   ]);
 });
 

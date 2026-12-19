@@ -189,13 +189,16 @@ describe("Vscreen viewer consumer boundary", () => {
     const control = new ApiClient(scope.backendIdentity).vscreen(scope);
 
     const status = await control.getAgentDesktopControl();
+    const controller = new AbortController();
     await control.sendAgentDesktopControlInput({
       source: { kind: "physical", sourceId: "display:1" },
       action: "click",
       x: 0.25,
       y: 0.75,
       button: "left",
-    });
+    }, undefined, controller.signal);
+    controller.abort();
+    expect(fetch.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
 
     expect(status).toMatchObject({
       state: "approval_pending",

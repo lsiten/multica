@@ -148,13 +148,13 @@ export function MirrorSurface({
     profile: MirrorQualityMode;
     samples: number;
   } | null>(null);
-  const control = useMirrorControl(scope, online && readable);
   const [videoFocused, setVideoFocused] = useState(false);
   const [captureKeyboard, setCaptureKeyboard] = useState(false);
   const [pointerMode, setPointerMode] = useState<"absolute" | "relative">("absolute");
   const [clipboardText, setClipboardText] = useState("");
   const [clipboardStatus, setClipboardStatus] = useState<"idle" | "pushing" | "pulling" | "done" | "error">("idle");
   const [agentOverlayOpen, setAgentOverlayOpen] = useState(true);
+  const [deckLayout, setDeckLayout] = useState({ wide: true, roomy: true });
   const agentOverlayId = useId();
   const gestureHintKey = `mirror-gesture-hint:${scope.accountId}`;
   const [gestureHintVisible, setGestureHintVisible] = useState(
@@ -178,7 +178,6 @@ export function MirrorSurface({
     readonly center: MirrorVideoPoint;
     readonly pan: { readonly x: number; readonly y: number };
   } | null>(null);
-  const hoverMovePending = useRef(false);
   const wheelRemainder = useRef({ x: 0, y: 0 });
   const lastRemotePoint = useRef<MirrorVideoPoint | null>(null);
   const relativePending = useRef({ x: 0, y: 0 });
@@ -198,6 +197,11 @@ export function MirrorSurface({
   const binding = online && readable && source ? source : null;
   const effectiveVideoProfile = qualityMode === "auto" ? adaptiveProfile : qualityMode;
   const video = useMirrorQualityHandoff(scope, binding, retry, effectiveVideoProfile);
+  const control = useMirrorControl(
+    scope,
+    online && readable,
+    binding && video.state === "streaming" ? mirrorSourceKey(binding) : null,
+  );
   const sourceLost =
     video.reason === "source_gone" ||
     video.reason === "source_unavailable" ||
@@ -411,6 +415,35 @@ export function MirrorSurface({
     controlState === "controlling" &&
     video.state === "streaming" &&
     !!binding;
+  const deckEnabled = !!video.stream && !!binding && (!compact || fullscreen);
+  const compactDeck = deckEnabled && !deckLayout.roomy;
+  const live = status === t(($) => $.vscreen.streaming);
+  const aiPanelOpen = inspectorOpen ? inspectorTab === "ai" : !compactDeck && agentOverlayOpen;
+  const renderControlAction = (overlay: boolean) => {
+    const overlayClass = "text-white hover:bg-white/15 hover:text-white";
+    if (controlling) {
+      return (
+        <Button size="xs" disabled={control.pending} variant={overlay ? "ghost" : "outline"} className={overlay ? overlayClass : "shrink-0"} onClick={() => void control.stop()}>
+          <Square aria-hidden="true" />
+          {t(($) => $.vscreen.stop_control)}
+        </Button>
+      );
+    }
+    if (controlState === "other_controller" && canManageControl) {
+      return (
+        <Button size="xs" variant={overlay ? "ghost" : "destructive"} className={overlay ? overlayClass : "shrink-0"} disabled={control.pending} onClick={() => void control.stop()}>
+          <Square aria-hidden="true" />
+          {t(($) => $.vscreen.take_back_control)}
+        </Button>
+      );
+    }
+    return (
+      <Button size="xs" variant={overlay ? "ghost" : "secondary"} className={overlay ? overlayClass : "shrink-0"} disabled={control.pending || !online || !readable} onClick={() => void control.request()}>
+        <MousePointer2 aria-hidden="true" />
+        {t(($) => $.vscreen.request_control)}
+      </Button>
+    );
+  };
   const setPlatformKeyboardCapture = platform.setKeyboardCapture;
   useEffect(() => {
     if (!fullscreen || !controlling || !videoFocused || !setPlatformKeyboardCapture) return;
@@ -578,11 +611,9 @@ export function MirrorSurface({
     if (!gesture || gesture.pointerId !== event.pointerId) {
       if (
         fullscreen && pointerMode === "absolute" &&
-        event.pointerType === "mouse" && event.buttons === 0 && !hoverMovePending.current
+        event.pointerType === "mouse" && event.buttons === 0
       ) {
-        hoverMovePending.current = true;
-        void sendRemoteInput({ action: "move", x: point.x, y: point.y })
-          .finally(() => { hoverMovePending.current = false; });
+        void sendRemoteInput({ action: "move", x: point.x, y: point.y });
       }
       return;
     }
@@ -885,7 +916,7 @@ export function MirrorSurface({
                 </div>
               </section>
             )}
-            {status !== t(($) => $.vscreen.streaming) && (
+            {!live && (
               <section className="rounded-md border bg-muted/20 p-2">
                 <p className="font-medium">{t(($) => $.vscreen.next_step)}</p>
                 <p className="mt-1 text-muted-foreground">{status}</p>
@@ -1135,18 +1166,26 @@ export function MirrorSurface({
       data-fullscreen={fullscreen ? "true" : "false"}
     >
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-        <p className="sr-only" role="status" aria-live="polite">{status}</p>
-        <div className={`flex shrink-0 items-center gap-2 bg-card [-webkit-app-region:no-drag] ${fullscreen ? "absolute right-[calc(env(safe-area-inset-right)+0.5rem)] top-[calc(env(safe-area-inset-top)+0.5rem)] z-40 max-w-[calc(100%-1rem)] rounded-lg border p-0.5" : "flex-wrap border-b p-2"}`}>
-          <span className={`${fullscreen ? "hidden" : "flex"} items-center gap-1.5 rounded-full border bg-muted/30 px-2 py-1 text-caption`}>
-            <span className={`size-1.5 rounded-full ${video.state === "streaming" ? "bg-success" : online ? "bg-warning" : "bg-muted-foreground"}`} aria-hidden="true" />
-            <span>{status}</span>
+        <p className="sr-only" role="status" aria-live="polite">{live && controlState !== "view_only" ? `${t(($) => $.vscreen.stage_streaming)} · ${controlBadgeLabel}` : status}</p>
+        <div className={`flex shrink-0 items-center bg-card [-webkit-app-region:no-drag] ${fullscreen && !compactDeck ? "absolute right-[calc(env(safe-area-inset-right)+0.5rem)] top-[calc(env(safe-area-inset-top)+0.5rem)] z-40 max-w-[calc(100%-1rem)] gap-1 rounded-lg border p-0.5" : "flex-wrap gap-2 border-b p-2"}`}>
+          {!live && (
+            <span className={`${fullscreen ? "hidden" : "flex"} items-center gap-1.5 rounded-full border bg-muted/30 px-2 py-1 text-caption`}>
+              <span className={`size-1.5 rounded-full ${video.state === "streaming" ? "bg-success" : online ? "bg-warning" : "bg-muted-foreground"}`} aria-hidden="true" />
+              <span>{status}</span>
+            </span>
+          )}
+          <span className={`${fullscreen ? "hidden" : "flex"} items-center gap-1.5 rounded-full border px-2 py-1 text-caption ${controlling ? "border-success/40 text-success" : "text-muted-foreground"}`}>
+            {live && (
+              <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
+            )}
+            <span>{live && controlState === "view_only" ? status : controlBadgeLabel}</span>
           </span>
-          <span className={`${fullscreen ? "hidden" : ""} rounded-full border px-2 py-1 text-caption ${controlling ? "border-success/40 text-success" : "text-muted-foreground"}`}>{controlBadgeLabel}</span>
+          {compactDeck && renderControlAction(false)}
           {(!fullscreen || inspectorOpen) && <MirrorSourcePicker
             catalog={catalog}
             selected={selected}
             enabled={online && readable && !sources.isPending}
-            compact={compact}
+            compact={compact || compactDeck}
             portalContainer={fullscreen ? surfaceRef.current : undefined}
             onOpenChange={(open) => {
               setSourcePickerOpen(open);
@@ -1192,13 +1231,15 @@ export function MirrorSurface({
             {readable && (
               <Button
                 size="icon-sm"
-                variant={(inspectorOpen ? inspectorTab === "ai" : agentOverlayOpen) ? "secondary" : "ghost"}
+                variant={aiPanelOpen ? "secondary" : "ghost"}
                 aria-label={t(($) => $.vscreen.tab_ai)}
                 title={t(($) => $.vscreen.tab_ai)}
-                aria-expanded={inspectorOpen ? inspectorTab === "ai" : agentOverlayOpen}
-                aria-controls={inspectorOpen ? inspectorPanelId : agentOverlayId}
+                aria-expanded={aiPanelOpen}
+                aria-controls={compactDeck || inspectorOpen ? inspectorPanelId : agentOverlayId}
                 onClick={() => {
-                  if (inspectorOpen) setInspectorTab("ai");
+                  if (compactDeck) {
+                    updateInspectorOpen(!aiPanelOpen);
+                  } else if (inspectorOpen) setInspectorTab("ai");
                   else setAgentOverlayOpen((open) => !open);
                 }}
               >
@@ -1214,7 +1255,8 @@ export function MirrorSurface({
           </div>
         </div>
         {floatingError && <p className="px-3 py-2 text-caption text-destructive">{t(($) => $.vscreen.floating_failed)}</p>}
-        <MirrorDeck inputHandle={liveInput} key={JSON.stringify([scope.accountId,scope.runtimeId,binding?.source,binding?.generation,binding?.nativeEpoch])} enabled={!!video.stream && !!binding && (!compact || fullscreen)}
+        <MirrorDeck inputHandle={liveInput} key={JSON.stringify([scope.accountId,scope.runtimeId,binding?.source,binding?.generation,binding?.nativeEpoch])} enabled={deckEnabled}
+          onModeChange={setDeckLayout}
           account={scope.accountId} platform={readiness.data?.platform} target={label + " · " + sourceLabel}
           controlling={controlling} send={sendRemoteInput} agent={agentComposer.target}
           upload={!!readiness.data?.fileUpload && !!video.sessionId}
@@ -1275,7 +1317,7 @@ export function MirrorSurface({
                 : status}
             </div>
           )}
-          {controlling && gestureHintVisible && !fullscreen && (
+          {controlling && gestureHintVisible && !fullscreen && !compactDeck && (
             <div className="absolute inset-x-3 top-3 z-20 flex items-start gap-2 rounded-md border border-white/15 bg-black/70 p-2 text-caption text-white shadow-floating">
               <Monitor className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               <p className="min-w-0 flex-1">{t(($) => $.vscreen.gesture_hint)}</p>
@@ -1284,69 +1326,54 @@ export function MirrorSurface({
               </Button>
             </div>
           )}
-          <div className="pointer-events-none absolute inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-20 flex flex-wrap-reverse items-start justify-between gap-2">
-            <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1 rounded-lg border border-white/15 bg-black/65 p-1 text-caption text-white shadow-floating">
-              {!fullscreen && <>
-              <Button size="xs" variant="ghost" className="text-white hover:bg-white/15 hover:text-white" onClick={() => { setViewMode("fit"); setZoom(1); setPan({ x: 0, y: 0 }); }}>{t(($) => $.vscreen.view_fit)}</Button>
-              <Button size="xs" variant="ghost" className="text-white hover:bg-white/15 hover:text-white" onClick={() => { setViewMode("actual"); setZoom(1); setPan({ x: 0, y: 0 }); }}>100%</Button>
-              <Button size="xs" variant="ghost" className="text-white hover:bg-white/15 hover:text-white" onClick={() => { setViewMode("fill"); setZoom(1); setPan({ x: 0, y: 0 }); }}>{t(($) => $.vscreen.view_fill)}</Button>
-              <span className="mx-1 h-5 w-px bg-white/20" aria-hidden="true" />
-              <Button size="icon-xs" variant="ghost" className="text-white hover:bg-white/15 hover:text-white" aria-label={t(($) => $.vscreen.zoom_out)} onClick={() => adjustZoom(zoom - 0.25)}><ZoomOut aria-hidden="true" /></Button>
-              <span className="min-w-10 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
-              <Button size="icon-xs" variant="ghost" className="text-white hover:bg-white/15 hover:text-white" aria-label={t(($) => $.vscreen.zoom_in)} onClick={() => adjustZoom(zoom + 0.25)}><ZoomIn aria-hidden="true" /></Button>
-              <span className="mx-1 h-5 w-px bg-white/20" aria-hidden="true" />
-              </>}
-              {controlling ? (
-                <Button size="xs" variant="ghost" className="text-white hover:bg-white/15 hover:text-white" onClick={() => void control.stop()}>
-                  <Square aria-hidden="true" />
-                  {t(($) => $.vscreen.stop_control)}
-                </Button>
-              ) : controlState === "other_controller" && canManageControl ? (
-                <Button size="xs" variant="ghost" className="text-white hover:bg-white/15 hover:text-white" disabled={control.pending} onClick={() => void control.stop()}>
-                  <Square aria-hidden="true" />
-                  {t(($) => $.vscreen.take_back_control)}
-                </Button>
-              ) : (
-                <Button size="xs" variant="ghost" className="text-white hover:bg-white/15 hover:text-white" disabled={control.pending || !online || !readable} onClick={() => void control.request()}>
-                  <MousePointer2 aria-hidden="true" />
-                  {t(($) => $.vscreen.request_control)}
-                </Button>
-              )}
-              {!fullscreen && <Button
-                size="icon-xs"
-                variant="ghost"
-                className="text-white hover:bg-white/15 hover:text-white"
-                aria-label={t(($) => $.vscreen.keyboard_capture)}
-                aria-pressed={captureKeyboard}
-                disabled={!controlling}
-                onClick={() => setCaptureKeyboard((value) => !value)}
-              >
-                <Keyboard aria-hidden="true" />
-              </Button>}
-              {compact && !fullscreen && (
-                <Button size="xs" variant="ghost" className="text-white hover:bg-white/15 hover:text-white" onClick={() => updateInspectorOpen(!inspectorOpen)}>
-                  <PanelRight aria-hidden="true" />
-                  {t(($) => $.vscreen.inspector)}
-                </Button>
+          {!compactDeck && (
+            <div className="pointer-events-none absolute inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-20 flex flex-wrap-reverse items-start justify-between gap-2">
+              <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1 rounded-lg border border-white/15 bg-black/65 p-1 text-caption text-white shadow-floating">
+                {!fullscreen && <>
+                <Button size="xs" variant="ghost" className="text-white hover:bg-white/15 hover:text-white" onClick={() => { setViewMode("fit"); setZoom(1); setPan({ x: 0, y: 0 }); }}>{t(($) => $.vscreen.view_fit)}</Button>
+                <Button size="xs" variant="ghost" className="text-white hover:bg-white/15 hover:text-white" onClick={() => { setViewMode("actual"); setZoom(1); setPan({ x: 0, y: 0 }); }}>100%</Button>
+                <Button size="xs" variant="ghost" className="text-white hover:bg-white/15 hover:text-white" onClick={() => { setViewMode("fill"); setZoom(1); setPan({ x: 0, y: 0 }); }}>{t(($) => $.vscreen.view_fill)}</Button>
+                <span className="mx-1 h-5 w-px bg-white/20" aria-hidden="true" />
+                <Button size="icon-xs" variant="ghost" className="text-white hover:bg-white/15 hover:text-white" aria-label={t(($) => $.vscreen.zoom_out)} onClick={() => adjustZoom(zoom - 0.25)}><ZoomOut aria-hidden="true" /></Button>
+                <span className="min-w-10 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
+                <Button size="icon-xs" variant="ghost" className="text-white hover:bg-white/15 hover:text-white" aria-label={t(($) => $.vscreen.zoom_in)} onClick={() => adjustZoom(zoom + 0.25)}><ZoomIn aria-hidden="true" /></Button>
+                <span className="mx-1 h-5 w-px bg-white/20" aria-hidden="true" />
+                </>}
+                {renderControlAction(true)}
+                {!fullscreen && <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  className="text-white hover:bg-white/15 hover:text-white"
+                  aria-label={t(($) => $.vscreen.keyboard_capture)}
+                  aria-pressed={captureKeyboard}
+                  disabled={!controlling}
+                  onClick={() => setCaptureKeyboard((value) => !value)}
+                >
+                  <Keyboard aria-hidden="true" />
+                </Button>}
+                {compact && !fullscreen && (
+                  <Button size="xs" variant="ghost" className="text-white hover:bg-white/15 hover:text-white" onClick={() => updateInspectorOpen(!inspectorOpen)}>
+                    <PanelRight aria-hidden="true" />
+                    {t(($) => $.vscreen.inspector)}
+                  </Button>
+                )}
+              </div>
+              {readable && !inspectorOpen && (
+                <MirrorAgentOverlay
+                  id={agentOverlayId}
+                  open={agentOverlayOpen}
+                  placement="overlay"
+                  composer={agentComposer}
+                />
               )}
             </div>
-            {readable && !inspectorOpen && (
-              <MirrorAgentOverlay
-                id={agentOverlayId}
-                open={agentOverlayOpen}
-                placement="overlay"
-                composer={agentComposer}
-              />
-            )}
-          </div>
-          {!fullscreen && <div className="pointer-events-none absolute left-2 top-2 rounded-sm bg-black/55 px-1.5 py-0.5 text-micro text-white/75 lg:hidden">
-            {t(($) => $.vscreen.rotate_hint)}
-          </div>}
+          )}
         </div>
         </MirrorDeck>
-        <div className={`${fullscreen ? "hidden" : "flex"} shrink-0 flex-wrap items-center gap-2 border-t px-3 py-2 text-caption text-muted-foreground`}>
+        <div className={`${fullscreen ? "hidden" : "flex"} shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-t px-3 py-2 text-caption text-muted-foreground max-md:min-h-12 max-md:pe-chat-launcher`}>
           <span className="flex items-center gap-1.5"><Wifi className="size-3.5" aria-hidden="true" />{networkHealth === "good" ? t(($) => $.vscreen.network_good) : networkHealth === "fair" ? t(($) => $.vscreen.network_fair) : networkHealth === "poor" ? t(($) => $.vscreen.network_poor) : t(($) => $.vscreen.measuring)}</span>
-          {!compact && measuredStats && <span className="ml-auto tabular-nums">{quality.width} × {quality.height} · {measuredStats}</span>}
+          {!compact && (!deckEnabled || !deckLayout.wide) && <span className="text-micro text-muted-foreground lg:hidden">{t(($) => $.vscreen.rotate_hint)}</span>}
+          {!compact && !compactDeck && measuredStats && <span className="ml-auto tabular-nums">{quality.width} × {quality.height} · {measuredStats}</span>}
         </div>
       </div>
       {inspectorOpen && inspector}

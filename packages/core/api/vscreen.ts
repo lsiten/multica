@@ -159,10 +159,15 @@ export function createVscreenApi(
         { method: "POST" },
       );
     },
-    async sendAgentDesktopControlInput(input: AgentDesktopControlInput, viewerId?: string) {
+    async sendAgentDesktopControlInput(
+      input: AgentDesktopControlInput,
+      viewerId?: string,
+      signal?: AbortSignal,
+    ) {
       const raw = await request("/agent-desktop/control/input", {
         headers: input.upload && viewerId ? { "X-Mirror-Viewer": viewerId } : undefined,
         method: "POST",
+        signal,
         body: JSON.stringify({
           source: {
             kind: input.source.kind,

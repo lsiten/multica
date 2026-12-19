@@ -2,7 +2,7 @@
 
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { defaultStorage } from "@multica/core/platform";
-import { CameraFrames, desktopFrame, fit, moveCamera, type Camera, type Point } from "@multica/core/runtimes/desktop-gestures";
+import { CameraFrames, desktopFrame, fit, moveCamera, type Camera, type DesktopGestures, type Point } from "@multica/core/runtimes/desktop-gestures";
 import { computerKeyboard, defaultKeys, keyLabel, modifiers, shortcutOrder, baseKeys } from "@multica/core/runtimes/desktop-tools";
 import { AppWindow, Keyboard, LayoutGrid, Monitor, MousePointer2, SlidersHorizontal, Smartphone, X } from "@multica/ui/icons";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
@@ -16,14 +16,16 @@ type Panel = "pad" | "keyboard" | "panel";
 type Sheet = "options" | "keys" | "agent" | "transfer";
 const tile = "flex min-h-9 min-w-0 flex-1 items-center justify-center rounded-lg bg-background px-1 text-caption font-medium hover:bg-accent active:bg-accent disabled:opacity-40 aria-pressed:bg-primary aria-pressed:text-primary-foreground";
 
-export function MirrorDeck({ inputHandle, children, enabled, controlling, account, platform, target, send, upload, agent, options, exit, viewport, change, ratio, task = false }: {
+export function MirrorDeck({ inputHandle, children, enabled, controlling, account, platform, target, send, upload, agent, options, exit, viewport, change, ratio, task = false, onModeChange }: {
   inputHandle?: React.RefObject<(() => void) | null>; children: ReactNode; enabled: boolean; controlling: boolean; account: string; platform?: string; target: string;
   send: DeckSend; upload: boolean; agent?: AgentTarget; options?: ReactNode; exit: () => void;
   viewport: Camera; change: (next: Camera) => void; ratio: number; task?: boolean;
+  onModeChange?: (mode: { readonly wide: boolean; readonly roomy: boolean }) => void;
 }) {
   const { t } = useT("runtimes");
   const [area, setArea] = useState({ width: 0, height: 0 });
-  const [wide, setWide] = useState(true);
+  const [layout, setLayout] = useState({ wide: true, roomy: true });
+  const wide = layout.wide;
   const [tab, setTab] = useState<"quick" | "launch" | "toolbox">("quick");
   const [panel, setPanel] = useState<Panel>("pad");
   const [sheet, setSheet] = useState<Sheet>();
@@ -47,6 +49,7 @@ export function MirrorDeck({ inputHandle, children, enabled, controlling, accoun
   const [failed, setFailed] = useState(false);
   const [cursor, setCursor] = useState({ x: 0.5, y: 0.5 });
   const pointer = useRef(cursor);
+  const activeGestures = useRef<DesktopGestures | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const screen = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -76,12 +79,16 @@ export function MirrorDeck({ inputHandle, children, enabled, controlling, accoun
     picker.current.value = "";
     picker.current.click();
   };
+  useLayoutEffect(() => { onModeChange?.(layout); }, [layout, onModeChange]);
   useLayoutEffect(() => {
     if (!enabled || !root.current || !screen.current || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(entries => {
       for (const entry of entries) {
         const { width, height } = entry.contentRect;
-        if (entry.target === root.current) setWide(width > height);
+        if (entry.target === root.current) {
+          const next = { wide: width > height, roomy: width >= 640 && height >= 420 };
+          setLayout(prev => prev.wide === next.wide && prev.roomy === next.roomy ? prev : next);
+        }
         else setArea({ width, height });
       }
     });
@@ -162,6 +169,9 @@ export function MirrorDeck({ inputHandle, children, enabled, controlling, accoun
       onClick={() => press(k)}>{k === "cmd+shift+4" ? t($ => $.desktop_deck.shot) : keyLabel(k)}</button>)}
     <button type="button" aria-label={t($ => $.desktop_deck.keys)} className={tile} onClick={edit}>•••</button>
     {wide && gesture}
+    {!wide && controlling && <button type="button" className={tile} onClick={() => setDirect(!direct)}>
+      {t($ => direct ? $.desktop_deck.touch : $.desktop_deck.mouse)}
+    </button>}
   </div>;
   const keycap = (k: string) => <button key={k} type="button" className={tile} aria-pressed={mods.includes(k) || base === k} onClick={() => {
     if (modifiers.includes(k)) setMods(old => old.includes(k) ? old.filter(item => item !== k) : [...old, k]);
@@ -215,26 +225,32 @@ export function MirrorDeck({ inputHandle, children, enabled, controlling, accoun
   return <div ref={root} className={enabled ? "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-muted text-foreground" : "contents"}>
     <div className={!enabled ? "contents" : wide ? "flex min-h-0 flex-1" : "flex min-h-0 flex-1 flex-col"}>
       {enabled && wide && strip}
-      <DeckTouch ref={screen} enabled={enabled && !sheet} screen={!task} task={task} ops={{ ...actions, screen: true, mode: !controlling ? "view" : direct ? "direct" : wide ? "pad" : "view" }}
+      <DeckTouch activeGestures={activeGestures} ref={screen} enabled={enabled && !sheet} screen={!task} task={task} ops={{ ...actions, screen: true, mode: !controlling ? "view" : direct ? "direct" : wide ? "pad" : "view" }}
         className={!enabled ? "contents" : "relative min-h-0 min-w-0 touch-none overflow-hidden bg-black " + (wide || collapsed ? "flex-1" : "shrink")}
         style={enabled && !wide && !collapsed ? { aspectRatio: String(ratio), maxHeight: "46%", width: "100%" } : undefined}>
         {children}
         {enabled && <>
           {assist && <div className="pointer-events-none absolute inset-x-3 top-10 z-20 rounded-md bg-background/90 p-2 text-center text-caption">{t($ => $.desktop_deck.gesture_hint)}</div>}
           {controlling && !direct && !wide && <span className="pointer-events-none absolute size-3 rounded-full border-2 border-white bg-black/60" style={{ left: frame.x+cursor.x*frame.width-6, top:frame.y+cursor.y*frame.height-6 }} />}
-          {!wide && controlling && <Button size="xs" variant="secondary" className="absolute bottom-2 right-2 z-30 rounded-md" onClick={() => setDirect(!direct)}>{t($ => direct ? $.desktop_deck.touch : $.desktop_deck.mouse)}</Button>}
-          {collapsed && <Button size="xs" className="absolute bottom-2 left-2 z-30" onClick={() => { change(fit); setFolded(false); }}>{t($ => $.desktop_deck.fit)}</Button>}
         </>}
       </DeckTouch>
+      {enabled && collapsed && (
+        <div className="flex shrink-0 justify-between gap-2 px-2 py-1">
+          <Button size="xs" onClick={() => { change(fit); setFolded(false); }}>{t($ => $.desktop_deck.fit)}</Button>
+          {controlling && <Button size="xs" variant="secondary" onClick={() => setDirect(!direct)}>
+            {t($ => direct ? $.desktop_deck.touch : $.desktop_deck.mouse)}
+          </Button>}
+        </div>
+      )}
       {enabled && !wide && !collapsed && strip}
       {enabled && !wide && !collapsed && panel === "pad" && <div className="mx-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-background/75">
-        <div className="flex h-11 shrink-0 divide-x border-b text-caption">
-          <button disabled={!controlling} className="flex-1 touch-none" onPointerDown={() => { held.current = Date.now(); }}
-            onClick={e => { if (locked) setLocked(undefined); else if (e.detail && Date.now()-held.current > 450) setLocked(cursor); else void forward({ action:"click", ...cursor }); }}>
+        <div className="flex h-11 shrink-0 select-none divide-x border-b text-caption">
+          <button disabled={!controlling} className="flex-1 touch-none select-none" onPointerDown={() => { activeGestures.current?.flushTap(); held.current = Date.now(); }}
+            onClick={e => { if (locked) setLocked(undefined); else if (e.detail && Date.now()-held.current > 450) setLocked(pointer.current); else void forward({ action:"click", ...pointer.current }); }}>
             {t($ => $.desktop_deck.left)}<small className="block">{t($ => locked ? $.desktop_deck.locked : $.desktop_deck.lock)}</small></button>
-          <button disabled={!controlling} className="flex-1" onClick={() => void send({ action:"right_click", ...cursor })}>{t($ => $.desktop_deck.right)}</button>
+          <button disabled={!controlling} className="flex-1 select-none" onPointerDown={() => activeGestures.current?.flushTap()} onClick={() => void send({ action:"right_click", ...pointer.current })}>{t($ => $.desktop_deck.right)}</button>
         </div>
-        <DeckTouch enabled={controlling && !sheet} ops={{ ...actions, mode: "pad" }} className="flex flex-1 touch-none items-end justify-center p-2 text-micro text-muted-foreground">
+        <DeckTouch activeGestures={activeGestures} enabled={controlling && !sheet} ops={{ ...actions, mode: "pad" }} className="flex flex-1 touch-none select-none items-end justify-center p-2 text-micro text-muted-foreground">
           {t($ => controlling ? $.desktop_deck.hint : $.vscreen.view_only)}
         </DeckTouch>
       </div>}

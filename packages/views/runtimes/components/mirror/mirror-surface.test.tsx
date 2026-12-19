@@ -482,4 +482,49 @@ describe("MirrorSurface canvas-first viewing", () => {
       "idle",
     );
   });
+
+  it("moves overlays off the canvas on narrow deck viewports and reserves chat launcher clearance", async () => {
+    class PortraitResizeObserver {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        this.callback(
+          [{ target, contentRect: { width: 374, height: 620 } } as ResizeObserverEntry],
+          this as unknown as ResizeObserver,
+        );
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", PortraitResizeObserver);
+    try {
+      videoFixture.stream = {} as MediaStream;
+      mirrorControl.status = { state: "controlling" };
+      renderSurface();
+      const video = await screen.findByLabelText("Live screen from Fixture runtime");
+      expect(screen.queryByRole("textbox", { name: "Instruction" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Fit" })).not.toBeInTheDocument();
+      expect(screen.queryByText("Live · View only")).not.toBeInTheDocument();
+      expect(screen.getByText("You are controlling")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Stop control" })).toBeInTheDocument();
+      const rotateHint = screen.getByText("Rotate your device for a larger canvas");
+      expect(rotateHint.parentElement).toHaveClass("max-md:pe-chat-launcher");
+      expect(video.closest("[data-fullscreen]")?.contains(rotateHint)).toBe(true);
+      expect(rotateHint.closest(".bg-black")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Dismiss gesture hint" })).not.toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent("Streaming · You are controlling");
+
+      fireEvent.click(screen.getByRole("button", { name: "AI" }));
+      const sidebar = screen.getByRole("complementary", { name: "Mirror inspector" });
+      expect(within(sidebar).getByRole("tab", { name: "AI", selected: true })).toBeInTheDocument();
+      expect(within(sidebar).getByRole("textbox", { name: "Instruction" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "AI" }));
+      expect(screen.queryByRole("complementary", { name: "Mirror inspector" })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Mirror inspector" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Display" }));
+      expect(screen.getByRole("button", { name: "Fit" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Zoom in" })).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

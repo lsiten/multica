@@ -65,10 +65,10 @@ export function MirrorSourcePicker({
         data-compact={compact ? "true" : undefined}
         aria-label={t(($) => $.vscreen.source)}
         title={selectedLabel}
-        className="flex h-8 min-w-0 max-w-72 flex-1 items-center gap-2 rounded-md border bg-background px-2 text-left text-caption transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50 data-[popup-open]:bg-accent"
+        className="flex h-8 min-w-0 max-w-72 flex-1 max-sm:data-[compact=true]:flex-none items-center gap-2 rounded-md border bg-background px-2 text-left text-caption transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50 data-[popup-open]:bg-accent"
       >
         <Monitor className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className="truncate">{selectedLabel}</span>
+        <span className={compact ? "hidden truncate sm:block" : "truncate"}>{selectedLabel}</span>
         <ChevronDown className="ml-auto size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
       </PopoverTrigger>
       <PopoverContent container={portalContainer} align="start" className="w-80 p-2">

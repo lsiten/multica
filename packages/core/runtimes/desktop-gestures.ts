@@ -102,6 +102,12 @@ export class DesktopGestures {
     consumed?: () => void;
   }) {}
 
+  flushTap() {
+    if (!this.tap) return;
+    clearTimeout(this.tap.timer);
+    this.tap.flush();
+  }
+
   cancel() {
     this.system = undefined;
     this.contact = undefined;
@@ -142,8 +148,10 @@ export class DesktopGestures {
       if (!points[0] || !start[0] || points.length !== start.length) return;
       this.system.last = points;
       if (drag) {
-        const x = drag.x + (points[0].x - start[0].x) / (this.ops.mode === "pad" ? 320 : this.ops.frame.width);
-        const y = drag.y + (points[0].y - start[0].y) / (this.ops.mode === "pad" ? 240 : this.ops.frame.height);
+        const { width, height } = this.ops.frame;
+        if (!(width > 0 && height > 0)) return this.cancel();
+        const x = drag.x + (points[0].x - start[0].x) / width;
+        const y = drag.y + (points[0].y - start[0].y) / height;
         if (x < 0 || x >= 1 || y < 0 || y >= 1) return this.cancel();
         this.ops.move({ x, y });
       }
@@ -156,8 +164,9 @@ export class DesktopGestures {
     const p = b ? center(a, b) : a;
     const span = b ? distance(a, b) : 0;
     const navigate = !!b && (mode !== "pad" || this.ops.screen);
-    const slop = navigate ? 2 : 8;
+    const slop = navigate || (mode === "pad" && !b) ? 2 : 8;
     if (!c.moved && distance(c.start, p) < slop && Math.abs((c.span ?? 0) - span) < slop) return;
+    if (!c.moved) this.flushTap();
     if (!c.moved && !b && now - c.began >= 450 && mode !== "view") {
       c.dragging = true;
       this.ops.haptic();
@@ -171,8 +180,14 @@ export class DesktopGestures {
         else if (Math.round(dx) || Math.round(dy)) send({ action: "scroll", ...c.origin,
           dx: clamp(Math.round(-dx) || 0, -200, 200), dy: clamp(Math.round(-dy) || 0, -200, 200) });
       } else {
-        const target = { x: clamp(c.origin.x + (p.x - c.start.x) / 320, 0, 0.9999),
-          y: clamp(c.origin.y + (p.y - c.start.y) / 240, 0, 0.9999) };
+        if (!(frame.width > 0 && frame.height > 0)) return;
+        // Use the displayed frame for equal travel on both axes at any zoom.
+        // Integrate from the clamped cursor so reversing at an edge reacts immediately.
+        const cursor = this.ops.pointer();
+        const target = {
+          x: clamp(cursor.x + dx / frame.width, 0, 0.9999),
+          y: clamp(cursor.y + dy / frame.height, 0, 0.9999),
+        };
         this.ops.move(target);
         if (!c.dragging && !this.ops.locked) send({ action: "move", ...target });
       }
@@ -221,6 +236,7 @@ export class DesktopGestures {
     if (c.moved || now - c.began >= 450) return;
     const point = mode === "pad" ? c.origin : remotePoint(frame, c.start);
     if (!point) return;
+    if (mode === "direct") this.ops.move(point);
     if (c.multi) {
       if (mode !== "view") send({ action: "right_click", ...point });
       return;

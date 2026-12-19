@@ -43,7 +43,7 @@ it("limits three-finger drag and one-shot gestures to controlled Macs", () => {
   gestures.start(fingers.slice(0,3), 0);
   gestures.move(swipe.slice(0,3), 100);
   gestures.end(110);
-  expect(send).toHaveBeenCalledWith({ action: "drag", x: 0.5, y: 0.5, x2: 0.3, y2: 0.5 });
+  expect(send).toHaveBeenCalledWith({ action: "drag", x: 0.5, y: 0.5, x2: expect.closeTo(0.34), y2: 0.5 });
   const single = setup("direct", true, true);
   single.gestures.start([fingers[0]!], 0);
   single.gestures.move([swipe[0]!], 50);
