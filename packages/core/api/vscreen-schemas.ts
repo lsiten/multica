@@ -197,6 +197,7 @@ export const AgentDesktopControlStatusSchema = z
       "ended",
     ]),
     control_id: id.optional(),
+    ordered_moves: z.boolean().optional().catch(undefined),
     request_id: id.optional(),
     controller_id: id.optional(),
     requester_id: id.optional(),
@@ -206,6 +207,7 @@ export const AgentDesktopControlStatusSchema = z
   .transform((wire) => ({
     state: wire.state,
     controlId: wire.control_id,
+    ...(wire.ordered_moves === true && { orderedMoves: true }),
     requestId: wire.request_id,
     controllerId: wire.controller_id,
     requesterId: wire.requester_id,

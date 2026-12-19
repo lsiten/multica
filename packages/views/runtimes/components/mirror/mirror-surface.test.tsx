@@ -166,6 +166,18 @@ function renderSurface(compact = false) {
   return queryClient;
 }
 
+class PortraitResizeObserver {
+  constructor(private readonly callback: ResizeObserverCallback) {}
+  observe(target: Element) {
+    this.callback(
+      [{ target, contentRect: { width: 374, height: 620 } } as ResizeObserverEntry],
+      this as unknown as ResizeObserver,
+    );
+  }
+  unobserve() {}
+  disconnect() {}
+}
+
 describe("MirrorSurface canvas-first viewing", () => {
   beforeEach(() => {
     sourceQuery.mockClear();
@@ -483,18 +495,34 @@ describe("MirrorSurface canvas-first viewing", () => {
     );
   });
 
-  it("moves overlays off the canvas on narrow deck viewports and reserves chat launcher clearance", async () => {
-    class PortraitResizeObserver {
-      constructor(private readonly callback: ResizeObserverCallback) {}
-      observe(target: Element) {
-        this.callback(
-          [{ target, contentRect: { width: 374, height: 620 } } as ResizeObserverEntry],
-          this as unknown as ResizeObserver,
-        );
-      }
-      unobserve() {}
-      disconnect() {}
+  it("paints a local trackpad marker before a delayed control request finishes", async () => {
+    vi.stubGlobal("ResizeObserver", PortraitResizeObserver);
+    try {
+      videoFixture.stream = {} as MediaStream;
+      mirrorControl.status = { state: "controlling" };
+      mirrorControl.send.mockReturnValueOnce(new Promise(() => {}));
+      renderSurface();
+      await screen.findByLabelText("Live screen from Fixture runtime");
+      const pad = screen.getByText(/Two fingers to right-click/);
+      const marker = document.querySelector<HTMLSpanElement>("span[aria-hidden=true][hidden]");
+      expect(marker).toBeInTheDocument();
+      vi.useFakeTimers();
+      const touch = { pointerId: 1, pointerType: "touch", clientX: 90, clientY: 100 };
+      fireEvent.pointerDown(pad, touch);
+      fireEvent.pointerMove(pad, { ...touch, clientX: 120 });
+      expect(marker?.hidden).toBe(false);
+      expect(marker?.style.transform).toBe("translate3d(211px, 304px, 0)");
+      fireEvent.pointerUp(pad, { ...touch, clientX: 120 });
+      expect(mirrorControl.send).toHaveBeenCalledOnce();
+      act(() => vi.advanceTimersByTime(500));
+      expect(marker?.hidden).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
     }
+  });
+
+  it("moves overlays off the canvas on narrow deck viewports and reserves chat launcher clearance", async () => {
     vi.stubGlobal("ResizeObserver", PortraitResizeObserver);
     try {
       videoFixture.stream = {} as MediaStream;

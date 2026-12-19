@@ -68,6 +68,7 @@ export type AgentDesktopControlState =
   | "ended";
 
 export interface AgentDesktopControlStatus {
+  readonly orderedMoves?: boolean;
   readonly state: AgentDesktopControlState;
   readonly controlId?: string;
   readonly requestId?: string;

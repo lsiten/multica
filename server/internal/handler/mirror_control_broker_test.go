@@ -3,6 +3,8 @@ package handler
 import (
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func TestMirrorControlBrokerRequiresApprovalAndExpiresByIdle(t *testing.T) {
@@ -113,5 +115,66 @@ func TestMirrorControlBoundToViewer(t *testing.T) {
 	}
 	if _, ok := b.touch("runtime", "member", "second", "current", now); !ok {
 		t.Fatal("valid control lost")
+	}
+}
+
+func TestMirrorControlDropsDelayedMovesOnTheSameLease(t *testing.T) {
+	b := newMirrorControlBroker()
+	now := time.Now()
+	first, ok := b.activateDirect("workspace", "runtime", "daemon", "member", "lease", "", now)
+	if !ok {
+		t.Fatal("could not acquire lease")
+	}
+	second, ok := b.touch("runtime", "member", "", "lease", now)
+	if !ok || first.moves != second.moves {
+		t.Fatal("lease snapshots must share ordering")
+	}
+	stream := uuid.New()
+	if fresh, _ := first.moves.record(stream, 1); !fresh || !first.moves.lockCurrent(stream, 1) {
+		t.Fatal("first movement must be dispatched")
+	}
+	if fresh, _ := second.moves.record(stream, 2); !fresh {
+		t.Fatal("could not queue second movement")
+	}
+	queued := make(chan bool, 1)
+	go func() {
+		acquired := second.moves.lockCurrent(stream, 2)
+		if acquired {
+			second.moves.dispatch.Unlock()
+		}
+		queued <- acquired
+	}()
+	if fresh, _ := first.moves.record(stream, 4); !fresh {
+		t.Fatal("latest sample must replace the waiting position")
+	}
+	first.moves.dispatch.Unlock()
+	if <-queued {
+		t.Fatal("a superseded move reached the daemon")
+	}
+	for _, seq := range []uint64{3, 4} {
+		if fresh, _ := first.moves.record(stream, seq); fresh {
+			t.Fatal("late or duplicate move accepted")
+		}
+	}
+	if !second.moves.lockCurrent(stream, 4) {
+		t.Fatal("latest movement was lost")
+	}
+	second.moves.dispatch.Unlock()
+	if fresh, _ := first.moves.record(uuid.New(), 1); !fresh {
+		t.Fatal("a different browser must have its own sequence")
+	}
+}
+
+func TestMirrorControlRejectsMovesForReplacedLease(t *testing.T) {
+	b := newMirrorControlBroker()
+	now := time.Now()
+	if _, ok := b.activateDirect("workspace", "runtime", "daemon", "user", "current", "", now); !ok {
+		t.Fatal("could not acquire lease")
+	}
+	if _, ok := b.touch("runtime", "user", "", "old", now); ok {
+		t.Fatal("move from old lease accepted")
+	}
+	if _, ok := b.touch("runtime", "user", "", "", now); !ok {
+		t.Fatal("legacy unsequenced controller must still work")
 	}
 }

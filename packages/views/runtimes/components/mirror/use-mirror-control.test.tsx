@@ -20,7 +20,7 @@ const apiMock = vi.hoisted(() => ({
   approveAgentDesktopControl: vi.fn<() => Promise<AgentDesktopControlStatus>>(),
   denyAgentDesktopControl: vi.fn<() => Promise<void>>(),
   sendAgentDesktopControlInput: vi.fn<
-    (input: AgentDesktopControlInput, viewerId?: string, signal?: AbortSignal) => Promise<{ clipboard: string | null; textTarget?: boolean }>
+    (input: AgentDesktopControlInput, viewerId?: string, signal?: AbortSignal, order?: { controlId: string; stream: string; sequence: number }) => Promise<{ clipboard: string | null; textTarget?: boolean }>
   >(),
   stopAgentDesktopControl: vi.fn<() => Promise<void>>(),
 }));
@@ -110,6 +110,60 @@ describe("useMirrorControl input queue", () => {
       clickResult = await p4;
     });
     expect(clickResult).toEqual({ clipboard: null, textTarget: true });
+  });
+
+  it("pipelines only ordered moves and keeps the final point when replies arrive out of order", async () => {
+    apiMock.getAgentDesktopControl.mockResolvedValue({ state: "controlling", controlId: "lease", orderedMoves: true });
+    const { result } = renderHook(() => useMirrorControl(scope, true), { wrapper: Wrapper });
+    await waitFor(() => expect(result.current.status?.orderedMoves).toBe(true));
+    const requests = Array.from({ length: 5 }, () => deferred<{ clipboard: string | null }>());
+    for (const request of requests) apiMock.sendAgentDesktopControlInput.mockReturnValueOnce(request.promise);
+    const calls = apiMock.sendAgentDesktopControlInput.mock.calls;
+    const move = (x: number) => result.current.send({ action: "move", source, x, y: 0.5 });
+    const resolve = (index: number) => act(async () => { requests[index]!.resolve({ clipboard: null }); });
+    vi.useFakeTimers();
+    try {
+      act(() => { void move(0.2); void move(0.3); void move(0.4); });
+      expect(calls).toHaveLength(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(32); });
+      act(() => { void move(0.6); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(32); });
+      act(() => { void move(0.7); void move(0.45); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+      expect(calls.map(([input]) => input.x)).toEqual([0.2, 0.4, 0.6]);
+      await resolve(1);
+      expect(calls.map(([input]) => input.x)).toEqual([0.2, 0.4, 0.6, 0.45]);
+      expect(calls.map(call => call[3]?.sequence)).toEqual([1, 2, 3, 4]);
+      expect(new Set(calls.map(call => call[3]?.stream)).size).toBe(1);
+      expect(calls[0]?.[3]).toMatchObject({ controlId: "lease", stream: expect.any(String) });
+      act(() => { void result.current.send({ action: "click", source, x: 0.45, y: 0.5 }); });
+      await resolve(3);
+      await resolve(2);
+      expect(calls).toHaveLength(4);
+      await resolve(0);
+      expect(calls[4]?.[0].action).toBe("click");
+      expect(calls[4]?.[3]).toBeUndefined();
+      await resolve(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses the click itself for a queued move at the exact same location", async () => {
+    apiMock.getAgentDesktopControl.mockResolvedValue({ state: "controlling", controlId: "lease", orderedMoves: true });
+    const { result } = renderHook(() => useMirrorControl(scope, true), { wrapper: Wrapper });
+    await waitFor(() => expect(result.current.status?.orderedMoves).toBe(true));
+    const first = deferred<{ clipboard: string | null }>();
+    apiMock.sendAgentDesktopControlInput.mockReturnValueOnce(first.promise).mockResolvedValue({ clipboard: null });
+    await act(async () => {
+      const key = result.current.send({ action: "press", key: "tab", source });
+      const move = result.current.send({ action: "move", x: 0.5, y: 0.4, source });
+      const click = result.current.send({ action: "click", x: 0.5, y: 0.4, source });
+      expect(apiMock.sendAgentDesktopControlInput).toHaveBeenCalledTimes(1);
+      first.resolve({ clipboard: null });
+      await Promise.all([key, move, click]);
+    });
+    expect(apiMock.sendAgentDesktopControlInput.mock.calls.map(([i]) => i.action)).toEqual(["press", "click"]);
   });
 
   it("combines motion deltas and preserves individual text results", async () => {

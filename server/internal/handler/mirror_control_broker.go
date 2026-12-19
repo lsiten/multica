@@ -13,7 +13,44 @@ const (
 	mirrorControlRequestTTL  = 10 * time.Minute
 )
 
+// Lease snapshots share this lock so HTTP requests can overlap on the network
+// without allowing two moves to race at the daemon.
+type mirrorMoveOrder struct {
+	dispatch sync.Mutex
+	mu       sync.Mutex
+	latest   map[uuid.UUID]uint64
+}
+
+func (o *mirrorMoveOrder) record(stream uuid.UUID, seq uint64) (fresh, full bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.latest[stream] >= seq {
+		return false, false
+	}
+	// A browser creates one stream per mounted controller. Bound retained
+	// stream IDs even if a client sends a new ID with each sample.
+	if _, exists := o.latest[stream]; !exists && len(o.latest) >= 64 {
+		return false, true
+	}
+	o.latest[stream] = seq
+	return true, false
+}
+
+// Check again after waiting for the previous daemon call. A newer sample
+// may have arrived while this one was waiting.
+func (o *mirrorMoveOrder) lockCurrent(stream uuid.UUID, seq uint64) bool {
+	o.dispatch.Lock()
+	o.mu.Lock()
+	current := o.latest[stream] == seq
+	o.mu.Unlock()
+	if !current {
+		o.dispatch.Unlock()
+	}
+	return current
+}
+
 type mirrorControlLease struct {
+	moves       *mirrorMoveOrder
 	ID          string
 	SessionID   string
 	WorkspaceID string
@@ -161,6 +198,7 @@ func (b *mirrorControlBroker) activate(
 	}
 	delete(b.requests, request.ID)
 	lease := &mirrorControlLease{
+		moves:       &mirrorMoveOrder{latest: make(map[uuid.UUID]uint64)},
 		ID:          controlID,
 		SessionID:   request.SessionID,
 		WorkspaceID: request.WorkspaceID,
@@ -215,7 +253,7 @@ func (b *mirrorControlBroker) touch(runtimeID, userID, sessionID, controlID stri
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	lease := b.active[runtimeID]
-	if lease == nil || lease.UserID != userID || lease.SessionID != sessionID || (sessionID != "" && lease.ID != controlID) {
+	if lease == nil || lease.UserID != userID || lease.SessionID != sessionID || ((sessionID != "" || controlID != "") && lease.ID != controlID) {
 		return nil, false
 	}
 	if mirrorControlExpired(lease, now) {

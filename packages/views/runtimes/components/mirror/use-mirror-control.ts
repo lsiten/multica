@@ -19,7 +19,10 @@ type QueuedInputJob = {
 type InputQueue = {
   controller: AbortController;
   jobs: QueuedInputJob[];
-  sending: boolean;
+  inFlight: number;
+  exclusive: boolean;
+  moves?: { controlId: string; stream: string; sequence: number; nextAt: number };
+  timer?: ReturnType<typeof setTimeout>;
 };
 
 function sameSource(a: AgentDesktopControlInput, b: AgentDesktopControlInput): boolean {
@@ -79,16 +82,22 @@ export function useMirrorControl(scope: VscreenScope, enabled: boolean, sourceKe
     const queue = inputs.current;
     inputs.current = null;
     if (!queue) return;
+    clearTimeout(queue.timer);
     queue.controller.abort();
     for (const job of queue.jobs.splice(0)) job.finish(null);
   }, []);
   const active = enabled && status.data?.state === "controlling";
   useLayoutEffect(() => {
     if (!active || actionPending || sourceKey === null) return;
-    inputs.current = { controller: new AbortController(), jobs: [], sending: false };
+    const controlId = status.data?.controlId;
+    const stream = status.data?.orderedMoves && globalThis.crypto?.randomUUID?.();
+    inputs.current = {
+      controller: new AbortController(), jobs: [], inFlight: 0, exclusive: false,
+      moves: stream && controlId ? { controlId, stream, sequence: 0, nextAt: 0 } : undefined,
+    };
     return resetInputQueue;
   }, [active, actionPending, resetInputQueue, scope.accountId, scope.backendIdentity, scope.runtimeId,
-    scope.workspaceId, sourceKey, status.data?.controlId]);
+    scope.workspaceId, sourceKey, status.data?.controlId, status.data?.orderedMoves]);
 
   useEffect(() => {
     if (!active) return;
@@ -142,26 +151,46 @@ export function useMirrorControl(scope: VscreenScope, enabled: boolean, sourceKe
       setActionPending(false);
     }
   }, [api, status]);
-  // Concurrent POSTs can reach the daemon out of order. Only combine adjacent
-  // motion samples so a click or key stays between the same two moves.
+  // Only absolute moves can overlap, and only when the server discards stale
+  // samples. Everything else waits for outstanding moves and runs alone.
   const drain = async (queue: InputQueue) => {
-    if (queue.sending) return;
-    queue.sending = true;
     const { signal } = queue.controller;
-    while (queue.jobs.length && !signal.aborted) {
-      const job = queue.jobs.shift()!;
-      try {
-        const result = await api.sendAgentDesktopControlInput(job.input, job.viewerId, signal);
-        job.finish(signal.aborted ? null : result);
-      } catch {
-        job.finish(null);
-        if (signal.aborted) return;
-        for (const pending of queue.jobs.splice(0)) pending.finish(null);
-        setError(true);
-        void status.refetch();
-      }
+    const job = queue.jobs[0];
+    if (!job || signal.aborted || queue.exclusive || queue.inFlight >= 3) return;
+    const moves = job.input.action === "move" ? queue.moves : undefined;
+    if (queue.inFlight && !moves) return;
+    if (moves && queue.inFlight && moves.nextAt > performance.now()) {
+      // Space out the limited in-flight slots instead of filling them in one frame.
+      queue.timer ??= setTimeout(() => {
+        queue.timer = undefined;
+        void drain(queue);
+      }, moves.nextAt - performance.now());
+      return;
     }
-    queue.sending = false;
+    clearTimeout(queue.timer);
+    queue.timer = undefined;
+    queue.jobs.shift();
+    queue.inFlight++;
+    queue.exclusive = !moves;
+    try {
+      if (moves) moves.nextAt = performance.now() + 32;
+      const result = moves
+        ? await api.sendAgentDesktopControlInput(job.input, job.viewerId, signal, {
+            controlId: moves.controlId, stream: moves.stream, sequence: ++moves.sequence,
+          })
+        : await api.sendAgentDesktopControlInput(job.input, job.viewerId, signal);
+      job.finish(signal.aborted ? null : result);
+    } catch {
+      job.finish(null);
+      if (signal.aborted) return;
+      for (const pending of queue.jobs.splice(0)) pending.finish(null);
+      setError(true);
+      void status.refetch();
+    } finally {
+      queue.inFlight--;
+      queue.exclusive = false;
+      void drain(queue);
+    }
   };
   const send = (input: AgentDesktopControlInput, viewerId?: string): Promise<ControlInputResult> => {
     const queue = inputs.current;
@@ -170,6 +199,15 @@ export function useMirrorControl(scope: VscreenScope, enabled: boolean, sourceKe
     return new Promise((finish) => {
       const last = queue.jobs.at(-1);
       if (last && last.viewerId === viewerId) {
+        // A positioned click already moves the pointer to its destination.
+        if (queue.moves && last.input.action === "move" && sameSource(last.input, input) &&
+            (input.action === "click" || input.action === "right_click" || input.action === "double_click") &&
+            last.input.x === input.x && last.input.y === input.y) {
+          last.finish(null);
+          last.input = input;
+          last.finish = finish;
+          return;
+        }
         const merged = mergeInput(last.input, input);
         if (merged) {
           last.finish(null);

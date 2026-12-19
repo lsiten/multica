@@ -1,6 +1,6 @@
 "use client";
 
-import { useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultStorage } from "@multica/core/platform";
 import { CameraFrames, desktopFrame, fit, moveCamera, type Camera, type DesktopGestures, type Point } from "@multica/core/runtimes/desktop-gestures";
 import { computerKeyboard, defaultKeys, keyLabel, modifiers, shortcutOrder, baseKeys } from "@multica/core/runtimes/desktop-tools";
@@ -11,6 +11,10 @@ import { useT } from "../../../i18n";
 import { MirrorLiveInput } from "./mirror-live-input";
 import { DeckTouch } from "./mirror-deck-touch";
 import { DeckShare, type AgentTarget, type DeckSend } from "./mirror-deck-share";
+
+function cursorTransform(frame: ReturnType<typeof desktopFrame>, point: Point) {
+  return `translate3d(${frame.x + point.x * frame.width - 6}px, ${frame.y + point.y * frame.height - 6}px, 0)`;
+}
 
 type Panel = "pad" | "keyboard" | "panel";
 type Sheet = "options" | "keys" | "agent" | "transfer";
@@ -47,8 +51,9 @@ export function MirrorDeck({ inputHandle, children, enabled, controlling, accoun
   const [compose, setCompose] = useState(false);
   const [base, setBase] = useState("");
   const [failed, setFailed] = useState(false);
-  const [cursor, setCursor] = useState({ x: 0.5, y: 0.5 });
-  const pointer = useRef(cursor);
+  const pointer = useRef<Point>({ x: 0.5, y: 0.5 });
+  const cursor = useRef<HTMLSpanElement>(null);
+  const hideCursor = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const activeGestures = useRef<DesktopGestures | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const screen = useRef<HTMLDivElement>(null);
@@ -95,7 +100,29 @@ export function MirrorDeck({ inputHandle, children, enabled, controlling, accoun
     observer.observe(root.current); observer.observe(screen.current);
     return () => observer.disconnect();
   }, [enabled]);
-  const frame = desktopFrame(area.width, area.height, ratio || 16/9, viewport);
+  const { x, y, zoom } = viewport;
+  const frame = useMemo(() => desktopFrame(area.width, area.height, ratio || 16/9, { x, y, zoom }),
+    [area, ratio, x, y, zoom]);
+  const persistentCursor = !wide && !direct;
+  // Move just the overlay during a swipe. Waiting for a React render of the
+  // whole keyboard and video deck makes the local marker trail the finger.
+  const movePointer = (point: Point) => {
+    pointer.current = point;
+    const node = cursor.current;
+    if (!node) return;
+    node.style.transform = cursorTransform(frame, point);
+    node.hidden = false;
+    clearTimeout(hideCursor.current);
+    if (!persistentCursor) hideCursor.current = setTimeout(() => { node.hidden = true; }, 500);
+  };
+  useLayoutEffect(() => {
+    const node = cursor.current;
+    if (node) {
+      node.hidden = !persistentCursor;
+      node.style.transform = cursorTransform(frame, pointer.current);
+    }
+    return () => clearTimeout(hideCursor.current);
+  }, [enabled, controlling, persistentCursor, panel, sheet, frame]);
   const changeRef = useRef(change);
   useLayoutEffect(() => { changeRef.current = change; });
   const [frames] = useState(() => new CameraFrames(next => changeRef.current(next)));
@@ -141,7 +168,7 @@ export function MirrorDeck({ inputHandle, children, enabled, controlling, accoun
       if (zoom <= 1.04) setFolded(false);
       else if (!wide && fold) setFolded(true);
     },
-    haptic: () => {}, pointer: () => pointer.current, move: (p: Point) => { pointer.current = p; setCursor(p); },
+    haptic: () => {}, pointer: () => pointer.current, move: movePointer,
     send: forward, navigate, resetZoom: (p: Point) => viewport.zoom > 1 ? change(fit) : navigate(p,p,2),
   };
   const menu = (label: string, icon: typeof Monitor, action: () => void, selected = false, disabled = false) => {
@@ -231,7 +258,8 @@ export function MirrorDeck({ inputHandle, children, enabled, controlling, accoun
         {children}
         {enabled && <>
           {assist && <div className="pointer-events-none absolute inset-x-3 top-10 z-20 rounded-md bg-background/90 p-2 text-center text-caption">{t($ => $.desktop_deck.gesture_hint)}</div>}
-          {controlling && !direct && !wide && <span className="pointer-events-none absolute size-3 rounded-full border-2 border-white bg-black/60" style={{ left: frame.x+cursor.x*frame.width-6, top:frame.y+cursor.y*frame.height-6 }} />}
+          {controlling && <span ref={cursor} aria-hidden="true" hidden
+            className="pointer-events-none absolute left-0 top-0 z-10 size-3 rounded-full border-2 border-white ring-1 ring-black" />}
         </>}
       </DeckTouch>
       {enabled && collapsed && (

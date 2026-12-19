@@ -17,6 +17,7 @@ import (
 var errMirrorControlDaemonUnavailable = errors.New("mirror control daemon unavailable")
 
 type mirrorControlStatusResponse struct {
+	OrderedMoves      bool   `json:"ordered_moves,omitempty"`
 	State             string `json:"state"`
 	ControlID         string `json:"control_id,omitempty"`
 	RequestID         string `json:"request_id,omitempty"`
@@ -153,10 +154,28 @@ func (h *Handler) SendAgentDesktopControlInput(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	var input protocol.AgentDesktopControlInput
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 80*1024)).Decode(&input); err != nil {
+	var body struct {
+		protocol.AgentDesktopControlInput
+		MoveOrder *struct {
+			ControlID string    `json:"control_id"`
+			Stream    uuid.UUID `json:"stream"`
+			Sequence  uint64    `json:"sequence"`
+		} `json:"move_order,omitempty"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 80*1024)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid control input")
 		return
+	}
+	input := body.AgentDesktopControlInput
+	order := body.MoveOrder
+	controlID := r.Header.Get("X-Mirror-Control-ID")
+	if order != nil {
+		if input.Action != protocol.AgentDesktopControlMove || order.Sequence == 0 || order.Stream == uuid.Nil ||
+			order.ControlID == "" || chi.URLParam(r, "sessionId") != "" || (controlID != "" && controlID != order.ControlID) {
+			writeError(w, http.StatusBadRequest, "invalid move order")
+			return
+		}
+		controlID = order.ControlID
 	}
 	if err := input.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid control input")
@@ -174,10 +193,29 @@ func (h *Handler) SendAgentDesktopControlInput(w http.ResponseWriter, r *http.Re
 		writeMirrorReason(w, http.StatusForbidden, "viewer_not_active")
 		return
 	}
-	lease, ok := h.mirrorControls.touch(uuidToString(rt.ID), requestUserID(r), chi.URLParam(r, "sessionId"), r.Header.Get("X-Mirror-Control-ID"), time.Now())
+	lease, ok := h.mirrorControls.touch(uuidToString(rt.ID), requestUserID(r), chi.URLParam(r, "sessionId"), controlID, time.Now())
 	if !ok {
 		writeMirrorReason(w, http.StatusConflict, "control_not_active")
 		return
+	}
+	if order != nil {
+		fresh, full := lease.moves.record(order.Stream, order.Sequence)
+		if full {
+			writeMirrorReason(w, http.StatusTooManyRequests, "control_unavailable")
+			return
+		}
+		if !fresh || !lease.moves.lockCurrent(order.Stream, order.Sequence) {
+			writeJSON(w, http.StatusOK, map[string]any{"clipboard": nil})
+			return
+		}
+		defer lease.moves.dispatch.Unlock()
+		if r.Context().Err() != nil {
+			return
+		}
+		if _, active := h.mirrorControls.touch(lease.RuntimeID, lease.UserID, "", lease.ID, time.Now()); !active {
+			writeMirrorReason(w, http.StatusConflict, "control_not_active")
+			return
+		}
 	}
 	result, err := h.DaemonHub.SendAgentDesktopControlInput(
 		r.Context(),
@@ -280,6 +318,7 @@ func (h *Handler) startAgentDesktopControl(
 func mirrorControlResponse(status mirrorControlStatus) mirrorControlStatusResponse {
 	response := mirrorControlStatusResponse{State: status.State}
 	if status.Lease != nil {
+		response.OrderedMoves = status.State == "controlling" && status.Lease.SessionID == ""
 		response.ControlID = status.Lease.ID
 		response.ControllerID = status.Lease.UserID
 		response.LeaseExpiresAt = status.Lease.LastActive.Add(mirrorControlIdleTimeout).UTC().Format(time.RFC3339)

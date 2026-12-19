@@ -163,6 +163,7 @@ export function createVscreenApi(
       input: AgentDesktopControlInput,
       viewerId?: string,
       signal?: AbortSignal,
+      order?: { controlId: string; stream: string; sequence: number },
     ) {
       const raw = await request("/agent-desktop/control/input", {
         headers: input.upload && viewerId ? { "X-Mirror-Viewer": viewerId } : undefined,
@@ -174,6 +175,7 @@ export function createVscreenApi(
             source_id: input.source.sourceId,
           },
           action: input.action,
+          move_order: order && { control_id: order.controlId, stream: order.stream, sequence: order.sequence },
           upload: input.upload,
           x: input.x,
           y: input.y,

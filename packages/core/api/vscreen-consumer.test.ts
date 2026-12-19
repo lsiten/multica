@@ -177,6 +177,24 @@ describe("Vscreen viewer consumer boundary", () => {
       transport: "video",
     });
   });
+  it("opts into ordered moves only with a valid capability and binds each sample to its lease", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ state: "controlling", control_id: "lease", ordered_moves: "true" }))
+      .mockResolvedValueOnce(Response.json({ state: "controlling", control_id: "lease", ordered_moves: true }))
+      .mockResolvedValueOnce(Response.json({ clipboard: null }));
+    vi.stubGlobal("fetch", fetch);
+    const control = new ApiClient(scope.backendIdentity).vscreen(scope);
+    expect((await control.getAgentDesktopControl()).orderedMoves).toBeUndefined();
+    expect((await control.getAgentDesktopControl()).orderedMoves).toBe(true);
+    const stream = "d873c084-9067-4cd8-91e8-56c1f917b151";
+    await control.sendAgentDesktopControlInput({
+      source: { kind: "physical", sourceId: "display:1" }, action: "move", x: 0.3, y: 0.4,
+    }, undefined, undefined, { controlId: "lease", sequence: 7, stream });
+    const init = fetch.mock.calls[2]?.[1];
+    expect(new Headers(init?.headers).has("X-Mirror-Control-ID")).toBe(false);
+    expect(JSON.parse(String(init?.body))).toMatchObject({ move_order: { control_id: "lease", sequence: 7, stream } });
+  });
+
   it("parses control approval and sends normalized pointer input", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify({
