@@ -1504,10 +1504,10 @@ jobs:
     outputs:
       accepted_sha: ${{ steps.acceptance.outputs.accepted_sha }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6.1.0
         with:
           ref: ${{ github.sha }}
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
       - name: Require complete acceptance of the release commit
