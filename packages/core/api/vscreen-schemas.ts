@@ -150,6 +150,7 @@ export const AgentDesktopReadinessSchema = z
       screen_recording: agentDesktopPermissionSchema,
       automation: agentDesktopPermissionSchema,
     }),
+    file_upload: z.boolean().optional().catch(undefined),
     surface_count: z.number().int().min(0).max(256),
     ready: z.boolean(),
     reason: z.string().min(1).max(80).optional(),
@@ -170,6 +171,7 @@ export const AgentDesktopReadinessSchema = z
       screenRecording: readiness.permissions.screen_recording,
       automation: readiness.permissions.automation,
     },
+    fileUpload: readiness.file_upload,
     surfaceCount: readiness.surface_count,
     ready: readiness.ready,
     reason: readiness.reason,
@@ -212,8 +214,8 @@ export const AgentDesktopControlStatusSchema = z
   }));
 
 export const AgentDesktopControlInputResultSchema = z
-  .object({ clipboard: z.string().max(65536).nullable().optional().default(null) })
-  .transform((wire) => ({ clipboard: wire.clipboard }));
+  .object({ text_target: z.boolean().optional().catch(undefined), clipboard: z.string().max(65536).nullable().optional().default(null) })
+  .transform((wire) => ({ clipboard: wire.clipboard, ...(wire.text_target === true && { textTarget: true }) }));
 
 export const VscreenVideoQualitySchema = z
   .object({

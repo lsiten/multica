@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
@@ -181,5 +182,17 @@ func (h *Handler) revokeViewerGrant(record mirror.ViewerGrantRecord) {
 }
 
 func (h *Handler) sendViewerRevoke(record mirror.ViewerGrantRecord) {
+	if record.TaskID != "" && record.Grant.SessionID != "" && h.mirrorControls != nil {
+		grant := record.Grant
+		h.mirrorControls.cancelRequest(grant.RuntimeID, grant.UserID, grant.SessionID)
+		if lease := h.mirrorControls.end(grant.RuntimeID, grant.UserID, grant.SessionID); lease != nil {
+			// Do not block the viewer sweep on an offline daemon. Only the revoked lease may be stopped.
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				_, _ = h.DaemonHub.StopAgentDesktopControl(ctx, lease.WorkspaceID, lease.RuntimeID, lease.DaemonID, lease.ID)
+			}()
+		}
+	}
 	h.DaemonHub.SendViewerRevoke(record.DaemonID, protocol.MirrorViewerRevokePayload{WorkspaceID: record.Grant.WorkspaceID, RuntimeID: record.Grant.RuntimeID, DaemonGeneration: record.DaemonGeneration, SessionID: record.Grant.SessionID, ViewerID: record.Grant.ViewerID, GrantID: record.Grant.GrantID})
 }

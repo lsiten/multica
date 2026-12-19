@@ -5,11 +5,12 @@ import { useQueries, useQuery, type QueryFunctionContext } from "@tanstack/react
 import { ApiError, api } from "@multica/core/api";
 import { useTaskMessages } from "@multica/core/chat/queries";
 import { useAuthStore } from "@multica/core/auth";
-import type { MirrorSourceBinding } from "@multica/core/types";
+import type { MirrorVideoProfile } from "@multica/core/types";
 import { desktopPreviewStep, readTaskPreviewStatus, type TaskOperationPreview } from "@multica/core/types/task-operation-preview";
 import { Button } from "@multica/ui/components/ui/button";
 import { Maximize2, Minimize2, X } from "@multica/ui/icons";
 import { useT } from "../../../i18n";
+import { TaskMirrorDeck } from "./task-mirror-deck";
 import { MirrorVideo } from "./mirror-video";
 import { useVideoSession } from "./use-video-session";
 
@@ -94,7 +95,8 @@ function TaskPreview({ accountId, preview, candidates, choice, choose, close }: 
   const step = waiting ? "waiting_for_device" : preview.value.kind === "desktop" ? desktopPreviewStep(transcript.data) ?? "desktop" : preview.value.kind;
   const runningStep = preview.value.kind === "web" || preview.value.kind === "device" ? preview.value.step : undefined;
   const stepKind = runningStep?.kind;
-  return <aside aria-label={label} className={`fixed bottom-20 right-4 z-40 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg md:bottom-12 ${expanded ? "w-[min(calc(100vw-2rem),48rem)]" : "w-[min(calc(100vw-2rem),22rem)]"}`}>
+  const full = expanded && preview.value.kind === "desktop";
+  return <aside aria-label={label} className={full ? "fixed inset-0 z-50 flex h-dvh flex-col bg-background" : `fixed bottom-20 right-4 z-40 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg md:bottom-12 ${expanded ? "w-[min(calc(100vw-2rem),48rem)]" : "w-[min(calc(100vw-2rem),22rem)]"}`}>
     <header className="flex min-w-0 items-center gap-1 border-b px-2 py-1">
       {candidates.length > 1 ? <select aria-label={t(($) => $.task_preview.source)} value={choice === id ? id : ""} className="min-w-0 flex-1 truncate bg-transparent text-caption" onChange={(event) => choose(event.currentTarget.value || null)}>
         <option value="">{t(($) => $.task_preview.follow)} · {label}</option>
@@ -105,9 +107,9 @@ function TaskPreview({ accountId, preview, candidates, choice, choose, close }: 
       </Button>
       <Button variant="ghost" size="icon-sm" aria-label={t(($) => $.task_preview.close)} onClick={close}><X aria-hidden /></Button>
     </header>
-    {!waiting && <div className="relative flex aspect-video max-h-[65dvh] items-center justify-center bg-muted">
+    {!waiting && <div className={full ? "relative flex min-h-0 flex-1 bg-black" : "relative flex aspect-video max-h-[65dvh] items-center justify-center bg-muted"}>
       {preview.value.kind === "desktop"
-        ? <DesktopPreview accountId={accountId} taskId={id} binding={preview.value.source} label={label} />
+        ? <DesktopPreview key={id} accountId={accountId} taskId={id} preview={preview.value} full={full} exit={() => setExpanded(false)} label={label} />
         : <SandboxPreview accountId={accountId} preview={preview} label={label} />}
     </div>}
     <p role={waiting ? "status" : undefined} className="truncate border-t px-2 py-1 text-caption text-muted-foreground">
@@ -118,11 +120,18 @@ function TaskPreview({ accountId, preview, candidates, choice, choose, close }: 
   </aside>;
 }
 
-function DesktopPreview({ accountId, taskId, binding, label }: {
-  readonly accountId: string; readonly taskId: string; readonly binding: MirrorSourceBinding; readonly label: string;
+function DesktopPreview({ accountId, taskId, preview, full, exit, label }: {
+  full: boolean; exit: () => void;
+  readonly accountId: string; readonly taskId: string; readonly preview: Extract<TaskOperationPreview, {kind: "desktop"}>; readonly label: string;
 }) {
   const { t } = useT("runtimes");
-  const video = useVideoSession({ ...binding.resource, accountId }, binding, 0, "saver", true, taskId);
+  const [profile, changeProfile] = useState<MirrorVideoProfile>("saver");
+  const binding = preview.source;
+  const video = useVideoSession({ ...binding.resource, accountId }, binding, 0, profile, true, taskId);
+  if (full && video.sessionId && video.stream && video.state === "streaming") {
+    return <TaskMirrorDeck key={video.sessionId + ":" + video.metadata?.geometryRevision} sessionId={video.sessionId}
+      accountId={accountId} preview={preview} video={video} label={label} exit={exit} profile={profile} changeProfile={changeProfile} />;
+  }
   return <>
     {video.stream && video.state !== "failed" && <MirrorVideo stream={video.stream} label={label} onFrame={video.onFrame} ready={video.state === "streaming"} />}
     {video.state !== "streaming" && <span role="status" className="absolute max-w-[90%] rounded-md bg-popover px-2 py-1 text-caption">

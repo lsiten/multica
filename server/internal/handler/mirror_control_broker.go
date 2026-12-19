@@ -15,6 +15,7 @@ const (
 
 type mirrorControlLease struct {
 	ID          string
+	SessionID   string
 	WorkspaceID string
 	RuntimeID   string
 	DaemonID    string
@@ -25,6 +26,7 @@ type mirrorControlLease struct {
 
 type mirrorControlRequest struct {
 	ID          string
+	SessionID   string
 	WorkspaceID string
 	RuntimeID   string
 	UserID      string
@@ -51,7 +53,7 @@ func newMirrorControlBroker() *mirrorControlBroker {
 	}
 }
 
-func (b *mirrorControlBroker) status(runtimeID, userID string, canApprove bool, now time.Time) mirrorControlStatus {
+func (b *mirrorControlBroker) status(runtimeID, userID, sessionID string, canApprove bool, now time.Time) mirrorControlStatus {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	lease := b.active[runtimeID]
@@ -62,7 +64,7 @@ func (b *mirrorControlBroker) status(runtimeID, userID string, canApprove bool, 
 	}
 	if lease != nil {
 		state := "other_controller"
-		if lease.UserID == userID {
+		if lease.UserID == userID && lease.SessionID == sessionID {
 			state = "controlling"
 		}
 		copy := *lease
@@ -73,7 +75,7 @@ func (b *mirrorControlBroker) status(runtimeID, userID string, canApprove bool, 
 		return mirrorControlStatus{State: "view_only"}
 	}
 	copy := *request
-	if request.UserID == userID {
+	if request.UserID == userID && request.SessionID == sessionID {
 		return mirrorControlStatus{State: "waiting_for_approval", Request: &copy}
 	}
 	if canApprove {
@@ -83,7 +85,7 @@ func (b *mirrorControlBroker) status(runtimeID, userID string, canApprove bool, 
 }
 
 func (b *mirrorControlBroker) request(
-	runtimeID, workspaceID, userID string,
+	runtimeID, workspaceID, userID, sessionID string,
 	now time.Time,
 ) mirrorControlStatus {
 	b.mu.Lock()
@@ -92,7 +94,7 @@ func (b *mirrorControlBroker) request(
 	if lease != nil && !mirrorControlExpired(lease, now) {
 		copy := *lease
 		state := "other_controller"
-		if lease.UserID == userID {
+		if lease.UserID == userID && lease.SessionID == sessionID {
 			state = "controlling"
 		}
 		return mirrorControlStatus{State: state, Lease: &copy}
@@ -102,13 +104,14 @@ func (b *mirrorControlBroker) request(
 		if request.RuntimeID == runtimeID && !requestExpired(request, now) {
 			copy := *request
 			state := "other_controller"
-			if request.UserID == userID {
+			if request.UserID == userID && request.SessionID == sessionID {
 				state = "waiting_for_approval"
 			}
 			return mirrorControlStatus{State: state, Request: &copy}
 		}
 	}
 	request := &mirrorControlRequest{
+		SessionID:   sessionID,
 		ID:          "mcr-" + uuid.NewString(),
 		WorkspaceID: workspaceID,
 		RuntimeID:   runtimeID,
@@ -145,12 +148,21 @@ func (b *mirrorControlBroker) activate(
 ) (*mirrorControlLease, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if request.ID != "" {
+		pending := b.requests[request.ID]
+		if pending == nil || *pending != *request || requestExpired(pending, now) {
+			return nil, false
+		}
+	} else if b.requestForRuntime(request.RuntimeID, now) != nil {
+		return nil, false
+	}
 	if b.active[request.RuntimeID] != nil {
 		return nil, false
 	}
 	delete(b.requests, request.ID)
 	lease := &mirrorControlLease{
 		ID:          controlID,
+		SessionID:   request.SessionID,
 		WorkspaceID: request.WorkspaceID,
 		RuntimeID:   request.RuntimeID,
 		DaemonID:    daemonID,
@@ -164,11 +176,11 @@ func (b *mirrorControlBroker) activate(
 }
 
 func (b *mirrorControlBroker) activateDirect(
-	workspaceID, runtimeID, daemonID, userID, controlID string,
+	workspaceID, runtimeID, daemonID, userID, controlID, sessionID string,
 	now time.Time,
 ) (*mirrorControlLease, bool) {
 	return b.activate(&mirrorControlRequest{
-		ID:          "direct-" + controlID,
+		SessionID:   sessionID,
 		WorkspaceID: workspaceID,
 		RuntimeID:   runtimeID,
 		UserID:      userID,
@@ -187,11 +199,11 @@ func (b *mirrorControlBroker) deny(runtimeID, requestID string) bool {
 	return true
 }
 
-func (b *mirrorControlBroker) cancelRequest(runtimeID, userID string) bool {
+func (b *mirrorControlBroker) cancelRequest(runtimeID, userID, sessionID string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for id, request := range b.requests {
-		if request.RuntimeID == runtimeID && request.UserID == userID {
+		if request.RuntimeID == runtimeID && request.UserID == userID && request.SessionID == sessionID {
 			delete(b.requests, id)
 			return true
 		}
@@ -199,11 +211,14 @@ func (b *mirrorControlBroker) cancelRequest(runtimeID, userID string) bool {
 	return false
 }
 
-func (b *mirrorControlBroker) touch(runtimeID, userID string, now time.Time) (*mirrorControlLease, bool) {
+func (b *mirrorControlBroker) touch(runtimeID, userID, sessionID, controlID string, now time.Time) (*mirrorControlLease, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	lease := b.active[runtimeID]
-	if lease == nil || lease.UserID != userID || mirrorControlExpired(lease, now) {
+	if lease == nil || lease.UserID != userID || lease.SessionID != sessionID || (sessionID != "" && lease.ID != controlID) {
+		return nil, false
+	}
+	if mirrorControlExpired(lease, now) {
 		delete(b.active, runtimeID)
 		return nil, false
 	}
@@ -212,11 +227,11 @@ func (b *mirrorControlBroker) touch(runtimeID, userID string, now time.Time) (*m
 	return &copy, true
 }
 
-func (b *mirrorControlBroker) end(runtimeID, userID string) *mirrorControlLease {
+func (b *mirrorControlBroker) end(runtimeID, userID, sessionID string) *mirrorControlLease {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	lease := b.active[runtimeID]
-	if lease == nil || (userID != "" && lease.UserID != userID) {
+	if lease == nil || (userID != "" && (lease.UserID != userID || lease.SessionID != sessionID)) {
 		return nil
 	}
 	delete(b.active, runtimeID)

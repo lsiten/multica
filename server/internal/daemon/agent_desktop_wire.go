@@ -12,6 +12,7 @@ func (d *Daemon) handleAgentDesktopReadinessQuery(ctx context.Context, query pro
 		return
 	}
 	readiness, _ := agentdesktop.Inspect(ctx)
+	readiness.FileUpload = readiness.Ready
 	result := protocol.AgentDesktopReadinessResult{
 		RuntimeEnvelope: query.RuntimeEnvelope,
 		Readiness:       readiness,

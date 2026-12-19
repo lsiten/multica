@@ -395,6 +395,42 @@ describe("MirrorSurface canvas-first viewing", () => {
     }
   });
 
+  it("opens live input from the keyboard button and commits IME text without forwarding candidates", async () => {
+    videoFixture.stream = {} as MediaStream;
+    mirrorControl.status = { state: "controlling" };
+    mirrorControl.send.mockResolvedValue({ clipboard: null });
+    renderSurface();
+    await screen.findByLabelText("Live screen from Fixture runtime");
+    fireEvent.click(screen.getByRole("button", {name: "Keyboard"}));
+    const field = screen.getByRole("textbox", { name: "Input method" });
+    expect(field).toHaveClass("opacity-0");
+    expect(document.activeElement).toBe(field);
+    fireEvent.compositionStart(field);
+    fireEvent.input(field, { target: { value: "shuru" }, isComposing: true });
+    fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+    expect(mirrorControl.send).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(field, { data: "输入" });
+    fireEvent.input(field, { target: { value: "输入" } });
+    expect(mirrorControl.send).toHaveBeenCalledExactlyOnceWith({ source: source.source, action: "text", text: "输入" });
+    fireEvent.keyDown(field, { key: "Backspace" });
+    expect(mirrorControl.send).toHaveBeenLastCalledWith({source:source.source,action:"press",key:"delete"});
+  });
+
+  it("sends an explicit computer keyboard shortcut from the desktop panel", async () => {
+    videoFixture.stream = {} as MediaStream;
+    mirrorControl.status = { state: "controlling" };
+    renderSurface();
+    await screen.findByLabelText("Live screen from Fixture runtime");
+    fireEvent.click(await screen.findByRole("button", { name: "Keyboard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Computer keyboard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Combo" }));
+    fireEvent.click(screen.getByRole("button", { name: "⌘" }));
+    fireEvent.click(screen.getByRole("button", { name: "C" }));
+    expect(mirrorControl.send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "⌘ C" }));
+    expect(mirrorControl.send).toHaveBeenCalledExactlyOnceWith({ source: source.source, action: "press", key: "cmd+c" });
+  });
+
   it("releases human control when Escape is pressed", async () => {
     mirrorControl.status = {
       state: "controlling",

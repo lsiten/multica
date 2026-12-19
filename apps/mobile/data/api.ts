@@ -14,9 +14,9 @@ import {
 import { z, type ZodType } from "zod";
 import { taskOperationPreviewSchema, type TaskOperationPreview } from "@multica/core/types/task-operation-preview";
 import { parseE2EReport, parseE2EReportSummaries } from "@multica/core/types/e2e-report";
-import { parseMirrorViewerGrant, parseVscreenMirrorPlaybackStatus, parseVscreenMirrorSession } from "@multica/core/api/vscreen-mirror";
+import { AgentDesktopReadinessSchema, AgentDesktopControlInputResultSchema, AgentDesktopControlStatusSchema, parseMirrorViewerGrant, parseVscreenMirrorPlaybackStatus, parseVscreenMirrorSession } from "@multica/core/api/vscreen-mirror";
 import type { TaskMirrorPlaybackStatus } from "./task-mirror-liveness";
-import type { VscreenMirrorRequest, VscreenScope, VscreenViewerSession } from "@multica/core/types/vscreen";
+import type { AgentDesktopReadiness, AgentDesktopControlInput, AgentDesktopControlStatus, VscreenMirrorRequest, VscreenScope, VscreenViewerSession } from "@multica/core/types/vscreen";
 import {
   parsePagedReviewResponse,
   type PagedReviewResponse,
@@ -1228,6 +1228,28 @@ class ApiClient {
     );
   }
 
+  taskDesktopControl(scope: VscreenScope, sessionId: string) {
+    const path = "/api/runtimes/" + encodeURIComponent(scope.runtimeId) + "/mirror/sessions/" + encodeURIComponent(sessionId) + "/control";
+    const headers = { "X-Workspace-ID": scope.workspaceId, "X-Workspace-Slug": "" };
+    const options = { passiveAuth: true, redactPayload: true };
+    return {
+      readiness: (signal: AbortSignal) => this.fetchValidated<AgentDesktopReadiness | null>(
+        "/api/runtimes/" + encodeURIComponent(scope.runtimeId) + "/agent-desktop/readiness",
+        AgentDesktopReadinessSchema, null, { ...options, headers, signal }),
+      status: (signal: AbortSignal) => this.fetchValidated<AgentDesktopControlStatus | null>(
+        path, AgentDesktopControlStatusSchema, null, { ...options, headers, signal }),
+      request: () => this.fetchValidatedWith<AgentDesktopControlStatus | null>(
+        path + "/request", AgentDesktopControlStatusSchema, null, { method: "POST", headers }, options),
+      stop: () => this.fetch<void>(path, { method: "DELETE", headers, passiveAuth: true }),
+      send: (controlId: string, input: AgentDesktopControlInput, signal: AbortSignal) =>
+        this.fetchValidatedWith<{ clipboard: string | null; textTarget?: boolean } | null>(
+          path + "/input", AgentDesktopControlInputResultSchema, null, {
+            method: "POST", headers: { ...headers, "X-Mirror-Control-ID": controlId },
+            body: JSON.stringify({ ...input, source: { kind: input.source.kind, source_id: input.source.sourceId } }),
+          }, { ...options, signal }),
+    };
+  }
+
   taskPreviewMirror(scope: VscreenScope) {
     const root = `/api/runtimes/${encodeURIComponent(scope.runtimeId)}/mirror/sessions`;
     const headers = { "X-Workspace-ID": scope.workspaceId, "X-Workspace-Slug": "" };
@@ -1237,7 +1259,7 @@ class ApiClient {
       open: async (input: VscreenMirrorRequest & { readonly taskId: string }, signal: AbortSignal) => {
         const raw = await request("", "POST", signal, JSON.stringify({
           task_id: input.taskId, viewer_id: input.viewerId, offer: input.offer,
-          protocol_version: 2, transport: "video", source_generation: input.binding.generation, video_profile: "saver",
+          protocol_version: 2, transport: "video", source_generation: input.binding.generation, video_profile: input.videoProfile ?? "saver",
           source: { kind: input.binding.source.kind, source_id: input.binding.source.sourceId },
         }));
         if (!z.object({ task_id: z.literal(input.taskId) }).safeParse(raw).success) return null;
@@ -1556,7 +1578,7 @@ class ApiClient {
   async sendChatMessage(
     sessionId: string,
     content: string,
-    opts?: { attachmentIds?: string[]; queue?: boolean },
+    opts?: { attachmentIds?: string[]; queue?: boolean; desktop?: { binding: import("@multica/core/types/vscreen").MirrorSourceBinding; submissionId: string; signal: AbortSignal } },
   ): Promise<SendChatMessageResponse> {
     // Strict parse — we need task_id + created_at to anchor the optimistic
     // StatusPill. Fallback would silently break the elapsed-time timer.
@@ -1578,11 +1600,20 @@ class ApiClient {
     if (opts?.attachmentIds && opts.attachmentIds.length > 0) {
       body.attachment_ids = opts.attachmentIds;
     }
+    const source = opts?.desktop?.binding;
+    const mirror = source && {
+      resource: { backend_identity: source.resource.backendIdentity, workspace_id: source.resource.workspaceId,
+        runtime_id: source.resource.runtimeId, uid: source.resource.uid, display_id: source.resource.displayId ?? 0 },
+      source: { kind: source.source.kind, source_id: source.source.sourceId },
+      generation: source.generation, native_epoch: source.nativeEpoch, primary: source.primary,
+    };
     const raw = await this.fetch<unknown>(
       `/api/chat/sessions/${sessionId}/messages`,
       {
         method: "POST",
-        body: JSON.stringify(body),
+        signal: opts?.desktop?.signal,
+        headers: source ? { "X-Workspace-ID": source.resource.workspaceId, "X-Workspace-Slug": "" } : undefined,
+        body: JSON.stringify({ ...body, mirror_source: mirror, submission_id: opts?.desktop?.submissionId }),
       },
     );
     const parsed = SendChatMessageResponseSchema.safeParse(raw);
@@ -1730,7 +1761,7 @@ class ApiClient {
    */
   async uploadFile(
     asset: FileAsset,
-    opts?: { issueId?: string; commentId?: string },
+    opts?: { issueId?: string; commentId?: string; signal?: AbortSignal; workspaceId?: string },
   ): Promise<Attachment> {
     const rid = createRequestId();
     const start = Date.now();
@@ -1763,12 +1794,17 @@ class ApiClient {
     if (opts?.issueId) formData.append("issue_id", opts.issueId);
     if (opts?.commentId) formData.append("comment_id", opts.commentId);
 
-    console.log(`[api] → POST ${path}`, { rid, filename: asset.name });
+    if (opts?.workspaceId) {
+      headers["X-Workspace-ID"] = opts.workspaceId;
+      delete headers["X-Workspace-Slug"];
+    }
+    console.log(`[api] → POST ${path}`, { rid });
 
     const res = await fetch(`${API_URL}${path}`, {
       method: "POST",
       headers,
       body: formData,
+      signal: opts?.signal,
     });
     const duration = Date.now() - start;
 

@@ -1,0 +1,81 @@
+"use client";
+
+import { useLayoutEffect, useRef, type ComponentProps, type PointerEvent } from "react";
+import { DesktopGestures, remotePoint, type Point } from "@multica/core/runtimes/desktop-gestures";
+
+type Ops = ConstructorParameters<typeof DesktopGestures>[0];
+
+export function DeckTouch({ ops, screen, enabled, task, ...props }: ComponentProps<"div"> & {
+  ops: Ops; task?: boolean; screen?: boolean; enabled: boolean;
+}) {
+  const callbacks = useRef(ops);
+  const mouse = useRef<Point | null>(null);
+  const instance = useRef<DesktopGestures | null>(null);
+  const points = useRef(new Map<number, { x: number; y: number }>());
+  useLayoutEffect(() => { callbacks.current = ops; });
+  useLayoutEffect(() => {
+    const gestures = new DesktopGestures({
+      get frame() { return callbacks.current.frame; },
+      get mode() { return callbacks.current.mode; },
+      get mac() { return callbacks.current.mac; },
+      get assist() { return callbacks.current.assist; },
+      get screen() { return callbacks.current.screen; },
+      get threeDrag() { return callbacks.current.threeDrag; },
+      get locked() { return callbacks.current.locked; },
+      unlock: () => callbacks.current.unlock?.(),
+      zoomed: () => callbacks.current.zoomed?.(),
+      consumed: () => callbacks.current.consumed?.(),
+      haptic: () => {},
+      move: point => callbacks.current.move(point),
+      send: input => callbacks.current.send(input),
+      pointer: () => callbacks.current.pointer(),
+      navigate: (a,b,factor) => callbacks.current.navigate(a,b,factor),
+      resetZoom: point => callbacks.current.resetZoom(point),
+    });
+    instance.current = gestures;
+    const tracked = points.current;
+    const clear = () => { gestures.cancel(); tracked.clear(); mouse.current = null; };
+    window.addEventListener("blur", clear);
+    window.addEventListener("resize", clear);
+    return () => {
+      window.removeEventListener("blur", clear);
+      window.removeEventListener("resize", clear);
+      clear();
+    };
+  }, [enabled, ops.mode, ops.mac]);
+  const handle = (event: PointerEvent<HTMLDivElement>, phase: "start" | "move" | "end" | "cancel") => {
+    if (!enabled || (event.target instanceof Element && event.target.closest("button,input,textarea,select,form,a")) || (screen && (event.pointerType === "mouse" || !(event.target instanceof HTMLVideoElement)) && !points.current.has(event.pointerId))) return;
+    if (task && event.pointerType === "mouse" && ops.mode !== "view") {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const point = remotePoint(ops.frame,{x:event.clientX-rect.left, y:event.clientY-rect.top});
+      if (phase === "start") {
+        mouse.current = point;
+        if (point && event.target instanceof HTMLVideoElement) event.target.focus({ preventScroll: true });
+        if (point) event.currentTarget.setPointerCapture?.(event.pointerId);
+      } else if (phase === "end" && point && mouse.current) {
+        const start = mouse.current;
+        mouse.current = null;
+        if (Math.hypot((start.x-point.x)*ops.frame.width,(start.y-point.y)*ops.frame.height) > 5)
+          ops.send({action:"drag",...start,x2:point.x,y2:point.y});
+        else ops.send({action:event.button === 2 ? "right_click" : "click", ...point});
+      } else if (phase !== "move") mouse.current = null;
+      return;
+    }
+    const map = points.current;
+    if (phase !== "start" && !map.has(event.pointerId)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (phase === "start") event.currentTarget.setPointerCapture?.(event.pointerId);
+    if (phase === "start" || phase === "move") {
+      map.set(event.pointerId, { x: event.clientX - rect.left, y: event.clientY - rect.top });
+      instance.current?.[phase]([...map.values()], Date.now());
+    } else {
+      map.delete(event.pointerId);
+      if (phase === "cancel") { instance.current?.cancel(); map.clear(); }
+      else if (!map.size) instance.current?.end(Date.now());
+    }
+  };
+  return <div {...props} onPointerDownCapture={e => handle(e,"start")} onPointerMoveCapture={e => handle(e,"move")}
+    onPointerUpCapture={e => handle(e,"end")} onPointerCancelCapture={e => handle(e,"cancel")} />;
+}

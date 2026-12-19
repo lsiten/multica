@@ -4,6 +4,8 @@ import { useT } from "@/lib/i18n";
 
 export type TaskDesktopStreamProps = {
   readonly binding: MirrorSourceBinding;
+  readonly disconnect?: () => void;
+  readonly chatId?: string; readonly agentName?: string; readonly runtimeName?: string;
   readonly taskId: string;
   readonly accountId: string;
   readonly label: string;

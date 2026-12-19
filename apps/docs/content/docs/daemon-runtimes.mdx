@@ -322,6 +322,12 @@ Multica no longer creates virtual displays for agent work. Desktop actions run o
 
 Screen Recording is required to view a physical or system display. Accessibility is required by `agent-desktop` to inspect and operate accessible applications. The daemon checks both without opening permission prompts or resetting system settings. Missing permissions, an offline runtime, or an unavailable display are reported in the viewer and do not enable any control path.
 
+On mobile, open the desktop from a running task preview. Pinch to zoom while viewing. Select **Request control** and wait for approval. On the trackpad, tap to click, tap with two fingers to right-click, or slide two fingers to scroll. In direct touch mode, press and hold before moving, then release to submit the drag. Click a text field on the remote Mac and type directly. If the device cannot detect the field or the browser keeps the keyboard closed, tap **Keyboard**. Only committed text is forwarded, with no separate message box or Send step. Pinch or use Ctrl/⌘ and the wheel to zoom around the pointer. **Stop control** keeps the preview open. After a disconnect, request control again.
+
+In **More**, choose Fit, Fill or 100%, check the link statistics and customize shortcuts. Changing quality reconnects in view-only mode. On Mac, drag with three fingers or swipe with four. **Gestures** maps a single swipe to window and desktop shortcuts. System settings determine which shortcuts work. With control and a compatible runtime, confirm a photo or file up to 100 MB to save it in a new folder under `~/Downloads` on the host. In a linked conversation, **Agent** sends a message to that agent. On iOS you can select and preview part of the video before attaching it. Sending a message does not approve a pending request.
+
+On the web, expand the live task preview to use the same layout. In portrait, the shortcuts and trackpad sit below the video. In landscape, shortcuts are on the left and tools on the right. You can also use a physical mouse and keyboard.
+
 Desktop and CLI releases install `agent-desktop` v1.3.1 under `~/.multica/tools/agent-desktop/1.3.1/`. Managed installations include `VERSION`, `SHA256SUMS`, the Apache-2.0 license, and the platform helper. Each start verifies the exact version and checksums; Multica does not resolve an arbitrary `PATH` installation.
 
 ### Source compatibility

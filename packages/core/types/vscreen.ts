@@ -89,10 +89,13 @@ export type AgentDesktopControlAction =
   | "scroll"
   | "press"
   | "text"
+  | "upload"
+  | "cancel_upload"
   | "clipboard_get"
   | "clipboard_set";
 
 export interface AgentDesktopControlInput {
+  readonly upload?: { id: string; name: string; size: number; offset: number; data?: string };
   readonly source: MirrorSource;
   readonly action: AgentDesktopControlAction;
   readonly x?: number;
@@ -107,6 +110,7 @@ export interface AgentDesktopControlInput {
 }
 
 export interface AgentDesktopReadiness {
+  readonly fileUpload?: boolean;
   readonly platform: string;
   readonly version: string;
   readonly permissions: {

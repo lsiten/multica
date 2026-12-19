@@ -69,6 +69,7 @@ export function createVscreenApi(
         ? AbortSignal.any([init.signal, AbortSignal.timeout(15_000)])
         : AbortSignal.timeout(15_000),
       headers: {
+        ...init.headers,
         "Content-Type": "application/json",
         "X-Workspace-ID": identity.workspaceId,
         "X-Workspace-Slug": "",
@@ -124,6 +125,19 @@ export function createVscreenApi(
         await request("/agent-desktop/permissions/guide", { method: "POST" }),
       );
     },
+    taskDesktopControl(sessionId: string) {
+      const path = `/mirror/sessions/${encodeURIComponent(sessionId)}/control`;
+      return {
+        status: async (signal: AbortSignal) => AgentDesktopControlStatusSchema.parse(await request(path, { signal })),
+        request: async () => AgentDesktopControlStatusSchema.parse(await request(path + "/request", { method: "POST" })),
+        stop: async () => { await request(path, { method: "DELETE", keepalive: true }); },
+        send: async (id: string, input: AgentDesktopControlInput, signal: AbortSignal) =>
+          AgentDesktopControlInputResultSchema.parse(await request(path + "/input", {
+            method: "POST", signal, headers: { "X-Mirror-Control-ID": id },
+            body: JSON.stringify({ ...input, source: { kind: input.source.kind, source_id: input.source.sourceId } }),
+          })),
+      };
+    },
     async getAgentDesktopControl(signal?: AbortSignal) {
       const raw = await request("/agent-desktop/control", { signal });
       return AgentDesktopControlStatusSchema.parse(raw);
@@ -145,8 +159,9 @@ export function createVscreenApi(
         { method: "POST" },
       );
     },
-    async sendAgentDesktopControlInput(input: AgentDesktopControlInput) {
+    async sendAgentDesktopControlInput(input: AgentDesktopControlInput, viewerId?: string) {
       const raw = await request("/agent-desktop/control/input", {
+        headers: input.upload && viewerId ? { "X-Mirror-Viewer": viewerId } : undefined,
         method: "POST",
         body: JSON.stringify({
           source: {
@@ -154,6 +169,7 @@ export function createVscreenApi(
             source_id: input.source.sourceId,
           },
           action: input.action,
+          upload: input.upload,
           x: input.x,
           y: input.y,
           x2: input.x2,

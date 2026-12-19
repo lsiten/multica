@@ -24,7 +24,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         : "Multica (Dev)",
     slug: "multica-mobile",
     version: "0.1.0",
-    orientation: "portrait",
+    orientation: "default",
     userInterfaceStyle: "automatic",
     scheme: "multica",
     // 1024x1024 full-bleed, no-alpha source that belongs to mobile alone. Do
@@ -38,8 +38,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         ...config.ios?.infoPlist,
         NSLocalNetworkUsageDescription: "Connect directly to Multica runtimes on your local network.",
       },
-      // Expo keeps the top-level portrait policy for iPhone while adding all
-      // iPad orientations required for multitasking when tablet support is on.
+      // The native desktop modal supports rotation. Phone navigation stays portrait.
       supportsTablet: true,
       // Pins DEVELOPMENT_TEAM on every prebuild. Leaving it unset is the normal
       // path — `expo run:ios` then resolves a signing identity from the Keychain
@@ -68,6 +67,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           : (process.env.EXPO_BUNDLE_IDENTIFIER_DEV ?? "ai.multica.mobile.dev"),
     },
     plugins: [
+      "./native/withDesktopFrame.cjs",
       "expo-router",
       "expo-image",
       "expo-localization",

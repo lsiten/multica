@@ -15,6 +15,9 @@ import (
 )
 
 type taskOperationPreview struct {
+	ChatSessionID    string                        `json:"chat_session_id,omitempty"`
+	AgentName        string                        `json:"agent_name,omitempty"`
+	RuntimeName      string                        `json:"runtime_name,omitempty"`
 	ID               string                        `json:"id"`
 	Kind             string                        `json:"kind"`
 	Source           *protocol.MirrorSourceBinding `json:"source,omitempty"`
@@ -61,7 +64,16 @@ func (h *Handler) GetTaskOperationPreview(w http.ResponseWriter, r *http.Request
 	var binding protocol.MirrorChatTaskContext
 	if json.Unmarshal(task.Context, &binding) == nil && binding.Validate() == nil &&
 		binding.Source.Resource.RuntimeID == uuidToString(runtime.ID) && binding.Source.Resource.WorkspaceID == uuidToString(workspace) {
-		writeJSON(w, http.StatusOK, taskOperationPreview{ID: uuidToString(task.ID), Kind: "desktop", Source: &binding.Source})
+		preview := taskOperationPreview{ID: uuidToString(task.ID), Kind: "desktop", Source: &binding.Source, RuntimeName: runtime.Name}
+		if task.ChatSessionID.Valid {
+			if session, err := h.Queries.GetChatSession(ctx, task.ChatSessionID); err == nil && uuidToString(session.CreatorID) == requestUserID(r) && session.WorkspaceID == workspace && session.AgentID == task.AgentID {
+				if agent, err := h.Queries.GetAgent(ctx, task.AgentID); err == nil && agent.RuntimeID == task.RuntimeID && !agent.ArchivedAt.Valid {
+					preview.ChatSessionID = uuidToString(session.ID)
+					preview.AgentName = agent.Name
+				}
+			}
+		}
+		writeJSON(w, http.StatusOK, preview)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

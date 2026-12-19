@@ -35,6 +35,7 @@ export function useVideoSession(
   taskId?: string,
 ) {
   const online = useSyncExternalStore(subscribeOnline, isOnline, serverOnline);
+  const [sessionId, setSessionId] = useState<string>();
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [statistics, setStatistics] = useState<MirrorVideoStats | null>(null);
   const [quality, setQuality] = useState<VscreenVideoQuality | null>(null);
@@ -87,6 +88,7 @@ export function useVideoSession(
             quality: (value) => {
               if (active) setQuality(value);
             },
+            session: (id) => { if (active) setSessionId(id); },
             stream: (value) => {
               if (active) setStream(value);
             },
@@ -199,6 +201,7 @@ export function useVideoSession(
   };
   const current = renderedIdentity.current === identity;
   return {
+    sessionId: current && status.state === "streaming" ? sessionId : undefined,
     stream: current ? stream : null,
     metadata: current ? metadata : null,
     quality: current ? quality : null,

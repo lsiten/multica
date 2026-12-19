@@ -17,7 +17,6 @@ import {
   PanelRight,
   PictureInPicture2,
   RefreshCw,
-  Send,
   Sparkles,
   Square,
   UserRound,
@@ -41,6 +40,7 @@ import { MirrorAgentOverlay, useMirrorAgentComposer } from "./mirror-agent-overl
 import { useMirrorQualityHandoff } from "./use-mirror-quality-handoff";
 import type { MirrorVideoState } from "./video-session";
 import type { MirrorVideoStats } from "./video-stats";
+import { MirrorDeck } from "./mirror-deck";
 import { MirrorVideo } from "./mirror-video";
 import { useMirrorPlatform } from "./mirror-platform";
 import { MirrorSourcePicker, mirrorSourceKey } from "./mirror-source-picker";
@@ -152,7 +152,6 @@ export function MirrorSurface({
   const [videoFocused, setVideoFocused] = useState(false);
   const [captureKeyboard, setCaptureKeyboard] = useState(false);
   const [pointerMode, setPointerMode] = useState<"absolute" | "relative">("absolute");
-  const [textInput, setTextInput] = useState("");
   const [clipboardText, setClipboardText] = useState("");
   const [clipboardStatus, setClipboardStatus] = useState<"idle" | "pushing" | "pulling" | "done" | "error">("idle");
   const [agentOverlayOpen, setAgentOverlayOpen] = useState(true);
@@ -188,7 +187,6 @@ export function MirrorSurface({
   const lastTouchScrollAt = useRef(0);
   const touchLongPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inspectorPanelId = useId();
-  const remoteTextId = useId();
   const selectedOnce = useRef(false);
   const catalog = useMemo(
     () => sources.isError ? [] : (sources.data?.sources ?? []),
@@ -280,11 +278,15 @@ export function MirrorSurface({
     try {
       if (document.fullscreenElement === surface) {
         await document.exitFullscreen();
+      } else if (fullscreen) {
+        setFullscreen(false);
       } else if (surface.requestFullscreen) {
         await surface.requestFullscreen();
+      } else {
+        setFullscreen(true);
       }
     } catch (error) {
-      if (error instanceof TypeError) setFullscreen(false);
+      if (error instanceof TypeError || error instanceof DOMException) setFullscreen(true);
       else throw error;
     }
   };
@@ -459,12 +461,15 @@ export function MirrorSurface({
     setGestureHintVisible(false);
     defaultStorage.setItem(gestureHintKey, "dismissed");
   };
+  const liveInput = useRef<(() => void) | null>(null);
+  const clickEpoch = useRef(0);
+  useEffect(() => () => { clickEpoch.current++; }, [binding, controlling]);
   const remoteSource = binding?.source;
   const sendRemoteInput = async (
     input: Omit<import("@multica/core/types").AgentDesktopControlInput, "source">,
   ) => {
     if (!remoteSource || !controlling) return null;
-    return control.send({ source: remoteSource, ...input });
+    return input.upload ? control.send({ source: remoteSource, ...input }, video.sessionId) : control.send({ source: remoteSource, ...input });
   };
   const clearTouchLongPress = () => {
     if (touchLongPressTimer.current) clearTimeout(touchLongPressTimer.current);
@@ -497,6 +502,7 @@ export function MirrorSurface({
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.focus();
+    if (event.pointerType === "mouse" && event.button === 0) setCaptureKeyboard(true);
     if (event.pointerType === "touch") {
       touches.current.set(event.pointerId, { x: point.x, y: point.y });
       if (touches.current.size >= 2) {
@@ -649,11 +655,16 @@ export function MirrorSurface({
         button: "left",
       });
     } else {
+      const epoch = ++clickEpoch.current;
+      const element = event.currentTarget;
       void sendRemoteInput({
         action: event.button === 2 ? "right_click" : "click",
         x: point.x,
         y: point.y,
         button: event.button === 2 ? "right" : "left",
+      }).then(result => {
+        if (epoch !== clickEpoch.current || document.activeElement !== element) return;
+        if (result?.textTarget) liveInput.current?.();
       });
     }
   };
@@ -697,12 +708,6 @@ export function MirrorSurface({
     event.preventDefault();
     event.stopPropagation();
     void sendRemoteInput({ action: "press", key: combo });
-  };
-  const sendRemoteText = async () => {
-    const text = textInput;
-    if (!text.trim() || !controlling) return;
-    const sent = await sendRemoteInput({ action: "text", text });
-    if (sent) setTextInput("");
   };
   const pushBrowserClipboard = async () => {
     if (!controlling) return;
@@ -1045,23 +1050,6 @@ export function MirrorSurface({
                 <span className="mt-1 block text-muted-foreground">{t(($) => $.vscreen.pointer_mode_hint)}</span>
               </label>
             </section>
-            <section className="space-y-2 rounded-md border p-2">
-              <label htmlFor={remoteTextId} className="font-medium">{t(($) => $.vscreen.text_input)}</label>
-              <textarea
-                id={remoteTextId}
-                value={textInput}
-                disabled={!controlling}
-                maxLength={10000}
-                rows={3}
-                onChange={(event) => setTextInput(event.target.value)}
-                className="w-full resize-y rounded-md border bg-background px-2 py-1.5"
-                placeholder={t(($) => $.vscreen.text_input_placeholder)}
-              />
-              <Button size="sm" variant="outline" disabled={!controlling || !textInput.trim()} onClick={() => void sendRemoteText()}>
-                <Send aria-hidden="true" />
-                {t(($) => $.vscreen.send_text)}
-              </Button>
-            </section>
             <section className="rounded-md border border-destructive/40 bg-destructive/5 p-2">
               <p className="font-medium">{t(($) => $.vscreen.emergency_stop)}</p>
               <p className="mt-1 text-muted-foreground">{t(($) => $.vscreen.emergency_stop_hint)}</p>
@@ -1143,7 +1131,7 @@ export function MirrorSurface({
     <section
       ref={surfaceRef}
       aria-label={t(($) => $.mirror.frame_label)}
-      className={`relative min-h-0 overflow-hidden bg-card ${fullscreen ? "block h-dvh w-dvw" : `h-full rounded-lg border ${compact ? "flex" : `grid ${inspectorOpen ? "lg:grid-cols-[minmax(0,1fr)_20rem]" : ""}`}`}`}
+      className={`relative min-h-0 overflow-hidden bg-card ${fullscreen ? "fixed inset-0 z-50 block h-dvh w-dvw" : `h-full rounded-lg border ${compact ? "flex" : `grid ${inspectorOpen ? "lg:grid-cols-[minmax(0,1fr)_20rem]" : ""}`}`}`}
       data-fullscreen={fullscreen ? "true" : "false"}
     >
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
@@ -1226,7 +1214,21 @@ export function MirrorSurface({
           </div>
         </div>
         {floatingError && <p className="px-3 py-2 text-caption text-destructive">{t(($) => $.vscreen.floating_failed)}</p>}
-        <div className="relative min-h-0 flex-1 overflow-hidden bg-black [container-type:size]">
+        <MirrorDeck inputHandle={liveInput} key={JSON.stringify([scope.accountId,scope.runtimeId,binding?.source,binding?.generation,binding?.nativeEpoch])} enabled={!!video.stream && !!binding && (!compact || fullscreen)}
+          account={scope.accountId} platform={readiness.data?.platform} target={label + " · " + sourceLabel}
+          controlling={controlling} send={sendRemoteInput} agent={agentComposer.target}
+          upload={!!readiness.data?.fileUpload && !!video.sessionId}
+          viewport={{ zoom, ...pan }} change={next => { setZoom(next.zoom); setPan({ x: next.x, y: next.y }); }}
+          ratio={quality ? quality.width / quality.height : source ? source.width / source.height : 16/9}
+          exit={() => { if (controlling) void control.stop(); if (fullscreen) void toggleFullscreen(); else resetView(); }}
+          options={<>
+            <Button variant="outline" onClick={() => { updateInspectorOpen(true); setInspectorTab("diagnostics"); }}>{t($ => $.vscreen.tab_diagnostics)}</Button>
+            <select className="rounded-lg border bg-background p-2" value={qualityMode} aria-label={t($ => $.vscreen.quality)}
+              onChange={event => updateQualityMode(event.target.value as MirrorQualityMode)}>
+              {(["auto", "smooth", "clear", "saver"] as const).map(value => <option key={value} value={value}>{t($ => $.vscreen[`quality_${value}`])}</option>)}
+            </select>
+          </>}>
+        <div className="relative h-full min-h-0 flex-1 overflow-hidden bg-black [container-type:size]">
           {video.stream && binding ? (
             <div
               className="absolute inset-0 flex touch-none items-center justify-center overflow-hidden"
@@ -1341,6 +1343,7 @@ export function MirrorSurface({
             {t(($) => $.vscreen.rotate_hint)}
           </div>}
         </div>
+        </MirrorDeck>
         <div className={`${fullscreen ? "hidden" : "flex"} shrink-0 flex-wrap items-center gap-2 border-t px-3 py-2 text-caption text-muted-foreground`}>
           <span className="flex items-center gap-1.5"><Wifi className="size-3.5" aria-hidden="true" />{networkHealth === "good" ? t(($) => $.vscreen.network_good) : networkHealth === "fair" ? t(($) => $.vscreen.network_fair) : networkHealth === "poor" ? t(($) => $.vscreen.network_poor) : t(($) => $.vscreen.measuring)}</span>
           {!compact && measuredStats && <span className="ml-auto tabular-nums">{quality.width} × {quality.height} · {measuredStats}</span>}

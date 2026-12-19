@@ -497,6 +497,7 @@ export class MirrorVideoSession {
         await this.closeRemote();
         return;
       }
+      this.options.callbacks.session?.(created.id);
       this.armGrant(created.viewerGrant.expiresAt);
       const answer = await waitForMirrorAnswer({
         api: this.options.api,

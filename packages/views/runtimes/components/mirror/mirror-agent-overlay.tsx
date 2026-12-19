@@ -39,7 +39,8 @@ export function useMirrorAgentComposer({
   const [instruction, setInstruction] = useState("");
   const [agentRuns, setAgentRuns] = useState<MirrorAgentRunRef[]>([]);
   const sendInstruction = useMutation({
-    mutationFn: async ({ agentId, message, display }: {
+    mutationFn: async ({ agentId, message, display, file, signal }: {
+      file?: File | null; signal?: AbortSignal;
       agentId: string;
       message: string;
       display: MirrorSourceDescriptor;
@@ -48,8 +49,10 @@ export function useMirrorAgentComposer({
         agent_id: agentId,
         title: `${display.name.trim() || sourceLabel} · ${runtimeLabel}`,
       }, { workspaceId: scope.workspaceId });
+      const attachment = file ? await getApi().uploadFile(file, { chatSessionId: session.id }, signal) : null;
+      signal?.throwIfAborted();
       const result = await getApi().sendChatMessage(
-        session.id, message, undefined, undefined, undefined, display,
+        session.id, message, attachment ? [attachment.id] : undefined, undefined, undefined, display,
       );
       return { sessionId: session.id, taskId: result.task_id, message };
     },
@@ -68,6 +71,12 @@ export function useMirrorAgentComposer({
   };
 
   return {
+    target: selectedAgent && binding ? {
+      name: eligibleAgents.find(agent => agent.id === selectedAgent)?.name ?? selectedAgent,
+      send: async (message: string, file: File | null, signal: AbortSignal) => {
+        await sendInstruction.mutateAsync({ agentId: selectedAgent, message, file, signal, display: binding });
+      },
+    } : undefined,
     agentsLoaded: agents.isSuccess,
     eligibleAgents,
     selectedAgent,

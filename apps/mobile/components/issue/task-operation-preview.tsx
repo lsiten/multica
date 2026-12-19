@@ -126,6 +126,7 @@ function MobilePreview({ accountId, workspaceId, candidate, next, onSwitch, onCl
     {candidate.preview.kind === "desktop"
       ? <>
           <TaskDesktopStream key={JSON.stringify([accountId, candidate.task.id, candidate.preview.source.generation])}
+            disconnect={onClose} chatId={candidate.preview.chat_session_id} agentName={candidate.preview.agent_name} runtimeName={candidate.preview.runtime_name}
             accountId={accountId} taskId={candidate.task.id} binding={candidate.preview.source} label={label} />
           <Text className="px-2 py-2 text-sm text-muted-foreground">{t(`task_preview.${desktopPreviewStep(transcript.data) ?? "desktop"}`)}</Text>
         </>

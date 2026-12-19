@@ -1,7 +1,7 @@
 import "../global.css";
 
 import { useEffect, useRef } from "react";
-import { AppState, type AppStateStatus } from "react-native";
+import { AppState, Platform, type AppStateStatus } from "react-native";
 import { Stack, ThemeProvider, router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -94,7 +94,7 @@ export default function RootLayout() {
                   <SessionActivityBoundary>
                     <LightboxProvider>
                       <StatusBar style={isDarkColorScheme ? "light" : "dark"} />
-                      <Stack screenOptions={{ headerShown: false }}>
+                      <Stack screenOptions={{ headerShown: false, orientation: Platform.OS === "ios" && Platform.isPad ? "all" : "portrait" }}>
                         <Stack.Screen name="index" />
                         <Stack.Screen name="(auth)" />
                         <Stack.Screen name="(app)" />

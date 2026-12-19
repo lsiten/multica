@@ -17,6 +17,8 @@ import {
 } from "./vscreen-schemas";
 import { matchesVscreenScope } from "./vscreen-state";
 
+export { AgentDesktopReadinessSchema, AgentDesktopControlStatusSchema, AgentDesktopControlInputResultSchema } from "./vscreen-schemas";
+
 const id = VscreenIdentitySchema;
 const playbackStatusFields = {
   id,

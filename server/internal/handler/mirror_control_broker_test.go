@@ -11,8 +11,8 @@ func TestMirrorControlBrokerRequiresApprovalAndExpiresByIdle(t *testing.T) {
 	now := time.Date(2026, 11, 15, 1, 0, 0, 0, time.UTC)
 
 	// When
-	requested := broker.request("runtime-1", "workspace-1", "member-1", now)
-	ownerView := broker.status("runtime-1", "owner-1", true, now.Add(time.Second))
+	requested := broker.request("runtime-1", "workspace-1", "member-1", "", now)
+	ownerView := broker.status("runtime-1", "owner-1", "", true, now.Add(time.Second))
 
 	// Then
 	if requested.State != "waiting_for_approval" || requested.Request == nil {
@@ -32,10 +32,10 @@ func TestMirrorControlBrokerRequiresApprovalAndExpiresByIdle(t *testing.T) {
 	if lease.UserID != "member-1" {
 		t.Fatalf("lease user=%q", lease.UserID)
 	}
-	if view := broker.status("runtime-1", "member-1", false, now.Add(time.Minute)); view.State != "controlling" {
+	if view := broker.status("runtime-1", "member-1", "", false, now.Add(time.Minute)); view.State != "controlling" {
 		t.Fatalf("controlling state=%+v", view)
 	}
-	if _, active := broker.touch("runtime-1", "member-1", now.Add(time.Minute+mirrorControlIdleTimeout)); active {
+	if _, active := broker.touch("runtime-1", "member-1", "", "", now.Add(time.Minute+mirrorControlIdleTimeout)); active {
 		t.Fatal("expired idle lease remained active")
 	}
 }
@@ -44,10 +44,10 @@ func TestMirrorControlBrokerCancelsPendingRequest(t *testing.T) {
 	// Given
 	broker := newMirrorControlBroker()
 	now := time.Date(2026, 11, 15, 1, 0, 0, 0, time.UTC)
-	requested := broker.request("runtime-1", "workspace-1", "member-1", now)
+	requested := broker.request("runtime-1", "workspace-1", "member-1", "", now)
 
 	// When
-	cancelled := broker.cancelRequest("runtime-1", "member-1")
+	cancelled := broker.cancelRequest("runtime-1", "member-1", "")
 
 	// Then
 	if !cancelled || requested.Request == nil {
@@ -67,15 +67,15 @@ func TestMirrorControlBrokerDistinguishesSelfReleaseFromForceEnd(t *testing.T) {
 		"runtime-1",
 		"daemon-1",
 		"controller-1",
-		"control-1",
+		"control-1", "",
 		now,
 	); !activated {
 		t.Fatal("test lease did not activate")
 	}
 
 	// When
-	selfRelease := broker.end("runtime-1", "someone-else")
-	forceRelease := broker.end("runtime-1", "")
+	selfRelease := broker.end("runtime-1", "someone-else", "")
+	forceRelease := broker.end("runtime-1", "", "")
 
 	// Then
 	if selfRelease != nil {
@@ -84,7 +84,34 @@ func TestMirrorControlBrokerDistinguishesSelfReleaseFromForceEnd(t *testing.T) {
 	if forceRelease == nil || forceRelease.UserID != "controller-1" {
 		t.Fatalf("force release=%+v", forceRelease)
 	}
-	if _, active := broker.touch("runtime-1", "controller-1", now.Add(time.Second)); active {
+	if _, active := broker.touch("runtime-1", "controller-1", "", "", now.Add(time.Second)); active {
 		t.Fatal("force-ended lease remained active")
+	}
+}
+
+func TestMirrorControlBoundToViewer(t *testing.T) {
+	b := newMirrorControlBroker()
+	now := time.Now()
+	pending := b.request("runtime", "workspace", "member", "first", now).Request
+	if b.cancelRequest("runtime", "member", "second") || !b.cancelRequest("runtime", "member", "first") {
+		t.Fatal("wrong viewer cancelled request")
+	}
+	if _, ok := b.activate(pending, "daemon", "stale", now); ok {
+		t.Fatal("cancelled request activated")
+	}
+	pending = b.request("runtime", "workspace", "member", "second", now).Request
+	if _, ok := b.activate(pending, "daemon", "current", now); !ok {
+		t.Fatal("approval failed")
+	}
+	for _, bad := range [][3]string{{"member", "first", "current"}, {"member", "second", "stale"}, {"other", "second", "current"}, {"member", "", ""}} {
+		if _, ok := b.touch("runtime", bad[0], bad[1], bad[2], now); ok {
+			t.Fatal("invalid input accepted")
+		}
+	}
+	if b.end("runtime", "member", "first") != nil {
+		t.Fatal("stale viewer stopped control")
+	}
+	if _, ok := b.touch("runtime", "member", "second", "current", now); !ok {
+		t.Fatal("valid control lost")
 	}
 }

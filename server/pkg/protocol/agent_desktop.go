@@ -56,6 +56,7 @@ type AgentDesktopPermissions struct {
 }
 
 type AgentDesktopReadiness struct {
+	FileUpload   bool                    `json:"file_upload,omitempty"`
 	Platform     string                  `json:"platform"`
 	Version      string                  `json:"version"`
 	Permissions  AgentDesktopPermissions `json:"permissions"`

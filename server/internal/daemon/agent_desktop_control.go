@@ -17,6 +17,8 @@ import (
 )
 
 type agentDesktopControlSession struct {
+	upload      *desktopUpload
+	closed      bool
 	id          string
 	workspaceID string
 	runtimeID   string
@@ -76,7 +78,7 @@ func (d *Daemon) handleAgentDesktopControlInputQuery(
 		result.State = "failed"
 		result.Reason = "control_unavailable"
 	} else {
-		clipboard, err := d.executeAgentDesktopControl(ctx, control, query.Input)
+		clipboard, err := d.executeAgentDesktopControl(ctx, control, query.Input, &result)
 		if err != nil {
 			result.State = "failed"
 			result.Reason = "control_command_failed"
@@ -164,6 +166,7 @@ func (d *Daemon) stopAgentDesktopControl(runtimeID, controlID string) error {
 	}
 	delete(d.agentDesktopControls, controlID)
 	d.agentDesktopControlMu.Unlock()
+	control.closeUploads()
 	err := control.session.Close(context.WithoutCancel(context.Background()))
 	control.lease.Close()
 	if errors.Is(err, agentdesktop.ErrControl) {
@@ -180,6 +183,7 @@ func (d *Daemon) closeAgentDesktopControls() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for _, control := range controls {
+		control.closeUploads()
 		if err := control.session.Close(ctx); err != nil {
 			d.logger.Debug("agent-desktop control cleanup failed",
 				"runtime_id", control.runtimeID,
@@ -194,16 +198,33 @@ func (d *Daemon) executeAgentDesktopControl(
 	ctx context.Context,
 	control *agentDesktopControlSession,
 	input protocol.AgentDesktopControlInput,
+	result *protocol.AgentDesktopControlResult,
 ) (*string, error) {
 	control.mu.Lock()
 	defer control.mu.Unlock()
-	args, stdin, err := d.agentDesktopControlArgs(ctx, control, input)
+	if control.closed {
+		return nil, errors.New("control closed")
+	}
+	if input.Upload != nil {
+		if _, err := d.agentDesktopControlSource(ctx, control.workspaceID, control.runtimeID, input.Source); err != nil {
+			return nil, err
+		}
+		return nil, control.receiveFile(input)
+	}
+	if input.Action == protocol.AgentDesktopControlText {
+		return nil, d.sendAgentDesktopText(ctx, control, input.Text)
+	}
+	var x, y int
+	args, stdin, err := d.agentDesktopControlArgs(ctx, control, input, &x, &y)
 	if err != nil {
 		return nil, err
 	}
 	data, err := control.session.Execute(ctx, args, stdin)
 	if err != nil {
 		return nil, err
+	}
+	if input.Action == protocol.AgentDesktopControlClick || input.Action == protocol.AgentDesktopControlDoubleClick || input.Action == protocol.AgentDesktopControlMouseUp {
+		result.TextTarget = desktopTextTarget(x, y)
 	}
 	if input.Action != protocol.AgentDesktopControlClipboardGet {
 		return nil, nil
@@ -226,6 +247,7 @@ func (d *Daemon) agentDesktopControlArgs(
 	ctx context.Context,
 	control *agentDesktopControlSession,
 	input protocol.AgentDesktopControlInput,
+	targetX, targetY *int,
 ) ([]string, []byte, error) {
 	needsPoint := input.Action != protocol.AgentDesktopControlPress &&
 		input.Action != protocol.AgentDesktopControlText &&
@@ -240,6 +262,7 @@ func (d *Daemon) agentDesktopControlArgs(
 			return nil, nil, err
 		}
 		x, y, err = agentDesktopPoint(source, input.X, input.Y)
+		*targetX, *targetY = x, y
 		if err != nil {
 			return nil, nil, err
 		}
@@ -284,8 +307,6 @@ func (d *Daemon) agentDesktopControlArgs(
 			"--duration", "320", "--drop-delay", "150"}, nil, nil
 	case protocol.AgentDesktopControlPress:
 		return []string{"press", input.Key}, nil, nil
-	case protocol.AgentDesktopControlText:
-		return d.agentDesktopTextArgs(ctx, control, input.Text)
 	case protocol.AgentDesktopControlClipboardGet:
 		return []string{"clipboard-get", "--format", "text"}, nil, nil
 	case protocol.AgentDesktopControlClipboardSet:
@@ -353,14 +374,14 @@ func (d *Daemon) agentDesktopControlSource(
 	return nativecapture.SourceDescriptor{}, errors.New("control source unavailable")
 }
 
-func (d *Daemon) agentDesktopTextArgs(
+func (d *Daemon) sendAgentDesktopText(
 	ctx context.Context,
 	control *agentDesktopControlSession,
 	text string,
-) ([]string, []byte, error) {
+) error {
 	previous, _ := currentClipboardText(ctx, control)
 	if _, err := control.session.Execute(ctx, []string{"clipboard-set", "--stdin"}, []byte(text)); err != nil {
-		return nil, nil, err
+		return err
 	}
 	paste := "cmd+v"
 	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
@@ -372,10 +393,7 @@ func (d *Daemon) agentDesktopTextArgs(
 	} else {
 		_, _ = control.session.Execute(ctx, []string{"clipboard-clear"}, nil)
 	}
-	if pasteErr != nil {
-		return nil, nil, pasteErr
-	}
-	return nil, nil, nil
+	return pasteErr
 }
 
 func currentClipboardText(ctx context.Context, control *agentDesktopControlSession) (*string, error) {

@@ -28,7 +28,7 @@ export function useMirrorControl(scope: VscreenScope, enabled: boolean) {
       const state = query.state.data?.state;
       return state === "waiting_for_approval" || state === "approval_pending" || state === "controlling"
         ? 2_000
-        : false;
+        : 5_000;
     },
   });
   useEffect(() => {
@@ -81,10 +81,10 @@ export function useMirrorControl(scope: VscreenScope, enabled: boolean) {
       setActionPending(false);
     }
   }, [api, status]);
-  const send = useCallback(async (input: AgentDesktopControlInput) => {
+  const send = useCallback(async (input: AgentDesktopControlInput, viewerId?: string) => {
     setError(false);
     try {
-      return await api.sendAgentDesktopControlInput(input);
+      return await api.sendAgentDesktopControlInput(input, viewerId);
     } catch (reason) {
       if (reason instanceof Error) {
         setError(true);

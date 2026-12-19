@@ -18,6 +18,8 @@ const (
 type AgentDesktopControlAction string
 
 const (
+	AgentDesktopControlUpload       AgentDesktopControlAction = "upload"
+	AgentDesktopControlCancelUpload AgentDesktopControlAction = "cancel_upload"
 	AgentDesktopControlMove         AgentDesktopControlAction = "move"
 	AgentDesktopControlMoveRelative AgentDesktopControlAction = "move_relative"
 	AgentDesktopControlClick        AgentDesktopControlAction = "click"
@@ -49,7 +51,16 @@ func (q AgentDesktopControlStartQuery) Validate() error {
 	return nil
 }
 
+type DesktopUpload struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	Offset int64  `json:"offset"`
+	Data   []byte `json:"data,omitempty"`
+}
+
 type AgentDesktopControlInput struct {
+	Upload *DesktopUpload            `json:"upload,omitempty"`
 	Source MirrorSource              `json:"source"`
 	Action AgentDesktopControlAction `json:"action"`
 	X      *float64                  `json:"x,omitempty"`
@@ -72,7 +83,15 @@ func (c AgentDesktopControlInput) Validate() error {
 	if err := c.Source.Validate(); err != nil {
 		return err
 	}
+	if c.Upload != nil && c.Action != AgentDesktopControlUpload && c.Action != AgentDesktopControlCancelUpload {
+		return ErrInvalidMirrorContract
+	}
 	switch c.Action {
+	case AgentDesktopControlUpload, AgentDesktopControlCancelUpload:
+		u := c.Upload
+		if u == nil || !mirrorIdentity(u.ID) || len(u.ID) > 80 || len(u.Name) == 0 || len(u.Name) > 200 || strings.HasPrefix(u.Name, ".") || strings.ContainsAny(u.Name, "/\\:\r\n\x00") || !utf8.ValidString(u.Name) || u.Size <= 0 || u.Size > 100<<20 || u.Offset < 0 || u.Offset >= u.Size || len(u.Data) > 48<<10 || int64(len(u.Data)) > u.Size-u.Offset || (len(u.Data) == 0) != (c.Action == AgentDesktopControlCancelUpload) {
+			return ErrInvalidMirrorContract
+		}
 	case AgentDesktopControlMove, AgentDesktopControlClick, AgentDesktopControlDoubleClick,
 		AgentDesktopControlRightClick, AgentDesktopControlScroll, AgentDesktopControlMouseDown,
 		AgentDesktopControlMouseUp:
@@ -139,6 +158,7 @@ func (q AgentDesktopControlStopQuery) Validate() error {
 }
 
 type AgentDesktopControlResult struct {
+	TextTarget bool `json:"text_target,omitempty"`
 	RuntimeEnvelope
 	ControlID string  `json:"control_id"`
 	State     string  `json:"state"`

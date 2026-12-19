@@ -605,6 +605,9 @@ importers:
       '@tanstack/react-query':
         specifier: ^5.96.2
         version: 5.96.2(react@19.2.3)
+      base64-js:
+        specifier: 1.5.1
+        version: 1.5.1
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1

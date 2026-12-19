@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -26,15 +26,32 @@ type mirrorControlStatusResponse struct {
 	LeaseMaxExpiresAt string `json:"lease_max_expires_at,omitempty"`
 }
 
+// Native task viewers need both a live task binding and a separate control lease.
+func (h *Handler) taskControlAllowed(r *http.Request, rt db.AgentRuntime, member db.Member, source *protocol.MirrorSource) bool {
+	sessionID := chi.URLParam(r, "sessionId")
+	if sessionID == "" {
+		return true
+	}
+	record, err := h.MirrorGrants.Lookup(sessionID, requestUserID(r), uuidToString(rt.ID), time.Now())
+	credential, ok := middleware.ViewerCredentialFromContext(r.Context())
+	return err == nil && ok && record.Active && record.TaskID != "" && record.DaemonID == rt.DaemonID.String &&
+		credential.Hash == record.CredentialHash && credential.UserID == record.Grant.UserID &&
+		(source == nil || record.Grant.Source == *source) && h.validateTaskMirrorAccess(r.Context(), member, rt, record) == nil
+}
+
 func (h *Handler) RequestAgentDesktopControl(w http.ResponseWriter, r *http.Request) {
 	rt, member, ok := h.requireRuntimeReadAccess(w, r, "agent_desktop_control_request", chi.URLParam(r, "runtimeId"))
 	if !ok {
 		return
 	}
+	if !h.taskControlAllowed(r, rt, member, nil) {
+		writeMirrorReason(w, http.StatusForbidden, "viewer_not_active")
+		return
+	}
 	userID := requestUserID(r)
 	now := time.Now()
 	if h.canEditRuntime(r, member, rt) {
-		existing := h.mirrorControls.status(uuidToString(rt.ID), userID, true, now)
+		existing := h.mirrorControls.status(uuidToString(rt.ID), userID, chi.URLParam(r, "sessionId"), true, now)
 		if existing.State != "view_only" {
 			writeJSON(w, http.StatusOK, mirrorControlResponse(existing))
 			return
@@ -51,6 +68,7 @@ func (h *Handler) RequestAgentDesktopControl(w http.ResponseWriter, r *http.Requ
 		uuidToString(rt.ID),
 		uuidToString(rt.WorkspaceID),
 		userID,
+		chi.URLParam(r, "sessionId"),
 		now,
 	)
 	writeJSON(w, http.StatusOK, mirrorControlResponse(status))
@@ -64,6 +82,7 @@ func (h *Handler) GetAgentDesktopControl(w http.ResponseWriter, r *http.Request)
 	status := h.mirrorControls.status(
 		uuidToString(rt.ID),
 		requestUserID(r),
+		chi.URLParam(r, "sessionId"),
 		h.canEditRuntime(r, member, rt),
 		time.Now(),
 	)
@@ -97,6 +116,14 @@ func (h *Handler) ApproveAgentDesktopControl(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusNotFound, "control request not found")
 		return
 	}
+	if request.SessionID != "" {
+		record, err := h.MirrorGrants.Lookup(request.SessionID, request.UserID, request.RuntimeID, time.Now())
+		if err != nil || !record.Active || record.TaskID == "" || record.DaemonID != rt.DaemonID.String {
+			h.mirrorControls.deny(request.RuntimeID, request.ID)
+			writeMirrorReason(w, http.StatusConflict, "viewer_not_active")
+			return
+		}
+	}
 	status, err := h.startAgentDesktopControl(r, rt, request.UserID, time.Now(), request)
 	if err != nil {
 		writeMirrorError(w, err)
@@ -122,13 +149,8 @@ func (h *Handler) DenyAgentDesktopControl(w http.ResponseWriter, r *http.Request
 }
 
 func (h *Handler) SendAgentDesktopControlInput(w http.ResponseWriter, r *http.Request) {
-	rt, _, ok := h.requireRuntimeReadAccess(w, r, "agent_desktop_control_input", chi.URLParam(r, "runtimeId"))
+	rt, member, ok := h.requireRuntimeReadAccess(w, r, "agent_desktop_control_input", chi.URLParam(r, "runtimeId"))
 	if !ok {
-		return
-	}
-	lease, ok := h.mirrorControls.touch(uuidToString(rt.ID), requestUserID(r), time.Now())
-	if !ok {
-		writeMirrorReason(w, http.StatusConflict, "control_not_active")
 		return
 	}
 	var input protocol.AgentDesktopControlInput
@@ -138,6 +160,23 @@ func (h *Handler) SendAgentDesktopControlInput(w http.ResponseWriter, r *http.Re
 	}
 	if err := input.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid control input")
+		return
+	}
+	if input.Upload != nil && chi.URLParam(r, "sessionId") == "" {
+		record, err := h.MirrorGrants.Lookup(r.Header.Get("X-Mirror-Viewer"), requestUserID(r), uuidToString(rt.ID), time.Now())
+		credential, valid := middleware.ViewerCredentialFromContext(r.Context())
+		if err != nil || !record.Active || record.TaskID != "" || record.Grant.Source != input.Source || record.DaemonID != rt.DaemonID.String || !valid || credential.Hash != record.CredentialHash || credential.UserID != record.Grant.UserID {
+			writeMirrorReason(w, http.StatusForbidden, "viewer_not_active")
+			return
+		}
+	}
+	if !h.taskControlAllowed(r, rt, member, &input.Source) {
+		writeMirrorReason(w, http.StatusForbidden, "viewer_not_active")
+		return
+	}
+	lease, ok := h.mirrorControls.touch(uuidToString(rt.ID), requestUserID(r), chi.URLParam(r, "sessionId"), r.Header.Get("X-Mirror-Control-ID"), time.Now())
+	if !ok {
+		writeMirrorReason(w, http.StatusConflict, "control_not_active")
 		return
 	}
 	result, err := h.DaemonHub.SendAgentDesktopControlInput(
@@ -152,7 +191,7 @@ func (h *Handler) SendAgentDesktopControlInput(w http.ResponseWriter, r *http.Re
 		writeMirrorReason(w, http.StatusServiceUnavailable, "control_unavailable")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"clipboard": result.Clipboard})
+	writeJSON(w, http.StatusOK, map[string]any{"clipboard": result.Clipboard, "text_target": result.TextTarget})
 }
 
 func (h *Handler) StopAgentDesktopControl(w http.ResponseWriter, r *http.Request) {
@@ -160,24 +199,27 @@ func (h *Handler) StopAgentDesktopControl(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	lease := h.mirrorControls.end(uuidToString(rt.ID), requestUserID(r))
-	if lease == nil && h.canEditRuntime(r, member, rt) {
-		lease = h.mirrorControls.end(uuidToString(rt.ID), "")
+	sessionID := chi.URLParam(r, "sessionId")
+	h.mirrorControls.cancelRequest(uuidToString(rt.ID), requestUserID(r), sessionID)
+	lease := h.mirrorControls.end(uuidToString(rt.ID), requestUserID(r), sessionID)
+	if lease == nil && sessionID == "" && h.canEditRuntime(r, member, rt) {
+		lease = h.mirrorControls.end(uuidToString(rt.ID), "", "")
 	}
 	if lease == nil {
-		h.mirrorControls.cancelRequest(uuidToString(rt.ID), requestUserID(r))
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	_, err := h.DaemonHub.StopAgentDesktopControl(
+	result, err := h.DaemonHub.StopAgentDesktopControl(
 		r.Context(),
 		lease.WorkspaceID,
 		lease.RuntimeID,
 		lease.DaemonID,
 		lease.ID,
 	)
-	if err != nil && !errors.Is(err, context.Canceled) {
-		h.mirrorControls.end(lease.RuntimeID, "")
+
+	if err != nil || result.State != "ended" {
+		writeMirrorReason(w, http.StatusServiceUnavailable, "control_stop_unconfirmed")
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -218,6 +260,7 @@ func (h *Handler) startAgentDesktopControl(
 			rt.DaemonID.String,
 			userID,
 			controlID,
+			chi.URLParam(r, "sessionId"),
 			now,
 		)
 	}

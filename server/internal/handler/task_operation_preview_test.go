@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
@@ -75,4 +76,28 @@ func TestTaskOperationPreviewIsVisibleOnlyForTheActiveRun(t *testing.T) {
 	testutil.Call(t, testHandler.GetTaskOperationPreview, get(unrelated)).Want(http.StatusNoContent)
 	dbfx.Exec(t, "UPDATE agent_task_queue SET status = 'completed' WHERE id = $1", active)
 	testutil.Call(t, testHandler.GetTaskOperationPreview, get(active)).Want(http.StatusNoContent)
+}
+
+func TestTaskOperationPreviewUsesBoundChat(t *testing.T) {
+	rt := testDeviceRuntime(t, testutil.Cols{"status": "online"})
+	runtimeID := uuidToString(rt.ID)
+	agent := dbfx.Agent(t, "Desktop recipient", runtimeID)
+	session := dbfx.ChatSession(t, agent)
+	binding := protocol.MirrorChatTaskContext{Type: protocol.MirrorChatTaskContextType, Source: protocol.MirrorSourceBinding{
+		Resource: protocol.ResourceKey{BackendIdentity: "https://example.test", WorkspaceID: testWorkspaceID, RuntimeID: runtimeID, UID: 501, DisplayID: 1},
+		Source:   protocol.MirrorSource{Kind: "physical", SourceID: "display-1"}, Generation: "first", NativeEpoch: "epoch",
+	}}
+	require.NoError(t, binding.Validate())
+	raw, err := json.Marshal(binding)
+	require.NoError(t, err)
+	task := dbfx.Task(t, agent, testutil.Cols{"runtime_id": runtimeID, "status": "running", "chat_session_id": session, "context": raw})
+	member, err := testHandler.Queries.GetMemberByUserAndWorkspace(t.Context(), db.GetMemberByUserAndWorkspaceParams{WorkspaceID: rt.WorkspaceID, UserID: rt.OwnerID})
+	require.NoError(t, err)
+	req := withURLParam(newRequest(http.MethodGet, "/api/tasks/"+task+"/operation-preview", nil), "taskId", task)
+	req = req.WithContext(middleware.SetMemberContext(req.Context(), testWorkspaceID, member))
+	var result taskOperationPreview
+	testutil.Call(t, testHandler.GetTaskOperationPreview, req).Want(http.StatusOK).JSON(&result)
+	require.Equal(t, session, result.ChatSessionID)
+	require.Equal(t, "Desktop recipient", result.AgentName)
+	require.Equal(t, &binding.Source, result.Source)
 }
