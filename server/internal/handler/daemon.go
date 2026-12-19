@@ -6818,7 +6818,9 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 	// resolve to a provider instead of landing as '' and pricing $0.
 	var runtimeProvider string
 	runtimeProviderLoaded := false
-	for index, u := range req.Usage {
+	updated := false
+	metered := make([]TaskUsagePayload, 0, len(req.Usage))
+	for _, u := range req.Usage {
 		provider := normalizeProvider(u.Provider)
 		if provider == "" {
 			if !runtimeProviderLoaded {
@@ -6839,7 +6841,7 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 			if req.Snapshot {
 				continue
 			}
-			_, err := qtx.InsertTaskQuotaRefusalUsage(r.Context(), db.InsertTaskQuotaRefusalUsageParams{
+			inserted, err := qtx.InsertTaskQuotaRefusalUsage(r.Context(), db.InsertTaskQuotaRefusalUsageParams{
 				TaskID: task.ID, Provider: provider, Model: u.Model,
 			})
 			if err != nil {
@@ -6847,6 +6849,7 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 				writeError(w, 500, "failed to store quota refusal")
 				return
 			}
+			updated = updated || inserted > 0
 			continue
 		}
 		if err := qtx.UpsertTaskUsage(r.Context(), db.UpsertTaskUsageParams{
@@ -6864,7 +6867,9 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to store task usage")
 			return
 		}
-		req.Usage[index].Provider = provider
+		updated = true
+		u.Provider = provider
+		metered = append(metered, u)
 
 		// Surface prompt-cache effectiveness per run so cache hit rates are
 		// observable in logs, not just queryable from runtime_usage. The ratio
@@ -6891,11 +6896,11 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !req.Snapshot {
-		for _, u := range req.Usage {
+		for _, u := range metered {
 			h.TaskService.CaptureTaskUsage(r.Context(), task, u.Provider, u.Model, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.CostUSDTicks)
 		}
 	}
-	if len(req.Usage) > 0 {
+	if updated {
 		// This invalidates the existing task and issue-usage queries without
 		// broadcasting token counts or changing task progress/status.
 		h.Bus.Publish(events.Event{
