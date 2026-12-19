@@ -1392,6 +1392,16 @@ func deleteChatSessionRows(ctx context.Context, qtx *db.Queries, session db.Chat
 	if err := qtx.CancelHumanRequestsByChat(ctx, db.CancelHumanRequestsByChatParams{WorkspaceID: session.WorkspaceID, ChatSessionID: session.ID}); err != nil {
 		return chatSessionDeletion{}, err
 	}
+	if err := qtx.DeleteDocumentCommentsForFileOwner(ctx, db.DeleteDocumentCommentsForFileOwnerParams{
+		WorkspaceID: session.WorkspaceID, OwnerKind: "chat", OwnerID: session.ID,
+	}); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat file discussions", err}
+	}
+	if err := qtx.DeleteWorkspaceFileResourcesForOwner(ctx, db.DeleteWorkspaceFileResourcesForOwnerParams{
+		WorkspaceID: session.WorkspaceID, OwnerKind: "chat", OwnerID: session.ID,
+	}); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat file identities", err}
+	}
 	if err := qtx.DeleteChatSession(ctx, db.DeleteChatSessionParams{
 		ID:          session.ID,
 		WorkspaceID: session.WorkspaceID,
