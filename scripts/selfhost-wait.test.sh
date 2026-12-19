@@ -140,7 +140,7 @@ for state in exited dead restarting; do
   run_wait official STUB_BACKEND_STATE="$state"
   expect_status "$state" 1
   expect_output "$state" "state: $state"
-  expect_output "$state" "docker compose -f docker-compose.selfhost.yml logs backend"
+  expect_output "$state" "docker compose -f docker-compose.selfhost.yml -f docker-compose.selfhost.images.yml logs backend"
   expect_no_output "$state" "Services are still starting"
 done
 
