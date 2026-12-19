@@ -150,7 +150,6 @@ func TestGC_GitAwareEarlyReclamationOnOpenIssue(t *testing.T) {
 			CompletedAt: completedOld,
 		})
 		writeFile(t, filepath.Join(taskDir, "logs", "run.log"), 16)
-		writeFile(t, filepath.Join(taskDir, "output", "summary.txt"), 16)
 		workDir := filepath.Join(taskDir, "workdir")
 		if err := os.MkdirAll(workDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -171,6 +170,7 @@ func TestGC_GitAwareEarlyReclamationOnOpenIssue(t *testing.T) {
 
 	// 1) Unchanged read-only checkout -> workdir/<repo> removed, logs/output preserved.
 	unchangedDir, unchangedWT := newOpenTaskWithWorktree("t-unchanged", "iss-1", "11111111-1111-1111-1111-111111111111", false)
+	writeFile(t, filepath.Join(unchangedDir, "output", "summary.txt"), 16)
 
 	// 2) Merged branch (fast-forward/merge into origin/main) -> whole task dir removed.
 	mergedDir, mergedWT := newOpenTaskWithWorktree("t-merged", "iss-2", "22222222-2222-2222-2222-222222222222", false)
@@ -197,6 +197,10 @@ func TestGC_GitAwareEarlyReclamationOnOpenIssue(t *testing.T) {
 	runGitForGC(t, remoteDir, "add", "squash.txt")
 	runGitForGC(t, remoteDir, "-c", "commit.gpgsign=false", "commit", "-m", "feat: squash work (#42)")
 
+	// Keep the original commit published as well as its patch on main.
+	squashBranch := strings.TrimSpace(runGitOutputForGC(t, squashWT, "symbolic-ref", "--short", "HEAD"))
+	runGitForGC(t, remoteDir, "fetch", barePath, squashBranch+":"+squashBranch)
+
 	// 4) Dirty working tree -> must stay intact.
 	dirtyDir, dirtyWT := newOpenTaskWithWorktree("t-dirty", "iss-4", "44444444-4444-4444-4444-444444444444", false)
 	if err := os.WriteFile(filepath.Join(dirtyWT, "untracked.txt"), []byte("wip\n"), 0o644); err != nil {
@@ -204,7 +208,7 @@ func TestGC_GitAwareEarlyReclamationOnOpenIssue(t *testing.T) {
 	}
 
 	// 5) Unpushed local commit -> must stay intact.
-	unpushedDir, unpushedWT := newOpenTaskWithWorktree("t-unpushed", "iss-5", "55555555-5555-5555-5555-555555555555", false)
+	unpushedDir, unpushedWT := newOpenTaskWithWorktree("t-unpushed", "iss-5", "55555555-5555-5555-5555-555555555555", true)
 	if err := os.WriteFile(filepath.Join(unpushedWT, "local.txt"), []byte("unpushed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
