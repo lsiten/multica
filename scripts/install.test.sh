@@ -4,8 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # Build a self-contained sandbox with stub `curl` and a tarball that the
-# release-binary fallback path will download. Each test supplies its own
-# `brew` stub to model a specific Homebrew failure mode.
+# installer downloads from the fork even when Homebrew is available.
 _setup_sandbox() {
   local tmp="$1"
   local stub_bin="$tmp/stub-bin"
@@ -25,11 +24,16 @@ STUB
 
   cat >"$stub_bin/curl" <<'STUB'
 #!/usr/bin/env bash
+if [[ "$*" != *"https://github.com/lsiten/multica/releases/"* ]]; then
+  echo "unexpected release source" >&2
+  exit 1
+fi
 if [[ "$*" == *"-sI"* ]]; then
-  printf 'HTTP/2 302\r\nlocation: https://github.com/multica-ai/multica/releases/tag/v0.3.2\r\n'
+  printf 'HTTP/2 302\r\nlocation: https://github.com/lsiten/multica/releases/tag/v0.3.2\r\n'
   exit 0
 fi
 
+request="$*"
 out=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -47,7 +51,20 @@ if [[ -z "$out" ]]; then
   echo "stub curl expected -o" >&2
   exit 2
 fi
-cp "$MULTICA_TEST_ARCHIVE" "$out"
+if [[ "$request" == *"checksums.txt"* ]]; then
+  if command -v sha256sum >/dev/null; then
+    hash=$(sha256sum "$MULTICA_TEST_ARCHIVE" | awk '{print $1}')
+  else
+    hash=$(shasum -a 256 "$MULTICA_TEST_ARCHIVE" | awk '{print $1}')
+  fi
+  for os in linux darwin; do
+    for arch in amd64 arm64; do
+      echo "$hash  multica-cli-0.3.2-$os-$arch.tar.gz"
+    done
+  done >"$out"
+else
+  cp "$MULTICA_TEST_ARCHIVE" "$out"
+fi
 STUB
   chmod +x "$stub_bin/curl"
 }
@@ -67,70 +84,23 @@ _run_installer() {
   fi
 
   if [[ ! -x "$tmp/install-bin/multica" ]]; then
-    echo "expected fallback binary at $tmp/install-bin/multica" >&2
+    echo "expected release binary at $tmp/install-bin/multica" >&2
     cat "$out" >&2 || true
     cat "$err" >&2 || true
     return 1
   fi
 
-  if ! grep -q "Homebrew output (last 80 lines):" "$err"; then
-    echo "expected diagnostic tail in stderr" >&2
-    cat "$err" >&2 || true
-    return 1
-  fi
 }
 
-test_brew_install_failure_falls_back_to_release_binary() {
+test_fork_installer_uses_github_even_with_homebrew() {
   local tmp
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' RETURN
-
   _setup_sandbox "$tmp"
-  cat >"$tmp/stub-bin/brew" <<'STUB'
-#!/usr/bin/env bash
-case "${1:-}" in
-  tap)
-    exit 0
-    ;;
-  install)
-    echo "simulated brew install failure" >&2
-    exit 42
-    ;;
-  list)
-    exit 1
-    ;;
-  *)
-    exit 0
-    ;;
-esac
-STUB
+  printf '#!/usr/bin/env bash\ntouch "%s/brew-called"\n' "$tmp" >"$tmp/stub-bin/brew"
   chmod +x "$tmp/stub-bin/brew"
-
   _run_installer "$tmp"
-}
-
-test_brew_tap_failure_falls_back_to_release_binary() {
-  local tmp
-  tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' RETURN
-
-  _setup_sandbox "$tmp"
-  cat >"$tmp/stub-bin/brew" <<'STUB'
-#!/usr/bin/env bash
-case "${1:-}" in
-  tap)
-    echo "simulated brew tap failure" >&2
-    exit 17
-    ;;
-  *)
-    echo "brew $* should not be reached after tap failure" >&2
-    exit 99
-    ;;
-esac
-STUB
-  chmod +x "$tmp/stub-bin/brew"
-
-  _run_installer "$tmp"
+  test ! -e "$tmp/brew-called"
 }
 
 test_remote_ssh_install_prints_token_login_hint() {
@@ -139,25 +109,6 @@ test_remote_ssh_install_prints_token_login_hint() {
   trap 'rm -rf "$tmp"' RETURN
 
   _setup_sandbox "$tmp"
-  cat >"$tmp/stub-bin/brew" <<'STUB'
-#!/usr/bin/env bash
-case "${1:-}" in
-  tap)
-    exit 0
-    ;;
-  install)
-    echo "simulated brew install failure" >&2
-    exit 42
-    ;;
-  list)
-    exit 1
-    ;;
-  *)
-    exit 0
-    ;;
-esac
-STUB
-  chmod +x "$tmp/stub-bin/brew"
 
   (
     export SSH_CONNECTION="192.0.2.10 54321 198.51.100.20 22"
@@ -169,7 +120,7 @@ STUB
     cat "$tmp/install.out" >&2 || true
     return 1
   fi
-  if ! grep -q "https://multica.ai/settings?tab=tokens" "$tmp/install.out"; then
+  if ! grep -q "https://multica.lene.fun/settings?tab=tokens" "$tmp/install.out"; then
     echo "expected direct API Tokens settings URL in installer output" >&2
     cat "$tmp/install.out" >&2 || true
     return 1
@@ -202,25 +153,6 @@ test_local_install_does_not_print_token_login_hint() {
   trap 'rm -rf "$tmp"' RETURN
 
   _setup_sandbox "$tmp"
-  cat >"$tmp/stub-bin/brew" <<'STUB'
-#!/usr/bin/env bash
-case "${1:-}" in
-  tap)
-    exit 0
-    ;;
-  install)
-    echo "simulated brew install failure" >&2
-    exit 42
-    ;;
-  list)
-    exit 1
-    ;;
-  *)
-    exit 0
-    ;;
-esac
-STUB
-  chmod +x "$tmp/stub-bin/brew"
 
   (
     unset SSH_CONNECTION SSH_CLIENT SSH_TTY
@@ -891,8 +823,7 @@ test_with_server_stops_without_compose_v2() {
   _require_compose_preflight_failure "$tmp" "no compose v2" "Docker Compose v2 is required" || return 1
 }
 
-test_brew_install_failure_falls_back_to_release_binary
-test_brew_tap_failure_falls_back_to_release_binary
+test_fork_installer_uses_github_even_with_homebrew
 test_remote_ssh_install_prints_token_login_hint
 test_local_install_does_not_print_token_login_hint
 test_with_server_uses_compose_published_ports

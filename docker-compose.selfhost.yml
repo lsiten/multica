@@ -388,7 +388,7 @@ services:
   # /collab WebSocket, so it publishes no port. Every open doc lives in this
   # process's memory: run exactly one.
   collab:
-    image: ${MULTICA_COLLAB_IMAGE:-ghcr.io/multica-ai/multica-collab}:${MULTICA_IMAGE_TAG:-latest}
+    image: ${MULTICA_COLLAB_IMAGE:-ghcr.io/lsiten/multica-collab}:${MULTICA_IMAGE_TAG:-latest}
     profiles: ["collab"]
     depends_on:
       - backend

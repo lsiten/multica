@@ -308,8 +308,8 @@ func newAPIClient(cmd *cobra.Command) (*cli.APIClient, error) {
 }
 
 const (
-	defaultCloudServerURL = "https://api.multica.ai"
-	defaultCloudAppURL    = "https://multica.ai"
+	defaultCloudServerURL = "https://multica.lene.fun"
+	defaultCloudAppURL    = defaultCloudServerURL
 )
 
 func tryResolveServerURL(cmd *cobra.Command) string {

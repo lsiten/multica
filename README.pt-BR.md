@@ -15,7 +15,7 @@ e revise cada diff em equipe — nas suas máquinas ou na nuvem. Source-availabl
 sem vendor lock-in.
 
 [![CI](https://github.com/multica-ai/multica/actions/workflows/ci.yml/badge.svg)](https://github.com/multica-ai/multica/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/multica-ai/multica?style=flat)](https://github.com/multica-ai/multica/releases)
+[![Release](https://img.shields.io/github/v/release/lsiten/multica?style=flat)](https://github.com/lsiten/multica/releases)
 [![GitHub stars](https://img.shields.io/github/stars/multica-ai/multica?style=flat)](https://github.com/multica-ai/multica/stargazers)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/W8gYBn226t)
 
@@ -34,7 +34,7 @@ sem vendor lock-in.
   </a>
 </p>
 
-[Site](https://multica.ai) · [Docs](https://multica.ai/docs/pt-BR) · [Início rápido](https://multica.ai/docs/pt-BR/cloud-quickstart) · [Download](https://multica.ai/download) · [Visão](VISION.pt-BR.md) · [Auto-hospedagem](https://multica.ai/docs/pt-BR/self-host-quickstart) · [Discord](https://discord.gg/W8gYBn226t) · [X](https://x.com/MulticaAI)
+[Site](https://multica.ai) · [Docs](https://multica.ai/docs/pt-BR) · [Início rápido](https://multica.ai/docs/pt-BR/cloud-quickstart) · [Download](https://github.com/lsiten/multica/releases/latest) · [Visão](VISION.pt-BR.md) · [Auto-hospedagem](https://multica.ai/docs/pt-BR/self-host-quickstart) · [Discord](https://discord.gg/W8gYBn226t) · [X](https://x.com/MulticaAI)
 
 [English](README.md) | [简体中文](README.zh.md) | [日本語](README.ja.md) | **Português (Brasil)**
 
@@ -152,7 +152,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 ## Comece agora
 
 - **Nuvem** — crie sua conta em **[multica.ai](https://multica.ai)**. Não precisa de terminal.
-- **Desktop** — baixe o **[Multica Desktop](https://multica.ai/download)** para macOS, Windows ou
+- **Desktop** — baixe o **[Multica Desktop](https://github.com/lsiten/multica/releases/latest)** para macOS, Windows ou
   Linux. Ele conecta automaticamente o computador onde está rodando como um runtime.
 - **Auto-hospedagem** — rode a stack completa na sua própria infraestrutura; veja abaixo.
 
@@ -176,7 +176,7 @@ Claude Code, Codex, Cursor e companhia. O Multica controla essas ferramentas; el
 <br/>
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash -s -- --with-server
+curl -fsSL https://raw.githubusercontent.com/lsiten/multica/main/scripts/install.sh | bash -s -- --with-server
 multica setup self-host
 ```
 
@@ -184,7 +184,7 @@ No Windows, execute as duas etapas no PowerShell.
 
 ```powershell
 $env:MULTICA_MODE="with-server"
-irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/lsiten/multica/main/scripts/install.ps1 | iex
 multica setup self-host
 ```
 

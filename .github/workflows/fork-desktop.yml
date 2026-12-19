@@ -125,8 +125,123 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  cli:
+    if: github.repository == 'lsiten/multica' && inputs.accepted_sha == github.sha && github.ref_type == 'tag' && inputs.tag == github.ref_name
+    runs-on: macos-15-intel
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          ref: ${{ inputs.accepted_sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5.6.0
+        with:
+          go-version: "~1.27.4"
+          check-latest: true
+          cache-dependency-path: server/go.sum
+      - name: Build standalone CLI archives
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir cli-assets
+          version="${RELEASE_TAG#v}"
+          flags="-s -w -X main.version=$version -X main.commit=${GITHUB_SHA:0:9} -X main.buildCommit=$GITHUB_SHA -X main.date=$(date -u +%FT%TZ)"
+          for os in darwin linux windows; do
+            for arch in amd64 arm64; do
+              binary=multica
+              cgo=0
+              if [[ "$os" == darwin ]]; then cgo=1; fi
+              if [[ "$os" == windows ]]; then binary=multica.exe; fi
+              destination="$RUNNER_TEMP/$os-$arch"
+              mkdir -p "$destination"
+              GOOS="$os" GOARCH="$arch" CGO_ENABLED="$cgo" go build -C server -trimpath -ldflags "$flags" -o "$destination/$binary" ./cmd/multica
+              cp LICENSE NOTICE "$destination/"
+              archive="$PWD/cli-assets/multica-cli-$version-$os-$arch"
+              if [[ "$os" == windows ]]; then
+                (cd "$destination" && zip -q "$archive.zip" "$binary" LICENSE NOTICE)
+              else
+                COPYFILE_DISABLE=1 tar -czf "$archive.tar.gz" -C "$destination" "$binary" LICENSE NOTICE
+              fi
+            done
+          done
+          cd cli-assets
+          shasum -a 256 multica-cli-* > checksums.txt
+          shasum -a 256 -c checksums.txt
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: fork-desktop-cli
+          path: cli-assets/
+          if-no-files-found: error
+          retention-days: 7
+
+  iphone:
+    if: github.repository == 'lsiten/multica' && inputs.accepted_sha == github.sha && github.ref_type == 'tag' && inputs.tag == github.ref_name
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    timeout-minutes: 100
+    env:
+      APP_ENV: production
+      EXPO_ENABLE_APNS: "0"
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          ref: ${{ inputs.accepted_sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4.3.0
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Generate production iPhone project
+        working-directory: apps/mobile
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          export MULTICA_IOS_VERSION="${version%%-*}"
+          echo "MULTICA_IOS_VERSION=$MULTICA_IOS_VERSION" >> "$GITHUB_ENV"
+          xcodebuild -version
+          pnpm exec dotenv -e .env.production -- pnpm exec expo prebuild -p ios --no-install
+          cd ios
+          pod install
+      - name: Package unsigned iPhone IPA
+        working-directory: apps/mobile
+        run: |
+          set -euo pipefail
+          derived="$RUNNER_TEMP/iphone"
+          export NODE_BINARY="$(command -v node)"
+          pnpm exec dotenv -e .env.production -- xcodebuild \
+            -workspace ios/Multica.xcworkspace -scheme Multica \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$derived" -quiet CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          app="$derived/Build/Products/Release-iphoneos/Multica.app"
+          test -s "$app/main.jsbundle"
+          test ! -e "$app/embedded.mobileprovision"
+          test ! -d "$app/_CodeSignature"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "$MULTICA_IOS_VERSION"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = "fun.lene.multica.mobile"
+          grep -aqF 'https://multica.lene.fun' "$app/main.jsbundle"
+          mkdir -p Payload
+          ditto "$app" Payload/Multica.app
+          ipa="multica-ios-${RELEASE_TAG#v}-unsigned.ipa"
+          ditto -c -k --keepParent --norsrc Payload "$ipa"
+          unzip -tq "$ipa"
+          shasum -a 256 "$ipa" > "$ipa.sha256"
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: fork-desktop-iphone
+          path: apps/mobile/multica-ios-*-unsigned.ipa*
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
-    needs: build
+    needs: [build, cli, iphone]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -138,6 +253,21 @@ jobs:
           pattern: fork-desktop-*
           path: artifacts
           merge-multiple: true
+      - name: Verify CLI and iPhone artifacts
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          cd artifacts
+          for os in darwin linux windows; do
+            ext=tar.gz
+            if [[ "$os" == windows ]]; then ext=zip; fi
+            for arch in amd64 arm64; do
+              test -s "multica-cli-${RELEASE_TAG#v}-$os-$arch.$ext"
+            done
+          done
+          sha256sum -c checksums.txt
+          sha256sum -c "multica-ios-${RELEASE_TAG#v}-unsigned.ipa.sha256"
       - name: Publish complete desktop release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

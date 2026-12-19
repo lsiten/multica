@@ -4,19 +4,19 @@ Expo + React Native iOS client for Multica. Independent from web/desktop — sha
 
 ## Just want to use it on your phone? (no development)
 
-Multica isn't on the App Store yet — until that changes, anyone who wants it on their iPhone builds from source. One command:
+To build and sign a standalone iPhone app from source on a Mac, run:
 
 ```bash
 pnpm ios:mobile:device:prod:release
 ```
 
-This connects to the same backend as `multica.ai`, so your existing account just works. To use a private backend or your own bundle ID, copy `apps/mobile/.env.production.example` to `apps/mobile/.env.production.local` and edit the copy — it overrides the committed `.env.production` key by key and is gitignored, so personal values stay local.
+Production builds connect to `https://multica.lene.fun`. The [fork releases](https://github.com/lsiten/multica/releases/latest) include an unsigned iPhone IPA. Sign each version locally before installation. Keep the same Apple team and bundle ID for updates. To use a private backend or your own bundle ID, copy `apps/mobile/.env.production.example` to `apps/mobile/.env.production.local` and edit the copy — it overrides the committed `.env.production` key by key and is gitignored, so personal values stay local.
 
 **Prerequisites**: Mac with Xcode, a free Apple ID added under Xcode → Settings → Accounts, iPhone connected via USB with [Developer Mode enabled](https://docs.expo.dev/guides/ios-developer-mode/). Walk through Expo's [Set up your environment](https://docs.expo.dev/get-started/set-up-your-environment/) (pick **Development build → iOS Device**) if any of that is missing.
 
 Xcode signs the build with the "Personal Team" your Apple ID automatically owns — created silently the first time you signed into Xcode, no setup needed. The first build downloads CocoaPods + compiles React Native from source — expect 10–20 minutes. Subsequent builds reuse Xcode's cache.
 
-**If Xcode rejects signing with "No matching provisioning profiles found"** — rare, happens if someone has claimed the default bundle id `ai.multica.mobile` on Apple's developer portal. Pick any reverse-domain you own and re-run:
+**If Xcode rejects signing with "No matching provisioning profiles found"** — rare, happens if someone has claimed the production bundle id `fun.lene.multica.mobile` on Apple's developer portal. Pick any reverse-domain you own and re-run:
 
 ```bash
 export EXPO_BUNDLE_IDENTIFIER_PROD=com.yourname.multica

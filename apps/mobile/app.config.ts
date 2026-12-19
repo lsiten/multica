@@ -23,7 +23,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         ? "Multica (Staging)"
         : "Multica (Dev)",
     slug: "multica-mobile",
-    version: "0.1.0",
+    version: isProd ? (process.env.MULTICA_IOS_VERSION ?? "0.1.0") : "0.1.0",
     orientation: "default",
     userInterfaceStyle: "automatic",
     scheme: "multica",

@@ -14,7 +14,7 @@ Multica は、チームがすでに使っている Antigravity、Claude Code、C
 レビュー。自分のマシンでもクラウドでも動き、ソース公開・セルフホスト可能、ベンダーロックインはありません。
 
 [![CI](https://github.com/multica-ai/multica/actions/workflows/ci.yml/badge.svg)](https://github.com/multica-ai/multica/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/multica-ai/multica?style=flat)](https://github.com/multica-ai/multica/releases)
+[![Release](https://img.shields.io/github/v/release/lsiten/multica?style=flat)](https://github.com/lsiten/multica/releases)
 [![GitHub stars](https://img.shields.io/github/stars/multica-ai/multica?style=flat)](https://github.com/multica-ai/multica/stargazers)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/W8gYBn226t)
 
@@ -33,7 +33,7 @@ Multica は、チームがすでに使っている Antigravity、Claude Code、C
   </a>
 </p>
 
-[Web サイト](https://multica.ai) · [ドキュメント](https://multica.ai/docs/ja) · [クイックスタート](https://multica.ai/docs/ja/cloud-quickstart) · [ダウンロード](https://multica.ai/download) · [ビジョン](VISION.md) · [セルフホスト](https://multica.ai/docs/ja/self-host-quickstart) · [Discord](https://discord.gg/W8gYBn226t) · [X](https://x.com/MulticaAI)
+[Web サイト](https://multica.ai) · [ドキュメント](https://multica.ai/docs/ja) · [クイックスタート](https://multica.ai/docs/ja/cloud-quickstart) · [ダウンロード](https://github.com/lsiten/multica/releases/latest) · [ビジョン](VISION.md) · [セルフホスト](https://multica.ai/docs/ja/self-host-quickstart) · [Discord](https://discord.gg/W8gYBn226t) · [X](https://x.com/MulticaAI)
 
 **[English](README.md) | [简体中文](README.zh.md) | 日本語 | [Português (Brasil)](README.pt-BR.md)**
 
@@ -144,7 +144,7 @@ Multica は、こうしたエージェントとチームメイトを 1 つのワ
 ## はじめに
 
 - **クラウド** — **[multica.ai](https://multica.ai)** でサインアップしてください。ターミナルは必要ありません。
-- **デスクトップ** — macOS、Windows、Linux 向けの **[Multica Desktop](https://multica.ai/download)** をダウンロードしてください。
+- **デスクトップ** — macOS、Windows、Linux 向けの **[Multica Desktop](https://github.com/lsiten/multica/releases/latest)** をダウンロードしてください。
   実行しているコンピューターが、自動的にランタイムとして接続されます。
 - **セルフホスト** — スタック全体を自前のインフラで動かします。手順は下記をご覧ください。
 
@@ -168,7 +168,7 @@ Multica はそれらを呼び出して動かしますが、CLI 自体は同梱�
 <br/>
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash -s -- --with-server
+curl -fsSL https://raw.githubusercontent.com/lsiten/multica/main/scripts/install.sh | bash -s -- --with-server
 multica setup self-host
 ```
 
@@ -176,7 +176,7 @@ Windows では、PowerShell でインストールと接続設定を行います�
 
 ```powershell
 $env:MULTICA_MODE="with-server"
-irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/lsiten/multica/main/scripts/install.ps1 | iex
 multica setup self-host
 ```
 

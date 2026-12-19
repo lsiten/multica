@@ -24,8 +24,8 @@ describe("daemonCommands", () => {
       throw new Error("expected confirmed Cloud commands");
     }
     expect(result.setupCmd).toBe("multica setup");
-    expect(result.tokenCmd).toContain("server_url https://api.multica.ai");
-    expect(result.tokenCmd).toContain("app_url https://multica.ai");
+    expect(result.tokenCmd).toContain("server_url https://multica.lene.fun");
+    expect(result.tokenCmd).toContain("app_url https://multica.lene.fun");
   });
 
   it("returns self-host commands with the configured URLs", () => {

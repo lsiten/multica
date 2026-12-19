@@ -24,16 +24,18 @@ test("fork releases require the same full CI result for every selected channel",
     assert.ok(launch.needs.includes(gate), `${channel} can start without acceptance`);
     assert.equal(launch.with.accepted_sha, `\${{ needs.${gate}.outputs.accepted_sha }}`);
     assert.equal(launch["continue-on-error"], undefined);
-    assert.equal(workflow.jobs.publish.needs, "build");
-    const checkout = workflow.jobs.build.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
-    assert.equal(checkout?.with.ref, "${{ inputs.accepted_sha }}");
+    const required = channel === "desktop" ? ["build", "cli", "iphone"] : ["build"];
+    assert.deepEqual([].concat(workflow.jobs.publish.needs), required);
+    for (const job of required) {
+      assert.equal(workflow.jobs[job].steps.find((step) => step.uses?.startsWith("actions/checkout@"))?.with.ref, "${{ inputs.accepted_sha }}");
+    }
   }
 });
 
 test("images build both architectures before publication", () => {
   const workflow = readWorkflow("fork-images");
   const builds = workflow.jobs.build.strategy.matrix.include;
-  for (const image of ["backend", "web"]) {
+  for (const image of ["backend", "web", "collab"]) {
     assert.deepEqual(builds.filter((build) => build.image === image).map((build) => build.arch).sort(), ["amd64", "arm64"]);
   }
   for (const build of builds) {
@@ -45,7 +47,7 @@ test("images build both architectures before publication", () => {
 test("rebuilding an older tag publishes pinned manifests without moving latest", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "multica-image-release-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  for (const image of ["backend", "web"]) {
+  for (const image of ["backend", "web", "collab"]) {
     for (const arch of ["amd64", "arm64"]) {
       const path = join(directory, `fork-${image}-${arch}`);
       mkdirSync(path);
@@ -65,7 +67,7 @@ ${script}`], {
       encoding: "utf8",
     });
     assert.equal(result.status, 0, result.stderr);
-    for (const image of ["backend", "web"]) {
+    for (const image of ["backend", "web", "collab"]) {
       assert.ok(result.stdout.includes(`multica-${image}:${tag}`));
       assert.ok(result.stdout.includes(`multica-${image}:sha-${"b".repeat(40)}`));
       assert.equal(result.stdout.includes(`multica-${image}:latest`), publishesLatest);

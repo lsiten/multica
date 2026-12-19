@@ -1,6 +1,8 @@
 {
   "title": "設定",
   "account": {
+    "app": "應用程式",
+    "github_releases": "在 GitHub 查看更新",
     "title": "帳號",
     "sign_out": "退出登入",
     "sign_out_message": "你需要重新登入才能在此裝置上使用 Multica。",

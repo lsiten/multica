@@ -7,13 +7,13 @@ This document is designed for AI agents to execute. Follow these steps exactly t
 - Git, curl, OpenSSL, Docker, and Docker Compose v2 or later on macOS or Linux
 - At least one [supported AI coding tool](https://multica.ai/docs/install-agent-runtime) on `PATH` and signed in, such as `claude` or `codex`
 
-Run setup in a local terminal outside Multica-managed agent runs. The installer can download the CLI from GitHub Releases without Homebrew. The manual steps below use Make and Homebrew.
+Run setup in a local terminal outside Multica-managed agent runs. The installer can download the CLI from GitHub Releases without Homebrew. The manual steps below use Make and the fork installer.
 
 ## Install
 
 ```bash
 # Install CLI + provision self-host server
-curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash -s -- --with-server
+curl -fsSL https://raw.githubusercontent.com/lsiten/multica/main/scripts/install.sh | bash -s -- --with-server
 
 # Configure CLI for localhost, authenticate, and start daemon
 multica setup self-host
@@ -29,10 +29,10 @@ Wait for the server output `✓ Multica server is running and CLI is ready!` bef
 ## Alternative: Manual Setup
 
 ```bash
-git clone https://github.com/multica-ai/multica.git
+git clone https://github.com/lsiten/multica.git
 cd multica
 make selfhost
-brew install multica-ai/tap/multica
+curl -fsSL https://raw.githubusercontent.com/lsiten/multica/main/scripts/install.sh | bash
 multica setup self-host
 ```
 

@@ -84,7 +84,7 @@ export function buildMCPEndpointURL(workspaceSlug?: string | null): string {
     base = window.location.origin.replace(/\/+$/, "");
   }
   if (!base) {
-    base = "https://api.multica.ai";
+    base = "https://multica.lene.fun";
   }
   if (workspaceSlug) {
     return `${base}/w/${encodeURIComponent(workspaceSlug)}/mcp`;

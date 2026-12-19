@@ -5,15 +5,14 @@ The upstream installer/images do not contain this fork's custom features.
 
 ## Build on GitHub
 
-The **Fork Images** workflow runs only when a version tag such as `v1.2.3` or
+The **Fork Release** workflow runs when a version tag such as `v1.2.3` or
 `v1.2.3-rc.1` is pushed to `lsiten/multica`. Ordinary pushes to `main` do not
 build images. Enable Actions in the fork if disabled.
 It uses `GITHUB_TOKEN` with `packages: write`; no server credentials are needed.
-It does not deploy to the server, create release tags, or release desktop/CLI
-artifacts. The original Release workflow is skipped in this fork to avoid
+After CI accepts the tagged commit, the image workflow publishes containers and the desktop workflow publishes desktop installers, CLI archives, and an unsigned iPhone IPA to [GitHub Releases](https://github.com/lsiten/multica/releases/latest). Sign the IPA locally before installing it. Server deployment is a separate step. The original Release workflow is skipped in this fork to avoid
 duplicate image publishing and desktop releases.
 
-Native amd64 and arm64 runners build both application images. After all four
+Native amd64 and arm64 runners build the backend, web and optional collaboration images. After all six
 builds succeed, matching version and `sha-<full SHA>` manifests are published.
 Stable tags update `latest`; prerelease tags do not. Pin both services to the same version;
 moving channel tags are not atomically updated.
@@ -52,7 +51,7 @@ The public deployment is `https://multica.lene.fun`. Keep the web container's
 `REMOTE_API_URL=http://backend:8080` for internal requests; do not point it back
 at the public reverse proxy. Route `/api/`, `/auth/`, and `/ws` (with WebSocket
 upgrade) to the backend, and page requests to the web container. Keep existing
-working reverse-proxy rules when upgrading. No desktop artifacts are published.
+working reverse-proxy rules when upgrading. The production iPhone client and CLI default to the same public origin.
 
 ### Route published applications
 

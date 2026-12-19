@@ -1,6 +1,8 @@
 {
   "title": "Settings",
   "account": {
+    "app": "Application",
+    "github_releases": "Updates on GitHub",
     "title": "Account",
     "sign_out": "Sign out",
     "sign_out_message": "You'll need to sign in again to use Multica on this device.",

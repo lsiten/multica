@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	defaultReleaseBaseURL    = "https://github.com/lisiten/multica/releases/latest/download"
+	defaultReleaseBaseURL    = "https://github.com/lsiten/multica/releases/latest/download"
 	agentDesktopLicenseAsset = "agent-desktop-LICENSE"
 	agentDesktopLicenseSHA   = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
 	maxArchiveBytes          = 64 << 20

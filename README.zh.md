@@ -17,7 +17,7 @@ Multica 把团队已经在用的 Antigravity、Claude Code、Codex 等 Coding Ag
 源码可用、支持自部署，不绑定任何模型厂商。
 
 [![CI](https://github.com/multica-ai/multica/actions/workflows/ci.yml/badge.svg)](https://github.com/multica-ai/multica/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/multica-ai/multica?style=flat)](https://github.com/multica-ai/multica/releases)
+[![Release](https://img.shields.io/github/v/release/lsiten/multica?style=flat)](https://github.com/lsiten/multica/releases)
 [![GitHub stars](https://img.shields.io/github/stars/multica-ai/multica?style=flat)](https://github.com/multica-ai/multica/stargazers)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/W8gYBn226t)
 
@@ -36,7 +36,7 @@ Multica 把团队已经在用的 Antigravity、Claude Code、Codex 等 Coding Ag
   </a>
 </p>
 
-[官网](https://multica.ai) · [文档](https://multica.ai/docs/zh) · [快速开始](https://multica.ai/docs/zh/cloud-quickstart) · [下载](https://multica.ai/download) · [愿景](VISION.zh.md) · [自托管](https://multica.ai/docs/zh/self-host-quickstart) · [Discord](https://discord.gg/W8gYBn226t) · [X](https://x.com/MulticaAI)
+[官网](https://multica.ai) · [文档](https://multica.ai/docs/zh) · [快速开始](https://multica.ai/docs/zh/cloud-quickstart) · [下载](https://github.com/lsiten/multica/releases/latest) · [愿景](VISION.zh.md) · [自托管](https://multica.ai/docs/zh/self-host-quickstart) · [Discord](https://discord.gg/W8gYBn226t) · [X](https://x.com/MulticaAI)
 
 **[English](README.md) | 简体中文 | [日本語](README.ja.md) | [Português (Brasil)](README.pt-BR.md)**
 
@@ -144,7 +144,7 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 ## 开始使用
 
 - **云端**——直接在 **[multica.ai](https://multica.ai)** 注册，不用打开终端。
-- **桌面端**——下载 **[Multica 桌面端](https://multica.ai/download)**（macOS / Windows / Linux）。打开它，
+- **桌面端**——下载 **[Multica 桌面端](https://github.com/lsiten/multica/releases/latest)**（macOS / Windows / Linux）。打开它，
   这台电脑就自动成了一个运行时。
 - **自托管**——整套跑在你自己的基础设施上，见下方。
 
@@ -167,7 +167,7 @@ Antigravity、Claude Code、Codex、Cursor 都行。Multica 负责驱动它们�
 <br/>
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash -s -- --with-server
+curl -fsSL https://raw.githubusercontent.com/lsiten/multica/main/scripts/install.sh | bash -s -- --with-server
 multica setup self-host
 ```
 
@@ -175,7 +175,7 @@ multica setup self-host
 
 ```powershell
 $env:MULTICA_MODE="with-server"
-irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/lsiten/multica/main/scripts/install.ps1 | iex
 multica setup self-host
 ```
 

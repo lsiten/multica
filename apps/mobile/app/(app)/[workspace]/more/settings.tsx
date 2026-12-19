@@ -12,7 +12,8 @@
  *
  * Theme picker stays inline (3 fixed options, fits in one section).
  */
-import { Alert, ActivityIndicator, Pressable, ScrollView, View } from "react-native";
+import { Alert, ActivityIndicator, Linking, Pressable, ScrollView, View } from "react-native";
+import { nativeApplicationVersion } from "expo-application";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
@@ -225,6 +226,15 @@ export default function SettingsPage() {
             );
           })}
         </RadioGroup>
+      </SectionGroup>
+
+      <SectionGroup title={t("account.app")}>
+        <NavRow
+          title={t("account.github_releases")}
+          subtitle={nativeApplicationVersion ?? undefined}
+          chevronColor={mutedFg}
+          onPress={() => void Linking.openURL("https://github.com/lsiten/multica/releases/latest")}
+        />
       </SectionGroup>
 
       <View className="pt-2">

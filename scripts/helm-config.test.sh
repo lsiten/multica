@@ -108,7 +108,7 @@ reject_rendered_value "$default_all" 'COLLAB_'
 
 collab_all="$(helm template multica "$CHART_DIR" --set collab.enabled=true)"
 require_rendered_value "$collab_all" 'name: multica-collab'
-require_rendered_value "$collab_all" 'image: "ghcr.io/multica-ai/multica-collab:'
+require_rendered_value "$collab_all" 'image: "ghcr.io/lsiten/multica-collab:'
 # Collab calls the backend back on a port of its own, which no Ingress routes
 # to, and only a NetworkPolicy asked for keeps other pods off it.
 require_rendered_value "$collab_all" 'value: "http://multica-backend:8096"'

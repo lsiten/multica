@@ -66,9 +66,9 @@ function SetupSession({ compact }: { compact?: boolean }) {
   return (
     <>
       <Cmd>multica setup</Cmd>
-      <p>Configured for Multica Cloud (https://multica.ai).</p>
-      <p>{"  server_url: https://api.multica.ai"}</p>
-      <p>{"  app_url:    https://multica.ai"}</p>
+      <p>Configured for https://multica.lene.fun.</p>
+      <p>{"  server_url: https://multica.lene.fun"}</p>
+      <p>{"  app_url:    https://multica.lene.fun"}</p>
       <Gap />
       <p>Opening browser to authenticate...</p>
       <p>Authenticated as Leo Park (leo@acme.dev)</p>

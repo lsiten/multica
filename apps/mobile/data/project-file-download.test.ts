@@ -189,7 +189,7 @@ describe("project file native download", () => {
     channel.deliver(payload);
     channel.finish(payload.length, digest);
     const uri = await download;
-    expect(Buffer.concat(mocks.files.get(uri) ?? [])).toEqual(expected);
+    expect(Buffer.concat(mocks.files.get(uri) ?? []).equals(expected)).toBe(true);
     expect(mocks.files.size).toBe(1);
   });
 

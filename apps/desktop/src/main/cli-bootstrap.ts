@@ -20,7 +20,7 @@ import { selectPlatformReleaseAssetName } from "./cli-release-asset";
 // userData on first launch when the bundled binary is missing or unusable.
 
 const GITHUB_LATEST_BASE =
-  "https://github.com/multica-ai/multica/releases/latest/download";
+  "https://github.com/lsiten/multica/releases/latest/download";
 const AGENT_DESKTOP_VERSION = "1.3.1";
 
 function binaryName(): string {

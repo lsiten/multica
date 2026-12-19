@@ -33,6 +33,12 @@ jobs:
           - image: backend
             arch: arm64
             runs-on: ubuntu-24.04-arm
+          - image: collab
+            arch: amd64
+            runs-on: ubuntu-latest
+          - image: collab
+            arch: arm64
+            runs-on: ubuntu-24.04-arm
           - image: web
             arch: amd64
             runs-on: ubuntu-latest
@@ -58,7 +64,7 @@ jobs:
         uses: docker/build-push-action@v6.19.2
         with:
           context: .
-          file: ${{ matrix.image == 'web' && 'Dockerfile.web' || 'Dockerfile' }}
+          file: ${{ matrix.image == 'web' && 'Dockerfile.web' || matrix.image == 'collab' && 'Dockerfile.collab' || 'Dockerfile' }}
           platforms: linux/${{ matrix.arch }}
           pull: true
           build-args: |
@@ -94,7 +100,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4.3.0
         with:
-          pattern: fork-*
+          pattern: fork-*-*64
           path: /tmp/digests
       - uses: docker/setup-buildx-action@v3.12.0
       - uses: docker/login-action@v3.7.0
@@ -109,7 +115,7 @@ jobs:
           PROMOTE_LATEST: ${{ github.event_name == 'push' }}
         run: |
           set -euo pipefail
-          for image in backend web; do
+          for image in backend web collab; do
             refs=()
             for arch in amd64 arm64; do
               for digest in /tmp/digests/fork-${image}-${arch}/*; do
@@ -121,13 +127,13 @@ jobs:
               -t "ghcr.io/lsiten/multica-${image}:${RELEASE_TAG}" \
               -t "ghcr.io/lsiten/multica-${image}:sha-${COMMIT_SHA}" "${refs[@]}"
           done
-          # Promote only after both versioned manifests exist. Deployments can
+          # Promote only after all versioned manifests exist. Deployments can
           # pin sha tags to avoid the brief window between channel updates.
           if [[ "$PROMOTE_LATEST" == true && "$RELEASE_TAG" != *-* ]]; then
-            for image in backend web; do
+            for image in backend web collab; do
               docker buildx imagetools create \
                 -t "ghcr.io/lsiten/multica-${image}:latest" \
                 "ghcr.io/lsiten/multica-${image}:${RELEASE_TAG}"
             done
           fi
-          echo "Deploy both images with MULTICA_IMAGE_TAG=${RELEASE_TAG}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Deploy the images with MULTICA_IMAGE_TAG=${RELEASE_TAG}" >> "$GITHUB_STEP_SUMMARY"
