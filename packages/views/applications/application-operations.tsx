@@ -47,7 +47,7 @@ export function ApplicationOperationMonitor({ workspaceId }: { readonly workspac
       <SheetHeader className="shrink-0 border-b pr-12"><SheetTitle>{t(($) => $.operations)}</SheetTitle></SheetHeader>
       <div data-application-operations-scroll className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4">
         {(boardQuery.isError || operationQuery.isError) && <div role="alert" className="space-y-2"><p className="break-words text-body text-destructive">{boardQuery.error?.message ?? operationQuery.error?.message}</p><Button variant="outline" size="sm" onClick={() => { void boardQuery.refetch(); if (focused && !cached?.sync_pending) void operationQuery.refetch(); }}>{t(($) => $.retry)}</Button></div>}
-        {boardQuery.isPending && !operations.length ? <p role="status" className="flex items-center gap-2 text-body"><Loader2 className="size-4 animate-spin" />{t(($) => $.status.checking)}</p> : !operations.length && <p className="text-body text-muted-foreground">{t(($) => $.no_activity)}</p>}
+        {boardQuery.isPending && !operations.length ? <p role="status" className="flex items-center gap-2 text-body"><Loader2 className="size-4 animate-spin motion-reduce:animate-none" />{t(($) => $.status.checking)}</p> : !operations.length && <p className="text-body text-muted-foreground">{t(($) => $.no_activity)}</p>}
         {operations.map((operation) => <OperationProgress key={operation.id} operation={operation} board={boardQuery.data} workspaceId={workspaceId} />)}
       </div>
     </SheetContent>

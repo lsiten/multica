@@ -1008,7 +1008,7 @@ export function ChatInput({
                 key={upload.clientUploadId}
                 className="flex min-w-0 items-center gap-2 rounded-sm px-1.5 py-1 text-caption"
               >
-                {upload.status === "uploading" && <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin text-muted-foreground" />}
+                {upload.status === "uploading" && <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none text-muted-foreground" />}
                 <span className={cn("min-w-0 flex-1 truncate", upload.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
                   {upload.status === "failed"
                     ? tEditor(($) => $.upload.failed_label, { filename: upload.filename })

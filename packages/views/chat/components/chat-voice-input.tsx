@@ -149,7 +149,7 @@ export function ChatVoiceInput({ agentId, disabled, onBegin, onActiveChange, fee
         {dictation.phase === "paused" ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
       </Button>}
       <Button size="sm" className="shrink-0 pointer-coarse:min-h-11" disabled={!capturing} aria-busy={!capturing} title={`${done} (${formatShortcut(DICTATION_SHORTCUT)})`} onClick={dictation.stop}>
-        {capturing ? <Check aria-hidden="true" /> : <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" />}
+        {capturing ? <Check aria-hidden="true" /> : <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
         {done}
       </Button>
     </div>}

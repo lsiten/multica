@@ -64,7 +64,7 @@ function OperationForm({ workspaceId, application, board, action, initialRuntime
       {local.data!==true&&!local.isError&&plan.isError && action !== "stop" && action !== "unpublish" && <p role="alert" className="break-words text-caption text-destructive">{plan.error.message}</p>}
       {error && <p role="alert" className="break-words text-caption text-destructive">{error}</p>}
     </div>
-    <DialogFooter><DialogClose render={<Button variant="outline" disabled={operation.isPending} />}>{t(($) => $.cancel)}</DialogClose><Button disabled={!usable || local.isError || operation.isPending || !local.isError&&local.data!==true&&plan.isError && action !== "stop" && action !== "unpublish"} aria-busy={operation.isPending} onClick={() => void submit()}>{operation.isPending && <Loader2 className="animate-spin" />}{labels[action]}</Button></DialogFooter>
+    <DialogFooter><DialogClose render={<Button variant="outline" disabled={operation.isPending} />}>{t(($) => $.cancel)}</DialogClose><Button disabled={!usable || local.isError || operation.isPending || !local.isError&&local.data!==true&&plan.isError && action !== "stop" && action !== "unpublish"} aria-busy={operation.isPending} onClick={() => void submit()}>{operation.isPending && <Loader2 className="animate-spin motion-reduce:animate-none" />}{labels[action]}</Button></DialogFooter>
   </>;
 }
 

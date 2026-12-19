@@ -568,7 +568,7 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
                   }
                   className="flex items-center justify-center rounded-sm p-1 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {reviewing ? <Loader2 className="size-3.5 animate-spin" /> : <Code2 className="size-3.5" />}
+                  {reviewing ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Code2 className="size-3.5" />}
                 </TooltipTrigger>
                 <TooltipContent>{t(($) => $.execution_log.review_changes_tooltip)}</TooltipContent>
               </Tooltip>

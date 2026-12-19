@@ -75,7 +75,7 @@ export function AgentDesktopReadinessSection({
 
   if (runtime.runtime_mode !== "local") return null;
   const recheck = <div className="px-3 pb-2"><Button type="button" size="xs" variant="outline" disabled={runtime.status !== "online" || query.isFetching} aria-busy={query.isFetching} onClick={() => { void query.refetch(); }}>
-    <RefreshCw aria-hidden="true" className={query.isFetching ? "animate-spin" : undefined} />{t(($) => $.detail.desktop.recheck)}
+    <RefreshCw aria-hidden="true" className={query.isFetching ? "animate-spin motion-reduce:animate-none" : undefined} />{t(($) => $.detail.desktop.recheck)}
   </Button></div>;
   if (!readiness) return <ObjectPanelSection title={t(($) => $.detail.desktop.title)}>
     <p className="px-3 pb-2 text-caption text-muted-foreground" role={query.isError ? "alert" : "status"}>
@@ -131,7 +131,7 @@ export function AgentDesktopReadinessSection({
           >
             <RefreshCw
               aria-hidden="true"
-              className={repair.isPending ? "animate-spin" : undefined}
+              className={repair.isPending ? "animate-spin motion-reduce:animate-none" : undefined}
             />
             {t(($) => $.detail.desktop.repair)}
           </Button>

@@ -51,7 +51,7 @@ export function WorktreeCacheManager({ rows, disabled, workspaceId, onPendingCha
   return (
     <div className="space-y-3 px-4 py-3">
       <Button variant="outline" size="sm" disabled={disabled || pending || !rows.some((row) => row.environmentId)} aria-busy={pending} onClick={() => { cleanup.reset(); scan.mutate(); }}>
-        {scan.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <ScanLine className="size-3.5" />}
+        {scan.isPending ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : <ScanLine className="size-3.5" />}
         {t(($) => $.desktop.worktrees.scan_cache)}
       </Button>
       {(scan.isError || cleanup.isError) && <p role="alert" className="break-words text-body text-destructive">{(scan.error ?? cleanup.error)?.message}</p>}
@@ -77,7 +77,7 @@ export function WorktreeCacheManager({ rows, disabled, workspaceId, onPendingCha
           <DialogFooter>
             <Button variant="ghost" disabled={cleanup.isPending} onClick={() => setOpen(false)}>{t(($) => $.desktop.daemon.cancel)}</Button>
             <Button disabled={disabled || cleanup.isPending || eligible.length === 0 || cleanup.isError} aria-busy={cleanup.isPending} onClick={() => cleanup.mutate()}>
-              {cleanup.isPending && <Loader2 className="size-3.5 animate-spin" />}{t(($) => $.desktop.worktrees.clean_cache)}
+              {cleanup.isPending && <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />}{t(($) => $.desktop.worktrees.clean_cache)}
             </Button>
           </DialogFooter>
         </DialogContent>

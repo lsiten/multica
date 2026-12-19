@@ -364,7 +364,7 @@ export function HoldToTalkInput({ enabled, onVoice, onTranscript, onPartial, onE
         }}
         onBlur={() => release(true)}
       >
-        {phase === "transcribing" ? <LoaderCircle className="size-4 motion-safe:animate-spin" /> : <Mic className="size-4" />}
+        {phase === "transcribing" ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /> : <Mic className="size-4" />}
         {phase === "transcribing" ? t(($) => $.vscreen.voice_transcribing) : t(($) => $.vscreen.voice_hold)}
       </Button>
       {holding && (
@@ -378,13 +378,13 @@ export function HoldToTalkInput({ enabled, onVoice, onTranscript, onPartial, onE
             {liveTranscript && (
               <div
                 aria-live="polite"
-                className="max-w-full rounded-lg border bg-background/95 px-3 py-2 text-body text-foreground shadow-md"
+                className="max-w-full rounded-lg border bg-background/95 px-3 py-2 text-body text-foreground shadow-menu"
               >
                 <span className="break-words [overflow-wrap:anywhere]">{liveTranscript}</span>
               </div>
             )}
-            <div className={cn("relative flex flex-col items-center gap-4 rounded-3xl px-12 py-8 shadow-lg", cancelGesture ? "bg-destructive text-destructive-foreground" : "bg-primary text-primary-foreground")}>
-              <AudioLines aria-hidden="true" className="size-12 motion-safe:animate-pulse" />
+            <div className={cn("relative flex flex-col items-center gap-4 rounded-3xl px-12 py-8 shadow-floating", cancelGesture ? "bg-destructive text-destructive-foreground" : "bg-primary text-primary-foreground")}>
+              <AudioLines aria-hidden="true" className="size-12 animate-pulse motion-reduce:animate-none" />
               <span role="status" className="text-body font-medium">
                 {cancelGesture ? t(($) => $.vscreen.voice_cancel_release) : phase === "requesting" ? t(($) => $.vscreen.voice_requesting) : t(($) => $.vscreen.voice_release)}
               </span>

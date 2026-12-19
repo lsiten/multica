@@ -27,7 +27,7 @@ export function ChatProjectSelector({
     <div className="space-y-1.5 rounded-md border bg-muted/20 p-2">
       <div className="flex items-center justify-between gap-2 text-caption">
         <span className="font-medium">{t(($) => $.doc_file_list.current_project)}</span>
-        {selectionRequired && <span className="text-amber-700 dark:text-amber-300">{t(($) => $.doc_file_list.project_required)}</span>}
+        {selectionRequired && <span className="text-warning">{t(($) => $.doc_file_list.project_required)}</span>}
       </div>
       <Select
         items={[{ value: "__none__", label: t(($) => $.doc_file_list.select_project) }, ...projects.map((project) => ({ value: project.id, label: project.title }))]}

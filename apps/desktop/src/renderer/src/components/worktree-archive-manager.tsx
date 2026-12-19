@@ -91,7 +91,7 @@ export function WorktreeArchiveManager({ rows, enabled, disabled, queryKey, filt
   });
   return <div className="space-y-3 px-4 py-3">
     <Button variant="outline" size="sm" disabled={disabled || pending || !rows.some((row) => row.environmentId)} aria-busy={pending} onClick={() => { archive.reset(); scan.mutate(); }}>
-      {scan.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Archive className="size-3.5" />}{t(($) => $.desktop.worktrees.scan_archive)}
+      {scan.isPending ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Archive className="size-3.5" />}{t(($) => $.desktop.worktrees.scan_archive)}
     </Button>
     {(scan.isError || archive.isError || restore.isError) && <p role="alert" className="break-words text-body text-destructive">{(scan.error ?? archive.error ?? restore.error)?.message}</p>}
     {receipts.length > 0 && <div role="status" className="space-y-2 text-caption">
@@ -125,7 +125,7 @@ export function WorktreeArchiveManager({ rows, enabled, disabled, queryKey, filt
         <div className="max-h-64 space-y-2 overflow-y-auto text-caption">{preview.map((row) => <p className="break-words" key={row.environmentId}>{environmentName(row.environmentId, row.taskId)} · {row.reason ? reasonLabel(row.reason) : formatBytes(row.originalBytes)}</p>)}</div>
         <DialogFooter>
           <Button variant="ghost" disabled={archive.isPending} onClick={() => setOpen(false)}>{t(($) => $.desktop.daemon.cancel)}</Button>
-          <Button disabled={archive.isPending || eligible.length === 0 || archive.isError} aria-busy={archive.isPending} onClick={() => archive.mutate()}>{archive.isPending && <Loader2 className="size-3.5 animate-spin" />}{t(($) => $.desktop.worktrees.archive_reclaim)}</Button>
+          <Button disabled={archive.isPending || eligible.length === 0 || archive.isError} aria-busy={archive.isPending} onClick={() => archive.mutate()}>{archive.isPending && <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />}{t(($) => $.desktop.worktrees.archive_reclaim)}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -135,7 +135,7 @@ export function WorktreeArchiveManager({ rows, enabled, disabled, queryKey, filt
         <p className="break-all font-mono text-caption">{restoreTarget?.originalPath}</p>
         <DialogFooter>
           <Button variant="ghost" disabled={restore.isPending} onClick={() => setRestoreTarget(null)}>{t(($) => $.desktop.daemon.cancel)}</Button>
-          <Button disabled={restore.isPending || restore.isError} aria-busy={restore.isPending} onClick={() => { if (restoreTarget) restore.mutate(restoreTarget); }}>{restore.isPending && <Loader2 className="size-3.5 animate-spin" />}{t(($) => $.desktop.worktrees.restore_archive)}</Button>
+          <Button disabled={restore.isPending || restore.isError} aria-busy={restore.isPending} onClick={() => { if (restoreTarget) restore.mutate(restoreTarget); }}>{restore.isPending && <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />}{t(($) => $.desktop.worktrees.restore_archive)}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -33,8 +33,8 @@ export function MeetingDetailPage({ meetingId }: { readonly meetingId: string })
     setDocumentText(meetingMarkdownDocument(meeting));
   }, [editing, meeting]);
 
-  if (detail.isLoading) return <main className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">{t(($) => $.input.meeting_finishing)}</main>;
-  if (!meeting) return <main className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">{t(($) => $.input.meeting_empty)}</main>;
+  if (detail.isLoading) return <main className="flex flex-1 items-center justify-center p-6 text-body text-muted-foreground">{t(($) => $.input.meeting_finishing)}</main>;
+  if (!meeting) return <main className="flex flex-1 items-center justify-center p-6 text-body text-muted-foreground">{t(($) => $.input.meeting_empty)}</main>;
 
   const save = async () => {
     const parsed = parseMeetingMarkdown(documentText, meeting);
@@ -55,12 +55,12 @@ export function MeetingDetailPage({ meetingId }: { readonly meetingId: string })
   };
 
   return <main className="min-h-0 flex-1 overflow-auto bg-muted/20 p-4 md:p-8">
-    <article className="mx-auto max-w-4xl rounded-xl border border-border/70 bg-background shadow-sm">
+    <article className="mx-auto max-w-4xl rounded-xl border border-border/70 bg-background shadow-surface">
       <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border/70 p-6">
         <div className="min-w-0">
-          <button type="button" className="mb-3 text-sm text-muted-foreground underline" onClick={() => navigation.push(paths.meetings())}>{t(($) => $.input.meeting_back)}</button>
+          <button type="button" className="mb-3 text-body text-muted-foreground underline" onClick={() => navigation.push(paths.meetings())}>{t(($) => $.input.meeting_back)}</button>
           <h1 className="text-2xl font-semibold tracking-tight">{meeting.title || t(($) => $.input.meeting_page_title)}</h1>
-          <p className="mt-2 text-sm text-muted-foreground">{new Date(meeting.started_at).toLocaleString()} · {t(($) => $.input.meeting_runtime_value, { runtime: meeting.runtime_id ? runtimeNames.get(meeting.runtime_id) ?? meeting.runtime_id : t(($) => $.input.meeting_empty) })}</p>
+          <p className="mt-2 text-body text-muted-foreground">{new Date(meeting.started_at).toLocaleString()} · {t(($) => $.input.meeting_runtime_value, { runtime: meeting.runtime_id ? runtimeNames.get(meeting.runtime_id) ?? meeting.runtime_id : t(($) => $.input.meeting_empty) })}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {editing ? <>
@@ -72,11 +72,11 @@ export function MeetingDetailPage({ meetingId }: { readonly meetingId: string })
         </div>
       </header>
 
-      {editing ? <div className="p-6 md:p-10"><label className="block text-sm font-medium">{t(($) => $.input.meeting_document)}<textarea className="mt-3 min-h-[36rem] w-full resize-y rounded-lg border border-input bg-background p-4 font-mono text-sm leading-6" aria-label={t(($) => $.input.meeting_document)} value={documentText} onChange={(event) => setDocumentText(event.target.value)} /></label></div> : <div className="space-y-8 p-6 md:p-10">
-        <section><h2 className="text-lg font-semibold">{t(($) => $.input.meeting_summary)}</h2><p className="mt-3 whitespace-pre-wrap leading-7 text-muted-foreground">{meeting.summary || t(($) => $.input.meeting_empty)}</p></section>
-        <section><h2 className="text-lg font-semibold">{t(($) => $.input.meeting_decisions)}</h2><MeetingList items={meeting.decisions} empty={t(($) => $.input.meeting_empty)} /></section>
-        <section><h2 className="text-lg font-semibold">{t(($) => $.input.meeting_action_items)}</h2><MeetingList items={meeting.action_items} empty={t(($) => $.input.meeting_empty)} /></section>
-        <section><h2 className="text-lg font-semibold">{t(($) => $.input.meeting_transcript)}</h2><pre className="mt-3 max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-4 font-mono text-sm leading-6 text-muted-foreground">{meeting.transcript || t(($) => $.input.meeting_empty)}</pre></section>
+      {editing ? <div className="p-6 md:p-10"><label className="block text-body font-medium">{t(($) => $.input.meeting_document)}<textarea className="mt-3 min-h-[36rem] w-full resize-y rounded-lg border border-input bg-background p-4 font-mono text-body leading-6" aria-label={t(($) => $.input.meeting_document)} value={documentText} onChange={(event) => setDocumentText(event.target.value)} /></label></div> : <div className="space-y-8 p-6 md:p-10">
+        <section><h2 className="text-title font-semibold">{t(($) => $.input.meeting_summary)}</h2><p className="mt-3 whitespace-pre-wrap leading-7 text-muted-foreground">{meeting.summary || t(($) => $.input.meeting_empty)}</p></section>
+        <section><h2 className="text-title font-semibold">{t(($) => $.input.meeting_decisions)}</h2><MeetingList items={meeting.decisions} empty={t(($) => $.input.meeting_empty)} /></section>
+        <section><h2 className="text-title font-semibold">{t(($) => $.input.meeting_action_items)}</h2><MeetingList items={meeting.action_items} empty={t(($) => $.input.meeting_empty)} /></section>
+        <section><h2 className="text-title font-semibold">{t(($) => $.input.meeting_transcript)}</h2><pre className="mt-3 max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-4 font-mono text-body leading-6 text-muted-foreground">{meeting.transcript || t(($) => $.input.meeting_empty)}</pre></section>
       </div>}
     </article>
   </main>;

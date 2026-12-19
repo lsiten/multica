@@ -113,7 +113,7 @@ function IdentityEditor({ agent, canEdit, onDirtyChange, wsId }: IdentityTabProp
             if (canEdit && dirty && !saving && !query.isError) mutation.mutate(draft);
           }}
         disabled={!dirty || saving || query.isError}>
-          {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+          {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" /> : <Save className="mr-2 h-4 w-4" />}
           {t(($) => $.tab_body.identity.save)}
         </Button>
       )}

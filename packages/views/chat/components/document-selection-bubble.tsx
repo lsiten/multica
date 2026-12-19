@@ -142,7 +142,7 @@ export function useDocSelectionBubble({
         className="doc-selection-bubble"
         style={{ position: "fixed", zIndex: 50, width: "max-content", visibility: "hidden" }}
       >
-        <div className="flex items-center gap-1 rounded-lg border border-border bg-popover p-1 shadow-md">
+        <div className="flex items-center gap-1 rounded-lg border border-border bg-popover p-1 shadow-menu">
           {parentIssueId && (
             <DocSubIssueButton range={range} parentIssueId={parentIssueId} clear={clear} />
           )}
@@ -208,7 +208,7 @@ function DocSubIssueButton({
   };
   return (
     <Button size="sm" variant="ghost" className="gap-1.5" onClick={handleClick} disabled={pending}>
-      {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FilePlus className="h-3.5 w-3.5" />}
+      {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" /> : <FilePlus className="h-3.5 w-3.5" />}
       {t(($) => $.doc_mode.add_sub_issue)}
     </Button>
   );

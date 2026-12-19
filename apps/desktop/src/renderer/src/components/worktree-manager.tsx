@@ -122,7 +122,7 @@ export function WorktreeManager({ status }: { status: DaemonStatus }) {
       <SettingsCard>
           <div className="flex flex-wrap justify-end gap-2 px-4 py-3">
             <Button variant="outline" size="sm" onClick={() => void inventory.refetch()} disabled={!enabled || inventory.isFetching || cleanup.isPending}>
-              <RefreshCw className={inventory.isFetching ? "size-3.5 animate-spin" : "size-3.5"} />{t(($) => $.desktop.worktrees.refresh)}
+              <RefreshCw className={inventory.isFetching ? "size-3.5 animate-spin motion-reduce:animate-none" : "size-3.5"} />{t(($) => $.desktop.worktrees.refresh)}
             </Button>
             <Button variant="destructive" size="sm" disabled={blocked || cleanable(rows).length === 0} onClick={() => selectCleanup(cleanable(rows))}>
               <FolderX className="size-3.5" />{t(($) => $.desktop.worktrees.clean_all)}
@@ -181,7 +181,7 @@ export function WorktreeManager({ status }: { status: DaemonStatus }) {
           <DialogFooter>
             <Button variant="ghost" disabled={cleanup.isPending} onClick={() => setPending(null)}>{t(($) => $.desktop.daemon.cancel)}</Button>
             <Button variant="destructive" disabled={blocked || (singleDiscard && !discardChanges)} onClick={() => { if (pending) cleanup.mutate(pending); }}>
-              {cleanup.isPending && <Loader2 className="size-3.5 animate-spin" />}{t(($) => $.desktop.worktrees.clean)}
+              {cleanup.isPending && <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />}{t(($) => $.desktop.worktrees.clean)}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -527,7 +527,7 @@ function DocModeFileListContent({ wsId, sessionId, session, agents = [], onChoos
         <GroupChatManagement session={session} agents={agents} />
       ) : activeTab === "issues" ? (
         <div className="flex-1 overflow-y-auto">
-          {projectID && projectIssuesQuery.isPending ? <div role="status" className="flex justify-center p-4"><Loader2 className="size-4 animate-spin" aria-label={t(($) => $.list.loading)} /></div>
+          {projectID && projectIssuesQuery.isPending ? <div role="status" className="flex justify-center p-4"><Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-label={t(($) => $.list.loading)} /></div>
             : projectID && projectIssuesQuery.isError ? <div className="space-y-2 p-4"><p role="alert" className="text-body text-destructive">{t(($) => $.doc_file_list.load_failed)}</p><Button variant="outline" size="sm" onClick={() => void projectIssuesQuery.refetch()}>{t(($) => $.doc_mode.retry)}</Button></div>
             : projectID && (projectIssues?.issues ?? []).length > 0 ? (
             <ul className="divide-y">

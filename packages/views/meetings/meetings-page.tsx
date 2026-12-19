@@ -107,7 +107,7 @@ export function MeetingsPage({ initialProjectId }: { readonly initialProjectId?:
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <AudioLines aria-hidden="true" />
-          <h1 className="text-lg font-semibold">{t(($) => $.input.meeting_page_title)}</h1>
+          <h1 className="text-title font-semibold">{t(($) => $.input.meeting_page_title)}</h1>
         </div>
         <div className="flex items-center gap-2">
           <label className="text-caption text-muted-foreground" htmlFor="meeting-runtime">
@@ -115,7 +115,7 @@ export function MeetingsPage({ initialProjectId }: { readonly initialProjectId?:
           </label>
           <select
             id="meeting-runtime"
-            className="h-9 max-w-64 rounded-md border border-input bg-background px-2 text-sm"
+            className="h-9 max-w-64 rounded-md border border-input bg-background px-2 text-body"
             value={runtimeId}
             onChange={(event) => selectRuntime(event.target.value)}
           >
@@ -130,30 +130,30 @@ export function MeetingsPage({ initialProjectId }: { readonly initialProjectId?:
             onOpenMeeting={(meetingId) => navigation.push(paths.meetingDetail(meetingId))}
           />
           <label className="sr-only" htmlFor="meeting-search">{t(($) => $.input.meeting_search)}</label>
-          <input id="meeting-search" className="h-9 w-48 rounded-md border border-input bg-background px-2 text-sm" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder={t(($) => $.input.meeting_search)} />
+          <input id="meeting-search" className="h-9 w-48 rounded-md border border-input bg-background px-2 text-body" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder={t(($) => $.input.meeting_search)} />
           <label className="sr-only" htmlFor="meeting-project-filter">{t(($) => $.input.meeting_project_filter)}</label>
-          <select id="meeting-project-filter" className="h-9 max-w-52 rounded-md border border-input bg-background px-2 text-sm" value={filterProjectId} onChange={(event) => setFilterProjectId(event.target.value)}>
+          <select id="meeting-project-filter" className="h-9 max-w-52 rounded-md border border-input bg-background px-2 text-body" value={filterProjectId} onChange={(event) => setFilterProjectId(event.target.value)}>
             <option value="">{t(($) => $.input.meeting_all_projects)}</option>
             {projectOptions.map((project) => <option key={project.id} value={project.id}>{project.title}</option>)}
           </select>
           <label className="sr-only" htmlFor="meeting-agent-filter">{t(($) => $.input.meeting_agent_filter)}</label>
-          <select id="meeting-agent-filter" className="h-9 max-w-52 rounded-md border border-input bg-background px-2 text-sm" value={filterAgentId} onChange={(event) => setFilterAgentId(event.target.value)}>
+          <select id="meeting-agent-filter" className="h-9 max-w-52 rounded-md border border-input bg-background px-2 text-body" value={filterAgentId} onChange={(event) => setFilterAgentId(event.target.value)}>
             <option value="">{t(($) => $.input.meeting_all_agents)}</option>
             {(agents.data ?? []).map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
           </select>
           <label className="flex items-center gap-1 text-caption text-muted-foreground"><Checkbox checked={showArchived} onCheckedChange={(checked) => setShowArchived(checked)} />{t(($) => $.input.meeting_show_archived)}</label>
           <label className="sr-only" htmlFor="meeting-agent">{t(($) => $.input.meeting_agent)}</label>
-          <select id="meeting-agent" className="h-9 max-w-56 rounded-md border border-input bg-background px-2 text-sm" value={agentId} onChange={(event) => setAgentId(event.target.value)}>
+          <select id="meeting-agent" className="h-9 max-w-56 rounded-md border border-input bg-background px-2 text-body" value={agentId} onChange={(event) => setAgentId(event.target.value)}>
             <option value="">{t(($) => $.input.meeting_agent)}</option>
             {(agents.data ?? []).filter((agent) => !agent.archived_at).map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
           </select>
         </div>
       </header>
-      {!runtimeId && <p className="text-sm text-muted-foreground">{t(($) => $.input.meeting_select_runtime)}</p>}
+      {!runtimeId && <p className="text-body text-muted-foreground">{t(($) => $.input.meeting_select_runtime)}</p>}
       <section className="min-h-0 flex-1 overflow-auto rounded-md border border-border/60">
-        {meetings.isLoading ? <p className="p-4 text-sm text-muted-foreground">{t(($) => $.input.meeting_finishing)}</p>
+        {meetings.isLoading ? <p className="p-4 text-body text-muted-foreground">{t(($) => $.input.meeting_finishing)}</p>
           : meetings.data?.length ? <ul className="divide-y divide-border/60">{meetings.data.map((meeting) => <MeetingRow key={meeting.id} meeting={meeting} runtimeLabel={meeting.runtime_id ? runtimeNames.get(meeting.runtime_id) ?? meeting.runtime_id : t(($) => $.input.meeting_empty)} projectNames={projectNames} projectOptions={projectOptions} agentId={agentId} busy={updateMeeting.isPending || archiveMeeting.isPending || deleteMeeting.isPending} downloadBusy={downloadMeeting.isPending} sendBusy={sendMeeting.isPending} onDownload={download} onSend={(id) => { const target = meetings.data?.find((item) => item.id === id); if (target) void sendMeeting.mutateAsync({ meeting: target, agentId }); }} onUpdate={update} onArchive={archive} onDelete={remove} onDetails={(id) => navigation.push(paths.meetingDetail(id))} />)}</ul>
-          : <p className="p-4 text-sm text-muted-foreground">{t(($) => $.input.meeting_empty)}</p>}
+          : <p className="p-4 text-body text-muted-foreground">{t(($) => $.input.meeting_empty)}</p>}
       </section>
     </main>
   );
@@ -214,19 +214,19 @@ function MeetingRow({
     <li className="flex items-start justify-between gap-3 p-4">
       <div className="min-w-0 flex-1">
         {editing ? <div className="flex flex-col gap-2">
-          <input className="h-9 rounded-md border border-input bg-background px-2 text-sm" aria-label={t(($) => $.input.meeting_title)} value={title} onChange={(event) => setTitle(event.target.value)} />
-          <input className="h-9 rounded-md border border-input bg-background px-2 text-sm" aria-label={t(($) => $.input.meeting_topic)} value={topic} onChange={(event) => setTopic(event.target.value)} />
-          <select className="h-9 rounded-md border border-input bg-background px-2 text-sm" aria-label={t(($) => $.input.meeting_project)} value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+          <input className="h-9 rounded-md border border-input bg-background px-2 text-body" aria-label={t(($) => $.input.meeting_title)} value={title} onChange={(event) => setTitle(event.target.value)} />
+          <input className="h-9 rounded-md border border-input bg-background px-2 text-body" aria-label={t(($) => $.input.meeting_topic)} value={topic} onChange={(event) => setTopic(event.target.value)} />
+          <select className="h-9 rounded-md border border-input bg-background px-2 text-body" aria-label={t(($) => $.input.meeting_project)} value={projectId} onChange={(event) => setProjectId(event.target.value)}>
             <option value="">{t(($) => $.input.meeting_project_none)}</option>
             {projectOptions.map((project) => <option key={project.id} value={project.id}>{project.title}</option>)}
           </select>
-          <textarea className="min-h-20 rounded-md border border-input bg-background p-2 text-sm" aria-label={t(($) => $.input.meeting_summary)} value={summary} onChange={(event) => setSummary(event.target.value)} />
+          <textarea className="min-h-20 rounded-md border border-input bg-background p-2 text-body" aria-label={t(($) => $.input.meeting_summary)} value={summary} onChange={(event) => setSummary(event.target.value)} />
         </div> : <>
           <div className="font-medium">{meeting.title || t(($) => $.input.meeting_page_title)}</div>
           <div className="text-caption text-muted-foreground">{meeting.topic || t(($) => $.input.meeting_empty)} · {new Date(meeting.started_at).toLocaleString()}</div>
           <div className="text-caption text-muted-foreground">{t(($) => $.input.meeting_runtime_value, { runtime: runtimeLabel })}</div>
           {meeting.project_id && <div className="text-caption text-muted-foreground">{t(($) => $.input.meeting_project_value, { project: projectNames.get(meeting.project_id) ?? meeting.project_id })}</div>}
-          {meeting.summary && <p className="line-clamp-3 text-sm text-muted-foreground">{meeting.summary}</p>}
+          {meeting.summary && <p className="line-clamp-3 text-body text-muted-foreground">{meeting.summary}</p>}
         </>}
         {!editing && <Button size="sm" variant="ghost" className="mt-2 px-0" onClick={() => onDetails(meeting.id)}>{t(($) => $.input.meeting_details)}</Button>}
       </div>

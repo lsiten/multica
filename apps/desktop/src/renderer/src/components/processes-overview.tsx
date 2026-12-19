@@ -322,7 +322,7 @@ export function ProcessesOverview({ status }: { status: DaemonStatus }) {
           }}
           disabled={!enabled || busy}
         >
-          <RefreshCw className={busy ? "size-3.5 animate-spin" : "size-3.5"} />
+          <RefreshCw className={busy ? "size-3.5 animate-spin motion-reduce:animate-none" : "size-3.5"} />
           {t(($) => $.desktop.processes.refresh)}
         </Button>
       }

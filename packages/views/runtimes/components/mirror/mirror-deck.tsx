@@ -253,7 +253,7 @@ export function MirrorDeck({ inputHandle, children, enabled, controlling, accoun
     {enabled && controlling && !sheet && <MirrorLiveInput input={field} label={t($ => $.desktop_deck.ime)} send={send} failed={() => setFailed(true)} />}
     {enabled && <input type="file" hidden ref={picker} onChange={event => { const next = event.target.files?.[0]; if (next) { setFile(next); setSheet("transfer"); } }} />}
     {enabled && sheet && <div className="absolute inset-0 z-30 flex items-end justify-center bg-black/20" onPointerDown={e => { if (e.target === e.currentTarget) close(); }}>
-      <div className="flex max-h-[86%] w-full max-w-xl flex-col gap-3 rounded-t-3xl bg-muted p-3 shadow-xl">
+      <div className="flex max-h-[86%] w-full max-w-xl flex-col gap-3 rounded-t-3xl bg-muted p-3 shadow-floating">
         <div className="flex items-center justify-between"><strong>{t($ => sheet === "options" ? $.desktop_deck.remote : $.desktop_deck[sheet])}</strong>
           <Button variant="ghost" onClick={close}>{t($ => $.desktop_deck.done)}</Button></div>
         <div className="flex flex-col gap-2 overflow-auto">

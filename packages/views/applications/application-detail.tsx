@@ -65,7 +65,7 @@ function InstanceCard({ instance, application, board, workspaceId, runtimeLabel,
             {published && <span className="inline-flex items-center gap-1.5"><span className="text-muted-foreground">{t(($) => $.tunnel_state)}</span><ApplicationStatusBadge status={endpoint.tunnel_state} /></span>}
           </div>
           <div className="flex flex-wrap gap-2">
-            {published && <Button variant="outline" size="xs" disabled={opening || instance.status !== "running"} onClick={() => void openEndpoint(endpoint.id)}>{opening && <Loader2 className="animate-spin" />}{t(($) => $.open)}</Button>}
+            {published && <Button variant="outline" size="xs" disabled={opening || instance.status !== "running"} onClick={() => void openEndpoint(endpoint.id)}>{opening && <Loader2 className="animate-spin motion-reduce:animate-none" />}{t(($) => $.open)}</Button>}
             {endpoint.can_manage && published && <ApplicationAccessDialog workspaceId={workspaceId} application={child} endpointId={endpoint.id} />}
             {endpoint.can_manage && published && <ApplicationOperationDialog workspaceId={workspaceId} application={child} board={board} action="unpublish" initialRuntimeId={instance.runtime_id} trigger={<Button size="xs" variant="ghost"><X />{labels.unpublish}</Button>} />}
           </div>
@@ -131,7 +131,7 @@ export function ApplicationDetail({ applicationId }: { applicationId: string }) 
   const application = applicationQuery.data;
   const board = boardQuery.data;
   const labels = useApplicationActionLabels();
-  if (applicationQuery.isPending || boardQuery.isPending) return <div role="status" className="flex flex-1 justify-center py-24"><Loader2 className="size-6 animate-spin text-muted-foreground" /></div>;
+  if (applicationQuery.isPending || boardQuery.isPending) return <div role="status" className="flex flex-1 justify-center py-24"><Loader2 className="size-6 animate-spin motion-reduce:animate-none text-muted-foreground" /></div>;
   if (!application || !board) return <CollectionPageState icon={Server} title={t(($) => $.load_failed)} description={applicationQuery.error?.message ?? boardQuery.error?.message} role="alert" actions={<Button variant="outline" onClick={() => { void applicationQuery.refetch(); void boardQuery.refetch(); }}>{t(($) => $.retry)}</Button>} />;
   const ids = applicationServiceIds(application, board.applications);
   const instances = board.instances.filter((instance) => ids.has(instance.application_id));

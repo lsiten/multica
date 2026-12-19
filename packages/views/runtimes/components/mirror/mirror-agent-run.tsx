@@ -18,7 +18,7 @@ export interface MirrorAgentRunRef {
   readonly message: string;
 }
 
-const bubbleClass = "max-w-full whitespace-pre-wrap break-words rounded-lg px-2.5 py-1 text-caption shadow-sm";
+const bubbleClass = "max-w-full whitespace-pre-wrap break-words rounded-lg px-2.5 py-1 text-caption shadow-surface";
 export function MirrorAgentRun({
   run,
   placement,
@@ -27,7 +27,7 @@ export function MirrorAgentRun({
   readonly placement: "overlay" | "sidebar";
 }) {
   const sidebar = placement === "sidebar";
-  const agentBubbleClass = `${bubbleClass} ${sidebar ? "bg-muted text-foreground" : "bg-neutral-950/85 text-white"}`;
+  const agentBubbleClass = `${bubbleClass} ${sidebar ? "bg-muted text-foreground" : "bg-black/85 text-white"}`;
   const { t } = useT("agents");
   const { t: mirrorT } = useT("runtimes");
   const replyQuery = useQuery({
@@ -103,7 +103,7 @@ export function MirrorAgentRun({
       )}
       {reply && (
         <p className={agentBubbleClass}>
-          <span className={reply.failure_reason ? `font-medium ${sidebar ? "text-destructive" : "text-red-200"}` : "font-medium"}>
+          <span className={reply.failure_reason ? `font-medium ${sidebar ? "text-destructive" : "text-destructive bg-background rounded-sm px-1"}` : "font-medium"}>
             {reply.failure_reason ? t(($) => $.transcript.status_failed) : t(($) => $.transcript.status_completed)}
           </span>
           {replyText && <span className="block">{replyText}</span>}

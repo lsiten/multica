@@ -23,7 +23,7 @@ export function ApplicationCancelOperation({ workspaceId, operation }: { workspa
     <AlertDialogContent>
       <AlertDialogHeader><AlertDialogTitle>{t(($) => $.cancel_operation)}</AlertDialogTitle><AlertDialogDescription>{t(($) => $.cancel_operation_help)}</AlertDialogDescription></AlertDialogHeader>
       {error && <p role="alert" className="break-words text-caption text-destructive">{error}</p>}
-      <AlertDialogFooter><AlertDialogCancel disabled={cancel.isPending}>{t(($) => $.keep_operation)}</AlertDialogCancel><Button variant="destructive" disabled={cancel.isPending} aria-busy={cancel.isPending} onClick={() => void confirm()}>{cancel.isPending && <Loader2 className="animate-spin" />}{t(($) => $.cancel_operation)}</Button></AlertDialogFooter>
+      <AlertDialogFooter><AlertDialogCancel disabled={cancel.isPending}>{t(($) => $.keep_operation)}</AlertDialogCancel><Button variant="destructive" disabled={cancel.isPending} aria-busy={cancel.isPending} onClick={() => void confirm()}>{cancel.isPending && <Loader2 className="animate-spin motion-reduce:animate-none" />}{t(($) => $.cancel_operation)}</Button></AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;
 }

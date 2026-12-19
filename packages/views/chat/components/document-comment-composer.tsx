@@ -54,7 +54,7 @@ export function DocumentCommentComposer({ wsId, resource, parentId, onSubmitted,
       {failed && <p role="alert" className="text-caption text-destructive">{t(($) => $.document_comments.post_failed)}</p>}
       <div className="flex justify-end">
         <Button size="sm" disabled={!draft.content.trim() || post.isPending} onClick={() => void submit()}>
-          {post.isPending && <Loader2 className="size-3.5 animate-spin" />}
+          {post.isPending && <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />}
           {t(($) => post.isPending ? $.document_comments.posting : parentId ? $.document_comments.submit_reply : $.document_comments.submit)}
         </Button>
       </div>

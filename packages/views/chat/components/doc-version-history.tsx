@@ -82,7 +82,7 @@ export function DocVersionHistory({
     ?? versions[0];
 
   if (loading) {
-    return <div className="flex h-full items-center justify-center"><Loader2 className="h-5 w-5 animate-spin" /></div>;
+    return <div className="flex h-full items-center justify-center"><Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" /></div>;
   }
   if (!selected || !current) {
     return <div className="flex h-full items-center justify-center p-4 text-body text-muted-foreground">{t(($) => $.doc_mode.history_empty)}</div>;
@@ -320,7 +320,7 @@ export function DocVersionHistory({
                   .finally(() => setRestoring(false));
               }}
             >
-              {restoring && <Loader2 className="animate-spin" aria-hidden="true" />}
+              {restoring && <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
               {rollbackLabel}
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -365,7 +365,7 @@ export function DocVersionHistory({
                   .finally(() => setDeleting(false));
               }}
             >
-              {deleting && <Loader2 className="animate-spin" aria-hidden="true" />}
+              {deleting && <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
               {t(($) => $.doc_mode.delete_version_action)}
             </AlertDialogAction>
           </AlertDialogFooter>

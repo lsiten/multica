@@ -49,7 +49,7 @@ export function DocumentCommentsPanel({ wsId, resource, actorLabels, sourceConta
       <label htmlFor={resolvedId} className="flex shrink-0 items-center gap-2 px-3 py-2 text-caption"><Checkbox id={resolvedId} checked={showResolved} onCheckedChange={setShowResolved} />{t(($) => $.document_comments.show_resolved)}</label>
       {error && <p role="alert" className="px-3 text-caption text-destructive">{t(($) => error === "location" ? $.document_comments.cannot_locate : $.document_comments.action_failed)}</p>}
       <div className="min-h-0 flex-1 overflow-y-auto" aria-busy={query.isFetching}>
-        {query.isPending && <div role="status" className="flex justify-center p-4"><Loader2 className="size-4 animate-spin" aria-label={t(($) => $.list.loading)} /></div>}
+        {query.isPending && <div role="status" className="flex justify-center p-4"><Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-label={t(($) => $.list.loading)} /></div>}
         {query.isError && <div className="space-y-2 p-3"><p role="alert" className="text-caption text-destructive">{t(($) => $.document_comments.load_failed)}</p><Button size="sm" variant="outline" onClick={() => void query.refetch()}>{t(($) => $.doc_mode.retry)}</Button></div>}
         {!query.isPending && !query.isError && roots.length === 0 && <p className="p-3 text-caption text-muted-foreground">{t(($) => $.document_comments.empty)}</p>}
         {roots.map((comment) => <article key={comment.id} className="space-y-2 border-b p-3">
@@ -65,7 +65,7 @@ export function DocumentCommentsPanel({ wsId, resource, actorLabels, sourceConta
           <RichContent content={comment.content} density="compact" phase="settled" />
           <div className="flex flex-wrap gap-1">
             <Button size="xs" variant="ghost" onClick={() => setReplyTo(replyTo === comment.id ? null : comment.id)}>{t(($) => replyTo === comment.id ? $.document_comments.close_reply : $.document_comments.reply)}</Button>
-            <Button size="xs" variant="ghost" disabled={resolution.isPending} aria-busy={resolution.isPending && resolution.variables?.comment.id === comment.id} onClick={() => void toggleResolution(comment)}>{resolution.isPending && resolution.variables?.comment.id === comment.id && <Loader2 className="size-3 animate-spin" />}{t(($) => comment.resolved_at ? $.document_comments.reopen : $.document_comments.resolve)}</Button>
+            <Button size="xs" variant="ghost" disabled={resolution.isPending} aria-busy={resolution.isPending && resolution.variables?.comment.id === comment.id} onClick={() => void toggleResolution(comment)}>{resolution.isPending && resolution.variables?.comment.id === comment.id && <Loader2 className="size-3 animate-spin motion-reduce:animate-none" />}{t(($) => comment.resolved_at ? $.document_comments.reopen : $.document_comments.resolve)}</Button>
           </div>
           {(replies.get(comment.id) ?? []).map((reply) => <div key={reply.id} className="space-y-1 border-l pl-3">
             <p className="text-caption font-medium">{actorLabels[reply.author_id] ?? t(($) => $.document_comments.actor)}</p>

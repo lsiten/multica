@@ -38,7 +38,7 @@ export function ChatMessageSearch({ wsId, sessions, activeSessionId, onSelect }:
         <div className="space-y-3 px-4">
           <Input value={term} onChange={(event) => setTerm(event.target.value)} aria-label={t(($) => $.workspace.search_messages)} autoFocus />
           <label htmlFor={scopeId} className="flex items-center gap-2 text-body"><Checkbox id={scopeId} checked={all} onCheckedChange={setAll} />{t(($) => $.workspace.search_all_chats)}</label>
-          <p role="status" className="text-caption text-muted-foreground">{t(($) => $.workspace.messages_scanned, { count: query.scanned })}{busy && <Loader2 className="ml-2 inline size-3 animate-spin" />}</p>
+          <p role="status" className="text-caption text-muted-foreground">{t(($) => $.workspace.messages_scanned, { count: query.scanned })}{busy && <Loader2 className="ml-2 inline size-3 animate-spin motion-reduce:animate-none" />}</p>
         </div>
         <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3" aria-busy={busy}>
           {!busy && !query.isError && debounced.trim() && query.matches.length === 0 && <p className="px-2 text-body">{t(($) => $.workspace.no_message_matches)}</p>}

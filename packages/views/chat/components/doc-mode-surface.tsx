@@ -751,7 +751,7 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
             disabled={!mergedConflictContent || unresolvedConflicts > 0 || mergeSaving}
             onClick={() => void saveMergedDraft()}
           >
-            {mergeSaving ? <Loader2 className="animate-spin" aria-hidden="true" /> : <GitCompare aria-hidden="true" />}
+            {mergeSaving ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <GitCompare aria-hidden="true" />}
             {t(($) => $.doc_mode.save_merged)}
           </Button>
           <AlertDialogAction disabled={!latestBase} onClick={keepLocalDraft}>
@@ -1119,7 +1119,7 @@ function DocBody({
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center text-muted-foreground">
-        <Loader2 className="h-5 w-5 animate-spin" />
+        <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" />
       </div>
     );
   }
@@ -1313,7 +1313,7 @@ function WorkspaceFileBody({
   const markdown = /\.mdx?$/i.test(path);
   const language = languageForPath(path);
   if (loading) {
-    return <div className="flex h-full items-center justify-center text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" /></div>;
+    return <div className="flex h-full items-center justify-center text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" /></div>;
   }
   if (error || content === null) {
     if (location?.window) {
@@ -1352,7 +1352,7 @@ function WorkspaceFileBody({
           <span>{t(($) => $.doc_mode.truncated, { total: formatBytes(total) })}</span>
           {onLoadFull && (
             <Button size="xs" variant="outline" disabled={fullLoading || previewRefreshing} aria-busy={fullLoading} onClick={onLoadFull}>
-              {fullLoading && <Loader2 className="animate-spin" aria-hidden="true" />}
+              {fullLoading && <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
               {t(($) => $.doc_mode.load_full_content)}
             </Button>
           )}
@@ -1379,7 +1379,7 @@ function FloatingWorkingIndicator({
   return (
     <div className="shrink-0 border-t px-4 py-2">
       <div className="flex items-center gap-2 text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" />
+        <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
         <span className="text-body">{workingLabel}</span>
         <span className="text-faint-foreground">· {label}</span>
       </div>

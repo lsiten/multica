@@ -94,7 +94,7 @@ export function McpReadinessCard() {
     return (
       <SettingsCard>
         <div className="flex items-center gap-2 p-4 text-caption text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" />
+          <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
           {t(($) => $.jev.loading)}
         </div>
       </SettingsCard>

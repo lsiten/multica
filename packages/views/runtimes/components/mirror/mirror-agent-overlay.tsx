@@ -136,7 +136,7 @@ export function MirrorAgentOverlay({
         </div>
       )}
       <form
-        className={`pointer-events-auto flex shrink-0 items-end gap-1 rounded-lg border bg-card p-1 text-foreground ${sidebar ? "mt-auto" : "shadow-lg"}`}
+        className={`pointer-events-auto flex shrink-0 items-end gap-1 rounded-lg border bg-card p-1 text-foreground ${sidebar ? "mt-auto" : "shadow-floating"}`}
         onSubmit={(event) => {
           event.preventDefault();
           submitInstruction();

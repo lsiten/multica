@@ -178,7 +178,7 @@ function EditorForm({ workspaceId, initial, projectId: presetProjectId, onSaved,
       </>}
       {error && <p role="alert" className="break-words text-caption text-destructive">{error}</p>}
     </form>
-    <DialogFooter className="shrink-0 border-t pt-4"><DialogClose render={<Button variant="outline" disabled={pending} />}>{t(($) => $.cancel)}</DialogClose><Button type="submit" form={formId} disabled={pending} aria-busy={pending}>{pending && <Loader2 className="animate-spin" />}{t(($) => $.save)}</Button></DialogFooter>
+    <DialogFooter className="shrink-0 border-t pt-4"><DialogClose render={<Button variant="outline" disabled={pending} />}>{t(($) => $.cancel)}</DialogClose><Button type="submit" form={formId} disabled={pending} aria-busy={pending}>{pending && <Loader2 className="animate-spin motion-reduce:animate-none" />}{t(($) => $.save)}</Button></DialogFooter>
   </>;
 }
 
