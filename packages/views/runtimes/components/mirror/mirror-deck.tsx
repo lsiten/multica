@@ -220,7 +220,7 @@ export function MirrorDeck({ inputHandle, children, enabled, controlling, accoun
         style={enabled && !wide && !collapsed ? { aspectRatio: String(ratio), maxHeight: "46%", width: "100%" } : undefined}>
         {children}
         {enabled && <>
-          {assist && <div className="pointer-events-none absolute inset-x-3 top-10 z-20 rounded bg-background/90 p-2 text-center text-caption">{t($ => $.desktop_deck.gesture_hint)}</div>}
+          {assist && <div className="pointer-events-none absolute inset-x-3 top-10 z-20 rounded-md bg-background/90 p-2 text-center text-caption">{t($ => $.desktop_deck.gesture_hint)}</div>}
           {controlling && !direct && !wide && <span className="pointer-events-none absolute size-3 rounded-full border-2 border-white bg-black/60" style={{ left: frame.x+cursor.x*frame.width-6, top:frame.y+cursor.y*frame.height-6 }} />}
           {!wide && controlling && <Button size="xs" variant="secondary" className="absolute bottom-2 right-2 z-30 rounded-md" onClick={() => setDirect(!direct)}>{t($ => direct ? $.desktop_deck.touch : $.desktop_deck.mouse)}</Button>}
           {collapsed && <Button size="xs" className="absolute bottom-2 left-2 z-30" onClick={() => { change(fit); setFolded(false); }}>{t($ => $.desktop_deck.fit)}</Button>}

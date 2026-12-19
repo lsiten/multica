@@ -96,7 +96,7 @@ function TaskPreview({ accountId, preview, candidates, choice, choose, close }: 
   const runningStep = preview.value.kind === "web" || preview.value.kind === "device" ? preview.value.step : undefined;
   const stepKind = runningStep?.kind;
   const full = expanded && preview.value.kind === "desktop";
-  return <aside aria-label={label} className={full ? "fixed inset-0 z-50 flex h-dvh flex-col bg-background" : `fixed bottom-20 right-4 z-40 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg md:bottom-12 ${expanded ? "w-[min(calc(100vw-2rem),48rem)]" : "w-[min(calc(100vw-2rem),22rem)]"}`}>
+  return <aside aria-label={label} className={full ? "fixed inset-0 z-50 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] flex h-dvh flex-col bg-background" : `fixed bottom-20 right-4 z-40 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg md:bottom-12 ${expanded ? "w-[min(calc(100vw-2rem),48rem)]" : "w-[min(calc(100vw-2rem),22rem)]"}`}>
     <header className="flex min-w-0 items-center gap-1 border-b px-2 py-1">
       {candidates.length > 1 ? <select aria-label={t(($) => $.task_preview.source)} value={choice === id ? id : ""} className="min-w-0 flex-1 truncate bg-transparent text-caption" onChange={(event) => choose(event.currentTarget.value || null)}>
         <option value="">{t(($) => $.task_preview.follow)} · {label}</option>

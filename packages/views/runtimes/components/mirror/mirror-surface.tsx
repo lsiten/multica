@@ -794,7 +794,7 @@ export function MirrorSurface({
   ] as const;
   const inspector = (
     <aside
-      className={`${fullscreen ? "absolute inset-y-12 right-2 z-30 w-[min(19rem,calc(100%-1rem))] rounded-lg border shadow-xl" : compact ? "absolute inset-x-0 bottom-0 z-30 h-[min(76dvh,36rem)] w-full rounded-t-2xl border-t pb-[env(safe-area-inset-bottom)] shadow-xl" : "absolute inset-x-0 bottom-0 z-30 h-[min(72dvh,34rem)] rounded-t-2xl border-t pb-[env(safe-area-inset-bottom)] shadow-2xl lg:static lg:h-auto lg:rounded-none lg:border-l lg:border-t-0 lg:pb-0 lg:shadow-none"} flex min-h-0 flex-col overflow-hidden bg-card`}
+      className={`${fullscreen ? "absolute top-[calc(env(safe-area-inset-top)+3rem)] bottom-[calc(env(safe-area-inset-bottom)+3rem)] right-[calc(env(safe-area-inset-right)+0.5rem)] z-30 w-[min(19rem,calc(100%-1rem))] rounded-lg border shadow-xl" : compact ? "absolute inset-x-0 bottom-0 z-30 h-[min(76dvh,36rem)] w-full rounded-t-2xl border-t pb-[env(safe-area-inset-bottom)] shadow-xl" : "absolute inset-x-0 bottom-0 z-30 h-[min(72dvh,34rem)] rounded-t-2xl border-t pb-[env(safe-area-inset-bottom)] shadow-2xl lg:static lg:h-auto lg:rounded-none lg:border-l lg:border-t-0 lg:pb-0 lg:shadow-none"} flex min-h-0 flex-col overflow-hidden bg-card`}
       aria-label={t(($) => $.vscreen.inspector)}
     >
       {!fullscreen && <div className="mx-auto mt-1 h-1 w-10 shrink-0 rounded-full bg-border lg:hidden" aria-hidden="true" />}
@@ -1131,12 +1131,12 @@ export function MirrorSurface({
     <section
       ref={surfaceRef}
       aria-label={t(($) => $.mirror.frame_label)}
-      className={`relative min-h-0 overflow-hidden bg-card ${fullscreen ? "fixed inset-0 z-50 block h-dvh w-dvw" : `h-full rounded-lg border ${compact ? "flex" : `grid ${inspectorOpen ? "lg:grid-cols-[minmax(0,1fr)_20rem]" : ""}`}`}`}
+      className={`min-h-0 overflow-hidden bg-card ${fullscreen ? "fixed inset-0 z-50 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] block h-dvh w-dvw" : `relative h-full rounded-lg border ${compact ? "flex" : `grid ${inspectorOpen ? "lg:grid-cols-[minmax(0,1fr)_20rem]" : ""}`}`}`}
       data-fullscreen={fullscreen ? "true" : "false"}
     >
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
         <p className="sr-only" role="status" aria-live="polite">{status}</p>
-        <div className={`flex shrink-0 items-center gap-2 bg-card [-webkit-app-region:no-drag] ${fullscreen ? "absolute right-2 top-2 z-40 max-w-[calc(100%-1rem)] rounded-lg border p-0.5" : "flex-wrap border-b p-2"}`}>
+        <div className={`flex shrink-0 items-center gap-2 bg-card [-webkit-app-region:no-drag] ${fullscreen ? "absolute right-[calc(env(safe-area-inset-right)+0.5rem)] top-[calc(env(safe-area-inset-top)+0.5rem)] z-40 max-w-[calc(100%-1rem)] rounded-lg border p-0.5" : "flex-wrap border-b p-2"}`}>
           <span className={`${fullscreen ? "hidden" : "flex"} items-center gap-1.5 rounded-full border bg-muted/30 px-2 py-1 text-caption`}>
             <span className={`size-1.5 rounded-full ${video.state === "streaming" ? "bg-success" : online ? "bg-warning" : "bg-muted-foreground"}`} aria-hidden="true" />
             <span>{status}</span>
