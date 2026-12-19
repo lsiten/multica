@@ -220,7 +220,11 @@ func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger 
 		// member actor is threaded; otherwise attribution falls back to the chain.
 		var err error
 		if trigger.WorkflowHandoff {
-			_, err = h.TaskService.EnqueueTaskForWorkflowHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
+			var run db.AgentTaskQueue
+			run, err = h.TaskService.EnqueueTaskForWorkflowHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
+			if errors.Is(err, service.ErrDuplicatePendingTask) && run.ID.Valid {
+				h.linkCoalescedHandoffRun(ctx, issue, run.ID)
+			}
 		} else {
 			_, err = h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
 		}

@@ -38,6 +38,13 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 		if err != nil {
 			outcome = "error_get_agent"
 			if errors.Is(err, pgx.ErrNoRows) {
+				// SKIP LOCKED also returns no rows when another poll owns the agent.
+				if _, lookupErr := qtx.GetAgent(ctx, agentID); lookupErr == nil {
+					outcome = "agent_busy"
+					return nil
+				} else if !errors.Is(lookupErr, pgx.ErrNoRows) {
+					return fmt.Errorf("check agent after skipped claim: %w", lookupErr)
+				}
 				return fmt.Errorf("agent not found: %w", err)
 			}
 			return fmt.Errorf("lock agent for task claim: %w", err)
