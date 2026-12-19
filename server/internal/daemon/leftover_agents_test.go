@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -28,10 +29,12 @@ const crashingDaemonEnv = "MULTICA_TEST_CRASHING_DAEMON"
 // crashFixture is one daemon identity on one machine: a fake server, a state
 // directory and a fake agent CLI that keeps working until it is stopped.
 type crashFixture struct {
-	dir       string
-	serverURL string
-	recovered atomic.Int32
-	onRecover func()
+	dir              string
+	serverURL        string
+	recovered        atomic.Int32
+	onRecover        func()
+	registrationGate chan struct{}
+	holdRegistration atomic.Bool
 }
 
 // newCrashFixture takes the shell command the agent runs next to itself in its
@@ -47,6 +50,15 @@ func newCrashFixture(t *testing.T, tool string) *crashFixture {
 		case r.URL.Path == "/api/daemon/workspaces":
 			_, _ = w.Write([]byte(`[{"id":"ws-1","name":"crash"}]`))
 		case r.URL.Path == "/api/daemon/register":
+			// Keep the crash fixture inside startup with process tracking active.
+			// It has no environment service, so completing startup would shut it down.
+			if f.holdRegistration.CompareAndSwap(true, false) {
+				if err := os.WriteFile(filepath.Join(f.dir, "registering"), nil, 0o600); err != nil {
+					t.Error(err)
+					return
+				}
+				<-f.registrationGate
+			}
 			_ = json.NewEncoder(w).Encode(RegisterResponse{
 				Runtimes: []Runtime{{ID: "rt-1", Name: "Claude", Provider: "claude", Status: "online"}},
 			})
@@ -147,6 +159,8 @@ func (f *crashFixture) start(t *testing.T, profile string) {
 // daemon the way a crash does.
 func (f *crashFixture) startCrashingDaemon(t *testing.T) (pgid int, crash func()) {
 	t.Helper()
+	f.registrationGate = make(chan struct{})
+	f.holdRegistration.Store(true)
 	cmd := exec.Command(os.Args[0], "-test.run=^TestCrashingDaemonProcess$")
 	cmd.Env = append(os.Environ(), crashingDaemonEnv+"="+f.dir, "MULTICA_TEST_SERVER="+f.serverURL)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
@@ -154,10 +168,11 @@ func (f *crashFixture) startCrashingDaemon(t *testing.T) (pgid int, crash func()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	crash = func() {
+	crash = sync.OnceFunc(func() {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		_ = cmd.Wait()
-	}
+		close(f.registrationGate)
+	})
 	t.Cleanup(crash)
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		_, startedErr := os.Stat(crashFixtureStarted(f.dir))
@@ -189,7 +204,10 @@ func TestCrashingDaemonProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	go func() { _ = d.RunWithHealthListener(context.Background(), ln) }()
-	for !d.ready.Load() {
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "registering")); err == nil {
+			break
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	backend, err := agent.New("claude", agent.Config{ExecutablePath: filepath.Join(dir, "claude"), Logger: d.logger})
