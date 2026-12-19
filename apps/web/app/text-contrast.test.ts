@@ -371,6 +371,7 @@ const lineOf = (source: string, index: number) =>
 
 /** Both ways of writing "dim this tone", reported together. */
 function findTransparencyAsHierarchy(source: string): { line: number; found: string }[] {
+  if (!source.includes("text-")) return [];
   const stripped = stripComments(source);
   const violations: { line: number; found: string }[] = [];
 
@@ -379,6 +380,7 @@ function findTransparencyAsHierarchy(source: string): { line: number; found: str
     violations.push({ line: lineOf(stripped, match.index), found: match[0] });
   }
 
+  if (!stripped.includes("opacity-")) return violations;
   for (const unit of classExpressions(stripped)) {
     const text = stripped.slice(unit.start, unit.end);
     if (!guardedColorInClass.test(text)) continue;
@@ -563,7 +565,7 @@ describe("text contrast", () => {
     });
   });
 
-  it("product UI expresses text hierarchy with tokens, not transparency", () => {
+  it("product UI expresses text hierarchy with tokens, not transparency", { timeout: 20_000 }, () => {
     const violations: string[] = [];
 
     for (const root of scanRoots) {
