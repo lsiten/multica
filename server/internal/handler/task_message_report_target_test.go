@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"regexp"
+	"slices"
 	"sync"
 	"testing"
 
@@ -23,8 +24,8 @@ import (
 
 // MUL-11279: every running task reports its transcript several times a
 // second, and each report used to read the task, its issue, its runtime and
-// its agent before writing. These tests pin the report to one read plus the
-// write for issue and chat runs, and keep the rarer run kinds working through
+// its agent before writing. These tests pin the report to one target read plus the
+// session lock and write for issue and chat runs, and keep the rarer run kinds working through
 // the general workspace resolution.
 
 var sqlcQueryName = regexp.MustCompile(`^-- name: (\w+) `)
@@ -35,6 +36,35 @@ type queryNameSpy struct {
 	db.DBTX
 	mu    sync.Mutex
 	names []string
+}
+
+// WithTx replaces the pool, so trace the callback transaction as well.
+type reportTxSpy struct {
+	pgx.Tx
+	spy *queryNameSpy
+}
+
+func (s *queryNameSpy) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := s.DBTX.(txStarter).Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return reportTxSpy{Tx: tx, spy: s}, nil
+}
+
+func (tx reportTxSpy) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	tx.spy.record(sql)
+	return tx.Tx.QueryRow(ctx, sql, args...)
+}
+
+func (tx reportTxSpy) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	tx.spy.record(sql)
+	return tx.Tx.Query(ctx, sql, args...)
+}
+
+func (tx reportTxSpy) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	tx.spy.record(sql)
+	return tx.Tx.Exec(ctx, sql, args...)
 }
 
 func (s *queryNameSpy) record(sql string) {
@@ -106,6 +136,7 @@ func TestReportTaskMessagesReadsOnceBeforeWriting(t *testing.T) {
 			})
 			spy := &queryNameSpy{DBTX: testPool}
 			h := handlerOn(spy)
+			h.TxStarter = spy
 			h.Metrics = obsmetrics.NewBusinessMetrics()
 
 			req := newDaemonTokenRequest(http.MethodPost, "/api/daemon/tasks/"+taskID+"/messages", map[string]any{
@@ -119,8 +150,8 @@ func TestReportTaskMessagesReadsOnceBeforeWriting(t *testing.T) {
 			testutil.Call(t, h.ReportTaskMessages, req).Want(http.StatusOK)
 
 			got := spy.take()
-			want := []string{"GetTaskMessageReportTarget", "CreateTaskMessages"}
-			if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+			want := []string{"GetTaskMessageReportTarget", "LockChatSessionForTask", "CreateTaskMessages"}
+			if !slices.Equal(got, want) {
 				t.Fatalf("queries = %v, want %v", got, want)
 			}
 			var rows int
