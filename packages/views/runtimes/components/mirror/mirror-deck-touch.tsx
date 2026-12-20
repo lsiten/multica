@@ -13,6 +13,13 @@ export function DeckTouch({ ops, screen, enabled, task, activeGestures, ...props
   const mouse = useRef<Point | null>(null);
   const instance = useRef<DesktopGestures | null>(null);
   const points = useRef(new Map<number, { x: number; y: number }>());
+  const pendingMove = useRef<number | null>(null);
+  const flushMove = () => {
+    if (pendingMove.current === null) return;
+    cancelAnimationFrame(pendingMove.current);
+    pendingMove.current = null;
+    instance.current?.move([...points.current.values()], Date.now());
+  };
   useLayoutEffect(() => { callbacks.current = ops; });
   useLayoutEffect(() => {
     const gestures = new DesktopGestures({
@@ -21,6 +28,8 @@ export function DeckTouch({ ops, screen, enabled, task, activeGestures, ...props
       get mac() { return callbacks.current.mac; },
       get assist() { return callbacks.current.assist; },
       get screen() { return callbacks.current.screen; },
+      get panPreview() { return callbacks.current.panPreview; },
+      get naturalScroll() { return callbacks.current.naturalScroll; },
       get threeDrag() { return callbacks.current.threeDrag; },
       get locked() { return callbacks.current.locked; },
       unlock: () => callbacks.current.unlock?.(),
@@ -29,13 +38,21 @@ export function DeckTouch({ ops, screen, enabled, task, activeGestures, ...props
       haptic: () => {},
       move: point => callbacks.current.move(point),
       send: input => callbacks.current.send(input),
+      finishMotion: () => callbacks.current.finishMotion?.(),
+      canCoast: () => callbacks.current.canCoast?.() ?? false,
       pointer: () => callbacks.current.pointer(),
       navigate: (a,b,factor) => callbacks.current.navigate(a,b,factor),
       resetZoom: point => callbacks.current.resetZoom(point),
     });
     instance.current = gestures;
     const tracked = points.current;
-    const clear = () => { gestures.cancel(); tracked.clear(); mouse.current = null; };
+    const clear = () => {
+      if (pendingMove.current !== null) cancelAnimationFrame(pendingMove.current);
+      pendingMove.current = null;
+      gestures.cancel();
+      tracked.clear();
+      mouse.current = null;
+    };
     window.addEventListener("blur", clear);
     window.addEventListener("resize", clear);
     return () => {
@@ -77,8 +94,19 @@ export function DeckTouch({ ops, screen, enabled, task, activeGestures, ...props
     if (phase === "start") event.currentTarget.setPointerCapture?.(event.pointerId);
     if (phase === "start" || phase === "move") {
       map.set(event.pointerId, { x: event.clientX - rect.left, y: event.clientY - rect.top });
-      instance.current?.[phase]([...map.values()], Date.now());
+      // Browsers report each pointer separately. Classify the pair together
+      // so one half of a parallel swipe does not look like a pinch.
+      if (phase === "move" && map.size >= 2) {
+        pendingMove.current ??= requestAnimationFrame(flushMove);
+      } else {
+        instance.current?.[phase]([...map.values()], Date.now());
+      }
     } else {
+      if (phase === "end") flushMove();
+      else if (pendingMove.current !== null) {
+        cancelAnimationFrame(pendingMove.current);
+        pendingMove.current = null;
+      }
       map.delete(event.pointerId);
       if (phase === "cancel") { instance.current?.cancel(); map.clear(); }
       else if (!map.size) instance.current?.end(Date.now());

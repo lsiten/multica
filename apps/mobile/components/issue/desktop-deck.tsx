@@ -10,7 +10,7 @@ type Icon = ComponentProps<typeof Ionicons>["name"];
 export type DeckPanel = "pad" | "keyboard" | "actions";
 export type Assist = "once" | "hold" | null;
 type RailProps = {
-  wide: boolean; active: boolean; mac: boolean; panel: DeckPanel; direct: boolean;
+  wide: boolean; active: boolean; mac: boolean; gestureEnabled: boolean; panel: DeckPanel; direct: boolean;
   open: (panel: DeckPanel) => void; options: () => void; mode: () => void;
   press: (key: string) => void; assist: Assist; setAssist: (state: Assist) => void;
 };
@@ -27,8 +27,9 @@ export function DeckAction({ icon, label, selected, disabled, onPress, wide, ...
   </Pressable>;
 }
 
-export function GestureKey({ wide, assist, setAssist, active, mac }: Pick<RailProps, "wide"|"assist"|"setAssist"|"active"|"mac">) {
+export function GestureKey({ wide, assist, setAssist, active, mac, gestureEnabled }: Pick<RailProps, "wide"|"assist"|"setAssist"|"active"|"mac"|"gestureEnabled">) {
   const { t } = useT("common");
+  if (!gestureEnabled) return null;
   return <DeckAction wide={wide} icon="hand-left-outline" selected={!!assist} label={t("desktop_tools.gesture")}
     disabled={!active || !mac} onPress={() => setAssist(assist ? null : "once")}
     onLongPress={() => setAssist("hold")} onPressOut={() => { if (assist === "hold") setAssist(null); }} />;

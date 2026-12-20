@@ -5,6 +5,27 @@ import { describe, expect, it, vi } from "vitest";
 import { DeckTouch } from "./mirror-deck-touch";
 
 describe("DeckTouch", () => {
+  it("combines separate touch samples before classifying a horizontal two-finger swipe", () => {
+    const send = vi.fn();
+    const { container } = render(
+      <DeckTouch enabled ops={{
+        mode: "pad", mac: true, frame: desktopFrame(400, 200, 2, fit),
+        pointer: () => ({ x: 0.5, y: 0.5 }), move: vi.fn(), send,
+        navigate: vi.fn(), resetZoom: vi.fn(), haptic: vi.fn(),
+      }} />,
+    );
+    const pad = container.firstElementChild as HTMLElement;
+    const first = { pointerId: 1, pointerType: "touch", clientX: 80, clientY: 100 };
+    const second = { ...first, pointerId: 2, clientX: 160 };
+    fireEvent.pointerDown(pad, first);
+    fireEvent.pointerDown(pad, second);
+    fireEvent.pointerMove(pad, { ...first, clientX: 112 });
+    fireEvent.pointerMove(pad, { ...second, clientX: 192 });
+    fireEvent.pointerUp(pad, { ...first, clientX: 112 });
+    fireEvent.pointerUp(pad, { ...second, clientX: 192 });
+    expect(send).toHaveBeenCalledExactlyOnceWith({ action: "scroll", x: 0.5, y: 0.5, dx: -2, dy: 0 });
+  });
+
   it("clears stale pointers on lostpointercapture so the next touch moves instead of scrolling", () => {
     let cursor: Point = { x: 0.5, y: 0.5 };
     const send = vi.fn();

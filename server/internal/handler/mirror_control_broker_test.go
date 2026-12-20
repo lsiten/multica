@@ -5,7 +5,47 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
+
+func TestMirrorControlCumulativeScroll(t *testing.T) {
+	broker := newMirrorControlBroker()
+	lease, ok := broker.activateDirect("workspace", "runtime", "daemon", "member", "control", "session", time.Now())
+	if !ok {
+		t.Fatal("could not start control")
+	}
+	stream := uuid.New()
+	send := func(seq, batch uint64, pos float64, total, want int, valid bool) {
+		t.Helper()
+		if fresh, full := lease.moves.record(stream, seq); !fresh || full || !lease.moves.lockCurrent(stream, seq) {
+			t.Fatal("expected current sample")
+		}
+		defer lease.moves.dispatch.Unlock()
+		input := protocol.AgentDesktopControlInput{Source: protocol.MirrorSource{Kind: protocol.MirrorSourcePhysical, SourceID: "a"},
+			Action: protocol.AgentDesktopControlScroll, X: &pos, Y: &pos, DX: -total, DY: total}
+		if got := lease.moves.scrollDelta(stream, batch, &input); got != valid || (got && (input.DY != want || input.DX != -want)) {
+			t.Fatalf("sample %d: valid=%v wheel=(%d,%d), want valid=%v wheel=(%d,%d)", seq, got, input.DX, input.DY, valid, -want, want)
+		}
+	}
+	send(1, 1, .5, 3, 3, true)
+	send(3, 1, .5, 8, 5, true)
+	for _, late := range []uint64{2, 3} {
+		if fresh, _ := lease.moves.record(stream, late); fresh {
+			t.Fatal("superseded scroll was applied again")
+		}
+	}
+	send(4, 1, .5, 8, 0, true)
+	send(5, 1, .5, 0, -8, true)
+	send(6, 1, .5, -10, -10, true)
+	send(7, 1, .4, -20, 0, false)
+	send(8, 1, .5, 200, 0, false)
+	send(9, 1, .5, -12, -2, true)
+	send(11, 10, .8, 7, 7, true)
+	send(12, 1, .5, 4, 0, false)
+	stream = uuid.New()
+	send(1, 1, .8, 7, 7, true)
+}
 
 func TestMirrorControlBrokerRequiresApprovalAndExpiresByIdle(t *testing.T) {
 	// Given

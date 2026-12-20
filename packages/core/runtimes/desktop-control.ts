@@ -1,5 +1,4 @@
-import type { AgentDesktopControlStatus, MirrorSource } from "../types/vscreen";
-import type { AgentDesktopControlInput } from "../types/vscreen";
+import type { AgentDesktopControlInput, AgentDesktopControlStatus, DesktopInputOrder, MirrorSource } from "../types/vscreen";
 import type { DesktopInput } from "./desktop-gestures";
 
 export type ControlStopTarget = { controlId: string } | { requestId: string };
@@ -7,11 +6,30 @@ export type ControlStopTarget = { controlId: string } | { requestId: string };
 interface Transport {
   request(): Promise<AgentDesktopControlStatus | null>;
   status(signal: AbortSignal): Promise<AgentDesktopControlStatus | null>;
-  send(controlId: string, input: AgentDesktopControlInput, signal: AbortSignal): Promise<Result>;
+  newStream?(): string | undefined;
+  send(controlId: string, input: AgentDesktopControlInput, signal: AbortSignal, order?: DesktopInputOrder): Promise<Result>;
   stop(target: ControlStopTarget): Promise<void>;
 }
 type Result = { clipboard: string | null; textTarget?: boolean } | null;
-type Job = { input: DesktopInput; finish: (result: Result) => void };
+type Job = {
+  input: DesktopInput;
+  finish: (result: Result) => void;
+  timeout?: ReturnType<typeof setTimeout>;
+  final?: boolean;
+};
+type Motion = {
+  stream: string;
+  sequence: number;
+  nextAt: number;
+  roundTrip?: number;
+  scroll: boolean;
+  batch?: { first: number; input: DesktopInput; travelX: number; travelY: number };
+};
+const samePoint = (a: DesktopInput, b: DesktopInput) => a.x === b.x && a.y === b.y;
+const maxWheelLines = 200;
+const motionTimeout = 4000;
+const maxInFlight = 3;
+const sampleSpacing = 32;
 export type ControlView = {
   state:
     | "view"
@@ -36,7 +54,9 @@ export class DesktopControl {
   private poll?: ReturnType<typeof setTimeout>;
   private expiry?: ReturnType<typeof setTimeout>;
   private jobs: Job[] = [];
-  private sending = false;
+  private inFlight = new Set<Job>();
+  private motion?: Motion;
+  private wake?: ReturnType<typeof setTimeout>;
   private disposed = false;
   private requesting?: Promise<AgentDesktopControlStatus | null>;
 
@@ -81,6 +101,10 @@ export class DesktopControl {
         (this.controlId && this.controlId !== status.controlId)
       )
         return void this.stop("ended");
+      if (!this.controlId && status.orderedMoves) {
+        const stream = this.api.newStream?.();
+        if (stream) this.motion = { stream, sequence: 0, nextAt: 0, scroll: !!status.orderedScroll };
+      }
       this.controlId = status.controlId;
       this.stopTarget = { controlId: status.controlId };
       this.show({ state: "active", deadline });
@@ -107,7 +131,15 @@ export class DesktopControl {
     this.signal.abort();
     clearTimeout(this.poll);
     clearTimeout(this.expiry);
+    clearTimeout(this.wake);
+    this.wake = undefined;
+    this.motion = undefined;
     this.controlId = undefined;
+    for (const job of this.inFlight) {
+      clearTimeout(job.timeout);
+      job.finish(null);
+    }
+    this.inFlight.clear();
     for (const job of this.jobs.splice(0)) job.finish(null);
   }
 
@@ -139,6 +171,7 @@ export class DesktopControl {
 
   send(input: DesktopInput): Promise<Result> {
     if (this.disposed || !this.controlId || this.current.state !== "active") return Promise.resolve(null);
+    if (input.action === "scroll" && !input.dx && !input.dy) return Promise.resolve(null);
     return new Promise((finish) => {
       const last = this.jobs.at(-1);
       if (
@@ -156,14 +189,25 @@ export class DesktopControl {
         };
         return;
       }
-      if (input.action === "move" && last?.input.action === "move") {
+      const positionedClick = this.motion && (input.action === "click" || input.action === "right_click" || input.action === "double_click");
+      if (last?.input.action === "move" && (input.action === "move" || (positionedClick && samePoint(last.input, input)))) {
         last.finish(null);
         this.jobs.pop();
-      } else if (input.action === "scroll" && last?.input.action === "scroll") {
-        const delta = (a = 0, b = 0) => Math.max(-200, Math.min(200, a + b));
-        last.input = { ...input, dx: delta(last.input.dx, input.dx), dy: delta(last.input.dy, input.dy) };
-        finish(null);
-        return;
+      } else if (input.action === "scroll" && last?.input.action === "scroll" && samePoint(last.input, input)) {
+        const dx = (last.input.dx ?? 0) + (input.dx ?? 0);
+        const dy = (last.input.dy ?? 0) + (input.dy ?? 0);
+        // Never clamp away an unsent delta. A full job starts another batch.
+        if (Math.max(Math.abs(dx), Math.abs(dy)) <= maxWheelLines) {
+          last.finish(null);
+          if (!dx && !dy) {
+            this.jobs.pop();
+            finish(null);
+          } else {
+            last.input = { ...input, dx, dy };
+            last.finish = finish;
+          }
+          return;
+        }
       }
       if (this.jobs.length >= 16) {
         finish(null);
@@ -171,27 +215,92 @@ export class DesktopControl {
         return;
       }
       this.jobs.push({ input, finish });
-      void this.drain();
+      this.drain();
     });
   }
 
-  private async drain() {
-    if (this.sending) return;
-    this.sending = true;
-    while (this.controlId && this.jobs.length) {
-      if (Date.now() >= (this.current.deadline ?? 0)) {
-        void this.stop("ended");
-        break;
+  // Reserve one extra slot for the final position on lift. It can supersede
+  // older samples still on the wire, but cannot leapfrog a discrete action.
+  flushMotion() {
+    const last = this.jobs.at(-1);
+    if (!last || (last.input.action !== "move" && last.input.action !== "scroll")) return;
+    last.final = true;
+    this.drain();
+  }
+
+  canCoast() {
+    return this.current.state === "active" && (this.motion?.roundTrip ?? Infinity) < 110 &&
+      !this.jobs.length && this.inFlight.size < 2 &&
+      (!this.inFlight.size || this.inFlight.values().next().value?.input.action === "scroll");
+  }
+
+  private drain() {
+    const job = this.jobs[0];
+    if (!job || !this.controlId || this.inFlight.size >= maxInFlight + (job.final ? 1 : 0)) return;
+    if (Date.now() >= (this.current.deadline ?? 0)) return void this.stop("ended");
+    const { input } = job;
+    const scrolling = input.action === "scroll";
+    const motion = input.action === "move" || (scrolling && this.motion?.scroll) ? this.motion : undefined;
+    const batch = this.inFlight.size && scrolling ? motion?.batch : undefined;
+    const travelX = (batch?.travelX ?? 0) + Math.abs(input.dx ?? 0);
+    const travelY = (batch?.travelY ?? 0) + Math.abs(input.dy ?? 0);
+    // Only overlap samples of the same kind. Every other action is a barrier,
+    // including a click, a drag, a change of scroll target or a text commit.
+    if (this.inFlight.size) {
+      if (!motion || this.inFlight.values().next().value?.input.action !== input.action) return;
+      if (scrolling && (!batch || !samePoint(batch.input, input) || Math.max(travelX, travelY) > maxWheelLines)) return;
+      const wait = motion.nextAt - performance.now();
+      if (!job.final && wait > 0) {
+        this.wake ??= setTimeout(() => {
+          this.wake = undefined;
+          this.drain();
+        }, Math.ceil(wait));
+        return;
       }
-      const job = this.jobs.shift()!;
-      const { signal } = this.signal;
-      const result = await this.api
-        .send(this.controlId, { ...job.input, source: this.source }, signal)
-        .catch(() => null);
-      job.finish(signal.aborted ? null : result);
-      if (!signal.aborted && !result) void this.stop("unknown");
     }
-    this.sending = false;
+    clearTimeout(this.wake);
+    this.wake = undefined;
+    this.jobs.shift();
+    this.inFlight.add(job);
+    let sample = input;
+    let order: DesktopInputOrder | undefined;
+    if (motion) {
+      const sequence = ++motion.sequence;
+      const pacing = Math.min(120, (motion.roundTrip ?? 0) / maxInFlight);
+      motion.nextAt = performance.now() + Math.max(sampleSpacing, pacing);
+      order = { stream: motion.stream, sequence };
+      if (scrolling) {
+        const first = batch?.first ?? sequence;
+        sample = { ...input, dx: (batch?.input.dx ?? 0) + (input.dx ?? 0), dy: (batch?.input.dy ?? 0) + (input.dy ?? 0) };
+        motion.batch = { first, input: sample, travelX, travelY };
+        order = { ...order, scrollBatch: first };
+      }
+    }
+    if (scrolling || input.action === "move") {
+      job.timeout = setTimeout(() => void this.stop("unknown"), motionTimeout);
+    }
+    void this.dispatch(job, this.controlId, { ...sample, source: this.source }, order);
+  }
+
+  private async dispatch(job: Job, id: string, input: AgentDesktopControlInput, order?: DesktopInputOrder) {
+    const { signal } = this.signal;
+    const started = performance.now();
+    let result: Result;
+    try {
+      result = order ? await this.api.send(id, input, signal, order) : await this.api.send(id, input, signal);
+    } catch {
+      result = null;
+    }
+    if (signal.aborted) return;
+    if (order && this.motion) {
+      const elapsed = performance.now() - started;
+      this.motion.roundTrip = (this.motion.roundTrip ?? elapsed) * 0.75 + elapsed * 0.25;
+    }
+    clearTimeout(job.timeout);
+    this.inFlight.delete(job);
+    job.finish(result);
+    if (!result) return void this.stop("unknown");
+    this.drain();
   }
 }
 

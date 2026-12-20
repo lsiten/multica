@@ -143,9 +143,10 @@ import {
 import { z, type ZodType } from "zod";
 import { taskOperationPreviewSchema, type TaskOperationPreview } from "@multica/core/types/task-operation-preview";
 import { parseE2EReport, parseE2EReportSummaries } from "@multica/core/types/e2e-report";
-import { AgentDesktopReadinessSchema, AgentDesktopControlInputResultSchema, AgentDesktopControlStatusSchema, parseMirrorViewerGrant, parseVscreenMirrorPlaybackStatus, parseVscreenMirrorSession } from "@multica/core/api/vscreen-mirror";
+import { AgentDesktopReadinessSchema, AgentDesktopControlInputResultSchema, AgentDesktopControlStatusSchema, parseMirrorViewerGrant, parseVscreenMirrorPlaybackStatus, parseVscreenMirrorSession, viewerControlBody } from "@multica/core/api/vscreen-mirror";
+import { randomUUID } from "expo-crypto";
 import type { TaskMirrorPlaybackStatus } from "./task-mirror-liveness";
-import type { AgentDesktopReadiness, AgentDesktopControlInput, AgentDesktopControlStatus, VscreenMirrorRequest, VscreenScope, VscreenViewerSession } from "@multica/core/types/vscreen";
+import type { AgentDesktopReadiness, AgentDesktopControlInput, AgentDesktopControlStatus, DesktopInputOrder, VscreenMirrorRequest, VscreenScope, VscreenViewerSession } from "@multica/core/types/vscreen";
 import {
   parsePagedReviewResponse,
   type PagedReviewResponse,
@@ -2478,7 +2479,8 @@ class ApiClient {
           : "expected_request_id=" + encodeURIComponent(target.requestId);
         return this.fetch<void>(path + "?" + expected, { method: "DELETE", headers, passiveAuth: true });
       },
-      send: (controlId: string, input: AgentDesktopControlInput, signal: AbortSignal) =>
+      newStream: randomUUID,
+      send: (controlId: string, input: AgentDesktopControlInput, signal: AbortSignal, order?: DesktopInputOrder) =>
         this.fetchValidatedWith<{ clipboard: string | null; textTarget?: boolean } | null>(
           path + "/input",
           AgentDesktopControlInputResultSchema,
@@ -2486,10 +2488,7 @@ class ApiClient {
           {
             method: "POST",
             headers: { ...headers, "X-Mirror-Control-ID": controlId },
-            body: JSON.stringify({
-              ...input,
-              source: { kind: input.source.kind, source_id: input.source.sourceId },
-            }),
+            body: viewerControlBody(controlId, input, order),
           },
           { ...options, signal },
         ),

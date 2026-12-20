@@ -71,6 +71,7 @@ export interface AgentDesktopControlStatus {
   readonly canManage?: boolean;
   readonly requestExpiresAt?: string;
   readonly orderedMoves?: boolean;
+  readonly orderedScroll?: boolean;
   readonly state: AgentDesktopControlState;
   readonly controlId?: string;
   readonly requestId?: string;
@@ -78,6 +79,13 @@ export interface AgentDesktopControlStatus {
   readonly requesterId?: string;
   readonly leaseExpiresAt?: string;
   readonly leaseMaxExpiresAt?: string;
+}
+
+export interface DesktopInputOrder {
+  readonly stream: string;
+  readonly sequence: number;
+  /** While present, dx/dy are cumulative wheel lines since this sequence. */
+  readonly scrollBatch?: number;
 }
 
 export type AgentDesktopControlAction =

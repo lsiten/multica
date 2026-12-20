@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const (
@@ -19,6 +21,41 @@ type mirrorMoveOrder struct {
 	dispatch sync.Mutex
 	mu       sync.Mutex
 	latest   map[uuid.UUID]uint64
+	scroll   map[uuid.UUID]mirrorScrollPosition
+}
+
+type mirrorScrollPosition struct {
+	batch  uint64
+	source protocol.MirrorSource
+	x, y   float64
+	dx, dy int
+}
+
+// A scroll batch reports cumulative wheel lines at a fixed pointer. Called
+// with dispatch held after lockCurrent, so a newer sample can safely subsume
+// lost or superseded samples. Retain only the latest batch per admitted stream.
+func (o *mirrorMoveOrder) scrollDelta(stream uuid.UUID, batch uint64, input *protocol.AgentDesktopControlInput) bool {
+	last := o.scroll[stream]
+	next := mirrorScrollPosition{batch: batch, source: input.Source, x: *input.X, y: *input.Y, dx: input.DX, dy: input.DY}
+	if batch < last.batch {
+		return false
+	}
+	if batch == last.batch {
+		if last.source != next.source || last.x != next.x || last.y != next.y {
+			return false
+		}
+		input.DX -= last.dx
+		input.DY -= last.dy
+		if input.Validate() != nil {
+			return false
+		}
+	}
+	if o.scroll == nil {
+		o.scroll = make(map[uuid.UUID]mirrorScrollPosition)
+	}
+	// An unconfirmed daemon call must not be replayed by the next sample.
+	o.scroll[stream] = next
+	return true
 }
 
 func (o *mirrorMoveOrder) record(stream uuid.UUID, seq uint64) (fresh, full bool) {

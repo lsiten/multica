@@ -179,12 +179,14 @@ describe("Vscreen viewer consumer boundary", () => {
   });
   it("opts into ordered moves only with a valid capability and binds each sample to its lease", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(Response.json({ state: "controlling", control_id: "lease", ordered_moves: "true" }))
+      .mockResolvedValueOnce(Response.json({ state: "controlling", control_id: "lease", ordered_moves: "true", ordered_scroll: 1 }))
       .mockResolvedValueOnce(Response.json({ state: "controlling", control_id: "lease", ordered_moves: true }))
       .mockResolvedValueOnce(Response.json({ clipboard: null }));
     vi.stubGlobal("fetch", fetch);
     const control = new ApiClient(scope.backendIdentity).vscreen(scope);
-    expect((await control.getAgentDesktopControl()).orderedMoves).toBeUndefined();
+    const malformed = await control.getAgentDesktopControl();
+    expect(malformed.orderedMoves).toBeUndefined();
+    expect(malformed.orderedScroll).toBeUndefined();
     expect((await control.getAgentDesktopControl()).orderedMoves).toBe(true);
     const stream = "d873c084-9067-4cd8-91e8-56c1f917b151";
     await control.sendAgentDesktopControlInput({
@@ -193,6 +195,18 @@ describe("Vscreen viewer consumer boundary", () => {
     const init = fetch.mock.calls[2]?.[1];
     expect(new Headers(init?.headers).has("X-Mirror-Control-ID")).toBe(false);
     expect(JSON.parse(String(init?.body))).toMatchObject({ move_order: { control_id: "lease", sequence: 7, stream } });
+  });
+
+  it("identifies the exact session lease or pending request on viewer release", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetch);
+    const control = new ApiClient(scope.backendIdentity).vscreen(scope).taskDesktopControl("viewer");
+    await control.stop({ controlId: "lease/1" });
+    await control.stop({ requestId: "pending/1" });
+    expect(fetch.mock.calls.map(([url]) => String(url).split("/viewer/")[1])).toEqual([
+      "control?expected_control_id=lease%2F1", "control?expected_request_id=pending%2F1",
+    ]);
+    for (const [, init] of fetch.mock.calls) expect(init).toMatchObject({ method: "DELETE", keepalive: true });
   });
 
   it("parses control approval and sends normalized pointer input", async () => {

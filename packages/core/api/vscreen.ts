@@ -1,6 +1,7 @@
 import type {
   MirrorSourceBinding,
   AgentDesktopControlInput,
+  DesktopInputOrder,
   VscreenMirrorRequest,
   VscreenScope,
   VscreenViewerSession,
@@ -14,6 +15,7 @@ import {
   parseMirrorViewerGrant,
   parseVscreenMirrorPlaybackStatus,
   parseVscreenMirrorSession,
+  viewerControlBody,
 } from "./vscreen-mirror";
 import {
   parseAgentDesktopReadiness,
@@ -130,11 +132,17 @@ export function createVscreenApi(
       return {
         status: async (signal: AbortSignal) => AgentDesktopControlStatusSchema.parse(await request(path, { signal })),
         request: async () => AgentDesktopControlStatusSchema.parse(await request(path + "/request", { method: "POST" })),
-        stop: async () => { await request(path, { method: "DELETE", keepalive: true }); },
-        send: async (id: string, input: AgentDesktopControlInput, signal: AbortSignal) =>
+        stop: async (target: import("../runtimes/desktop-control").ControlStopTarget) => {
+          const expected = "controlId" in target
+            ? "expected_control_id=" + encodeURIComponent(target.controlId)
+            : "expected_request_id=" + encodeURIComponent(target.requestId);
+          await request(path + "?" + expected, { method: "DELETE", keepalive: true });
+        },
+        newStream: () => globalThis.crypto?.randomUUID?.(),
+        send: async (id: string, input: AgentDesktopControlInput, signal: AbortSignal, order?: DesktopInputOrder) =>
           AgentDesktopControlInputResultSchema.parse(await request(path + "/input", {
             method: "POST", signal, headers: { "X-Mirror-Control-ID": id },
-            body: JSON.stringify({ ...input, source: { kind: input.source.kind, source_id: input.source.sourceId } }),
+            body: viewerControlBody(id, input, order),
           })),
       };
     },

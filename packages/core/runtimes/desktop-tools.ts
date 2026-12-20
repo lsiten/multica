@@ -33,7 +33,10 @@ export function systemGesture(start: Point[], end: Point[]): string | undefined 
   const x = b.x - a.x, y = b.y - a.y;
   if (Math.abs(spread) >= 24 && Math.abs(spread) > Math.hypot(x, y)) return spread > 0 ? "f11" : "f4";
   if (Math.max(Math.abs(x), Math.abs(y)) < 44) return;
-  if (Math.abs(x) > Math.abs(y) * 1.3) return x < 0 ? "ctrl+right" : "ctrl+left";
+  if (Math.abs(x) > Math.abs(y) * 1.3) {
+    if (start.length === 2) return x < 0 ? "cmd+rightbracket" : "cmd+leftbracket";
+    return x < 0 ? "ctrl+right" : "ctrl+left";
+  }
   if (Math.abs(y) > Math.abs(x) * 1.3) return y < 0 ? "ctrl+up" : "ctrl+down";
   return undefined;
 }

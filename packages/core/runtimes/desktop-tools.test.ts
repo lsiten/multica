@@ -31,6 +31,34 @@ function setup(mode: Mode, mac = true, assist = false) {
 }
 const fingers = [100, 150, 200, 250].map(x => ({ x, y: 150 }));
 const swipe = fingers.map(p => ({ x: p.x - 64, y: p.y }));
+it.each([
+  [-70, 0, 1, "ctrl+right"],
+  [70, 0, 1, "ctrl+left"],
+  [0, -70, 1, "ctrl+up"],
+  [0, 70, 1, "ctrl+down"],
+  [0, 0, 0.45, "f4"],
+  [0, 0, 1.65, "f11"],
+] as const)("maps a four-finger stroke (%i, %i, scale %f) to %s on release", (dx, dy, scale, key) => {
+  const { gestures, send } = setup("pad");
+  gestures.start(fingers, 0);
+  gestures.move(fingers.map(({ x, y }) => ({ x: 175 + (x - 175) * scale + dx, y: y + dy })), 130);
+  expect(send).not.toHaveBeenCalled();
+  gestures.end(165);
+  expect(send).toHaveBeenCalledExactlyOnceWith({ action: "press", key });
+});
+
+it("discards a cancelled four-finger gesture and an accidental fifth contact", () => {
+  const { gestures, send } = setup("pad");
+  gestures.start(fingers, 0);
+  gestures.move(swipe, 90);
+  gestures.cancel();
+  gestures.end(120);
+  gestures.start(fingers, 200);
+  gestures.move(swipe, 240);
+  gestures.start([...swipe, { x: 300, y: 200 }], 265);
+  gestures.end(300);
+  expect(send).not.toHaveBeenCalled();
+});
 it("cancels lower finger counts when more fingers join", () => {
   const { gestures, send } = setup("direct");
   for (let n = 1; n <= 4; n++) gestures.start(fingers.slice(0,n), n);

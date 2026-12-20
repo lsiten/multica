@@ -20,9 +20,9 @@ type Panel = "pad" | "keyboard" | "panel";
 type Sheet = "options" | "keys" | "agent" | "transfer";
 const tile = "flex min-h-9 min-w-0 flex-1 items-center justify-center rounded-lg bg-background px-1 text-caption font-medium hover:bg-accent active:bg-accent disabled:opacity-40 aria-pressed:bg-primary aria-pressed:text-primary-foreground";
 
-export function MirrorDeck({ inputHandle, children, enabled, controlling, account, platform, target, send, upload, agent, options, exit, viewport, change, ratio, task = false, onModeChange }: {
+export function MirrorDeck({ inputHandle, children, enabled, controlling, account, platform, target, send, finishMotion, canCoast, upload, agent, options, exit, viewport, change, ratio, task = false, onModeChange }: {
   inputHandle?: React.RefObject<(() => void) | null>; children: ReactNode; enabled: boolean; controlling: boolean; account: string; platform?: string; target: string;
-  send: DeckSend; upload: boolean; agent?: AgentTarget; options?: ReactNode; exit: () => void;
+  send: DeckSend; finishMotion?: () => void; canCoast?: () => boolean; upload: boolean; agent?: AgentTarget; options?: ReactNode; exit: () => void;
   viewport: Camera; change: (next: Camera) => void; ratio: number; task?: boolean;
   onModeChange?: (mode: { readonly wide: boolean; readonly roomy: boolean }) => void;
 }) {
@@ -44,6 +44,7 @@ export function MirrorDeck({ inputHandle, children, enabled, controlling, accoun
   const [folded, setFolded] = useState(false);
   const [fold, setFold] = useState(true);
   const [threeDrag, setThreeDrag] = useState(true);
+  const [naturalScroll, setNaturalScroll] = useState(true);
   const [helper, setHelper] = useState(true);
   const [computer, setComputer] = useState(false);
   const [page, setPage] = useState<keyof typeof computerKeyboard>("abc");
@@ -161,7 +162,7 @@ export function MirrorDeck({ inputHandle, children, enabled, controlling, accoun
     return result;
   };
   const actions = {
-    frame, mac, threeDrag, locked, unlock: () => setLocked(undefined), assist: !!assist,
+    frame, mac, threeDrag, naturalScroll, panPreview: viewport.zoom > 1.04, locked, unlock: () => setLocked(undefined), assist: !!assist,
     consumed: () => setAssist(value => value === "hold" ? value : undefined),
     zoomed: () => {
       const zoom = (frames.flush() ?? viewport).zoom;
@@ -169,7 +170,7 @@ export function MirrorDeck({ inputHandle, children, enabled, controlling, accoun
       else if (!wide && fold) setFolded(true);
     },
     haptic: () => {}, pointer: () => pointer.current, move: movePointer,
-    send: forward, navigate, resetZoom: (p: Point) => viewport.zoom > 1 ? change(fit) : navigate(p,p,2),
+    send: forward, finishMotion, canCoast, navigate, resetZoom: (p: Point) => viewport.zoom > 1 ? change(fit) : navigate(p,p,2),
   };
   const menu = (label: string, icon: typeof Monitor, action: () => void, selected = false, disabled = false) => {
     const Icon = icon;
@@ -278,7 +279,7 @@ export function MirrorDeck({ inputHandle, children, enabled, controlling, accoun
             {t($ => $.desktop_deck.left)}<small className="block">{t($ => locked ? $.desktop_deck.locked : $.desktop_deck.lock)}</small></button>
           <button disabled={!controlling} className="flex-1 select-none" onPointerDown={() => activeGestures.current?.flushTap()} onClick={() => void send({ action:"right_click", ...pointer.current })}>{t($ => $.desktop_deck.right)}</button>
         </div>
-        <DeckTouch activeGestures={activeGestures} enabled={controlling && !sheet} ops={{ ...actions, mode: "pad" }} className="flex flex-1 touch-none select-none items-end justify-center p-2 text-micro text-muted-foreground">
+        <DeckTouch role="group" aria-label={t($ => $.desktop_deck.pad)} activeGestures={activeGestures} enabled={controlling && !sheet} ops={{ ...actions, mode: "pad" }} className="flex flex-1 touch-none select-none items-end justify-center p-2 text-micro text-muted-foreground">
           {t($ => controlling ? $.desktop_deck.hint : $.vscreen.view_only)}
         </DeckTouch>
       </div>}
@@ -315,8 +316,10 @@ export function MirrorDeck({ inputHandle, children, enabled, controlling, accoun
               <Button variant="outline" onClick={() => { change({ x:0,y:0,zoom:Math.max(area.width,area.height*ratio)/Math.min(area.width,area.height*ratio) }); close(); }}>{t($ => $.vscreen.view_fill)}</Button>
             </div>
             <div className="contents">{options}</div>{buttonGroup}
+            <label><Checkbox checked={naturalScroll} onCheckedChange={setNaturalScroll} /> {t($ => $.desktop_deck.natural_scroll)}</label>
             <label><Checkbox checked={helper} onCheckedChange={value => { setHelper(value); setAssist(undefined); }} /> {t($ => $.desktop_deck.assist)}</label>
             <label><Checkbox checked={threeDrag} onCheckedChange={setThreeDrag} /> {t($ => $.desktop_deck.three)}</label>
+            {mac && <p className="text-caption text-muted-foreground">{t($ => $.desktop_deck.trackpad_help)}</p>}
             <label><Checkbox checked={fold} onCheckedChange={setFold} /> {t($ => $.desktop_deck.auto_fold)}</label>
           </>}
           {sheet === "keys" && <>

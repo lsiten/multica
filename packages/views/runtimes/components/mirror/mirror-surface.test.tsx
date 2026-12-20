@@ -538,7 +538,7 @@ describe("MirrorSurface canvas-first viewing", () => {
       mirrorControl.send.mockReturnValueOnce(new Promise(() => {}));
       renderSurface();
       await screen.findByLabelText("Live screen from Fixture runtime");
-      const pad = screen.getByText(/Two fingers to right-click/);
+      const pad = screen.getByRole("group", { name: "Trackpad" });
       const marker = document.querySelector<HTMLSpanElement>("span[aria-hidden=true][hidden]");
       expect(marker).toBeInTheDocument();
       vi.useFakeTimers();

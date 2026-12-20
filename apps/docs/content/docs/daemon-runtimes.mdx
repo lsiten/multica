@@ -298,7 +298,7 @@ Select a physical or system display to watch it live. On Web and Desktop, use **
 
 In full screen, use the floating toolbar to open the inspector. The inspector overlays the picture and can be closed to uncover the display. While you have control, click the display to send keyboard input to the remote computer. Some system shortcuts are reserved by your device or browser. Press **Esc** or select **Stop control** to release control.
 
-On the web, a small ring marks the trackpad target immediately. On a slow connection, the remote pointer in the video can take a moment to catch up.
+On mobile and the web, a small ring marks the trackpad target immediately. On a slow connection, the remote pointer in the video can take a moment to catch up.
 
 The AI input, execution steps, and replies appear in the inspector’s **AI** tab when the inspector is open. On smaller screens, close the inspector to hide the conversation and tap **AI** to reopen it. Use the **Display** tab to adjust zoom. On larger screens, closing the inspector moves the conversation to the lower-right corner. Switching positions keeps your draft and the current viewing session’s history. The conversation is also saved in Chat.
 
@@ -326,7 +326,11 @@ Multica no longer creates virtual displays for agent work. Desktop actions run o
 
 Screen Recording is required to view a physical or system display. Accessibility is required by `agent-desktop` to inspect and operate accessible applications. The daemon checks both without opening permission prompts or resetting system settings. Missing permissions, an offline runtime, or an unavailable display are reported in the viewer and do not enable any control path.
 
-On mobile, open the desktop from a running task preview. Pinch to zoom while viewing. Select **Request control** and wait for approval. On the trackpad, tap to click, tap with two fingers to right-click, or slide two fingers to scroll. In direct touch mode, press and hold before moving, then release to submit the drag. Click a text field on the remote Mac and type directly. If the device cannot detect the field or the browser keeps the keyboard closed, tap **Keyboard**. Only committed text is forwarded, with no separate message box or Send step. Pinch or use Ctrl/⌘ and the wheel to zoom around the pointer. **Stop control** keeps the preview open. After a disconnect, request control again.
+On mobile, open the full-screen desktop from a runtime or a running task preview. Pinch to zoom while viewing. Select **Request control** and wait for approval. On the trackpad, tap to click, tap with two fingers to right-click, or slide two fingers to scroll. In direct touch mode, press and hold before moving, then release to submit the drag. Click a text field on the remote Mac and type directly. If the device cannot detect the field or the browser keeps the keyboard closed, tap **Keyboard**. Only committed text is forwarded, with no separate message box or Send step. Pinch or use Ctrl/⌘ and the wheel to zoom around the pointer. **Stop control** keeps the preview open. After a disconnect, request control again.
+
+Slide two fingers vertically or horizontally on the trackpad to scroll. **Natural scrolling** is on by default. Turn it off in **Options** to reverse both axes. In landscape mouse mode, two fingers scroll the remote app at fit size and pan the preview when zoomed in. Pinch the video to zoom the preview. Double-tap the trackpad with two fingers to zoom around the pointer or restore the original size.
+
+On a Mac, pinch the separate trackpad to zoom a supported app. Tap with three fingers to look up a word. For Back or Forward, select **Gestures** and swipe horizontally with two fingers. These actions use Mac shortcuts and depend on the active app. When the connection slows, the local pointer still moves immediately and flicks stop without extra momentum.
 
 On iPhone, the runtime owner or a workspace administrator can review a control request, approve or deny it, and take back control from another member. Check the member’s name before acting. An expired or replaced request needs a new review.
 

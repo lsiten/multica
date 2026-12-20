@@ -1,5 +1,7 @@
 import { z } from "zod";
 import type {
+  AgentDesktopControlInput,
+  DesktopInputOrder,
   MirrorSourceBinding,
   MirrorViewerGrant,
   VscreenMirrorSession,
@@ -18,6 +20,19 @@ import {
 import { matchesVscreenScope } from "./vscreen-state";
 
 export { AgentDesktopReadinessSchema, AgentDesktopControlStatusSchema, AgentDesktopControlInputResultSchema } from "./vscreen-schemas";
+
+export function viewerControlBody(controlId: string, input: AgentDesktopControlInput, order?: DesktopInputOrder) {
+  return JSON.stringify({
+    ...input,
+    source: { kind: input.source.kind, source_id: input.source.sourceId },
+    move_order: order && {
+      control_id: controlId,
+      stream: order.stream,
+      sequence: order.sequence,
+      scroll_batch: order.scrollBatch,
+    },
+  });
+}
 
 const id = VscreenIdentitySchema;
 const playbackStatusFields = {

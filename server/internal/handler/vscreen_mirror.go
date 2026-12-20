@@ -182,7 +182,7 @@ func (h *Handler) revokeViewerGrant(record mirror.ViewerGrantRecord) {
 }
 
 func (h *Handler) sendViewerRevoke(record mirror.ViewerGrantRecord) {
-	if record.TaskID != "" && record.Grant.SessionID != "" && h.mirrorControls != nil {
+	if record.Grant.SessionID != "" && h.mirrorControls != nil {
 		grant := record.Grant
 		h.mirrorControls.cancelRequest(grant.RuntimeID, grant.UserID, grant.SessionID)
 		if lease := h.mirrorControls.end(grant.RuntimeID, grant.UserID, grant.SessionID); lease != nil {

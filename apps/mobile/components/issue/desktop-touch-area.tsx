@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { View, type GestureResponderEvent } from "react-native";
 import * as Haptics from "expo-haptics";
 import { DesktopGestures } from "@multica/core/runtimes/desktop-gestures";
@@ -7,8 +7,9 @@ function touches(event: GestureResponderEvent) {
   return event.nativeEvent.touches.map(touch => ({ x: touch.locationX, y: touch.locationY }));
 }
 
-export function DesktopTouchArea({ ops, children, label, className }: {
+export function DesktopTouchArea({ ops, children, label, className, activeGesturesRef }: {
   ops: Omit<ConstructorParameters<typeof DesktopGestures>[0], "haptic">;
+  activeGesturesRef: RefObject<DesktopGestures | null>;
   children?: ReactNode;
   label: string;
   className: string;
@@ -22,6 +23,8 @@ export function DesktopTouchArea({ ops, children, label, className }: {
     const handler = new DesktopGestures({
       get frame() { return current.current.frame; },
       get screen() { return current.current.screen; },
+      get panPreview() { return current.current.panPreview; },
+      get naturalScroll() { return current.current.naturalScroll; },
       get threeDrag() { return current.current.threeDrag; },
       get locked() { return current.current.locked; },
       unlock: () => current.current.unlock?.(),
@@ -35,14 +38,25 @@ export function DesktopTouchArea({ ops, children, label, className }: {
       navigate: (a, b, scale) => current.current.navigate(a, b, scale),
       resetZoom: (point) => current.current.resetZoom(point),
       send: (event) => current.current.send(event),
+      finishMotion: () => current.current.finishMotion?.(),
+      canCoast: () => current.current.canCoast?.() ?? false,
       haptic: () => { void Haptics.selectionAsync(); },
     });
     gestures.current = handler;
-    return () => handler.cancel();
-  }, [ops.mode]);
+    return () => {
+      handler.cancel();
+      if (activeGesturesRef.current === handler) activeGesturesRef.current = null;
+    };
+  }, [activeGesturesRef, ops.mode]);
   return <View accessibilityLabel={label} className={className}
     onStartShouldSetResponder={() => true}
-    onResponderStart={event => gestures.current?.start(touches(event), Date.now())}
+    onResponderStart={event => {
+      if (activeGesturesRef.current !== gestures.current) {
+        activeGesturesRef.current?.flushTap();
+        activeGesturesRef.current = gestures.current;
+      }
+      gestures.current?.start(touches(event), Date.now());
+    }}
     onResponderMove={event => gestures.current?.move(touches(event), Date.now())}
     onResponderRelease={() => gestures.current?.end(Date.now())}
     onResponderTerminate={() => gestures.current?.cancel()}

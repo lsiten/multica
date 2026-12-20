@@ -5,14 +5,189 @@ import { CameraFrames, moveCamera, DesktopGestures, desktopFrame, fit, remotePoi
 const frame = desktopFrame(400, 400, 2, fit);
 const a = { x: 100, y: 150 };
 const b = { x: 200, y: 200 };
-function setup(mode: Mode, screen = false, display = frame) {
+function setup(mode: Mode, screen = false, display = frame, extra: Partial<ConstructorParameters<typeof DesktopGestures>[0]> = {}) {
   vi.useFakeTimers();
   let cursor = { x: 0.5, y: 0.5 };
   const ops = { mode, screen, frame: display, pointer: () => cursor, move: (p: Point) => { cursor = p; },
     send: vi.fn(), navigate: vi.fn(), resetZoom: vi.fn(), haptic: vi.fn() };
-  return { ...ops, gestures: new DesktopGestures(ops) };
+  return { ...ops, gestures: new DesktopGestures({ ...ops, ...extra }) };
 }
 afterEach(() => { vi.useRealTimers(); });
+
+function pair(dx = 0, dy = 0, spread = 0) {
+  return [{ x: 130 + dx - spread / 2, y: 230 + dy }, { x: 210 + dx + spread / 2, y: 230 + dy }];
+}
+
+it.each([false, true])("keeps scrolling through finger drift on a pad (landscape: %s)", (screen) => {
+  const { gestures, send, navigate, pointer } = setup("pad", screen, frame, { mac: true });
+  gestures.start(pair(), 0);
+  for (let i = 1; i <= 30; i++) gestures.move(pair(i % 3, -i * 4, i * 0.8), i * 16);
+  gestures.end(490);
+  vi.runAllTimers();
+  expect(send.mock.calls.map(([event]) => event)).toEqual(
+    Array.from({ length: 8 }, () => ({ action: "scroll", x: 0.5, y: 0.5, dx: 0, dy: -1 })),
+  );
+  expect(navigate).not.toHaveBeenCalled();
+  expect(pointer()).toEqual({ x: 0.5, y: 0.5 });
+});
+
+it("accumulates fractional samples, preserves diagonal travel and immediately reverses", () => {
+  const { gestures, send } = setup("pad");
+  gestures.start(pair(), 0);
+  for (let i = 1; i <= 120; i++) gestures.move(pair(i * 0.4, i * 0.4), i * 8);
+  gestures.move(pair(32, 32), 1000);
+  gestures.end(1010);
+  expect(send.mock.calls.map(([{ dx, dy }]) => [dx, dy])).toEqual([[-1, 1], [-1, 1], [-1, 1], [1, -1]]);
+});
+
+it("waits for the lagging finger and still supports an anchored pinch on release", () => {
+  const { gestures, send } = setup("pad", false, frame, { mac: true });
+  const [first, second] = pair();
+  gestures.start(pair(), 0);
+  gestures.move([{ x: first!.x - 32, y: first!.y }, second!], 15);
+  gestures.move(pair(-32), 21);
+  gestures.end(25);
+  gestures.start(pair(), 100);
+  gestures.move([{ x: first!.x - 32, y: first!.y }, second!], 165);
+  gestures.end(175);
+  expect(send.mock.calls).toEqual([
+    [{ action: "scroll", x: 0.5, y: 0.5, dx: 2, dy: 0 }],
+    [{ action: "press", key: "cmd+equal" }],
+  ]);
+});
+
+it("reverses both axes when natural scrolling is disabled, without changing pointer movement", () => {
+  const { gestures, send } = setup("pad", false, frame, { naturalScroll: false });
+  gestures.start(pair(), 0);
+  gestures.move(pair(32, -48), 120);
+  gestures.end(140);
+  expect(send).toHaveBeenCalledExactlyOnceWith({ action: "scroll", x: 0.5, y: 0.5, dx: 2, dy: 3 });
+});
+
+it("keeps a zoomed landscape preview pannable without scrolling the host", () => {
+  const { gestures, send, navigate } = setup("pad", true, frame, { panPreview: true });
+  gestures.start(pair(), 0);
+  gestures.move(pair(40), 70);
+  gestures.end(95);
+  expect(navigate).toHaveBeenCalledWith({ x: 170, y: 230 }, { x: 210, y: 230 }, 1);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("turns deliberate pad pinches into bounded app zoom shortcuts on Mac only", () => {
+  const { gestures, send } = setup("pad", false, frame, { mac: true });
+  gestures.start(pair(), 0);
+  for (let i = 1; i <= 64; i++) gestures.move(pair(0, 0, i * 2), i * 8);
+  gestures.end(520);
+  gestures.start(pair(), 600);
+  gestures.move(pair(0, 0, -42), 740);
+  gestures.end(770);
+  expect(send.mock.calls.map(([event]) => event.key)).toEqual(["cmd+equal", "cmd+equal", "cmd+equal", "cmd+equal", "cmd+minus"]);
+  const other = setup("pad");
+  other.gestures.start(pair(), 0);
+  other.gestures.move(pair(0, 0, 40), 80);
+  other.gestures.end(100);
+  expect(other.send).not.toHaveBeenCalled();
+  expect(other.navigate).toHaveBeenCalledWith({ x: 200, y: 200 }, { x: 200, y: 200 }, 1.5);
+});
+
+it.each(["pad", "direct"] as const)("never treats rotation as a secondary click in %s mode", mode => {
+  const { gestures, send } = setup(mode, false, frame, { mac: true });
+  gestures.start(pair(), 0);
+  gestures.move([{ x: 138, y: 206 }, { x: 202, y: 254 }], 70);
+  gestures.end(120);
+  vi.runAllTimers();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("uses second contact time for a two-finger double tap and never leaks a context menu", () => {
+  const { gestures, send, resetZoom } = setup("pad");
+  gestures.start(pair(), 0);
+  gestures.end(50);
+  vi.advanceTimersByTime(320);
+  gestures.start([pair()[0]!], 370);
+  gestures.start(pair(4), 378);
+  vi.advanceTimersByTime(90);
+  gestures.end(468);
+  vi.runAllTimers();
+  expect(resetZoom).toHaveBeenCalledExactlyOnceWith({ x: 200, y: 200 });
+  expect(send).not.toHaveBeenCalled();
+  gestures.start(pair(), 1000);
+  gestures.end(1070);
+  vi.runAllTimers();
+  expect(send).toHaveBeenCalledExactlyOnceWith({ action: "right_click", x: 0.5, y: 0.5 });
+});
+
+it("does not turn a change in finger count during travel into a click or lookup", () => {
+  const { gestures, send } = setup("pad", false, frame, { mac: true });
+  gestures.start([a], 0);
+  gestures.move([b], 40);
+  gestures.start(pair(), 48);
+  gestures.end(92);
+  gestures.start(pair(), 150);
+  gestures.move(pair(0, -32), 190);
+  gestures.start([...pair(0, -32), a], 200);
+  gestures.end(240);
+  vi.runAllTimers();
+  expect(send.mock.calls.map(([event]) => event.action)).toEqual(["move", "scroll"]);
+});
+
+it("rolls back an interrupted drag preview and never leaves a remote mouse button down", () => {
+  const { gestures, pointer, send } = setup("pad", false, frame, { mac: true });
+  gestures.start([a], 0);
+  gestures.move([b], 500);
+  expect(pointer()).toEqual({ x: 0.75, y: 0.75 });
+  gestures.cancel();
+  expect(pointer()).toEqual({ x: 0.5, y: 0.5 });
+  const fingers = [...pair(), a];
+  gestures.start(fingers, 600);
+  gestures.move(fingers.map(p => ({ ...p, x: p.x + 120 })), 670);
+  expect(pointer().x).toBeCloseTo(0.8);
+  gestures.cancel();
+  expect(pointer()).toEqual({ x: 0.5, y: 0.5 });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("uses three-finger desktop swipes instead of drags when three-finger drag is off", () => {
+  const { gestures, send } = setup("pad", false, frame, { mac: true, threeDrag: false });
+  const fingers = [...pair(), a];
+  gestures.start(fingers, 0);
+  gestures.move(fingers.map(p => ({ ...p, x: p.x - 60 })), 115);
+  gestures.end(126);
+  expect(send).toHaveBeenCalledExactlyOnceWith({ action: "press", key: "ctrl+right" });
+});
+
+it("distinguishes a three-finger tap, a centroid drag and an assisted page swipe", () => {
+  const { gestures, send } = setup("pad", false, frame, { mac: true });
+  const fingers = [...pair(), { x: 170, y: 180 }];
+  gestures.start(fingers, 0);
+  gestures.end(70);
+  gestures.start(fingers, 100);
+  gestures.move([fingers[2]!, fingers[0]!, fingers[1]!].map(p => ({ x: p.x - 40, y: p.y })), 190);
+  gestures.end(200);
+  expect(send.mock.calls).toEqual([
+    [{ action: "press", key: "ctrl+cmd+d" }],
+    [{ action: "drag", x: 0.5, y: 0.5, x2: 0.4, y2: 0.5 }],
+  ]);
+  const helper = setup("pad", false, frame, { mac: true, assist: true });
+  for (const dx of [70, -70]) {
+    helper.gestures.start(pair(), 300);
+    helper.gestures.move(pair(dx), 390);
+    helper.gestures.end(420);
+  }
+  expect(helper.send.mock.calls.map(([event]) => event.key)).toEqual(["cmd+leftbracket", "cmd+rightbracket"]);
+});
+
+it.each(["coast", "touch", "cancel", "slow", "pause"])("bounds scroll momentum after a flick (%s)", scenario => {
+  const { gestures, send } = setup("pad", false, frame, { canCoast: () => scenario !== "slow" });
+  gestures.start(pair(), 0);
+  for (let i = 1; i <= 4; i++) gestures.move(pair(0, -i * 32), i * 16);
+  gestures.end(scenario === "pause" ? 165 : 70);
+  if (scenario === "touch") gestures.start([a], 80);
+  if (scenario === "cancel") gestures.cancel();
+  vi.advanceTimersByTime(400);
+  expect(send).toHaveBeenCalledTimes(scenario === "coast" ? 8 : 4);
+  expect(vi.getTimerCount()).toBe(0);
+});
 
 it("maps only real video pixels, including a cropped zoomed frame", () => {
   expect(remotePoint(frame, { x: 12, y: 99 })).toBeNull();
@@ -59,7 +234,7 @@ it("uses relative pad movement, then clicks and scrolls at that pointer", () => 
   gestures.end(560);
   expect(send.mock.calls.map(([event]) => event)).toEqual([
     { action: "move", x: 0.7, y: 0.5 }, { action: "click", x: 0.7, y: 0.5 },
-    { action: "scroll", x: 0.7, y: 0.5, dx: 0, dy: -10 },
+    { action: "scroll", x: 0.7, y: 0.5, dx: 0, dy: 1 },
   ]);
 });
 

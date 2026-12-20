@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as Clipboard from "expo-clipboard";
 import { Alert, KeyboardAvoidingView, PixelRatio, Modal, Platform, ScrollView, Pressable, Switch, View, useWindowDimensions } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { useQuery } from "@tanstack/react-query";
 import type { MirrorSourceBinding, MirrorVideoProfile } from "@multica/core/types/vscreen";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { Text } from "@/components/ui/text";
 import { DesktopKeyboard, GestureKey, KeyStrip, RemoteRail, type DeckPanel } from "./desktop-deck";
 import { api } from "@/data/api";
 import { DesktopControl, type ControlView } from "@multica/core/runtimes/desktop-control";
-import { CameraFrames, desktopFrame, fit, moveCamera, type DesktopInput, type Point } from "@multica/core/runtimes/desktop-gestures";
+import { CameraFrames, desktopFrame, fit, moveCamera, type DesktopGestures, type DesktopInput, type Point } from "@multica/core/runtimes/desktop-gestures";
 import { useT } from "@/lib/i18n";
 import {useDesktopManagement} from "./desktop-management";
 import { DesktopTouchArea } from "./desktop-touch-area";
@@ -56,6 +56,7 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
   };
   const [pointer, setPointer] = useState({ x: 0.5, y: 0.5 });
   const position = useRef(pointer);
+  const activeGesturesRef = useRef<DesktopGestures | null>(null);
   const [panel, setPanel] = useState<DeckPanel>("pad");
   const [directChoice, setDirect] = useState<boolean>();
   const direct = directChoice ?? !wide;
@@ -63,6 +64,7 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
   const [fold, setFold] = useState(false);
   const [autoFold, setAutoFold] = useState(true);
   const [threeDrag, setThreeDrag] = useState(true);
+  const [naturalScroll, setNaturalScroll] = useState(true);
   const [gestureEnabled, setGestureEnabled] = useState(true);
   const [pickKind, setPickKind] = useState<boolean>();
   const [tab, setTab] = useState<"quick" | "launch" | "toolbox">("quick");
@@ -125,11 +127,17 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
     });
   };
   const [frames] = useState(() => new CameraFrames(setCamera));
-  useLayoutEffect(() => () => { frames.cancel(); clickEpoch.current++; }, [frames, area, ratio, active, tools, panel]);
+  useLayoutEffect(() => () => {
+    frames.cancel();
+    activeGesturesRef.current?.cancel();
+    clickEpoch.current++;
+  }, [frames, area, ratio, active, tools, panel, direct]);
   useLayoutEffect(() => { frames.rendered(camera); });
   const navigate = (from: Point, to: Point, factor: number) =>
     frames.push(camera, old => moveCamera(area, ratio, old, from, to, factor));
-  const actions = { mac, threeDrag, locked, unlock: () => setLocked(undefined),
+  const actions = { mac, threeDrag, naturalScroll, panPreview: camera.zoom > 1.04, locked, unlock: () => setLocked(undefined),
+    finishMotion: () => control.current?.flushMotion(),
+    canCoast: () => control.current?.canCoast() ?? false,
     zoomed: () => {
       const zoom = (frames.flush() ?? camera).zoom;
       if (zoom <= 1.04) setFold(false);
@@ -187,9 +195,9 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
     setPanel(next); setFold(false); setTools(null); setLocked(undefined); setAssist(null);
     if (next === "pad" && wide) setDirect(false);
   };
-  const press = (key: string) => send({ action: "press", key });
+  const press = (key: string) => { activeGesturesRef.current?.flushTap(); send({ action: "press", key }); };
   const request = () => { open("pad"); setNow(Date.now()); void control.current?.request(); };
-  const rail = { wide, active, mac: mac && gestureEnabled, panel, direct, open,
+  const rail = { wide, active, mac, gestureEnabled, panel, direct, open,
     options: () => setTools("more"), mode: () => setDirect(!direct), press, assist, setAssist };
   const folded = fold && !wide;
   const strip = <KeyStrip wide={wide} keys={keys} active={active} mac={mac} press={press} edit={() => setTools("keys")} />;
@@ -213,6 +221,7 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
   const restore = () => { setCamera(fit); setFold(false); };
   return <Modal presentationStyle="fullScreen" supportedOrientations={["portrait", "landscape"]}
     onRequestClose={() => tools ? setTools(null) : void close()}>
+    <SafeAreaProvider>
     <SafeAreaView className="flex-1 bg-secondary">
       {management.actions}
       <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === "ios" ? "padding" : "height"}>
@@ -224,9 +233,9 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
             {frame.width > 0 && <View pointerEvents="none" style={{ position: "absolute", inset: 0,
               transform: [{ translateX: frame.x + (frame.width - area.width) / 2 },
                 { translateY: frame.y + (frame.height - area.height) / 2 }, { scale: camera.zoom }] }}>{children}</View>}
-            {active && !direct && <View pointerEvents="none" className="absolute size-3 rounded-full border-2 border-white bg-black/60"
+            {active && (!direct || (!wide && !folded && panel === "pad")) && <View pointerEvents="none" className="absolute size-3 rounded-full border-2 border-white bg-black/60"
               style={{ left: frame.x + frame.width * pointer.x - 6, top: frame.y + frame.height * pointer.y - 6 }} />}
-            <DesktopTouchArea key={[mode, area.width, area.height, ratio].join("-")} label={label} className="absolute inset-0" ops={{ ...actions, screen: true, mode }} />
+            <DesktopTouchArea activeGesturesRef={activeGesturesRef} key={[mode, area.width, area.height, ratio].join("-")} label={label} className="absolute inset-0" ops={{ ...actions, screen: true, mode }} />
             <View className="absolute left-2 top-1 flex-row items-center gap-1">
               <Pressable accessibilityLabel={t("desktop_control.back")} hitSlop={6} onPress={() => void close()}
                 className="size-7 items-center justify-center rounded-full bg-black/60"><Text className="text-white">×</Text></Pressable>
@@ -248,14 +257,14 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
           {!wide && !folded && panel === "pad" && (active ? <View className="mx-2 flex-1 overflow-hidden rounded-2xl bg-background/70">
             <View className="h-11 flex-row border-b border-border/60">
               <Pressable className={`flex-1 items-center justify-center border-r border-border/60 ${locked ? "bg-brand/20" : ""}`}
-                onLongPress={() => setLocked(position.current)} onPress={() => {
+                onPressIn={() => activeGesturesRef.current?.flushTap()} onLongPress={() => setLocked(position.current)} onPress={() => {
                   if (locked) setLocked(undefined); else send({ action: "click", ...position.current });
                 }}><Text className="text-xs">{t("desktop_ref.left")}</Text>
                 <Text className="text-[10px] text-muted-foreground">{t(locked ? "desktop_ref.locked" : "desktop_ref.lock")}</Text></Pressable>
-              <Pressable className="flex-1 items-center justify-center" onPress={() => send({ action: "right_click", ...position.current })}>
+              <Pressable className="flex-1 items-center justify-center" onPressIn={() => activeGesturesRef.current?.flushTap()} onPress={() => send({ action: "right_click", ...position.current })}>
                 <Text className="text-xs">{t("desktop_ref.right")}</Text></Pressable>
             </View>
-            <DesktopTouchArea key={[area.width, area.height, ratio].join("-")} ops={{ ...actions, mode: "pad" }}
+            <DesktopTouchArea activeGesturesRef={activeGesturesRef} key={[area.width, area.height, ratio].join("-")} ops={{ ...actions, mode: "pad" }}
               label={t("desktop_control.pad")} className="flex-1 justify-end px-2 pb-3">
               <Text className="text-center text-[11px] text-muted-foreground">{t("desktop_ref.hint")}</Text>
             </DesktopTouchArea>
@@ -297,9 +306,11 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
                 { text: t("desktop_control.dismiss"), style: "cancel" },
               ])}><Text>{t("desktop_control.clipboard")}</Text></Button>}
               {(!info.taskId || (info.chatId && info.agentName)) && toolButton("agent")}
-              <View className="flex-row items-center"><Text className="flex-1">{t("desktop_ref.assist")}</Text><Switch value={gestureEnabled} onValueChange={setGestureEnabled} /></View>
-              <View className="flex-row items-center"><Text className="flex-1">{t("desktop_ref.three")}</Text><Switch value={threeDrag} onValueChange={setThreeDrag} /></View>
-              <View className="flex-row items-center"><Text className="flex-1">{t("desktop_ref.auto_fold")}</Text><Switch value={autoFold} onValueChange={setAutoFold} /></View>
+              <View className="flex-row items-center"><Text className="flex-1">{t("desktop_ref.natural_scroll")}</Text><Switch accessibilityLabel={t("desktop_ref.natural_scroll")} value={naturalScroll} onValueChange={setNaturalScroll} /></View>
+              <View className="flex-row items-center"><Text className="flex-1">{t("desktop_ref.assist")}</Text><Switch accessibilityLabel={t("desktop_ref.assist")} value={gestureEnabled} onValueChange={value => { setGestureEnabled(value); setAssist(null); }} /></View>
+              <View className="flex-row items-center"><Text className="flex-1">{t("desktop_ref.three")}</Text><Switch accessibilityLabel={t("desktop_ref.three")} value={threeDrag} onValueChange={setThreeDrag} /></View>
+              {mac && <Text className="text-sm text-muted-foreground">{t("desktop_ref.trackpad_help")}</Text>}
+              <View className="flex-row items-center"><Text className="flex-1">{t("desktop_ref.auto_fold")}</Text><Switch accessibilityLabel={t("desktop_ref.auto_fold")} value={autoFold} onValueChange={setAutoFold} /></View>
               <Text className="text-sm text-muted-foreground">{info.pixels} × {Math.round(info.pixels / ratio)} · {metric(info.stats?.framesPerSecond, " fps")} · {metric(info.stats?.roundTripTimeMs, " ms")} · {info.stats?.candidateType ?? "—"}</Text>
               <View className="flex-row flex-wrap gap-2">
                 <Button variant="outline" onPress={() => { setCamera(fit); setTools(null); }}><Text>{t("desktop_control.fit")}</Text></Button>
@@ -336,5 +347,6 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
         </View>}
       </KeyboardAvoidingView>
     </SafeAreaView>
+    </SafeAreaProvider>
   </Modal>;
 }

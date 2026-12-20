@@ -26,6 +26,29 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("binds ordered wheel updates to the approved viewer and leaves ordinary clicks unsequenced", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ state: "controlling", control_id: "lease", ordered_moves: true, ordered_scroll: true }))
+    .mockResolvedValueOnce(Response.json({ clipboard: null }))
+    .mockResolvedValueOnce(Response.json({ clipboard: null }));
+  vi.stubGlobal("fetch", fetch);
+  const transport = api.taskDesktopControl(scope, viewer.sessionId);
+  const stream = transport.newStream();
+  const signal = new AbortController().signal;
+  expect(await transport.request()).toMatchObject({ controlId: "lease", orderedMoves: true, orderedScroll: true });
+  const pointer = { source: viewer.binding.source, x: 0.5, y: 0.25 };
+  await transport.send("lease", { ...pointer, action: "scroll", dy: -4 }, signal, { stream, sequence: 6, scrollBatch: 4 });
+  await transport.send("lease", { ...pointer, action: "click" }, signal);
+  const [url, init] = fetch.mock.calls[1]!;
+  expect(url).toBe("https://api.example.test/api/runtimes/runtime/mirror/sessions/session/control/input");
+  expect(new Headers(init?.headers).get("X-Mirror-Control-ID")).toBe("lease");
+  expect(JSON.parse(String(init?.body))).toMatchObject({
+    source: { kind: "physical", source_id: "display:1" }, action: "scroll", dy: -4,
+    move_order: { control_id: "lease", stream, sequence: 6, scroll_batch: 4 },
+  });
+  expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))).not.toHaveProperty("move_order");
+});
+
 it.each(["recovers", "expires"] as const)("keeps the ICE retry on the original runtime when App connectivity %s", async (mode) => {
   vi.useFakeTimers();
   api.setToken("fixture-token");

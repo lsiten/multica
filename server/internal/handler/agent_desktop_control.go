@@ -20,6 +20,7 @@ type mirrorControlStatusResponse struct {
 	CanManage         bool   `json:"can_manage,omitempty"`
 	RequestExpiresAt  string `json:"request_expires_at,omitempty"`
 	OrderedMoves      bool   `json:"ordered_moves,omitempty"`
+	OrderedScroll     bool   `json:"ordered_scroll,omitempty"`
 	State             string `json:"state"`
 	ControlID         string `json:"control_id,omitempty"`
 	RequestID         string `json:"request_id,omitempty"`
@@ -29,17 +30,20 @@ type mirrorControlStatusResponse struct {
 	LeaseMaxExpiresAt string `json:"lease_max_expires_at,omitempty"`
 }
 
-// Native task viewers need both a live task binding and a separate control lease.
-func (h *Handler) taskControlAllowed(r *http.Request, rt db.AgentRuntime, member db.Member, source *protocol.MirrorSource) bool {
+// Mobile controls are bound to the live video viewer, including when the
+// viewer was opened directly from a runtime. Task viewers also need task access.
+func (h *Handler) viewerControlAllowed(r *http.Request, rt db.AgentRuntime, member db.Member, source *protocol.MirrorSource) bool {
 	sessionID := chi.URLParam(r, "sessionId")
 	if sessionID == "" {
 		return true
 	}
 	record, err := h.MirrorGrants.Lookup(sessionID, requestUserID(r), uuidToString(rt.ID), time.Now())
 	credential, ok := middleware.ViewerCredentialFromContext(r.Context())
-	return err == nil && ok && record.Active && record.TaskID != "" && record.DaemonID == rt.DaemonID.String &&
+	return err == nil && ok && record.Active && !record.Legacy && record.DaemonID == rt.DaemonID.String &&
+		record.Grant.WorkspaceID == uuidToString(rt.WorkspaceID) &&
 		credential.Hash == record.CredentialHash && credential.UserID == record.Grant.UserID &&
-		(source == nil || record.Grant.Source == *source) && h.validateTaskMirrorAccess(r.Context(), member, rt, record) == nil
+		(source == nil || record.Grant.Source == *source) &&
+		(record.TaskID == "" || h.validateTaskMirrorAccess(r.Context(), member, rt, record) == nil)
 }
 
 func (h *Handler) RequestAgentDesktopControl(w http.ResponseWriter, r *http.Request) {
@@ -47,7 +51,7 @@ func (h *Handler) RequestAgentDesktopControl(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	if !h.taskControlAllowed(r, rt, member, nil) {
+	if !h.viewerControlAllowed(r, rt, member, nil) {
 		writeMirrorReason(w, http.StatusForbidden, "viewer_not_active")
 		return
 	}
@@ -123,7 +127,8 @@ func (h *Handler) ApproveAgentDesktopControl(w http.ResponseWriter, r *http.Requ
 	}
 	if request.SessionID != "" {
 		record, err := h.MirrorGrants.Lookup(request.SessionID, request.UserID, request.RuntimeID, time.Now())
-		if err != nil || !record.Active || record.TaskID == "" || record.DaemonID != rt.DaemonID.String {
+		if err != nil || !record.Active || record.Legacy || record.DaemonID != rt.DaemonID.String ||
+			record.Grant.WorkspaceID != uuidToString(rt.WorkspaceID) || h.validateViewerCredential(r.Context(), record) != nil {
 			h.mirrorControls.deny(request.RuntimeID, request.ID, time.Now())
 			writeMirrorReason(w, http.StatusConflict, "viewer_not_active")
 			return
@@ -161,9 +166,10 @@ func (h *Handler) SendAgentDesktopControlInput(w http.ResponseWriter, r *http.Re
 	var body struct {
 		protocol.AgentDesktopControlInput
 		MoveOrder *struct {
-			ControlID string    `json:"control_id"`
-			Stream    uuid.UUID `json:"stream"`
-			Sequence  uint64    `json:"sequence"`
+			ControlID   string    `json:"control_id"`
+			Stream      uuid.UUID `json:"stream"`
+			Sequence    uint64    `json:"sequence"`
+			ScrollBatch uint64    `json:"scroll_batch,omitempty"`
 		} `json:"move_order,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 80*1024)).Decode(&body); err != nil {
@@ -173,9 +179,12 @@ func (h *Handler) SendAgentDesktopControlInput(w http.ResponseWriter, r *http.Re
 	input := body.AgentDesktopControlInput
 	order := body.MoveOrder
 	controlID := r.Header.Get("X-Mirror-Control-ID")
+	sessionID := chi.URLParam(r, "sessionId")
 	if order != nil {
-		if input.Action != protocol.AgentDesktopControlMove || order.Sequence == 0 || order.Stream == uuid.Nil ||
-			order.ControlID == "" || chi.URLParam(r, "sessionId") != "" || (controlID != "" && controlID != order.ControlID) {
+		move := input.Action == protocol.AgentDesktopControlMove && order.ScrollBatch == 0
+		scroll := input.Action == protocol.AgentDesktopControlScroll && order.ScrollBatch > 0 && order.ScrollBatch <= order.Sequence
+		if (!move && !scroll) || order.Sequence == 0 || order.Stream == uuid.Nil || order.ControlID == "" ||
+			((sessionID != "" || controlID != "") && controlID != order.ControlID) {
 			writeError(w, http.StatusBadRequest, "invalid move order")
 			return
 		}
@@ -193,11 +202,11 @@ func (h *Handler) SendAgentDesktopControlInput(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
-	if !h.taskControlAllowed(r, rt, member, &input.Source) {
+	if !h.viewerControlAllowed(r, rt, member, &input.Source) {
 		writeMirrorReason(w, http.StatusForbidden, "viewer_not_active")
 		return
 	}
-	lease, ok := h.mirrorControls.touch(uuidToString(rt.ID), requestUserID(r), chi.URLParam(r, "sessionId"), controlID, time.Now())
+	lease, ok := h.mirrorControls.touch(uuidToString(rt.ID), requestUserID(r), sessionID, controlID, time.Now())
 	if !ok {
 		writeMirrorReason(w, http.StatusConflict, "control_not_active")
 		return
@@ -216,10 +225,22 @@ func (h *Handler) SendAgentDesktopControlInput(w http.ResponseWriter, r *http.Re
 		if r.Context().Err() != nil {
 			return
 		}
-		if _, active := h.mirrorControls.touch(lease.RuntimeID, lease.UserID, "", lease.ID, time.Now()); !active {
+		if !h.viewerControlAllowed(r, rt, member, &input.Source) {
+			writeMirrorReason(w, http.StatusForbidden, "viewer_not_active")
+			return
+		}
+		if _, active := h.mirrorControls.touch(lease.RuntimeID, lease.UserID, sessionID, lease.ID, time.Now()); !active {
 			writeMirrorReason(w, http.StatusConflict, "control_not_active")
 			return
 		}
+		if order.ScrollBatch != 0 && !lease.moves.scrollDelta(order.Stream, order.ScrollBatch, &input) {
+			writeError(w, http.StatusBadRequest, "invalid scroll batch")
+			return
+		}
+	}
+	if input.Action == protocol.AgentDesktopControlScroll && input.DX == 0 && input.DY == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"clipboard": nil})
+		return
 	}
 	result, err := h.DaemonHub.SendAgentDesktopControlInput(
 		r.Context(),
@@ -259,7 +280,7 @@ func (h *Handler) StopAgentDesktopControl(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "specify either a control lease or a pending request")
 		return
 	}
-	if !h.taskControlAllowed(r, rt, member, nil) {
+	if !h.viewerControlAllowed(r, rt, member, nil) {
 		writeMirrorReason(w, http.StatusForbidden, "viewer_not_active")
 		return
 	}
@@ -352,7 +373,8 @@ func (h *Handler) startAgentDesktopControl(
 func mirrorControlResponse(status mirrorControlStatus) mirrorControlStatusResponse {
 	response := mirrorControlStatusResponse{State: status.State}
 	if status.Lease != nil {
-		response.OrderedMoves = status.State == "controlling" && status.Lease.SessionID == ""
+		response.OrderedMoves = status.State == "controlling"
+		response.OrderedScroll = response.OrderedMoves
 		response.ControlID = status.Lease.ID
 		response.ControllerID = status.Lease.UserID
 		response.LeaseExpiresAt = status.Lease.LastActive.Add(mirrorControlIdleTimeout).UTC().Format(time.RFC3339)

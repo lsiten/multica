@@ -55,6 +55,7 @@ export function TaskMirrorDeck({ preview, accountId, video, label, exit, profile
   return <MirrorDeck enabled task controlling={active} account={accountId} platform={readiness.data?.platform}
     target={target + " · " + binding.source.sourceId} viewport={viewport} change={change} ratio={quality ? quality.width / quality.height : 16/9}
     exit={() => void stop()} send={event => control.current?.send(event) ?? Promise.resolve(null)} upload={!!readiness.data?.fileUpload}
+    finishMotion={() => control.current?.flushMotion()} canCoast={() => control.current?.canCoast() ?? false}
     agent={chatId && preview.agent_name ? {
       name: preview.agent_name,
       send: async (message, file, signal) => {
