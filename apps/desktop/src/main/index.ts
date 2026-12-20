@@ -8,8 +8,10 @@ import {
   nativeTheme,
   Notification,
   screen,
+  session,
 } from "electron";
-import { RUNTIME_MIRROR_KEYBOARD_CHANNEL } from "../shared/runtime-mirror-window";
+import { RuntimeMirrorWindowManager } from "./runtime-mirror-window-manager";
+import { registerRuntimeMirrorIPC } from "./runtime-mirror-ipc";
 import { homedir } from "os";
 import { join } from "path";
 import { pathToFileURL } from "url";
@@ -23,7 +25,6 @@ import {
   setupDaemonManager,
 } from "./daemon-manager";
 import { setupLocalDirectory } from "./local-directory";
-import { setupLocalVoice } from "./local-voice";
 import { setupNetworkPreferences } from "./network-preferences";
 import { setupMicrophonePermission } from "./microphone-permission";
 import { setupGithubStar } from "./github-star";
@@ -35,7 +36,7 @@ import { installContextMenu } from "./context-menu";
 import { devToolbarPreferencesPath, installDevToolbarToggle } from "./dev-toolbar-toggle";
 import { handleAppShortcut } from "./keyboard-shortcuts";
 import { installNavigationGestures } from "./navigation-gestures";
-import { installNavigationGuard } from "./navigation-guard";
+import { installNavigationGuard, isTrustedRendererURL } from "./navigation-guard";
 import { installNavigationConfirmation } from "./navigation-confirmation";
 import { installWindowCloseGuard, installWindowCloseIPC } from "./window-close-guard";
 import { installWindowForegroundEvents, windowForeground } from "./window-foreground";
@@ -70,9 +71,10 @@ import {
   stopDaemonConfirmationOptions,
   type DaemonTrayController,
 } from "./daemon-tray";
-import { createRendererWebPreferences } from "./renderer-web-preferences";
+import { createRendererWebPreferences, setRendererPartition } from "./renderer-web-preferences";
 import { getAppVersion } from "./app-version";
-import { loadRuntimeConfig } from "./runtime-config-loader";
+import { setupRuntimeConfigSettings } from "./runtime-config-settings";
+import { loadRuntimeConfig, rendererPartition } from "./runtime-config-loader";
 import type { RuntimeConfig, RuntimeConfigResult } from "../shared/runtime-config";
 import {
   RENDERER_ROUTE_CONTEXT_CHANNEL,
@@ -233,6 +235,30 @@ const mainRendererMessages = new MainRendererMessageQueue<BrowserWindow>(
 const unreadBadgeCounts = new Map<BrowserWindow, number>();
 let desktopInitialized = false;
 let authSessionGeneration = 0;
+function trustedMainWindow(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
+  const owner = BrowserWindow.fromWebContents(event.sender);
+  if (!owner || !mainWindows.has(owner) || !event.senderFrame ||
+      event.senderFrame !== event.sender.mainFrame ||
+      !isTrustedRendererURL(event.senderFrame.url, rendererEntryURL())) return null;
+  return owner;
+}
+
+const runtimeMirrorWindows = new RuntimeMirrorWindowManager({
+  mainWindow: (event) => {
+    if (!event) return mainWindows.mostRecent();
+    const owner = trustedMainWindow(event);
+    return owner && authSessionCoordinator.hasActiveMainSession(owner) ? owner : null;
+  },
+  accountId: () => authSessionCoordinator.currentUserId(),
+  generation: () => authSessionGeneration,
+  backendIdentity: () => runtimeConfigResult.ok ? runtimeConfigResult.config.apiUrl : null,
+  rendererURL: rendererEntryURL,
+  preloadPath: join(__dirname, "../preload/index.js"),
+  systemLocale: getSystemLocale,
+  register: (window) => authSessionCoordinator.registerIssueWindow(window),
+  unregister: (window) => authSessionCoordinator.unregisterIssueWindow(window),
+});
+
 let currentThemeMode: ThemeMode = "system";
 let appMenuController: ApplicationMenuController | null = null;
 let daemonTrayController: DaemonTrayController | null = null;
@@ -317,9 +343,7 @@ let runtimeIconPath = BUNDLED_ICON_PATH;
 function applyRuntimeConfigBranding(config: RuntimeConfig): void {
   if (is.dev) return;
   app.setName(config.appName);
-  if (config.iconPath) {
-    runtimeIconPath = config.iconPath;
-  }
+  runtimeIconPath = config.iconPath ?? BUNDLED_ICON_PATH;
   const icon = nativeImage.createFromPath(runtimeIconPath);
   if (icon.isEmpty()) return;
   if (process.platform === "darwin" && app.dock) {
@@ -708,6 +732,7 @@ function createMainWindow(saved: WindowState = {}): BrowserWindow {
     mainRendererMessages.release(window, mainWindows.mostRecent());
     if (unreadBadgeCounts.delete(window)) applyUnreadBadge();
     if (mainWindows.size > 0) saveWindowSession();
+    else runtimeMirrorWindows.closeAll();
   });
 
   // Strip Origin header from WebSocket upgrade requests so the server's
@@ -1006,9 +1031,17 @@ if (!gotTheLock) {
       },
     });
 
+    const partition = is.dev ? undefined : await rendererPartition(app.getPath("userData"), runtimeConfigResult);
+    setRendererPartition(partition);
+    const desktopSession = partition ? session.fromPartition(partition) : session.defaultSession;
+    const cancelConfigRestart = setupRuntimeConfigSettings(
+      runtimeConfigResult, trustedMainWindow, applyRuntimeConfigBranding, !is.dev,
+    );
+
     await setupNetworkPreferences(
       runtimeConfigResult.ok ? runtimeConfigResult.config.apiUrl : undefined,
       rendererEntryURL(),
+      desktopSession,
     );
 
     electronApp.setAppUserModelId(
@@ -1064,6 +1097,7 @@ if (!gotTheLock) {
     });
     installNavigationConfirmation();
     installWindowCloseIPC({ platform: process.platform, onCloseDeclined: () => {
+      cancelConfigRestart?.();
       if (!windowSessionFrozen) return;
       windowSessionFrozen = false;
       saveWindowSession();
@@ -1117,41 +1151,17 @@ if (!gotTheLock) {
       ackFreezeBreadcrumb(freezeBreadcrumbPath(), ts);
     });
 
-    // Sync IPC: preload exposes the validated runtime config before renderer
-    // boot. If desktop.json exists but is invalid, renderer receives the
-    // blocking error and must not silently fall back to the cloud defaults.
-    ipcMain.on("runtime-config:get", (event) => {
-      event.returnValue = runtimeConfigResult;
-    });
-
     const devToolbarToggle = installDevToolbarToggle({
       enabled: is.dev && Boolean(viteEnv.VITE_DEV_TOOLBAR),
       preferencesPath: devToolbarPreferencesPath(app.getPath("userData")),
       attachToMenu: false,
     });
 
-    ipcMain.on(RUNTIME_MIRROR_KEYBOARD_CHANNEL, (event, active: unknown) => {
-      const contents = event.sender;
-      if (
-        typeof active !== "boolean" ||
-        event.senderFrame !== contents.mainFrame ||
-        !BrowserWindow.fromWebContents(contents)
-      ) return;
-      if (!active) {
-        mirrorKeyboardReleases.get(contents)?.();
-        return;
-      }
-      if (mirrorKeyboardReleases.has(contents)) return;
-      const release = () => {
-        contents.setIgnoreMenuShortcuts(false);
-        contents.off("leave-html-full-screen", release);
-        contents.off("did-start-loading", release);
-        mirrorKeyboardReleases.delete(contents);
-      };
-      mirrorKeyboardReleases.set(contents, release);
-      contents.on("leave-html-full-screen", release);
-      contents.on("did-start-loading", release);
-      contents.setIgnoreMenuShortcuts(true);
+    registerRuntimeMirrorIPC(runtimeMirrorWindows, mirrorKeyboardReleases, (event) => {
+      if (trustedMainWindow(event) || runtimeMirrorWindows.contextFor(event)) return true;
+      const window = BrowserWindow.fromWebContents(event.sender);
+      return !!window && issueWindows.has(window) && !!event.senderFrame &&
+        isTrustedRendererURL(event.senderFrame.url, rendererEntryURL());
     });
 
     ipcMain.on(RENDERER_ROUTE_CONTEXT_CHANNEL, (event, context: unknown) => {
@@ -1250,7 +1260,7 @@ if (!gotTheLock) {
         }
         return;
       }
-      if (issueWindows.has(sourceWindow)) {
+      if (issueWindows.has(sourceWindow) || runtimeMirrorWindows.contextFor(event)) {
         authSessionCoordinator.reportIssue(sourceWindow, userId);
       }
     });
@@ -1398,8 +1408,8 @@ if (!gotTheLock) {
     });
 
     desktopInitialized = true;
-    setupMicrophonePermission();
-    await setupLocalVoice();
+    setupMicrophonePermission(desktopSession);
+    await setupVoiceInput();
     for (const saved of loadWindowSession(windowStateFile())) {
       createMainWindow(saved);
     }
@@ -1475,6 +1485,11 @@ if (!gotTheLock) {
       () => mainWindows.mostRecent(),
       () => mainWindows.all(),
       {
+        onQuitCancelled: cancelConfigRestart,
+        trustedWorktreeWindow: (event) => {
+          const window = trustedMainWindow(event);
+          return !!window && authSessionCoordinator.hasActiveMainSession(window);
+        },
         onStatusChange: (status) => {
           daemonTrayController?.setStatus(status);
         },
@@ -1615,7 +1630,6 @@ if (!gotTheLock) {
     setupLocalDirectory(() => mainWindows.mostRecent());
     setupGithubStar();
     setupThemeFolder();
-    setupVoiceInput();
 
     // Registered after the updater and daemon gates, so a quit they hold
     // (busy daemon, pending install) leaves the session writable; only the

@@ -4,6 +4,7 @@ export const JevDecisionLogSummarySchema = z.object({
   id: z.string().min(1), workspace_id: z.string().min(1), task_id: z.string().min(1),
   agent_id: z.string().min(1), agent_name: z.string().default(""), issue_identifier: z.string().default(""),
   tool: z.string().default(""), model: z.string().default(""), error_code: z.string().default(""),
+  evaluation_mode: z.enum(["self_assessment", "unknown"]).optional().catch("unknown"),
   source: z.enum(["agent_context", "local", "remote", "system_one", "unknown"]).catch("unknown"),
   result_class: z.enum(["running", "success", "error", "rejected", "unknown"]).catch("unknown"),
   started_at: z.string(), duration_ms: z.number().nonnegative().default(0),

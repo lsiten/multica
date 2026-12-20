@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
 import { CoreProvider, setCurrentWorkspace } from "@multica/core/platform";
+import { WorkspaceSlugProvider } from "@multica/core/paths";
 import { pickLocale } from "@multica/core/i18n";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceList } from "@multica/core/workspace";
@@ -8,6 +9,7 @@ import {
   runtimeListOptions,
   runtimeDisplayLabel,
 } from "@multica/core/runtimes";
+import { VoiceWorkspaceProvider, VoiceWorkspaceWords } from "@multica/views/voice";
 import { DragStrip } from "@multica/views/platform";
 import { MirrorPlatformProvider } from "@multica/views/runtimes/mirror";
 import { MirrorSurface } from "@multica/views/runtimes/mirror";
@@ -23,7 +25,7 @@ export function RuntimeMirrorApp() {
   const bridge = window.runtimeMirrorAPI;
   const localeAdapter = useMemo(
     () => createDesktopLocaleAdapter(bridge?.systemLocale ?? navigator.language),
-    [],
+    [bridge?.systemLocale],
   );
   const locale = useMemo(() => pickLocale(localeAdapter), [localeAdapter]);
   if (
@@ -66,7 +68,7 @@ function FloatingMirrorContent({
     enabled: authStatus === "authenticated",
   });
   const scope = context?.scope;
-  const workspace = user?.id === scope?.accountId
+  const workspace = authStatus === "authenticated" && ready && user?.id === scope?.accountId
     ? workspaces.find((entry) => entry.id === scope?.workspaceId)
     : undefined;
   const workspaceId = workspace?.id ?? null;
@@ -174,12 +176,14 @@ function FloatingMirrorContent({
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {runtime && scope && workspace ? (
-          <MirrorPlatformProvider value={mirrorPlatform}><MirrorSurface
-            key={JSON.stringify(scope)}
-            scope={scope}
-            runtime={runtime}
-            compact
-          /></MirrorPlatformProvider>
+          <WorkspaceSlugProvider slug={workspace.slug}>
+            <VoiceWorkspaceProvider key={JSON.stringify(scope)}>
+              <VoiceWorkspaceWords />
+              <MirrorPlatformProvider value={mirrorPlatform}>
+                <MirrorSurface scope={scope} runtime={runtime} compact />
+              </MirrorPlatformProvider>
+            </VoiceWorkspaceProvider>
+          </WorkspaceSlugProvider>
         ) : (
           <p className="p-4 text-caption text-muted-foreground" role="status">
             {t(($) => $.vscreen.preparing)}

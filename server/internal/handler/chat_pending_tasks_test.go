@@ -297,8 +297,8 @@ func TestGetPendingChatTask_ReturnsActiveHeadAndFIFOQueue(t *testing.T) {
 	}
 	if resp.TaskID != activeID ||
 		len(resp.QueuedTasks) != 2 ||
-		resp.QueuedTasks[0].TaskID != laterID ||
-		resp.QueuedTasks[1].TaskID != nextID {
+		resp.QueuedTasks[0].TaskID != laterID || resp.QueuedTasks[0].Priority != 4 ||
+		resp.QueuedTasks[1].TaskID != nextID || resp.QueuedTasks[1].Priority != 3 {
 		t.Fatalf("send-now priority did not move only the selected follow-up: %+v", resp)
 	}
 

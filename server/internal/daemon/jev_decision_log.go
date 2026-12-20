@@ -78,6 +78,10 @@ func (s *llm2jevMCPServer) configureDecisionLogging(task Task, provider string) 
 		}
 	}
 	s.decisionLogRecord = protocol.JevDecisionLog{Source: source, Model: redactJevLogText(s.model, s.decisionLogSecrets), ModelRevision: redactJevLogText(modelRevision, s.decisionLogSecrets), ConfigRevision: configRevision, Device: device}
+	if s.self != nil {
+		s.decisionLogRecord.EvaluationMode = selfAssessmentMode
+		s.decisionLogAttrs = append(s.decisionLogAttrs, "evaluation_mode", selfAssessmentMode)
+	}
 }
 
 func (s *llm2jevMCPServer) startDecisionLog(tool string, input json.RawMessage) *jevDecisionLog {

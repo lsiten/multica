@@ -1,6 +1,12 @@
+import { ChatMessageSourceSchema, matchesChatMessageSource, type ChatReference } from "../chat/document-reference";
+import { copyChatAttachmentPath } from "../chat/retry-draft";
+import { confirmsGroup, sameChatParticipant, type ChatGroupInput } from "../chat/group";
+import { sameScopeBindings, scopeBindingsUpdate, type ScopeDraft } from "../projects/coordination";
+import { assertEnvironmentOperation } from "../types/environment-operations";
+import { validatedApplicationLaunch } from "../applications/launch";
 import { assertLocalReviewActionSupported } from "../types/local-review-retirement";
 import {
-  deliveryHistorySchema, deliveryRevisionSchema, issueWorkflowHandoffSchema, projectDeliverySchema,
+  confirmsDeliveryMove, confirmsDeliverySave, deliveryHistorySchema, deliveryRevisionSchema, issueWorkflowHandoffSchema, projectDeliverySchema,
   type DeliveryHistory, type DeliveryRevision, type IssueWorkflowHandoff, type MoveDelivery, type ProjectDelivery, type SaveDelivery,
 } from "./project-delivery";
 import { parseRetryAfter } from "./retry-after";
@@ -64,7 +70,7 @@ import type { ArchivedInboxPage, ArchivedInboxFacets } from "../types/inbox";
 import { createVscreenApi, VscreenScopeError } from "./vscreen";
 import { createDocumentCommentsApi } from "./document-comments";
 import { VoiceTranscriptSchema, voiceAudioPayload } from "./voice";
-import { MeetingListSchema, MeetingSchema, MeetingSegmentSchema } from "./meetings";
+import { confirmsMeetingSegment, meetingExportPath, MeetingExportSchema, type MeetingExport, MeetingListSchema, MeetingSchema, MeetingSegmentSchema } from "./meetings";
 import type { MirrorSourceBinding, VscreenScope } from "../types/vscreen";
 import { parseQoderConnection, parseQoderCatalog, type QoderInput } from "../runtimes/qoder-schema";
 import { configStore } from "../config";
@@ -433,10 +439,12 @@ import {
   AttachmentResponseSchema,
   CancelTaskResponseSchema,
   ChatDraftRestoresResponseSchema,
+  ChatExecutionScopeSchema,
   ChatSessionFilesResponseSchema,
   EMPTY_CHAT_SESSION_FILES_RESPONSE,
   ChatWakeupListSchema,
   ChatMessageListSchema,
+  ChatRetryInputSchema,
   ChatMessagesPageSchema,
   ChatPendingTaskSchema,
   ChatSessionListSchema,
@@ -1168,10 +1176,7 @@ function isReplayableBody(body: BodyInit | null | undefined): boolean {
   return false;
 }
 
-function isLocalApplicationHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  return host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1" || host === "::1";
-}
+
 
 export class ApiClient {
   readonly agentCollaboration = createAgentCollaborationApi((path, options) => this.fetch<unknown>(path, options));
@@ -1187,12 +1192,7 @@ export class ApiClient {
     const raw = await this.fetch<unknown>(`/api/applications/${encodeURIComponent(id)}/endpoints/${encodeURIComponent(endpointId)}/launch`, { method: "POST", headers: { "X-Workspace-ID": workspaceId, "X-Workspace-Slug": "" } });
     const receipt = parseWithFallback<{ url: string } | null>(raw, applicationLaunchSchema, null, { endpoint: "POST /api/applications/:id/endpoints/:endpointId/launch", redactPayload: true });
     if (!receipt) throw new Error("Invalid application launch receipt");
-    const address = new URL(receipt.url);
-    const dedicatedPath = address.hostname.startsWith(`${endpointId}.`) && address.pathname === "/.__multica/launch";
-    const publicOriginPath = address.pathname === `/app/${endpointId}/.__multica/launch`;
-    const safeProtocol = address.protocol === "https:" || (address.protocol === "http:" && isLocalApplicationHost(address.hostname));
-    if ((!dedicatedPath && !publicOriginPath) || address.username || address.password || address.hash || [...address.searchParams.keys()].length !== 1 || !/^[a-f0-9]{64}$/.test(address.searchParams.get("ticket") ?? "") || !safeProtocol) throw new Error("Invalid application launch URL");
-    return receipt.url;
+    return validatedApplicationLaunch(receipt.url, endpointId);
   }
 
   async createApplicationServiceAccess(workspaceId: string, id: string, endpointId: string): Promise<ApplicationServiceAccess> {
@@ -2163,9 +2163,11 @@ export class ApiClient {
       case "archive_preview": return parseWorktreeArchiveResults(raw);
       case "cleanup_preview": return parseWorktreeCleanupPreviews(raw);
       case "archives": return parseWorktreeArchiveSummaries(raw);
-      case "operations": return parseEnvironmentOperationList(raw);
+      case "operations": return parseEnvironmentOperationList(raw).map((row) => assertEnvironmentOperation(row, workspaceId, runtimeId));
       case "policy": case "policy_update": return parseEnvironmentPolicyStatus(raw);
-      default: return parseEnvironmentOperationStatus(raw);
+      default: return assertEnvironmentOperation(parseEnvironmentOperationStatus(raw), workspaceId, runtimeId,
+        command.action === "operation_start" ? command.operation.id : command.operation_id,
+        command.action === "operation_start" ? command.operation.action : undefined);
     }
   }
 
@@ -2175,7 +2177,10 @@ export class ApiClient {
   }
 
   async getRuntimeVoiceStatus(workspaceId: string, runtimeId: string, signal?: AbortSignal) {
-    return parseRuntimeVoiceStatus(await this.executeRuntimeEnvironmentCommand(workspaceId, runtimeId, { action: "voice_status" }, signal));
+    const deadline = AbortSignal.timeout(10_000);
+    return parseRuntimeVoiceStatus(await this.fetch<unknown>(`/api/runtimes/${encodeURIComponent(runtimeId)}/voice/status`, {
+      headers: workspaceHeader({ workspaceId }), signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+    }));
   }
 
   private executeRuntimeEnvironmentCommand(workspaceId: string, runtimeId: string, command: object, signal?: AbortSignal) {
@@ -3018,7 +3023,7 @@ export class ApiClient {
   async performProgressAction(issueId: string, input: { kind: string; issue_revision: number; run_id: string; key: string; text?: string; verdict?: string }): Promise<{ task_id: string | null; status: string; issue_id: string }> {
     const raw = await this.fetch<unknown>(`/api/issues/${encodeURIComponent(issueId)}/progress/actions`, { method: "POST", body: JSON.stringify(input) });
     const result = parseWithFallback<{ task_id: string | null; status: string; issue_id: string } | null>(raw, ProgressActionResultSchema, null, { endpoint: "POST /api/issues/:id/progress/actions" });
-    if (!result) throw new Error("Could not read the progress action receipt");
+    if (!result || result.issue_id !== issueId) throw new Error("Could not read the progress action receipt");
     return result;
   }
 
@@ -3627,8 +3632,10 @@ export class ApiClient {
     });
   }
 
-  async getAgentIdentity(id: string): Promise<AgentIdentity> {
-    const raw = await this.fetch<unknown>(`/api/agents/${id}/identity`);
+  async getAgentIdentity(id: string, workspaceId?: string, signal?: AbortSignal): Promise<AgentIdentity> {
+    const raw = await this.fetch<unknown>(`/api/agents/${encodeURIComponent(id)}/identity`, {
+      headers: workspaceId ? workspaceHeader({ workspaceId }) : undefined, signal,
+    });
     const identity = parseWithFallback<AgentIdentity | null>(
       raw,
       AgentIdentitySchema,
@@ -3644,8 +3651,11 @@ export class ApiClient {
   async updateAgentIdentity(
     id: string,
     data: UpdateAgentIdentityRequest,
+    workspaceId?: string,
   ): Promise<AgentIdentity> {
-    const raw = await this.fetch<unknown>(`/api/agents/${id}/identity`, {
+    const raw = await this.fetch<unknown>(`/api/agents/${encodeURIComponent(id)}/identity`, {
+      headers: workspaceId ? workspaceHeader({ workspaceId }) : undefined,
+      redactBody: true,
       method: "PUT",
       body: JSON.stringify(data),
     });
@@ -5999,7 +6009,7 @@ export class ApiClient {
   // File Upload & Attachments
   async uploadFile(
     file: File,
-    opts?: { issueId?: string; commentId?: string; chatSessionId?: string },
+    opts?: { issueId?: string; commentId?: string; chatSessionId?: string; workspaceId?: string },
     // Optional abort signal so a module-level upload coordinator (MUL-5181)
     // can cancel an in-flight upload on logout. When aborted, `fetch` rejects
     // with an AbortError, which the coordinator distinguishes from a real
@@ -6019,7 +6029,7 @@ export class ApiClient {
     const credentialUsed = this.getToken();
     const res = await fetch(`${this.baseUrl}/api/upload-file`, {
       method: "POST",
-      headers: this.authHeaders(),
+      headers: { ...this.authHeaders(), ...workspaceHeader(opts?.workspaceId ? { workspaceId: opts.workspaceId } : undefined) },
       body: formData,
       credentials: "include",
       signal,
@@ -6072,11 +6082,14 @@ export class ApiClient {
     },
     workspace?: WorkspaceScope,
   ): Promise<ChatSession> {
-    return this.fetch("/api/chat/sessions", {
+    const raw = await this.fetch<unknown>("/api/chat/sessions", {
       method: "POST",
       headers: workspaceHeader(workspace),
       body: JSON.stringify(data),
     });
+    const session = parseWithFallback<ChatSession | null>(raw, ChatSessionSchema, null, { endpoint: "POST /api/chat/sessions" });
+    if (!session?.id) throw new Error("invalid_chat_session");
+    return session;
   }
 
   /**
@@ -6086,53 +6099,56 @@ export class ApiClient {
    * chat. The caller is always added as a member participant; any requested
    * participants are added on top.
    */
-  async createGroupChat(
-    data: {
-      agent_id: string;
-      title?: string;
-      project_id?: string | null;
-      squad_id?: string | null;
-      participants?: { member_type: "member" | "agent"; member_id: string }[];
-    },
-    workspace?: WorkspaceScope,
-  ): Promise<ChatSession> {
-    return this.fetch("/api/chat/sessions/groups", {
+  async createGroupChat(data: ChatGroupInput, workspace?: WorkspaceScope): Promise<ChatSession> {
+    const endpoint = "/api/chat/sessions/groups";
+    const raw: unknown = await this.fetch(endpoint, {
       method: "POST",
       headers: workspaceHeader(workspace),
       body: JSON.stringify(data),
     });
+    const session = parseWithFallback<ChatSession | null>(raw, ChatSessionSchema, null, { endpoint, redactPayload: true });
+    if (!confirmsGroup(session, data, typeof workspace === "object" ? workspace.workspaceId : undefined)) {
+      throw new Error("invalid_chat_group");
+    }
+    return session;
   }
 
   async addChatGroupParticipant(
     sessionId: string,
     participant: { member_type: "member" | "agent"; member_id: string },
+    workspace?: WorkspaceScope,
   ): Promise<import("../types/chat").ChatParticipant> {
-    const raw: unknown = await this.fetch(`/api/chat/sessions/${sessionId}/participants`, {
-      method: "POST",
+    const raw: unknown = await this.fetch("/api/chat/sessions/" + encodeURIComponent(sessionId) + "/participants", {
+      method: "POST", headers: workspaceHeader(workspace),
       body: JSON.stringify(participant),
     });
-    return parseWithFallback(raw, ChatParticipantSchema, {
-      member_type: participant.member_type,
-      member_id: participant.member_id,
-      joined_at: "",
-    }, { endpoint: "POST /api/chat/sessions/:id/participants" });
+    const saved = parseWithFallback<import("../types/chat").ChatParticipant | null>(raw, ChatParticipantSchema, null, {
+      endpoint: "POST /api/chat/sessions/:id/participants", redactPayload: true,
+    });
+    if (!saved || !sameChatParticipant(saved, participant)) throw new Error("invalid_chat_participant");
+    return saved;
   }
 
-  async listChatGroupParticipants(sessionId: string): Promise<import("../types/chat").ChatParticipant[]> {
-    const raw: unknown = await this.fetch(`/api/chat/sessions/${sessionId}/participants`);
-    const response = parseWithFallback(raw, ChatParticipantsResponseSchema, { participants: [] }, {
-      endpoint: "GET /api/chat/sessions/:id/participants",
+  async listChatGroupParticipants(sessionId: string, workspace?: WorkspaceScope, signal?: AbortSignal): Promise<import("../types/chat").ChatParticipant[]> {
+    const raw: unknown = await this.fetch("/api/chat/sessions/" + encodeURIComponent(sessionId) + "/participants", {
+      headers: workspaceHeader(workspace), signal,
     });
+    const response = parseWithFallback<{ participants: import("../types/chat").ChatParticipant[] } | null>(raw, ChatParticipantsResponseSchema, null, {
+      endpoint: "GET /api/chat/sessions/:id/participants", redactPayload: true,
+    });
+    if (!response) throw new Error("invalid_chat_participants");
     return response.participants;
   }
 
   async removeChatGroupParticipant(
     sessionId: string,
     participant: { member_type: string; member_id: string },
+    workspace?: WorkspaceScope,
   ): Promise<void> {
     await this.fetch(
-      `/api/chat/sessions/${sessionId}/participants/${encodeURIComponent(participant.member_type)}/${encodeURIComponent(participant.member_id)}`,
-      { method: "DELETE" },
+      "/api/chat/sessions/" + encodeURIComponent(sessionId) + "/participants/" +
+        encodeURIComponent(participant.member_type) + "/" + encodeURIComponent(participant.member_id),
+      { method: "DELETE", headers: workspaceHeader(workspace) },
     );
   }
 
@@ -6163,11 +6179,17 @@ export class ApiClient {
   async updateChatSession(
     id: string,
     data: { title: string } | { project_id?: string | null; squad_id?: string | null } | { selected_project_id: string | null },
+    workspace?: WorkspaceScope,
   ): Promise<ChatSession> {
-    return this.fetch(`/api/chat/sessions/${id}`, {
+    const endpoint = `/api/chat/sessions/${id}`;
+    const raw = await this.fetch<unknown>(endpoint, {
       method: "PATCH",
+      headers: workspaceHeader(workspace),
       body: JSON.stringify(data),
     });
+    const session = parseWithFallback<ChatSession | null>(raw, ChatSessionSchema, null, { endpoint });
+    if (!session || session.id !== id) throw new Error("invalid_chat_session");
+    return session;
   }
 
   async setChatSessionPinned(id: string, pinned: boolean): Promise<ChatSession> {
@@ -6200,6 +6222,26 @@ export class ApiClient {
     await this.fetch(`/api/chat/pinned-agents/${agentId}`, { method: "DELETE" });
   }
 
+  async getChatRetryInput(ws: string, session: string, task: string): Promise<ChatMessage[]> {
+    const endpoint = `/api/chat/sessions/${encodeURIComponent(session)}/tasks/${encodeURIComponent(task)}/input`;
+    const raw = await this.fetch<unknown>(endpoint, { headers: workspaceHeader({ workspaceId: ws }) });
+    const rows = parseWithFallback<ChatMessage[] | null>(raw, ChatRetryInputSchema, null, {
+      endpoint: "GET /api/chat/sessions/:session/tasks/:task/input", redactPayload: true,
+    });
+    if (!rows?.length) throw new Error("Invalid chat retry input");
+    return rows;
+  }
+
+  async validateMessageSource(ws: string, source: NonNullable<ChatReference["messageSource"]>, signal: AbortSignal) {
+    if (source.workspaceId !== ws || !source.sessionId || !source.messageId) return false;
+    const endpoint = `/api/chat/sessions/${encodeURIComponent(source.sessionId)}/messages/${encodeURIComponent(source.messageId)}/source`;
+    const raw = await this.fetch<unknown>(endpoint, { headers: workspaceHeader({ workspaceId: ws }), signal });
+    const result = parseWithFallback(raw, ChatMessageSourceSchema.nullable(), null, {
+      endpoint: "GET /api/chat/sessions/:session/messages/:message/source", redactPayload: true,
+    });
+    return matchesChatMessageSource(source, result);
+  }
+
   async listChatMessages(sessionId: string): Promise<ChatMessage[]> {
     const raw: unknown = await this.fetch(`/api/chat/sessions/${sessionId}/messages`);
     return parseWithFallback(raw, ChatMessageListSchema, EMPTY_CHAT_MESSAGE_LIST, {
@@ -6220,28 +6262,52 @@ export class ApiClient {
     });
   }
 
+  async getChatExecutionScope(workspaceId: string, agentId: string, signal?: AbortSignal) {
+    const endpoint = `/api/agents/${encodeURIComponent(agentId)}/chat-execution-scope`;
+    const raw = await this.fetch<unknown>(endpoint, { headers: workspaceHeader({ workspaceId }), signal });
+    const scope = parseWithFallback<import("zod").infer<typeof ChatExecutionScopeSchema> | null>(
+      raw, ChatExecutionScopeSchema, null, { endpoint },
+    );
+    if (!scope) throw new Error("invalid_chat_execution_scope");
+    return scope;
+  }
+
   async transcribeChatVoice(agentId: string, recording: Blob, signal: AbortSignal, locale?: string): Promise<string> {
     const body = await voiceAudioPayload(recording, signal, locale);
     const endpoint = `/api/agents/${encodeURIComponent(agentId)}/voice/transcribe`;
     const raw: unknown = await this.fetch(endpoint, {
+      redactBody: true,
       method: "POST", body: JSON.stringify(body), signal: AbortSignal.any([signal, AbortSignal.timeout(28_000)]),
     });
-    const result = parseWithFallback<{ text: string } | null>(raw, VoiceTranscriptSchema, null, { endpoint });
+    const result = parseWithFallback<{ text: string } | null>(raw, VoiceTranscriptSchema, null, { endpoint, redactPayload: true });
     if (!result) throw new Error("invalid_voice_transcript");
     return result.text;
   }
 
-  async transcribeRuntimeVoice(runtimeId: string, recording: Blob, signal: AbortSignal, locale?: string): Promise<string> {
-    const body = await voiceAudioPayload(recording, signal, locale);
-    const endpoint = `/api/runtimes/${encodeURIComponent(runtimeId)}/voice/transcribe`;
+  async transcribeRuntimeVoice(
+    runtimeId: string, recording: Blob, signal: AbortSignal, language?: string,
+    scope?: { workspaceId: string; agentId?: string; followAgent?: boolean },
+  ): Promise<string> {
+    const body = await voiceAudioPayload(recording, signal, language);
+    const query = new URLSearchParams();
+    if (scope?.agentId) query.set("agent_id", scope.agentId);
+    if (scope?.followAgent) query.set("follow_agent", "true");
+    const endpoint = `/api/runtimes/${encodeURIComponent(runtimeId)}/voice/transcribe` + (query.size ? "?" + query : "");
     const raw: unknown = await this.fetch(endpoint, {
       method: "POST",
+      headers: scope ? workspaceHeader({ workspaceId: scope.workspaceId }) : undefined,
+      redactBody: true,
       body: JSON.stringify(body),
       signal: AbortSignal.any([signal, AbortSignal.timeout(28_000)]),
     });
-    const result = parseWithFallback<{ text: string } | null>(raw, VoiceTranscriptSchema, null, { endpoint });
+    const result = parseWithFallback<{ text: string } | null>(raw, VoiceTranscriptSchema, null, { endpoint, redactPayload: true });
     if (!result) throw new Error("invalid_voice_transcript");
     return result.text;
+  }
+
+  private matchesMeeting(result: Meeting | null, workspace?: WorkspaceScope, id?: string): result is Meeting {
+    return !!result && (!id || result.id === id) &&
+      (typeof workspace !== "object" || result.workspace_id === workspace.workspaceId);
   }
 
   async createMeeting(data: CreateMeetingRequest = {}, workspace?: WorkspaceScope): Promise<Meeting> {
@@ -6251,13 +6317,18 @@ export class ApiClient {
       body: JSON.stringify(data),
     });
     const result = parseWithFallback<Meeting | null>(raw, MeetingSchema, null, {
-      endpoint: "POST /api/meetings",
+      endpoint: "POST /api/meetings", redactPayload: true,
     });
-    if (!result) throw new Error("invalid meeting response");
+    if (!this.matchesMeeting(result, workspace) || result.status !== "recording" ||
+        (data.project_id && result.project_id !== data.project_id) ||
+        (data.runtime_id && result.runtime_id !== data.runtime_id) ||
+        (data.source_chat_session_id && result.source_chat_session_id !== data.source_chat_session_id)) {
+      throw new Error("invalid meeting response");
+    }
     return result;
   }
 
-  async listMeetings(params: { search?: string; includeArchived?: boolean; projectId?: string; agentId?: string } = {}, workspace?: WorkspaceScope): Promise<readonly Meeting[]> {
+  async listMeetings(params: { search?: string; includeArchived?: boolean; projectId?: string; agentId?: string } = {}, workspace?: WorkspaceScope, signal?: AbortSignal): Promise<readonly Meeting[]> {
     const query = new URLSearchParams();
     if (params.search?.trim()) query.set("q", params.search.trim());
     if (params.includeArchived) query.set("include_archived", "true");
@@ -6265,18 +6336,20 @@ export class ApiClient {
     if (params.agentId) query.set("agent_id", params.agentId);
     const suffix = query.toString() ? `?${query.toString()}` : "";
     const raw: unknown = await this.fetch(`/api/meetings${suffix}`, {
-      headers: workspaceHeader(workspace),
+      headers: workspaceHeader(workspace), signal,
     });
-    return parseWithFallback(raw, MeetingListSchema, [], {
-      endpoint: "GET /api/meetings",
+    const rows = parseWithFallback<Meeting[] | null>(raw, MeetingListSchema, null, {
+      endpoint: "GET /api/meetings", redactPayload: true,
     });
+    if (!rows) throw new Error("invalid meeting list response");
+    return rows.filter((row) => this.matchesMeeting(row, workspace));
   }
 
-  async getMeeting(id: string, workspace?: WorkspaceScope): Promise<Meeting> {
+  async getMeeting(id: string, workspace?: WorkspaceScope, signal?: AbortSignal): Promise<Meeting> {
     const endpoint = `/api/meetings/${encodeURIComponent(id)}`;
-    const raw: unknown = await this.fetch(endpoint, { headers: workspaceHeader(workspace) });
-    const result = parseWithFallback<Meeting | null>(raw, MeetingSchema, null, { endpoint: `GET ${endpoint}` });
-    if (!result) throw new Error("invalid meeting response");
+    const raw: unknown = await this.fetch(endpoint, { headers: workspaceHeader(workspace), signal });
+    const result = parseWithFallback<Meeting | null>(raw, MeetingSchema, null, { endpoint: `GET ${endpoint}`, redactPayload: true });
+    if (!this.matchesMeeting(result, workspace, id)) throw new Error("invalid meeting response");
     return result;
   }
 
@@ -6291,8 +6364,8 @@ export class ApiClient {
       headers: workspaceHeader(workspace),
       body: JSON.stringify(data),
     });
-    const result = parseWithFallback<MeetingSegment | null>(raw, MeetingSegmentSchema, null, { endpoint: `POST ${endpoint}` });
-    if (!result) throw new Error("invalid meeting segment response");
+    const result = parseWithFallback<MeetingSegment | null>(raw, MeetingSegmentSchema, null, { endpoint: `POST ${endpoint}`, redactPayload: true });
+    if (!confirmsMeetingSegment(result, data)) throw new Error("invalid meeting segment response");
     return result;
   }
 
@@ -6302,8 +6375,8 @@ export class ApiClient {
       method: "POST",
       headers: workspaceHeader(workspace),
     });
-    const result = parseWithFallback<Meeting | null>(raw, MeetingSchema, null, { endpoint: `POST ${endpoint}` });
-    if (!result) throw new Error("invalid finalized meeting response");
+    const result = parseWithFallback<Meeting | null>(raw, MeetingSchema, null, { endpoint: `POST ${endpoint}`, redactPayload: true });
+    if (!this.matchesMeeting(result, workspace, id) || result.status !== "ready") throw new Error("invalid finalized meeting response");
     return result;
   }
 
@@ -6313,8 +6386,8 @@ export class ApiClient {
       method: "POST",
       headers: workspaceHeader(workspace),
     });
-    const result = parseWithFallback<Meeting | null>(raw, MeetingSchema, null, { endpoint: `POST ${endpoint}` });
-    if (!result) throw new Error("invalid cancelled meeting response");
+    const result = parseWithFallback<Meeting | null>(raw, MeetingSchema, null, { endpoint: `POST ${endpoint}`, redactPayload: true });
+    if (!this.matchesMeeting(result, workspace, id) || !["cancelled", "ready"].includes(result.status)) throw new Error("invalid cancelled meeting response");
     return result;
   }
 
@@ -6325,8 +6398,8 @@ export class ApiClient {
       headers: workspaceHeader(workspace),
       body: JSON.stringify(data),
     });
-    const result = parseWithFallback<Meeting | null>(raw, MeetingSchema, null, { endpoint: `PATCH ${endpoint}` });
-    if (!result) throw new Error("invalid updated meeting response");
+    const result = parseWithFallback<Meeting | null>(raw, MeetingSchema, null, { endpoint: `PATCH ${endpoint}`, redactPayload: true });
+    if (!this.matchesMeeting(result, workspace, id)) throw new Error("invalid updated meeting response");
     return result;
   }
 
@@ -6337,14 +6410,23 @@ export class ApiClient {
       headers: workspaceHeader(workspace),
       body: JSON.stringify({ archived }),
     });
-    const result = parseWithFallback<Meeting | null>(raw, MeetingSchema, null, { endpoint: `POST ${endpoint}` });
-    if (!result) throw new Error("invalid archived meeting response");
+    const result = parseWithFallback<Meeting | null>(raw, MeetingSchema, null, { endpoint: `POST ${endpoint}`, redactPayload: true });
+    if (!this.matchesMeeting(result, workspace, id) || !!result.archived_at !== archived) throw new Error("invalid archived meeting response");
     return result;
   }
 
   async deleteMeeting(id: string, workspace?: WorkspaceScope): Promise<void> {
     const endpoint = `/api/meetings/${encodeURIComponent(id)}`;
     await this.fetch(endpoint, { method: "DELETE", headers: workspaceHeader(workspace) });
+  }
+
+  async exportMeetingForDelivery(meeting: Meeting): Promise<MeetingExport> {
+    const raw = await this.fetch<unknown>(meetingExportPath(meeting), {
+      headers: workspaceHeader({ workspaceId: meeting.workspace_id }),
+    });
+    const result = parseWithFallback<MeetingExport | null>(raw, MeetingExportSchema, null, { endpoint: "meeting export" });
+    if (!result) throw new Error("meeting_export_unavailable");
+    return result;
   }
 
   async getMeetingFile(id: string, workspace?: WorkspaceScope): Promise<string> {
@@ -6395,17 +6477,50 @@ export class ApiClient {
     }
   }
 
+  async copyChatDraftAttachment(
+    ws: string,
+    session: string,
+    message: string,
+    attachment: string,
+  ): Promise<Attachment> {
+    const path = copyChatAttachmentPath(session, message, attachment);
+    const raw = await this.fetch<unknown>(path, { method: "POST", headers: workspaceHeader({ workspaceId: ws }) });
+    const draft = parseWithFallback<Attachment | null>(raw, AttachmentResponseSchema, null, {
+      endpoint: "POST /api/chat/sessions/:session/messages/:message/attachments/:attachment/draft",
+    });
+    if (
+      !draft?.id ||
+      draft.id === attachment ||
+      draft.workspace_id !== ws ||
+      draft.chat_session_id !== session ||
+      draft.chat_message_id
+    ) {
+      throw new Error("Invalid chat attachment draft");
+    }
+    return draft;
+  }
+
   async sendChatMessage(
     sessionId: string,
     content: string,
     attachmentIds?: string[],
-    options?: { queue?: boolean; workspace?: WorkspaceScope },
+    options?: {
+      queue?: boolean;
+      workspace?: WorkspaceScope;
+      expectedContext?: {
+        agent_id: string;
+        project_id: string | null;
+        squad_id: string | null;
+        runtime_id?: string | null;
+      };
+    },
     autonomyPolicy?: import("../types").ChatAutonomyPolicyOverride | null,
     mirrorSource?: MirrorSourceBinding,
   ): Promise<SendChatMessageResponse> {
     const body: {
       content: string;
       steer: boolean;
+      expected_context?: NonNullable<typeof options>["expectedContext"];
       attachment_ids?: string[];
       mirror_source?: {
         resource: {
@@ -6421,7 +6536,11 @@ export class ApiClient {
         primary: boolean;
       };
       autonomy_policy?: import("../types").ChatAutonomyPolicyOverride | null;
-    } = { content, steer: options?.queue !== true };
+    } = {
+      content,
+      steer: options?.queue !== true && !autonomyPolicy && !mirrorSource,
+      expected_context: options?.expectedContext,
+    };
     if (attachmentIds && attachmentIds.length > 0) {
       body.attachment_ids = attachmentIds;
     }
@@ -6448,12 +6567,9 @@ export class ApiClient {
       headers: workspaceHeader(options?.workspace),
       body: JSON.stringify(body),
     });
-    const response = parseWithFallback<SendChatMessageResponse | null>(
-      raw,
-      SendChatMessageResponseSchema,
-      null,
-      { endpoint: "POST /api/chat/sessions/:id/messages" },
-    );
+    const response = parseWithFallback<SendChatMessageResponse | null>(raw, SendChatMessageResponseSchema, null, {
+      endpoint: "POST /api/chat/sessions/:id/messages",
+    });
     if (!response) throw new Error("invalid send chat message response");
     return response;
   }
@@ -6804,14 +6920,14 @@ export class ApiClient {
   async saveProjectDelivery(id: string, input: SaveDelivery) {
     const raw = await this.fetch<unknown>(`/api/projects/${encodeURIComponent(id)}/delivery`, { method: "PUT", body: JSON.stringify(input) });
     const parsed = parseWithFallback<DeliveryRevision | null>(raw, deliveryRevisionSchema, null, { endpoint: "PUT /api/projects/:id/delivery" });
-    if (!parsed) throw new Error("Invalid delivery response");
+    if (!parsed || !confirmsDeliverySave(parsed, input)) throw new Error("Invalid delivery response");
     return parsed;
   }
 
   async moveProjectDelivery(id: string, input: MoveDelivery) {
     const raw = await this.fetch<unknown>(`/api/projects/${encodeURIComponent(id)}/delivery/move`, { method: "POST", body: JSON.stringify(input) });
     const parsed = parseWithFallback<DeliveryRevision[] | null>(raw, deliveryRevisionSchema.array(), null, { endpoint: "POST /api/projects/:id/delivery/move" });
-    if (!parsed) throw new Error("Invalid delivery response");
+    if (!parsed || !confirmsDeliveryMove(parsed, input)) throw new Error("Invalid delivery response");
     return parsed;
   }
 
@@ -6837,7 +6953,7 @@ export class ApiClient {
       method: "POST", body: JSON.stringify({ id: handoffId }),
     });
     const parsed = parseWithFallback<IssueWorkflowHandoff | null>(raw, issueWorkflowHandoffSchema, null, { endpoint: "POST /api/issues/:id/workflow-handoff/receipt" });
-    if (!parsed) throw new Error("Invalid delivery response");
+    if (!parsed || parsed.id !== handoffId || parsed.issue_id !== id || parsed.state !== "accepted") throw new Error("Invalid delivery response");
     return parsed;
   }
 
@@ -6878,8 +6994,8 @@ export class ApiClient {
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "PUT /api/projects/:id" });
   }
 
-  async getProjectExecutionScopeBindings(id: string): Promise<import("../types/project").ProjectExecutionScopeBindings> {
-    const raw: unknown = await this.fetch(`/api/projects/${id}/execution-scope-bindings`);
+  async getProjectExecutionScopeBindings(id: string, signal?: AbortSignal): Promise<import("../types/project").ProjectExecutionScopeBindings> {
+    const raw: unknown = await this.fetch(`/api/projects/${id}/execution-scope-bindings`, { signal });
     const parsed = parseWithFallback<import("../types/project").ProjectExecutionScopeBindings | null>(raw, ProjectExecutionScopeBindingsSchema, null, {endpoint:"GET /api/projects/:id/execution-scope-bindings"});
     if (!parsed) throw new Error("Invalid project execution scope response");
     return parsed;
@@ -6904,19 +7020,20 @@ export class ApiClient {
 
   async updateProjectExecutionScopeBindings(
     id: string,
-    data: import("../types/project").ProjectExecutionScopeBindings,
+    draft: ScopeDraft,
   ): Promise<import("../types/project").ProjectExecutionScopeBindings> {
     const raw: unknown = await this.fetch(`/api/projects/${id}/execution-scope-bindings`, {
       method: "PUT",
-      body: JSON.stringify(data),
+      body: JSON.stringify(scopeBindingsUpdate(draft)),
     });
-    const parsed = parseWithFallback<import("../types/project").ProjectExecutionScopeBindings | null>(raw, ProjectExecutionScopeBindingsSchema, null, {endpoint:"PUT /api/projects/:id/execution-scope-bindings"});
+    const parsed = parseWithFallback<import("../types/project").ProjectExecutionScopeBindings | null>(
+      raw,
+      ProjectExecutionScopeBindingsSchema,
+      null,
+      { endpoint: "PUT /api/projects/:id/execution-scope-bindings" },
+    );
     if (!parsed) throw new Error("Invalid project execution scope save response");
-    const sameIds = (actual: string[], expected: string[]) => {
-      const actualIds = new Set(actual), expectedIds = new Set(expected);
-      return actualIds.size === expectedIds.size && [...expectedIds].every(id => actualIds.has(id));
-    };
-    if (!sameIds(parsed.agent_ids, data.agent_ids) || !sameIds(parsed.squad_ids, data.squad_ids)) {
+    if (!sameScopeBindings(parsed, draft.value)) {
       throw new Error("Project execution scope save was not confirmed");
     }
     return parsed;

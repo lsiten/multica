@@ -61,6 +61,9 @@ vi.mock("./keyboard-shortcuts-tab", stub("KeyboardShortcutsTab"));
 vi.mock("./plugins-tab", stub("PluginsTab"));
 vi.mock("./mcp-tab", stub("McpTab"));
 vi.mock("./jev-tab", stub("JevTab"));
+vi.mock("./voice-input-tab", stub("VoiceInputTab"));
+vi.mock("./mirror-network-tab", stub("MirrorNetworkTab"));
+vi.mock("./runtime-environments-tab", stub("RuntimeEnvironmentsTab"));
 vi.mock("./jev-decision-logs-tab", stub("JevDecisionLogsTab"));
 vi.mock("./multica-mcp-tab", stub("MulticaMcpTab"));
 vi.mock("./billing-tab", stub("BillingTab"));
@@ -305,7 +308,18 @@ describe("SettingsPage Plugin feature flag", () => {
 });
 
 describe("SettingsPage workflows", () => {
+  it("keeps the audit log out of a member's navigation and search", () => {
+    shell.role = "member";
+    navigationState.search = "tab=jev-logs";
+    renderWithI18n(<SettingsPage />);
+    expect(screen.queryByText("JevDecisionLogsTab")).not.toBeInTheDocument();
+    expect(within(nav()).queryByRole("link", { name: "Jev decision logs" })).not.toBeInTheDocument();
+  });
+
   it.each([
+    { tab: "voice-input", label: "Voice input", panel: "VoiceInputTab" },
+    { tab: "environments", label: "Runtime environments", panel: "RuntimeEnvironmentsTab" },
+    { tab: "mirror-network", label: "Screen mirroring", panel: "MirrorNetworkTab" },
     { tab: "jev", label: "Jev decision model", panel: "JevTab" },
     { tab: "jev-logs", label: "Jev decision logs", panel: "JevDecisionLogsTab" },
   ])("opens $label from its settings URL and search", ({ tab, label, panel }) => {
@@ -317,7 +331,7 @@ describe("SettingsPage workflows", () => {
     fireEvent.change(screen.getByRole("searchbox", { name: "Search settings" }), {
       target: { value: label },
     });
-    const result = within(screen.getByRole("listbox", { name: "Search settings" })).getByRole("option", { name: new RegExp(label) });
+    const result = within(screen.getByRole("listbox", { name: "Search settings" })).getByRole("option", { name: new RegExp(label), selected: true });
     fireEvent.click(result);
     expect(push).toHaveBeenCalledWith(`/acme/settings?tab=${tab}`);
   });

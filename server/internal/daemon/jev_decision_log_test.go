@@ -34,12 +34,12 @@ func jevLogRecords(t *testing.T, logs *lockedBuffer, message string) []map[strin
 }
 
 func TestJevDecisionLogsRecordOriginAndInputOutput(t *testing.T) {
-	for _, source := range []string{"agent_context", "local", "remote"} {
+	for _, source := range []string{"legacy", "local", "remote"} {
 		t.Run(source, func(t *testing.T) {
 			body := `{"choices":[{"message":{"content":"{\"decisions\":[{\"candidate_id\":\"a\",\"verdict\":\"yes\"}]}"}}]}`
 			tool := llm2jevMCPToolName
 			arguments := any(map[string]any{"question": "Does the report meet the criteria?", "candidates": []map[string]string{{"id": "a", "content": "Report.pdf"}}})
-			if source != "agent_context" {
+			if source != "legacy" {
 				tool = jevMCPToolName
 				body = `{"answers":{"ready":{"type":"noul","noul":0.9}}}`
 				arguments = map[string]any{"state": "Report.pdf", "questions": map[string]any{"ready": map[string]any{"type": "noul", "instructions": "Is the report ready?"}}}
@@ -57,8 +57,13 @@ func TestJevDecisionLogsRecordOriginAndInputOutput(t *testing.T) {
 				JevConfig: &protocol.WorkspaceJevConfig{Source: source, Revision: 7, ModelRevision: protocol.MapikaDecider2BRevision},
 				Agent:     &AgentData{ID: "agent-id", Name: "Reviewer", Model: "decision-model", CustomEnv: map[string]string{"OPENAI_BASE_URL": model.URL, "OPENAI_API_KEY": "provider-secret"}},
 			}
-			if source != "agent_context" {
+			if source != "legacy" {
 				task.Agent.CustomEnv["MULTICA_JEV_SYSTEMONE"] = "1"
+			}
+			expectedSource, revision, configRevision := source, task.JevConfig.ModelRevision, float64(7)
+			if source == "legacy" {
+				task.JevConfig = nil
+				expectedSource, revision, configRevision = "agent_context", "", 0
 			}
 			config, set, err := startTaskLLM2JevMCP(context.Background(), task.ID, "claude", task, slog.New(slog.NewJSONHandler(logs, nil)))
 			if err != nil {
@@ -76,7 +81,7 @@ func TestJevDecisionLogsRecordOriginAndInputOutput(t *testing.T) {
 				t.Fatalf("want one start, completion and model request, got %d/%d/%d", len(started), len(finished), len(requests))
 			}
 			for _, record := range []map[string]any{started[0], finished[0], requests[0]} {
-				for key, want := range map[string]any{"task_id": task.ID, "issue_id": task.IssueID, "issue_identifier": task.IssueIdentifier, "agent_id": task.AgentID, "agent_name": task.Agent.Name, "workspace_id": task.WorkspaceID, "runtime_id": task.RuntimeID, "project_id": task.ProjectID, "chat_session_id": task.ChatSessionID, "source": source, "provider": "claude", "model": task.Agent.Model, "model_revision": task.JevConfig.ModelRevision, "config_revision": float64(7), "tool": tool} {
+				for key, want := range map[string]any{"task_id": task.ID, "issue_id": task.IssueID, "issue_identifier": task.IssueIdentifier, "agent_id": task.AgentID, "agent_name": task.Agent.Name, "workspace_id": task.WorkspaceID, "runtime_id": task.RuntimeID, "project_id": task.ProjectID, "chat_session_id": task.ChatSessionID, "source": expectedSource, "provider": "claude", "model": task.Agent.Model, "model_revision": revision, "config_revision": configRevision, "tool": tool} {
 					if record[key] != want {
 						t.Errorf("log %s=%v, want %v", key, record[key], want)
 					}

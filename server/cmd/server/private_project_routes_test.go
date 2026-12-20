@@ -56,6 +56,8 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	"issues/{id}":                      func(f *privateRouteFixture, _ string) string { return f.issue() },
 	"comments/{commentId}":             func(f *privateRouteFixture, _ string) string { return f.comment() },
 	"supplements/{commentId}":          func(f *privateRouteFixture, _ string) string { return f.supplement() },
+	"messages/{messageId}":             func(f *privateRouteFixture, _ string) string { return f.chatInput() },
+	"attachments/{attachmentId}":       func(f *privateRouteFixture, _ string) string { return f.chatAttachment() },
 	"attachments/{id}":                 func(f *privateRouteFixture, _ string) string { return f.attachment() },
 	"wakeups/{wakeupID}":               func(f *privateRouteFixture, _ string) string { return f.issueWakeup() },
 	"environments/{environmentId}":     func(f *privateRouteFixture, _ string) string { return f.environment() },
@@ -141,7 +143,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"system-wakeups/{rule}":          {why: "a system wakeup rule name", value: func(*privateRouteFixture) string { return "child_done" }},
 	"members/{userId}":               {why: "a user", value: func(f *privateRouteFixture) string { return f.fx.UserID }},
 	"collaborators/{userId}":         {why: "a user", value: func(f *privateRouteFixture) string { return f.fx.UserID }},
-	"sessions/{sessionId}":           {why: "a chat or agent-builder session, which only its creator reaches; a hidden project drops out of its runs' context instead"},
+	"sessions/{sessionId}":           {why: "a chat or agent-builder session, which only its creator reaches; a hidden project drops out of its runs' context instead", value: func(f *privateRouteFixture) string { return f.chatSession() }},
 	"queued-tasks/{taskId}":          {why: "a run of the caller's own chat session"},
 	"draft-restores/{restoreId}":     {why: "a draft of the caller's own chat session"},
 	"wakeups/{wakeupId}":             {why: "a wakeup of the caller's own chat session"},
@@ -205,6 +207,17 @@ var privateProjectRouteRequests = map[string]privateRouteRequest{
 	"PUT /api/issues/{id}/metadata/{key}": {body: func(*privateRouteFixture, string) string { return `{"value":"probe"}` }},
 	"POST /api/comments/{commentId}/sub-issues": {body: func(f *privateRouteFixture, _ string) string {
 		return fmt.Sprintf(`{"mode":"manual","capture_token":%q,"issue":{"title":"Probe sub-issue"}}`, f.captureToken())
+	}},
+	"GET /api/chat/sessions/{sessionId}/tasks/{taskId}/input": {params: map[string]privateRouteResolver{
+		"tasks/{taskId}": func(f *privateRouteFixture, _ string) string {
+			return f.once("failed-chat-run", func() string {
+				task := f.fx.Task(f.t, f.shared.agentID, dbfx.Cols{
+					"chat_session_id": f.chatSession(), "runtime_id": f.shared.runtimeID, "status": "failed", "failure_reason": "agent_error",
+				})
+				f.fx.Exec(f.t, "UPDATE chat_message SET task_id=$2 WHERE id=$1", f.chatInput(), task)
+				return task
+			})
+		},
 	}},
 	"POST /api/tasks/{taskId}/retry-source-context": {params: map[string]privateRouteResolver{
 		"tasks/{taskId}": func(f *privateRouteFixture, caller string) string { return f.quickCreateRun(caller) },
@@ -278,6 +291,28 @@ func (f *privateRouteFixture) supplement() string {
 // attachment is a file on the private issue, stored in the test's own upload
 // directory: the member's download reads it and the member's delete removes
 // only it.
+func (f *privateRouteFixture) chatSession() string {
+	return f.once("chat-session", func() string {
+		id := f.fx.ChatSession(f.t, f.shared.agentID, dbfx.Cols{"creator_id": f.shared.insiderID, "project_id": f.projectID, "explicitly_created_at": dbfx.Raw("now()")})
+		f.fx.Cleanup(f.t, "DELETE FROM attachment WHERE chat_session_id=$1", id)
+		return id
+	})
+}
+
+func (f *privateRouteFixture) chatInput() string {
+	return f.once("chat-input", func() string {
+		return f.fx.Insert(f.t, "chat_message", dbfx.Cols{"chat_session_id": f.chatSession(), "role": "user", "content": "Review"})
+	})
+}
+
+func (f *privateRouteFixture) chatAttachment() string {
+	return f.once("chat-attachment", func() string {
+		id := f.attachment()
+		f.fx.Exec(f.t, "UPDATE attachment SET issue_id=NULL,chat_message_id=$2,chat_session_id=$3 WHERE id=$1", id, f.chatInput(), f.chatSession())
+		return id
+	})
+}
+
 func (f *privateRouteFixture) attachment() string {
 	return f.once("attachment", func() string {
 		const body = "probe"

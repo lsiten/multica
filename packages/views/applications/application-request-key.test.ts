@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ApplicationOperationRequest } from "@multica/core/applications";
-import { applicationRequestKey } from "./application-request-key";
+import { applicationRequestKey } from "@multica/core/applications/request-key";
 
 const request = { action: "start", revision: 1, runtime_id: "runtime-a", placements: { first: "runtime-a", second: "runtime-b" }, force: false } satisfies Omit<ApplicationOperationRequest, "idempotency_key">;
 const intent = { workspaceId: "workspace-a", applicationId: "app-a", request };

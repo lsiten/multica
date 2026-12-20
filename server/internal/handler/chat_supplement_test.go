@@ -770,3 +770,44 @@ func TestChatSupplementRejectsStaleExecutionCallbacks(t *testing.T) {
 	}
 
 }
+
+func TestChatSupplementPolicyMatchesPendingAndReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		name                                                                                  string
+		savedAutonomous, overrideNormal, newAutonomous, explicitQueue, canSupplement, steered bool
+	}{
+		{name: "standard", canSupplement: true, steered: true},
+		{name: "explicit queue", explicitQueue: true, canSupplement: true},
+		{name: "autonomous override", newAutonomous: true, canSupplement: true},
+		{name: "saved autonomous", savedAutonomous: true},
+		{name: "normal overrides saved autonomous", savedAutonomous: true, overrideNormal: true, canSupplement: true, steered: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sessionID, taskID, agentID := newChatSupplementFixture(t, true)
+			if tc.savedAutonomous {
+				dbfx.Exec(t, `UPDATE agent SET runtime_config='{"multica_autonomy":{"mode":"autonomous","max_duration_seconds":120}}' WHERE id=$1`, agentID)
+			}
+			if tc.overrideNormal {
+				dbfx.Exec(t, `UPDATE agent_task_queue SET context='{"autonomy_policy":{"mode":"normal"}}' WHERE id=$1`, taskID)
+			}
+			var pending PendingChatTaskResponse
+			req := withURLParam(withChatTestWorkspaceCtx(t, newRequest(http.MethodGet, "/pending-task", nil)), "sessionId", sessionID)
+			testutil.Call(t, testHandler.GetPendingChatTask, req).Want(http.StatusOK).JSON(&pending)
+			if pending.CanSupplement != tc.canSupplement {
+				t.Fatalf("advertised can_supplement=%v", pending.CanSupplement)
+			}
+			body := map[string]any{"steer": !tc.explicitQueue, "content": "check the current revision", "autonomy_policy": nil}
+			if tc.newAutonomous {
+				body["autonomy_policy"] = map[string]any{"mode": "autonomous", "max_duration_seconds": 60}
+			}
+			result := sendChatGuidance(t, sessionID, body)
+			if result.Steered != tc.steered || result.Queued == tc.steered || (result.TaskID == taskID) != tc.steered {
+				t.Fatalf("unexpected send receipt: %+v", result)
+			}
+			count := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id=$1`, sessionID)
+			if (tc.steered && count != 1) || (!tc.steered && count != 2) {
+				t.Fatalf("task count=%d", count)
+			}
+		})
+	}
+}

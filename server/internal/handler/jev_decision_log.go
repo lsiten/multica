@@ -17,6 +17,7 @@ import (
 )
 
 type jevDecisionSummary struct {
+	EvaluationMode  string `json:"evaluation_mode,omitempty"`
 	ID              string `json:"id"`
 	WorkspaceID     string `json:"workspace_id"`
 	TaskID          string `json:"task_id"`
@@ -195,7 +196,7 @@ func (h *Handler) ListJevDecisionLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]jevDecisionSummary, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, jevDecisionSummary{ID: uuidToString(row.ID), WorkspaceID: uuidToString(wsID), TaskID: uuidToString(row.TaskID), AgentID: uuidToString(row.AgentID), AgentName: row.AgentName, IssueIdentifier: row.IssueIdentifier, Tool: row.Tool, Source: row.Source, Model: row.Model, ResultClass: row.ResultClass, ErrorCode: row.ErrorCode, StartedAt: timestampToString(row.StartedAt), DurationMS: row.DurationMs})
+		items = append(items, jevDecisionSummary{EvaluationMode: row.EvaluationMode, ID: uuidToString(row.ID), WorkspaceID: uuidToString(wsID), TaskID: uuidToString(row.TaskID), AgentID: uuidToString(row.AgentID), AgentName: row.AgentName, IssueIdentifier: row.IssueIdentifier, Tool: row.Tool, Source: row.Source, Model: row.Model, ResultClass: row.ResultClass, ErrorCode: row.ErrorCode, StartedAt: timestampToString(row.StartedAt), DurationMS: row.DurationMs})
 	}
 	writeJSON(w, 200, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset, "as_of": asOf.Format(time.RFC3339Nano)})
 }

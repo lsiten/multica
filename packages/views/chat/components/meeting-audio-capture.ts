@@ -16,7 +16,7 @@ export function createMeetingAudioCapture({
   chunkDurationMs = DEFAULT_CHUNK_DURATION_MS,
 }: {
   readonly stream: MediaStream;
-  readonly onChunk: (chunk: Blob) => void;
+  readonly onChunk: (chunk: Blob, startMs: number, endMs: number) => void;
   readonly onError: (error: unknown) => void;
   readonly chunkDurationMs?: number;
 }): MeetingAudioCapture {
@@ -32,6 +32,7 @@ export function createMeetingAudioCapture({
 
   const chunkSampleCount = Math.max(1, Math.round((context.sampleRate * chunkDurationMs) / 1_000));
   let samples: number[] = [];
+  let emittedSamples = 0;
   let paused = false;
   let started = false;
   let stopped = false;
@@ -40,14 +41,19 @@ export function createMeetingAudioCapture({
 
   const emitChunk = (chunkSamples: readonly number[]) => {
     if (cancelled || chunkSamples.length === 0) return;
-    onChunk(encodePcm16Wav(resample(chunkSamples, context.sampleRate, TARGET_SAMPLE_RATE)));
+    // Use the captured sample timeline. Pauses, a short final packet and time
+    // spent waiting on the network must not distort the transcript offsets.
+    const startMs = Math.round(emittedSamples * 1_000 / context.sampleRate);
+    emittedSamples += chunkSamples.length;
+    const endMs = Math.round(emittedSamples * 1_000 / context.sampleRate);
+    onChunk(encodePcm16Wav(resample(chunkSamples, context.sampleRate, TARGET_SAMPLE_RATE)), startMs, endMs);
   };
 
   processor.onaudioprocess = (event) => {
     if (!started || stopped || cancelled || paused) return;
     try {
       const input = event.inputBuffer.getChannelData(0);
-      samples = [...samples, ...input];
+      for (const sample of input) samples.push(sample);
       while (samples.length >= chunkSampleCount) {
         emitChunk(samples.slice(0, chunkSampleCount));
         samples = samples.slice(chunkSampleCount);

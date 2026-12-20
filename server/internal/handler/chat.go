@@ -43,7 +43,7 @@ type CreateChatSessionRequest struct {
 
 var (
 	errChatProjectNotFound = errors.New("project not found in workspace")
-	errChatSquadNotFound   = errors.New("squad not found in workspace")
+	errChatSquadNotFound   = service.ErrExecutionSquadUnavailable
 )
 
 func writeChatScopeError(w http.ResponseWriter, err error) {
@@ -197,14 +197,7 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 	// only the creating client refetches that list itself. Tell the creator's
 	// other tabs and devices so they refresh it now instead of waiting for a
 	// later chat:done (#12305). Same event the channel /new path publishes.
-	resolvedSessionID := uuidToString(session.ID)
-	h.publishChat(protocol.EventChatSessionCreated, workspaceID, "member", userID, resolvedSessionID, protocol.ChatSessionCreatedPayload{
-		WorkspaceID:   workspaceID,
-		ChatSessionID: resolvedSessionID,
-		AgentID:       uuidToString(session.AgentID),
-		CreatorID:     uuidToString(session.CreatorID),
-		Title:         session.Title,
-	})
+	h.publishChatCreated(session)
 
 	writeJSON(w, http.StatusCreated, chatSessionToResponse(session))
 }
@@ -907,6 +900,10 @@ func (h *Handler) UpdateChatSession(w http.ResponseWriter, r *http.Request) {
 			}
 			squadID = parsed
 		}
+		if session.IsProjectDefault && projectID != session.ProjectID {
+			writeError(w, http.StatusConflict, "a project group cannot change projects")
+			return
+		}
 		if err := h.validateChatExecutionScope(r.Context(), session.WorkspaceID, session.AgentID, projectID, squadID); err != nil {
 			writeChatScopeError(w, err)
 			return
@@ -1071,8 +1068,8 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 	}
 
 	// A project's default group chat is never archived manually; only the
-	// project reaching a terminal status archives it (archiveProjectGroupOnTerminalStatus).
-	if req.Archived && isGroupChatManualArchive(session) {
+	// project reaching a terminal status archives it (syncProjectGroup).
+	if isGroupChatManualArchive(session) {
 		writeError(w, http.StatusBadRequest, "a project's default group chat cannot be archived manually")
 		return
 	}
@@ -1422,11 +1419,26 @@ func deleteChatSessionRows(ctx context.Context, qtx *db.Queries, session db.Chat
 
 // Chat Messages
 
+type ChatSendContext struct {
+	AgentID   string  `json:"agent_id"`
+	ProjectID *string `json:"project_id"`
+	SquadID   *string `json:"squad_id"`
+	RuntimeID string  `json:"runtime_id"`
+}
+
+func matchesChatID(expected *string, current pgtype.UUID) bool {
+	if expected == nil {
+		return !current.Valid
+	}
+	return current.Valid && *expected == uuidToString(current)
+}
+
 type SendChatMessageRequest struct {
-	Steer         bool     `json:"steer"`
-	SubmissionID  *string  `json:"submission_id"`
-	Content       string   `json:"content"`
-	AttachmentIDs []string `json:"attachment_ids"`
+	ExpectedContext *ChatSendContext `json:"expected_context,omitempty"`
+	Steer           bool             `json:"steer"`
+	SubmissionID    *string          `json:"submission_id"`
+	Content         string           `json:"content"`
+	AttachmentIDs   []string         `json:"attachment_ids"`
 	// MirrorSource is an authenticated, exact display binding. It is validated
 	// against the live daemon catalog before the chat task is persisted.
 	MirrorSource   *protocol.MirrorSourceBinding `json:"mirror_source,omitempty"`
@@ -1593,6 +1605,21 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "chat agent is archived")
 		return
 	}
+	if expected := req.ExpectedContext; expected != nil && (expected.AgentID != uuidToString(session.AgentID) ||
+		!matchesChatID(expected.ProjectID, session.ProjectID) ||
+		!matchesChatID(expected.SquadID, session.SquadID) ||
+		(expected.RuntimeID != "" && expected.RuntimeID != uuidToString(agent.RuntimeID))) {
+		writeChatScopeError(w, service.ErrChatTaskScopeChanged)
+		return
+	}
+	if req.ExpectedContext != nil && req.ExpectedContext.RuntimeID != "" {
+		serviceContext = service.WithExpectedChatRuntime(serviceContext, agent.RuntimeID)
+	}
+	// Context-aware composers require a fresh visibility check. Legacy keyed
+	// submissions retain their existing claim-time validation and replay rules.
+	if req.ExpectedContext != nil && !h.requireChatProjectVisible(w, r, workspaceID, session.ProjectID, session.AgentID) {
+		return
+	}
 	var mirrorSource *protocol.MirrorSourceBinding
 	if req.MirrorSource != nil {
 		if !agent.RuntimeID.Valid || req.MirrorSource.Resource.RuntimeID != uuidToString(agent.RuntimeID) {
@@ -1679,6 +1706,10 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		switch {
+		case errors.Is(err, service.ErrChatTaskScopeChanged), errors.Is(err, service.ErrExecutionAgentProject),
+			errors.Is(err, service.ErrExecutionAgentSquad), errors.Is(err, service.ErrExecutionSquadProject),
+			errors.Is(err, service.ErrExecutionSquadUnavailable):
+			writeChatScopeError(w, err)
 		case errors.Is(err, service.ErrMirrorChatSourceChanged):
 			writeMirrorReason(w, http.StatusConflict, "source_stale")
 		case errors.Is(err, service.ErrChatSubmissionConflict):
@@ -2060,10 +2091,11 @@ type PendingChatTaskResponse struct {
 	// the last hold's text, which would read as a live explanation for a task
 	// that is running fine. Absent on older servers, which the client renders
 	// as today's bare "Waiting for local directory".
-	WaitReason    string                   `json:"wait_reason,omitempty"`
-	SupportsQueue bool                     `json:"supports_queue"`
-	CanSupplement bool                     `json:"can_supplement"`
-	QueuedTasks   []QueuedChatTaskResponse `json:"queued_tasks,omitempty"`
+	WaitReason        string                   `json:"wait_reason,omitempty"`
+	GroupContinuation bool                     `json:"group_continuation,omitempty"`
+	SupportsQueue     bool                     `json:"supports_queue"`
+	CanSupplement     bool                     `json:"can_supplement"`
+	QueuedTasks       []QueuedChatTaskResponse `json:"queued_tasks,omitempty"`
 }
 
 // waitReasonForStatus gates the stored hold text on the status it describes.
@@ -2078,6 +2110,7 @@ func waitReasonForStatus(status string, reason pgtype.Text) string {
 }
 
 type QueuedChatTaskResponse struct {
+	Priority  int32  `json:"priority"`
 	TaskID    string `json:"task_id"`
 	Status    string `json:"status"`
 	CreatedAt string `json:"created_at"`
@@ -2419,10 +2452,11 @@ func (h *Handler) GetPendingChatTask(w http.ResponseWriter, r *http.Request) {
 	head := tasks[0]
 	queued := make([]QueuedChatTaskResponse, 0, len(tasks)-1)
 	for _, task := range tasks[1:] {
-		if task.Status != "queued" {
+		if task.Status != "queued" || service.IsGroupContinuationPhase(task.GroupPhase) {
 			continue
 		}
 		item := QueuedChatTaskResponse{
+			Priority:      task.Priority,
 			HumanResponse: receipts[uuidToString(task.MessageID)],
 			TaskID:        uuidToString(task.ID),
 			Status:        task.Status,
@@ -2437,18 +2471,19 @@ func (h *Handler) GetPendingChatTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, PendingChatTaskResponse{
-		TaskID:        uuidToString(head.ID),
-		Status:        head.Status,
-		CreatedAt:     timestampToString(head.CreatedAt),
-		WaitReason:    waitReasonForStatus(head.Status, head.WaitReason),
-		SupportsQueue: true,
-		CanSupplement: h.canSupplementChatTask(r, session, head.ID, head.Status),
-		QueuedTasks:   queued,
+		TaskID:            uuidToString(head.ID),
+		Status:            head.Status,
+		CreatedAt:         timestampToString(head.CreatedAt),
+		WaitReason:        waitReasonForStatus(head.Status, head.WaitReason),
+		SupportsQueue:     true,
+		GroupContinuation: service.IsGroupContinuationPhase(head.GroupPhase),
+		CanSupplement:     h.canSupplementChatTask(r, session, head.ID, head.Status),
+		QueuedTasks:       queued,
 	})
 }
 
 func (h *Handler) canSupplementChatTask(r *http.Request, session db.ChatSession, taskID pgtype.UUID, status string) bool {
-	if status != "running" {
+	if status != "running" || session.Kind == "group" {
 		return false
 	}
 	if _, err := h.Queries.GetChannelChatSessionBindingBySessionAny(r.Context(), session.ID); !errors.Is(err, pgx.ErrNoRows) {
@@ -2464,12 +2499,16 @@ func (h *Handler) canSupplementChatTask(r *http.Request, session db.ChatSession,
 		return false
 	}
 	agent, err := h.Queries.GetAgent(r.Context(), session.AgentID)
-	return err == nil && h.canInvokeAgent(r.Context(), agent, actorType, actorID, userID, uuidToString(session.WorkspaceID))
+	if err != nil || !h.canInvokeAgent(r.Context(), agent, actorType, actorID, userID, uuidToString(session.WorkspaceID)) {
+		return false
+	}
+	task, err := h.Queries.GetAgentTask(r.Context(), taskID)
+	return err == nil && service.ChatTaskUsesNormalPolicy(task, agent)
 }
 
 // PrioritizeQueuedChatTask moves one queued follow-up ahead of its FIFO peers.
-// The client then cancels the current task through the existing cancellation
-// endpoint, preserving that path's transcript and draft-restore semantics.
+// This never interrupts the active turn. Only a separate, confirmed send-now
+// action cancels the matching head through the normal cancellation endpoint.
 func (h *Handler) PrioritizeQueuedChatTask(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	if !ok {
@@ -2657,6 +2696,10 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 		}
 		if uuidToString(cs.CreatorID) != userID {
 			writeError(w, http.StatusForbidden, "not your task")
+			return
+		}
+		if queuedOnly && service.IsGroupContinuation(task) {
+			writeError(w, http.StatusConflict, "group work is not an editable follow-up")
 			return
 		}
 	} else {
@@ -2894,6 +2937,8 @@ func buildChatLastMessage(at pgtype.Timestamptz, content, role string, failure p
 }
 
 type ChatMessageResponse struct {
+	AuthorID       *string                       `json:"author_id,omitempty"`
+	AuthorType     *string                       `json:"author_type,omitempty"`
 	HumanResponse  *service.HumanResponseReceipt `json:"human_response,omitempty"`
 	HumanRequestID *string                       `json:"human_request_id,omitempty"`
 	ID             string                        `json:"id"`
@@ -2955,45 +3000,14 @@ func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
 // once configured, the binding becomes an allow-list.
 func (h *Handler) validateChatExecutionScope(ctx context.Context, workspaceID, agentID, projectID, squadID pgtype.UUID) error {
 	if projectID.Valid {
-		project, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
+		_, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
 			ID: projectID, WorkspaceID: workspaceID,
 		})
 		if err != nil {
 			return errChatProjectNotFound
 		}
-		allowed, err := h.Queries.AgentMayUseProject(ctx, db.AgentMayUseProjectParams{LeadID: agentID, ID: project.ID})
-		if err != nil || !allowed.Valid || !allowed.Bool {
-			return errors.New("agent is not available for this project")
-		}
 	}
-	if !squadID.Valid {
-		return nil
-	}
-	squad, err := h.Queries.GetSquadInWorkspaceForChat(ctx, db.GetSquadInWorkspaceForChatParams{ID: squadID, WorkspaceID: workspaceID})
-	if err != nil {
-		return errChatSquadNotFound
-	}
-	members, err := h.Queries.ListSquadMembers(ctx, squad.ID)
-	if err != nil {
-		return errors.New("failed to load squad members")
-	}
-	inSquad := uuidToString(squad.LeaderID) == uuidToString(agentID)
-	for _, member := range members {
-		if member.MemberType == "agent" && uuidToString(member.MemberID) == uuidToString(agentID) {
-			inSquad = true
-			break
-		}
-	}
-	if !inSquad {
-		return errors.New("agent is not a member of this squad")
-	}
-	if projectID.Valid {
-		allowed, err := h.Queries.SquadMayUseProject(ctx, db.SquadMayUseProjectParams{SquadID: squad.ID, ProjectID: projectID})
-		if err != nil || !allowed.Valid || !allowed.Bool {
-			return errors.New("squad is not available for this project")
-		}
-	}
-	return nil
+	return service.ValidateChatExecutionScope(ctx, h.Queries, workspaceID, agentID, projectID, squadID)
 }
 
 func parseOptionalUUIDField(w http.ResponseWriter, raw json.RawMessage, field string) (pgtype.UUID, bool) {
@@ -3013,6 +3027,8 @@ func chatMessageToResponse(m db.ChatMessage, attachments []AttachmentResponse, i
 		m.Content = ""
 	}
 	return ChatMessageResponse{
+		AuthorID:       uuidToPtr(m.AuthorID),
+		AuthorType:     textToPtr(m.AuthorType),
 		HumanRequestID: uuidToPtr(m.HumanRequestID),
 		WakeupID:       uuidToPtr(m.WakeupID),
 		ID:             uuidToString(m.ID),

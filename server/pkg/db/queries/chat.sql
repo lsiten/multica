@@ -73,7 +73,16 @@ SET project_id = sqlc.narg('project_id'),
 WHERE id = $1 AND workspace_id = $2
 RETURNING *;
 
--- name: ClearChatSessionProjectByProject :exec
+-- name: RetireProjectDefaultGroups :many
+-- Lock and archive every default before releasing its project identity.
+-- A detached historical group follows the ordinary archive rules.
+UPDATE chat_session
+SET status = 'archived', is_project_default = false, updated_at = now()
+WHERE workspace_id = @workspace_id AND project_id = @project_id
+  AND kind = 'group' AND is_project_default
+RETURNING *;
+
+-- name: ClearChatSessionProjectByProject :many
 -- Project references are intentionally soft (no database FK). Keep chat
 -- history while removing the context selection when a project is deleted.
 -- Do not touch updated_at: context cleanup is not chat activity.
@@ -83,7 +92,8 @@ SET project_id = CASE WHEN project_id = $1 THEN NULL ELSE project_id END,
     session_id = CASE WHEN project_id = $1 THEN NULL ELSE session_id END,
     work_dir = CASE WHEN project_id = $1 THEN NULL ELSE work_dir END,
     runtime_id = CASE WHEN project_id = $1 THEN NULL ELSE runtime_id END
-WHERE workspace_id = $2 AND (project_id = $1 OR selected_project_id = $1);
+WHERE workspace_id = $2 AND (project_id = $1 OR selected_project_id = $1)
+RETURNING *;
 
 -- name: UpdateChatSessionSelectedProject :one
 UPDATE chat_session
@@ -1269,6 +1279,19 @@ WHERE message.chat_session_id = $1
   )
 ORDER BY message.created_at ASC, message.id ASC;
 
+-- name: ListChatRetryInput :many
+-- The retry owns the root batch even after pagination. A requeued message
+-- belongs only to its new owner. A withdrawn supplement retained for an
+-- automatic retry is ordinary input once that retry has started.
+SELECT m.* FROM chat_message m
+LEFT JOIN chat_task_supplement s ON s.message_id = m.id
+WHERE m.chat_session_id = @session_id AND m.task_id = @input_id
+  AND m.role = 'user' AND m.message_kind = 'message'
+  AND (s.message_id IS NULL OR s.status = 'delivered'
+    OR (s.status = 'requeued' AND s.task_id <> m.task_id)
+    OR (s.status = 'withdrawn' AND s.task_id <> @failed_task_id AND @was_retried::boolean))
+ORDER BY m.created_at, m.id;
+
 -- name: ListChatInputMessages :many
 -- Loads the immutable user-message input batch owned by a direct-chat task.
 -- The caller passes the task's chat_input_task_id (itself for an original send,
@@ -1590,11 +1613,18 @@ RETURNING *;
 -- A group turn is complete only after every specialist task has reached a
 -- terminal state and no synthesis task has been created for the shared input.
 SELECT
-    count(*) FILTER (WHERE context->'group_collaboration'->>'phase' = 'specialist')::int AS specialist_total,
-    count(*) FILTER (WHERE context->'group_collaboration'->>'phase' = 'specialist'
-        AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred'))::int AS specialist_active,
+    COALESCE(max(CASE
+        WHEN context->'group_collaboration'->>'phase' = 'lead_plan'
+          AND jsonb_typeof(context->'group_collaboration'->'agent_ids') = 'array'
+        THEN jsonb_array_length(context->'group_collaboration'->'agent_ids')
+    END), 0)::int AS invited_total,
+    count(DISTINCT agent_id) FILTER (WHERE context->'group_collaboration'->>'phase' = 'specialist')::int AS specialist_total,
+    count(DISTINCT agent_id) FILTER (WHERE context->'group_collaboration'->>'phase' = 'specialist'
+        AND (status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+             OR transition.retry_pending))::int AS specialist_active,
     count(*) FILTER (WHERE context->'group_collaboration'->>'phase' = 'synthesis')::int AS synthesis_total
 FROM agent_task_queue
+LEFT JOIN group_chat_transition AS transition ON transition.task_id = agent_task_queue.id
 WHERE chat_session_id = $1
   AND chat_input_task_id = $2;
 
@@ -1608,7 +1638,19 @@ JOIN agent_task_queue AS task ON task.id = message.task_id
 WHERE task.chat_session_id = $1
   AND task.chat_input_task_id = $2
   AND task.context->'group_collaboration'->>'phase' = 'specialist'
-  AND message.role = 'assistant'
+  AND task.status = 'completed'
+  AND NOT EXISTS (
+      SELECT 1 FROM agent_task_queue later
+      WHERE later.chat_session_id = task.chat_session_id
+        AND later.chat_input_task_id = task.chat_input_task_id
+        AND later.agent_id = task.agent_id
+        AND later.context->'group_collaboration'->>'phase' = 'specialist'
+        AND later.status = 'completed'
+        AND (later.attempt, later.created_at, later.id) > (task.attempt, task.created_at, task.id)
+  )
+  AND message.chat_session_id = task.chat_session_id
+  AND message.role = 'assistant' AND message.message_kind = 'message'
+  AND message.failure_reason IS NULL AND message.content ~ '[^[:space:]]'
 ORDER BY message.created_at ASC, message.id ASC;
 
 -- name: GetLastChatTaskSession :one
@@ -1824,11 +1866,13 @@ SELECT
     task.id,
     task.status,
     task.created_at,
+    task.priority,
     -- Only meaningful while status is waiting_local_directory: the daemon
     -- stamps which directory this task is parked on and who holds it, so the
     -- StatusPill can say why it is not moving. Stale on any other status; the
     -- renderer reads it only for the waiting one.
     task.wait_reason,
+    COALESCE(task.context->'group_collaboration'->>'phase', '')::text AS group_phase,
     message.id AS message_id,
     COALESCE(message.content, '')::text AS content,
     COALESCE(message.message_kind, 'message')::text AS message_kind,
@@ -1862,6 +1906,7 @@ WITH target AS MATERIALIZED (
   WHERE candidate.id = sqlc.arg('id')
     AND candidate.chat_session_id = sqlc.arg('chat_session_id')
     AND candidate.status = 'queued'
+    AND COALESCE(candidate.context->'group_collaboration'->>'phase', '') NOT IN ('specialist', 'synthesis')
     -- "Send now" is valid only while there is a visible claimed task for the
     -- client to cancel. If the visible head is still queued (or deferred), the
     -- selected row would otherwise replace it without any active_task_id.
@@ -1879,6 +1924,7 @@ WITH target AS MATERIALIZED (
   WHERE queued.chat_session_id = sqlc.arg('chat_session_id')
     AND queued.id <> sqlc.arg('id')
     AND queued.status = 'queued'
+    AND COALESCE(queued.context->'group_collaboration'->>'phase', '') NOT IN ('specialist', 'synthesis')
     AND queued.priority >= 4
     AND EXISTS (SELECT 1 FROM target)
 ), prioritized AS (
@@ -2181,3 +2227,46 @@ WHERE workspace_id = $1
   AND status = 'active'
 ORDER BY created_at ASC
 LIMIT 1;
+
+-- name: ListAgentChatScope :many
+-- Return only the selected agent's relationships. The squad card preview is
+-- truncated and is never a membership list. Project visibility is applied
+-- after computing restrictions so a hidden binding cannot broaden the scope.
+WITH memberships AS (
+    SELECT s.id, s.leader_id
+    FROM squad s
+    WHERE s.workspace_id = sqlc.arg(workspace_id) AND s.archived_at IS NULL
+      AND (s.leader_id = sqlc.arg(agent_id) OR EXISTS (
+          SELECT 1 FROM squad_member sm
+          WHERE sm.squad_id = s.id AND sm.member_type = 'agent'
+            AND sm.member_id = sqlc.arg(agent_id)
+      ))
+), agent_projects AS (
+    SELECT p.id FROM project p
+    WHERE p.workspace_id = sqlc.arg(workspace_id)
+      AND p.lead_type = 'agent' AND p.lead_id = sqlc.arg(agent_id)
+    UNION
+    SELECT b.project_id FROM agent_project_binding b
+    WHERE b.agent_id = sqlc.arg(agent_id) AND b.active
+    UNION
+    SELECT b.project_id FROM squad_member sm
+    JOIN squad_project_binding b ON b.squad_id = sm.squad_id AND b.active
+    WHERE sm.member_type = 'agent' AND sm.member_id = sqlc.arg(agent_id)
+), squad_projects AS (
+    SELECT m.id AS squad_id, b.project_id FROM memberships m
+    JOIN squad_project_binding b ON b.squad_id = m.id AND b.active
+    UNION
+    SELECT m.id, p.id FROM memberships m
+    JOIN project p ON p.lead_type = 'agent' AND p.lead_id = m.leader_id
+    WHERE p.workspace_id = sqlc.arg(workspace_id)
+)
+SELECT 'project'::text AS kind, p.id AS project_id, NULL::uuid AS squad_id
+FROM project p
+WHERE p.workspace_id = sqlc.arg(workspace_id) AND p.archived_at IS NULL
+  AND (NOT EXISTS (SELECT 1 FROM agent_projects) OR p.id IN (SELECT id FROM agent_projects))
+UNION ALL
+SELECT 'restricted'::text, NULL::uuid, NULL::uuid
+WHERE EXISTS (SELECT 1 FROM agent_projects)
+UNION ALL
+SELECT 'squad'::text, sp.project_id, m.id
+FROM memberships m LEFT JOIN squad_projects sp ON sp.squad_id = m.id;

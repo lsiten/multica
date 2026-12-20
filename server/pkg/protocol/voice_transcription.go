@@ -12,6 +12,7 @@ import (
 const (
 	DaemonCapabilityVoiceTranscriptionV1 = "voice-transcription-v1"
 	DaemonCapabilityVoiceLocaleV1        = "voice-locale-v1"
+	DaemonCapabilityVoiceLocaleV2        = "voice-locale-v2"
 	EventVoiceTranscribe                 = "voice:transcribe"
 	EventVoiceTranscript                 = "voice:transcript"
 	EventVoiceCancel                     = "voice:cancel"
@@ -29,7 +30,7 @@ type VoiceAudio struct {
 
 func (v VoiceAudio) Decode() ([]byte, error) {
 	switch v.Language {
-	case "", "en", "zh", "zh-Hans", "zh-Hant", "es", "fr", "ja", "ko", "ru":
+	case "", "en", "zh", "zh-Hans", "zh-Hant", "es", "fr", "ja", "ko", "ru", "pt-BR", "pt", "yue":
 	default:
 		return nil, ErrInvalidVoice
 	}

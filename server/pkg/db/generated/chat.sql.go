@@ -234,7 +234,7 @@ func (q *Queries) ClearChatMessageChannelMediaPending(ctx context.Context, arg C
 	return err
 }
 
-const clearChatSessionProjectByProject = `-- name: ClearChatSessionProjectByProject :exec
+const clearChatSessionProjectByProject = `-- name: ClearChatSessionProjectByProject :many
 UPDATE chat_session
 SET project_id = CASE WHEN project_id = $1 THEN NULL ELSE project_id END,
     selected_project_id = CASE WHEN selected_project_id = $1 THEN NULL ELSE selected_project_id END,
@@ -242,6 +242,7 @@ SET project_id = CASE WHEN project_id = $1 THEN NULL ELSE project_id END,
     work_dir = CASE WHEN project_id = $1 THEN NULL ELSE work_dir END,
     runtime_id = CASE WHEN project_id = $1 THEN NULL ELSE runtime_id END
 WHERE workspace_id = $2 AND (project_id = $1 OR selected_project_id = $1)
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, squad_id, kind, is_project_default, selected_project_id
 `
 
 type ClearChatSessionProjectByProjectParams struct {
@@ -252,9 +253,46 @@ type ClearChatSessionProjectByProjectParams struct {
 // Project references are intentionally soft (no database FK). Keep chat
 // history while removing the context selection when a project is deleted.
 // Do not touch updated_at: context cleanup is not chat activity.
-func (q *Queries) ClearChatSessionProjectByProject(ctx context.Context, arg ClearChatSessionProjectByProjectParams) error {
-	_, err := q.db.Exec(ctx, clearChatSessionProjectByProject, arg.ProjectID, arg.WorkspaceID)
-	return err
+func (q *Queries) ClearChatSessionProjectByProject(ctx context.Context, arg ClearChatSessionProjectByProjectParams) ([]ChatSession, error) {
+	rows, err := q.db.Query(ctx, clearChatSessionProjectByProject, arg.ProjectID, arg.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChatSession{}
+	for rows.Next() {
+		var i ChatSession
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.AgentID,
+			&i.CreatorID,
+			&i.Title,
+			&i.SessionID,
+			&i.WorkDir,
+			&i.Status,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.UnreadSince,
+			&i.RuntimeID,
+			&i.LastReadAt,
+			&i.IsAgentIntro,
+			&i.PinnedAt,
+			&i.ProjectID,
+			&i.ExplicitlyCreatedAt,
+			&i.SquadID,
+			&i.Kind,
+			&i.IsProjectDefault,
+			&i.SelectedProjectID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const clearChatSessionSessionIfMatches = `-- name: ClearChatSessionSessionIfMatches :exec
@@ -1124,11 +1162,18 @@ func (q *Queries) GetChatSessionInWorkspace(ctx context.Context, arg GetChatSess
 
 const getGroupCollaborationTaskCounts = `-- name: GetGroupCollaborationTaskCounts :one
 SELECT
-    count(*) FILTER (WHERE context->'group_collaboration'->>'phase' = 'specialist')::int AS specialist_total,
-    count(*) FILTER (WHERE context->'group_collaboration'->>'phase' = 'specialist'
-        AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred'))::int AS specialist_active,
+    COALESCE(max(CASE
+        WHEN context->'group_collaboration'->>'phase' = 'lead_plan'
+          AND jsonb_typeof(context->'group_collaboration'->'agent_ids') = 'array'
+        THEN jsonb_array_length(context->'group_collaboration'->'agent_ids')
+    END), 0)::int AS invited_total,
+    count(DISTINCT agent_id) FILTER (WHERE context->'group_collaboration'->>'phase' = 'specialist')::int AS specialist_total,
+    count(DISTINCT agent_id) FILTER (WHERE context->'group_collaboration'->>'phase' = 'specialist'
+        AND (status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+             OR transition.retry_pending))::int AS specialist_active,
     count(*) FILTER (WHERE context->'group_collaboration'->>'phase' = 'synthesis')::int AS synthesis_total
 FROM agent_task_queue
+LEFT JOIN group_chat_transition AS transition ON transition.task_id = agent_task_queue.id
 WHERE chat_session_id = $1
   AND chat_input_task_id = $2
 `
@@ -1139,6 +1184,7 @@ type GetGroupCollaborationTaskCountsParams struct {
 }
 
 type GetGroupCollaborationTaskCountsRow struct {
+	InvitedTotal     int32 `json:"invited_total"`
 	SpecialistTotal  int32 `json:"specialist_total"`
 	SpecialistActive int32 `json:"specialist_active"`
 	SynthesisTotal   int32 `json:"synthesis_total"`
@@ -1149,7 +1195,12 @@ type GetGroupCollaborationTaskCountsRow struct {
 func (q *Queries) GetGroupCollaborationTaskCounts(ctx context.Context, arg GetGroupCollaborationTaskCountsParams) (GetGroupCollaborationTaskCountsRow, error) {
 	row := q.db.QueryRow(ctx, getGroupCollaborationTaskCounts, arg.ChatSessionID, arg.ChatInputTaskID)
 	var i GetGroupCollaborationTaskCountsRow
-	err := row.Scan(&i.SpecialistTotal, &i.SpecialistActive, &i.SynthesisTotal)
+	err := row.Scan(
+		&i.InvitedTotal,
+		&i.SpecialistTotal,
+		&i.SpecialistActive,
+		&i.SynthesisTotal,
+	)
 	return i, err
 }
 
@@ -1973,6 +2024,81 @@ func (q *Queries) ListAgentBuilderSessionsByCreator(ctx context.Context, arg Lis
 	return items, nil
 }
 
+const listAgentChatScope = `-- name: ListAgentChatScope :many
+WITH memberships AS (
+    SELECT s.id, s.leader_id
+    FROM squad s
+    WHERE s.workspace_id = $1 AND s.archived_at IS NULL
+      AND (s.leader_id = $2 OR EXISTS (
+          SELECT 1 FROM squad_member sm
+          WHERE sm.squad_id = s.id AND sm.member_type = 'agent'
+            AND sm.member_id = $2
+      ))
+), agent_projects AS (
+    SELECT p.id FROM project p
+    WHERE p.workspace_id = $1
+      AND p.lead_type = 'agent' AND p.lead_id = $2
+    UNION
+    SELECT b.project_id FROM agent_project_binding b
+    WHERE b.agent_id = $2 AND b.active
+    UNION
+    SELECT b.project_id FROM squad_member sm
+    JOIN squad_project_binding b ON b.squad_id = sm.squad_id AND b.active
+    WHERE sm.member_type = 'agent' AND sm.member_id = $2
+), squad_projects AS (
+    SELECT m.id AS squad_id, b.project_id FROM memberships m
+    JOIN squad_project_binding b ON b.squad_id = m.id AND b.active
+    UNION
+    SELECT m.id, p.id FROM memberships m
+    JOIN project p ON p.lead_type = 'agent' AND p.lead_id = m.leader_id
+    WHERE p.workspace_id = $1
+)
+SELECT 'project'::text AS kind, p.id AS project_id, NULL::uuid AS squad_id
+FROM project p
+WHERE p.workspace_id = $1 AND p.archived_at IS NULL
+  AND (NOT EXISTS (SELECT 1 FROM agent_projects) OR p.id IN (SELECT id FROM agent_projects))
+UNION ALL
+SELECT 'restricted'::text, NULL::uuid, NULL::uuid
+WHERE EXISTS (SELECT 1 FROM agent_projects)
+UNION ALL
+SELECT 'squad'::text, sp.project_id, m.id
+FROM memberships m LEFT JOIN squad_projects sp ON sp.squad_id = m.id
+`
+
+type ListAgentChatScopeParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+}
+
+type ListAgentChatScopeRow struct {
+	Kind      string      `json:"kind"`
+	ProjectID pgtype.UUID `json:"project_id"`
+	SquadID   pgtype.UUID `json:"squad_id"`
+}
+
+// Return only the selected agent's relationships. The squad card preview is
+// truncated and is never a membership list. Project visibility is applied
+// after computing restrictions so a hidden binding cannot broaden the scope.
+func (q *Queries) ListAgentChatScope(ctx context.Context, arg ListAgentChatScopeParams) ([]ListAgentChatScopeRow, error) {
+	rows, err := q.db.Query(ctx, listAgentChatScope, arg.WorkspaceID, arg.AgentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentChatScopeRow{}
+	for rows.Next() {
+		var i ListAgentChatScopeRow
+		if err := rows.Scan(&i.Kind, &i.ProjectID, &i.SquadID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAllChatSessionsByCreator = `-- name: ListAllChatSessionsByCreator :many
 SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at, cs.squad_id, cs.kind, cs.is_project_default, cs.selected_project_id,
        CASE WHEN cs.status = 'archived' THEN 0
@@ -2756,6 +2882,75 @@ func (q *Queries) ListChatProjectFileTasks(ctx context.Context, arg ListChatProj
 	return items, nil
 }
 
+const listChatRetryInput = `-- name: ListChatRetryInput :many
+SELECT m.id, m.chat_session_id, m.role, m.content, m.task_id, m.created_at, m.failure_reason, m.elapsed_ms, m.message_kind, m.channel_media_pending_until, m.channel_ingested, m.quick_actions, m.channel_context_revision, m.channel_outbound_type, m.channel_outbound_installation_id, m.channel_outbound_chat_id, m.channel_outbound_message_ids, m.channel_typing_settled, m.wakeup_id, m.human_request_id, m.author_type, m.author_id FROM chat_message m
+LEFT JOIN chat_task_supplement s ON s.message_id = m.id
+WHERE m.chat_session_id = $1 AND m.task_id = $2
+  AND m.role = 'user' AND m.message_kind = 'message'
+  AND (s.message_id IS NULL OR s.status = 'delivered'
+    OR (s.status = 'requeued' AND s.task_id <> m.task_id)
+    OR (s.status = 'withdrawn' AND s.task_id <> $3 AND $4::boolean))
+ORDER BY m.created_at, m.id
+`
+
+type ListChatRetryInputParams struct {
+	SessionID    pgtype.UUID `json:"session_id"`
+	InputID      pgtype.UUID `json:"input_id"`
+	FailedTaskID pgtype.UUID `json:"failed_task_id"`
+	WasRetried   bool        `json:"was_retried"`
+}
+
+// The retry owns the root batch even after pagination. A requeued message
+// belongs only to its new owner. A withdrawn supplement retained for an
+// automatic retry is ordinary input once that retry has started.
+func (q *Queries) ListChatRetryInput(ctx context.Context, arg ListChatRetryInputParams) ([]ChatMessage, error) {
+	rows, err := q.db.Query(ctx, listChatRetryInput,
+		arg.SessionID,
+		arg.InputID,
+		arg.FailedTaskID,
+		arg.WasRetried,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChatMessage{}
+	for rows.Next() {
+		var i ChatMessage
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChatSessionID,
+			&i.Role,
+			&i.Content,
+			&i.TaskID,
+			&i.CreatedAt,
+			&i.FailureReason,
+			&i.ElapsedMs,
+			&i.MessageKind,
+			&i.ChannelMediaPendingUntil,
+			&i.ChannelIngested,
+			&i.QuickActions,
+			&i.ChannelContextRevision,
+			&i.ChannelOutboundType,
+			&i.ChannelOutboundInstallationID,
+			&i.ChannelOutboundChatID,
+			&i.ChannelOutboundMessageIds,
+			&i.ChannelTypingSettled,
+			&i.WakeupID,
+			&i.HumanRequestID,
+			&i.AuthorType,
+			&i.AuthorID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChatSessionCreators = `-- name: ListChatSessionCreators :many
 SELECT id, creator_id FROM chat_session
 WHERE id = ANY($1::uuid[])
@@ -3319,7 +3514,19 @@ JOIN agent_task_queue AS task ON task.id = message.task_id
 WHERE task.chat_session_id = $1
   AND task.chat_input_task_id = $2
   AND task.context->'group_collaboration'->>'phase' = 'specialist'
-  AND message.role = 'assistant'
+  AND task.status = 'completed'
+  AND NOT EXISTS (
+      SELECT 1 FROM agent_task_queue later
+      WHERE later.chat_session_id = task.chat_session_id
+        AND later.chat_input_task_id = task.chat_input_task_id
+        AND later.agent_id = task.agent_id
+        AND later.context->'group_collaboration'->>'phase' = 'specialist'
+        AND later.status = 'completed'
+        AND (later.attempt, later.created_at, later.id) > (task.attempt, task.created_at, task.id)
+  )
+  AND message.chat_session_id = task.chat_session_id
+  AND message.role = 'assistant' AND message.message_kind = 'message'
+  AND message.failure_reason IS NULL AND message.content ~ '[^[:space:]]'
 ORDER BY message.created_at ASC, message.id ASC
 `
 
@@ -3441,11 +3648,13 @@ SELECT
     task.id,
     task.status,
     task.created_at,
+    task.priority,
     -- Only meaningful while status is waiting_local_directory: the daemon
     -- stamps which directory this task is parked on and who holds it, so the
     -- StatusPill can say why it is not moving. Stale on any other status; the
     -- renderer reads it only for the waiting one.
     task.wait_reason,
+    COALESCE(task.context->'group_collaboration'->>'phase', '')::text AS group_phase,
     message.id AS message_id,
     COALESCE(message.content, '')::text AS content,
     COALESCE(message.message_kind, 'message')::text AS message_kind,
@@ -3477,7 +3686,9 @@ type ListPendingChatTasksForSessionRow struct {
 	ID          pgtype.UUID        `json:"id"`
 	Status      string             `json:"status"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	Priority    int32              `json:"priority"`
 	WaitReason  pgtype.Text        `json:"wait_reason"`
+	GroupPhase  string             `json:"group_phase"`
 	MessageID   pgtype.UUID        `json:"message_id"`
 	Content     string             `json:"content"`
 	MessageKind string             `json:"message_kind"`
@@ -3505,7 +3716,9 @@ func (q *Queries) ListPendingChatTasksForSession(ctx context.Context, chatSessio
 			&i.ID,
 			&i.Status,
 			&i.CreatedAt,
+			&i.Priority,
 			&i.WaitReason,
+			&i.GroupPhase,
 			&i.MessageID,
 			&i.Content,
 			&i.MessageKind,
@@ -3911,6 +4124,7 @@ WITH target AS MATERIALIZED (
   WHERE candidate.id = $2
     AND candidate.chat_session_id = $1
     AND candidate.status = 'queued'
+    AND COALESCE(candidate.context->'group_collaboration'->>'phase', '') NOT IN ('specialist', 'synthesis')
     -- "Send now" is valid only while there is a visible claimed task for the
     -- client to cancel. If the visible head is still queued (or deferred), the
     -- selected row would otherwise replace it without any active_task_id.
@@ -3928,6 +4142,7 @@ WITH target AS MATERIALIZED (
   WHERE queued.chat_session_id = $1
     AND queued.id <> $2
     AND queued.status = 'queued'
+    AND COALESCE(queued.context->'group_collaboration'->>'phase', '') NOT IN ('specialist', 'synthesis')
     AND queued.priority >= 4
     AND EXISTS (SELECT 1 FROM target)
 ), prioritized AS (
@@ -4335,6 +4550,63 @@ func (q *Queries) ReplaceImplicitChatSessionTitle(ctx context.Context, arg Repla
 		&i.SelectedProjectID,
 	)
 	return i, err
+}
+
+const retireProjectDefaultGroups = `-- name: RetireProjectDefaultGroups :many
+UPDATE chat_session
+SET status = 'archived', is_project_default = false, updated_at = now()
+WHERE workspace_id = $1 AND project_id = $2
+  AND kind = 'group' AND is_project_default
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, squad_id, kind, is_project_default, selected_project_id
+`
+
+type RetireProjectDefaultGroupsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+}
+
+// Lock and archive every default before releasing its project identity.
+// A detached historical group follows the ordinary archive rules.
+func (q *Queries) RetireProjectDefaultGroups(ctx context.Context, arg RetireProjectDefaultGroupsParams) ([]ChatSession, error) {
+	rows, err := q.db.Query(ctx, retireProjectDefaultGroups, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChatSession{}
+	for rows.Next() {
+		var i ChatSession
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.AgentID,
+			&i.CreatorID,
+			&i.Title,
+			&i.SessionID,
+			&i.WorkDir,
+			&i.Status,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.UnreadSince,
+			&i.RuntimeID,
+			&i.LastReadAt,
+			&i.IsAgentIntro,
+			&i.PinnedAt,
+			&i.ProjectID,
+			&i.ExplicitlyCreatedAt,
+			&i.SquadID,
+			&i.Kind,
+			&i.IsProjectDefault,
+			&i.SelectedProjectID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setChatMessageChannelOutboundProvenanceByTask = `-- name: SetChatMessageChannelOutboundProvenanceByTask :execrows

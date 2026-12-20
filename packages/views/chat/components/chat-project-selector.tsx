@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@multica/ui/components/ui/button";
 import { FolderOpen } from "@multica/ui/icons";
 import type { ChatSessionProject } from "@multica/core/types";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@multica/ui/components/ui/select";
@@ -10,10 +11,14 @@ export function ChatProjectSelector({
   selectedProjectId,
   selectionRequired,
   onSelect,
+  executionProject, showDestination, onStartChat,
 }: {
   readonly projects: readonly ChatSessionProject[];
   readonly selectedProjectId?: string | null;
   readonly selectionRequired: boolean;
+  readonly executionProject?: string;
+  readonly showDestination?: boolean;
+  readonly onStartChat?: () => void;
   readonly onSelect: (projectId: string | null) => void;
 }) {
   const { t } = useT("chat");
@@ -43,7 +48,7 @@ export function ChatProjectSelector({
           {associated.length > 0 && (
             <SelectGroup>
               <SelectLabel>{t(($) => $.doc_file_list.associated_projects)}</SelectLabel>
-              {associated.map((project) => <SelectItem key={project.id} value={project.id}>{project.title}</SelectItem>)}
+              {associated.map((project) => <SelectItem key={project.id} value={project.id} disabled={project.selectable === false}>{project.title}</SelectItem>)}
             </SelectGroup>
           )}
           {available.length > 0 && (
@@ -54,6 +59,16 @@ export function ChatProjectSelector({
           )}
         </SelectContent>
       </Select>
+      {selected && showDestination && (
+        <div className="flex flex-col items-start gap-1">
+          <p className="max-w-full truncate text-caption font-medium text-warning">
+            {t(($) => $.doc_file_list.send_to, { name: executionProject ?? t(($) => $.input.workspace_context) })}
+          </p>
+          {onStartChat && <Button variant="outline" size="sm" className="max-w-full" onClick={onStartChat}>
+            <span className="truncate">{t(($) => $.doc_file_list.new_project_chat, { name: selected.title })}</span>
+          </Button>}
+        </div>
+      )}
       {selected && <p className="truncate text-caption text-muted-foreground">{selected.description || selected.title}</p>}
     </div>
   );

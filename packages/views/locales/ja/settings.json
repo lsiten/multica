@@ -3863,7 +3863,8 @@
     "loading": "読み込み中…",
     "daemon_invalid": "daemon が無効な状態データを返しました。",
     "conflict": "別の管理者が設定を変更しました。再読み込みして再試行してください。",
-    "retry": "再試行"
+    "retry": "再試行",
+    "self_assessment_hint": "エージェントが条件ごとに自己評価と根拠を記録します。追加のモデル呼び出しは行わず、人による承認は別途必要です。"
   },
   "notification_bots": {
     "title": "通知ボット",
@@ -4047,7 +4048,9 @@
     "success": "成功",
     "error": "失敗",
     "rejected": "拒否",
-    "native_protocol": "SystemOne プロトコル"
+    "native_protocol": "SystemOne プロトコル",
+    "self_assessment": "エージェントの自己評価",
+    "historical": "過去の記録 · 評価方法不明"
   },
   "environments": {
     "host_summary": "Multica {{version}} · {{source}}",
@@ -4100,7 +4103,9 @@
       "failed": "失敗",
       "interrupted": "中断",
       "unknown": "不明"
-    }
+    },
+    "unconfirmed": "結果は未確認です。再試行の前に元の操作を確認してください。",
+    "retry_same": "同じ ID で再試行"
   },
   "appearance": {
     "reset": "デフォルトに戻す",
@@ -4715,7 +4720,7 @@
     "authorization_expired": "WeChatの認証が失効しました。もう一度スキャンして接続してください。"
   },
   "voice_input": {
-    "description": "チャット、コメント、返信を音声で入力します。音声はこのコンピューター上で文字起こしされ、外部に送られません。",
+    "description": "チャット、コメント、返信で音声入力できます。録音前に音声を送る端末を確認してください。",
     "model_title": "音声モデル",
     "model_hint": "モデルはこのコンピューター上で動作します。ダウンロードするか、ダウンロード済みのモデルを切り替えます。",
     "engine_unavailable": "このコンピューターではオンデバイスの文字起こしを利用できません。",
@@ -4811,7 +4816,21 @@
       "copy_failed": "コピーできませんでした",
       "retry_failed": "この録音を文字起こしできませんでした",
       "show_more": "さらに表示"
-    }
+    },
+    "priority": "文字起こしの優先順位",
+    "priority_hint": "最初に利用できる端末へ録音を送信します。別の端末には自動で再送しません。",
+    "destination": "文字起こしの端末",
+    "agent_host": "現在のエージェントのランタイム",
+    "automatic": "自動",
+    "add_host": "文字起こしの端末を追加",
+    "raise_host": "{{name}} を上へ",
+    "lower_host": "{{name}} を下へ",
+    "remove_host": "{{name}} を削除",
+    "unsupported_language": "選択した言語は利用できません",
+    "provide_voice": "このランタイムで文字起こしを提供",
+    "provide_hint": "このランタイムを利用できるメンバーが、選択したローカルモデルに音声を送信できます。",
+    "sharing_off": "オフ",
+    "sharing_failed": "共有設定を変更できませんでした。もう一度お試しください。"
   },
   "private_projects": {
     "title": "プライベートプロジェクト",

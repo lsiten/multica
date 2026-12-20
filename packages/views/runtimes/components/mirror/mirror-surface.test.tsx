@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
+import type { ChatExecutionScope } from "@multica/core/chat/execution-scope";
 import type { RuntimeDevice, VscreenScope } from "@multica/core/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getTestResources } from "../../../test/i18n";
+import { useMirrorAgentComposer } from "./mirror-agent-overlay";
 import { MirrorSurface, mirrorConnectionStage } from "./mirror-surface";
 
 const scope: VscreenScope = {
@@ -56,6 +58,7 @@ const source = {
 
 const sourceQuery = vi.fn(async () => ({ sources: [source] }));
 const chatApi = vi.hoisted(() => ({
+  getChatExecutionScope: vi.fn(async (): Promise<ChatExecutionScope> => ({ project_ids: [], squads: [], requires_project: false })),
   createChatSession: vi.fn(),
   sendChatMessage: vi.fn(),
   getPendingChatTask: vi.fn(),
@@ -68,10 +71,14 @@ vi.mock("@multica/core/api", () => ({
   vscreenErrorReason: () => null,
 }));
 vi.mock("@multica/core/workspace/queries", () => ({
+  squadListOptions: () => ({ queryKey: ["squads"], queryFn: async () => [] }),
   agentListOptions: () => ({
     queryKey: ["agents"],
-    queryFn: async () => [{ id: "agent", name: "Test agent", runtime_id: "runtime" }],
+    queryFn: async () => [{ id: "agent", name: "Test agent", runtime_id: "runtime", owner_id: "owner" }],
   }),
+}));
+vi.mock("@multica/core/projects/queries", () => ({
+  projectListOptions: () => ({ queryKey: ["projects"], queryFn: async () => [] }),
 }));
 vi.mock("@multica/core/permissions", () => ({
   useCurrentMember: () => ({ role: "owner" }),
@@ -195,6 +202,31 @@ describe("MirrorSurface canvas-first viewing", () => {
       mirrorControl.refetch,
     ]) method.mockClear();
   });
+  it("keeps a selected project on squad changes and blocks incompatible instructions", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    const squads = [{ id: "both", project_ids: ["p", "q"] }, { id: "other", project_ids: ["q"] }];
+    client.setQueryData(["projects"], [{ id: "p" }, { id: "q" }]);
+    client.setQueryData(["squads"], squads);
+    chatApi.getChatExecutionScope.mockResolvedValueOnce({
+      project_ids: ["p", "q"], requires_project: true, squads,
+    });
+    const { result, unmount } = renderHook(() => useMirrorAgentComposer({
+      enabled: true, scope, binding: source, sourceLabel: "Display", runtimeLabel: "Runtime",
+    }), { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+    await waitFor(() => expect(result.current.available.availableSquads).toHaveLength(2));
+    act(() => result.current.pickSquad("both"));
+    act(() => result.current.pickProject("p"));
+    act(() => result.current.setInstruction("Use project p"));
+    act(() => result.current.pickSquad("other"));
+    expect(result.current.context).toMatchObject({ projectId: "p", blocked: true });
+    expect(result.current.canSendInstruction).toBe(false);
+    act(() => result.current.pickSquad("both"));
+    expect(result.current.context).toMatchObject({ projectId: "p", blocked: false });
+    expect(result.current.canSendInstruction).toBe(true);
+    unmount();
+    client.clear();
+  });
+
   it("refreshes the current runtime catalog when the screen picker opens", async () => {
     renderSurface();
     const trigger = screen.getByRole("button", { name: "Screen source" });
@@ -317,7 +349,7 @@ describe("MirrorSurface canvas-first viewing", () => {
       const taskId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
       videoFixture.stream = {} as MediaStream;
       mirrorControl.status = { state: "controlling" };
-      chatApi.createChatSession.mockResolvedValue({ id: "session" });
+      chatApi.createChatSession.mockResolvedValue({ id: "session", workspace_id: scope.workspaceId, agent_id: "agent" });
       chatApi.sendChatMessage.mockResolvedValue({ task_id: taskId });
       chatApi.getPendingChatTask.mockResolvedValue({ task_id: taskId, status: "running" });
       chatApi.listChatMessages.mockResolvedValue([]);
@@ -378,7 +410,10 @@ describe("MirrorSurface canvas-first viewing", () => {
         { workspaceId: scope.workspaceId },
       );
       expect(chatApi.sendChatMessage).toHaveBeenCalledWith(
-        "session", "Open the settings", undefined, undefined, undefined, source,
+        "session", "Open the settings", undefined, {
+          workspace: { workspaceId: scope.workspaceId },
+          expectedContext: { agent_id: "agent", runtime_id: "runtime", project_id: null, squad_id: null },
+        }, undefined, source,
       );
 
       fireEvent.click(screen.getByRole("button", { name: "Exit full screen" }));

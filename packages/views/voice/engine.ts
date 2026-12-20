@@ -30,9 +30,16 @@ async function decodeClip(clip: Blob): Promise<Float32Array> {
   return mixed;
 }
 
-function desktopVoiceRuntime(): VoiceRuntime | null {
+function composerVoiceRuntime(): VoiceRuntime {
   const api = localVoiceAPI();
-  if (!api) return null;
+  if (!api) {
+    return {
+      record: (onMeter, onLimit) => new Recording(onMeter, onLimit, true),
+      prepare: () => {},
+      transcribe: async () => ({ ok: false, reason: "engine-unavailable" }),
+      watchModels: () => {},
+    };
+  }
   const history = api.history;
   const request = (model: VoiceModel, { language, hotwords }: VoiceDecodeOptions) => ({
     modelId: model.id,
@@ -40,7 +47,7 @@ function desktopVoiceRuntime(): VoiceRuntime | null {
     hotwords,
   });
   return {
-    record: (onMeter, onLimit) => new Recording(onMeter, onLimit),
+    record: (onMeter, onLimit, remote) => new Recording(onMeter, onLimit, remote),
     prepare: (model, options) => api.prepare(request(model, options)),
     transcribe: async (clip, model, options) =>
       api.transcribe({ ...request(model, options), samples: await decodeClip(clip) }),
@@ -66,7 +73,9 @@ function desktopVoiceRuntime(): VoiceRuntime | null {
         (models) => {
           if (!changed) onChange(models);
         },
-        () => {},
+        () => {
+          if (!changed) onChange({ engineAvailable: false, models: [] });
+        },
       );
     },
   };
@@ -74,6 +83,6 @@ function desktopVoiceRuntime(): VoiceRuntime | null {
 
 /** Desktop's speech models; null on web and until the engine first answers. */
 export function useVoiceModels(): VoiceModels | null {
-  useEffect(() => connectVoiceRuntime(desktopVoiceRuntime), []);
+  useEffect(() => connectVoiceRuntime(composerVoiceRuntime), []);
   return useVoiceModelsStore((s) => s.models);
 }

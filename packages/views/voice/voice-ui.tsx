@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, type PointerEvent, type SyntheticEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AlertCircle, Check, Mic, MicOff, RotateCcw, X } from "@multica/ui/icons";
+import { AlertCircle, Check, Mic, MicOff, Pause, Play, RotateCcw, X } from "@multica/ui/icons";
 import { prefersReducedMotion, useReducedMotion } from "@multica/core/appearance";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -14,6 +14,7 @@ import { createShortcutChord } from "@multica/core/shortcuts";
 import {
   cancelVoice,
   noteVoiceFocus,
+  pauseVoice,
   pressVoice,
   releaseVoice,
   retryVoice,
@@ -183,7 +184,7 @@ export function VoiceMicButton({ voice, className }: { voice: ComposerVoice; cla
         : t(($) => $.voice.tap_or_hold);
   return (
     <IconButton
-      label={label}
+      label={voice.destinationLabel ? label + " · " + voice.destinationLabel : label}
       shortcut={<ActionShortcutKeycaps action="voiceInput" />}
       disabled={voice.busyElsewhere}
       aria-pressed={live}
@@ -196,7 +197,7 @@ export function VoiceMicButton({ voice, className }: { voice: ComposerVoice; cla
         pressVoice(voice.id);
       }}
       onPointerUp={releaseVoice}
-      onPointerCancel={releaseVoice}
+      onPointerCancel={cancelVoice}
       onClick={(event) => {
         // Keyboard activation (Enter/Space on the focused button) has no
         // pointer phase and cannot be held.
@@ -218,6 +219,7 @@ export function VoiceMicButton({ voice, className }: { voice: ComposerVoice; cla
  * recording runs: cancel, timer, waveform, insert, send.
  */
 export function VoiceStrip({ voice }: { voice: ComposerVoice }) {
+  const { t: chat } = useT("chat");
   const { t } = useT("editor");
   const phase = voice.session?.phase;
   if (!voice.showStrip) return null;
@@ -230,6 +232,9 @@ export function VoiceStrip({ voice }: { voice: ComposerVoice }) {
         <ShimmerText className="ml-1 truncate text-caption font-medium text-muted-foreground">
           {t(($) => $.voice.transcribing)}
         </ShimmerText>
+        <IconButton label={t(($) => $.voice.cancel)} onMouseDown={keepFocusInComposer} onClick={cancelVoice}>
+          <X />
+        </IconButton>
       </div>
     );
   }
@@ -256,6 +261,12 @@ export function VoiceStrip({ voice }: { voice: ComposerVoice }) {
             <Elapsed className="text-muted-foreground" />
           </span>
           <Waveform density="strip" className="min-w-0 flex-1 text-foreground" />
+          <IconButton
+            label={voice.session?.paused ? chat(($) => $.input.voice_resume) : chat(($) => $.input.voice_pause)}
+            onMouseDown={keepFocusInComposer} onClick={pauseVoice}
+          >
+            {voice.session?.paused ? <Play /> : <Pause />}
+          </IconButton>
           <IconButton
             label={t(($) => $.voice.insert)}
             shortcut={<ActionShortcutKeycaps action="voiceInput" />}

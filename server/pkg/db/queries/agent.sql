@@ -650,7 +650,7 @@ INSERT INTO agent_task_queue (
     squad_id, usage_squad_id, originator_user_id, accountable_user_id, runtime_mcp_overlay, runtime_connected_apps,
     originator_source, delegated_from_task_id, rule_version_id,
     trigger_evidence_kind, trigger_evidence_ref_id, retry_of_task_id,
-    chat_input_task_id, fire_at,
+    initiator_user_id, chat_input_task_id, fire_at,
     channel_context_revision, handoff_note, workflow_step, id
 )
 SELECT
@@ -658,7 +658,7 @@ SELECT
     p.doc_id, p.doc_thread_id, p.doc_comment_id,
     CASE WHEN sqlc.narg(fire_at)::timestamptz IS NOT NULL THEN 'deferred' ELSE 'queued' END,
     CASE WHEN p.chat_session_id IS NOT NULL THEN GREATEST(p.priority, 3) ELSE p.priority END,
-    p.trigger_comment_id, p.coalesced_comment_ids, p.trigger_summary, p.context,
+    p.trigger_comment_id, p.coalesced_comment_ids, p.trigger_summary, COALESCE(sqlc.narg(retry_context)::jsonb, p.context),
     CASE WHEN p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
               OR COALESCE(a.runtime_id, p.runtime_id) IS DISTINCT FROM p.runtime_id THEN NULL
          ELSE p.session_id END,
@@ -675,7 +675,7 @@ SELECT
     sqlc.narg(runtime_connected_apps),
     p.originator_source, p.delegated_from_task_id, p.rule_version_id,
     p.trigger_evidence_kind, p.trigger_evidence_ref_id, p.id,
-    p.chat_input_task_id, sqlc.narg(fire_at),
+    p.initiator_user_id, p.chat_input_task_id, sqlc.narg(fire_at),
     p.channel_context_revision,
     -- Carried for a wakeup's prompt and a workflow handoff's brief (MUL-7420);
     -- rows from before workflow_step existed may hold a retired assignment note.
@@ -1992,6 +1992,7 @@ SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
 WHERE id = sqlc.arg('id')
   AND chat_session_id = sqlc.arg('chat_session_id')
   AND status = 'queued'
+  AND COALESCE(context->'group_collaboration'->>'phase', '') NOT IN ('specialist', 'synthesis')
 RETURNING *;
 
 -- name: CancelQueuedAgentTasksForSession :many
@@ -2021,6 +2022,7 @@ SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
     cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL
 WHERE queued.chat_session_id = $1
   AND queued.status = 'queued'
+  AND COALESCE(queued.context->'group_collaboration'->>'phase', '') NOT IN ('specialist', 'synthesis')
   AND queued.id IS DISTINCT FROM (SELECT id FROM head)
 RETURNING queued.*;
 

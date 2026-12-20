@@ -1,7 +1,8 @@
+import { useChatTabId } from "./chat-view-scope";
 import { useEffect, useMemo, useState } from "react";
 import { focusManager, onlineManager, useInfiniteQuery, useQueries, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { chatFileDirectories, rebindWorkspaceFileDocument, type ChatFileDirectory, type DocumentRef } from "@multica/core/chat";
-import { useLocalDirectoryStore, selectCurrentLocalDirectory } from "@multica/core/chat/local-directory-store";
+import { directoryScopeKey, useLocalDirectoryStore, selectCurrentLocalDirectory } from "@multica/core/chat/local-directory-store";
 import type { ChatSessionFilesResponse } from "@multica/core/types";
 import type { PagedReviewInput } from "@multica/core/types/local-review-pages";
 import { WORKSPACE_ITEM_CAPABILITY, WORKSPACE_REVIEW_PEER_CAPABILITY, WORKSPACE_REVIEW_SEARCH_CAPABILITY } from "@multica/core/api/workspace-item";
@@ -22,13 +23,13 @@ export function useChatFileDirectory(wsId: string, sessionId: string | null | un
   const searchTerm = searchInput.term;
   const accountId = useAuthStore((state) => state.status === "authenticated" ? state.user?.id : undefined);
   const client = useQueryClient();
-  const current = useLocalDirectoryStore(selectCurrentLocalDirectory(wsId));
+  const scope = directoryScopeKey(wsId, accountId, sessionId, projectId, useChatTabId());
+  const current = useLocalDirectoryStore(selectCurrentLocalDirectory(scope));
   const setCurrentDirectory = useLocalDirectoryStore((state) => state.setCurrentDirectory);
   const directories = useMemo(() => chatFileDirectories(files, projectId), [files, projectId]);
   const [selection, setSelection] = useState<Record<string, string>>({});
-  const scope = JSON.stringify([wsId, accountId, sessionId, projectId]);
   const matchesDocument = (directory: ChatFileDirectory) =>
-    !!activeDoc && directory.taskId === activeDoc.taskId && directory.projectResourceId === activeDoc.projectResourceId && (!activeDoc.workDir || directory.path === activeDoc.workDir);
+    !!activeDoc && (!activeDoc.projectId || activeDoc.projectId === projectId) && directory.taskId === activeDoc.taskId && directory.projectResourceId === activeDoc.projectResourceId && (!activeDoc.workDir || directory.path === activeDoc.workDir);
   const matchesCurrent = (directory: ChatFileDirectory) =>
     !!current && directory.path === current.path && directory.runtimeId === current.runtimeId && directory.taskId === current.taskId && directory.projectResourceId === current.projectResourceId;
   const selected = directories.find((directory) => directory.key === selection[scope])
@@ -189,9 +190,9 @@ export function useChatFileDirectory(wsId: string, sessionId: string | null | un
   ], [childrenByPath, rootEntries, search.entries, searchTerm]);
   useEffect(() => {
     if (!activeDoc?.fileId || !selected?.runtimeId || activeDoc.runtimeId === selected.runtimeId) return;
-    const projectResourceId = selected.projectResourceId ?? activeDoc.projectResourceId;
-    if (projectResourceId && selected.projectResourceId !== activeDoc.projectResourceId) return;
-    const matching = entries.find((entry) => projectResourceId ? entry.file_id === activeDoc.fileId : entry.path === activeDoc.relativePath);
+    if (selected.projectResourceId !== activeDoc.projectResourceId || selected.taskId !== activeDoc.taskId) return;
+    if (activeDoc.projectId && activeDoc.projectId !== projectId) return;
+    const matching = entries.find((entry) => entry.file_id === activeDoc.fileId);
     if (!matching) return;
     rebindWorkspaceFileDocument(activeDoc, {
       runtimeId: selected.runtimeId,
@@ -199,12 +200,12 @@ export function useChatFileDirectory(wsId: string, sessionId: string | null | un
       workDir: selected.path,
       relativePath: matching.path,
     });
-  }, [activeDoc, selected, entries]);
+  }, [activeDoc, selected, entries, projectId]);
   const select = (key: string | null) => {
     const directory = directories.find((candidate) => candidate.key === key);
     if (!directory) return;
     setSelection((previous) => ({ ...previous, [scope]: directory.key }));
-    if (directory.runtimeId) setCurrentDirectory({
+    if (directory.runtimeId) setCurrentDirectory(scope, {
       path: directory.path, taskId: directory.taskId, projectResourceId: directory.projectResourceId,
       runtimeId: directory.runtimeId, workspaceId: wsId, label: directory.label,
     });
@@ -215,8 +216,6 @@ export function useChatFileDirectory(wsId: string, sessionId: string | null | un
   // Explicit selection still wins when multiple roots are available.
   const gitRequest: PagedReviewInput | null = request && (selection[scope] || directories.length === 1 || selected?.projectResourceId || (selected && (matchesDocument(selected) || matchesCurrent(selected))))
     ? request
-    : !selected && current && (current.taskId || current.projectResourceId)
-    ? { task_id: current.taskId ?? "", project_resource_id: current.projectResourceId, workspace_id: wsId, runtime_id: current.runtimeId, path: current.path, target: "HEAD" }
     : null;
   return { directories, selected, select, query, request, directoryKey, gitRequest, entries, nestedQueries, search, contentSearchPeer, transportPending, requireAuthoritativeChildren, hasMore: browse.hasNextPage, loadMore: () => browse.fetchNextPage(), refresh: () => refreshWorkspaceFileListings(client, { queryKey: directoryKey }) };
 }

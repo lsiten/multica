@@ -20,3 +20,19 @@ it("shows unavailable projects as disabled choices", async () => {
   fireEvent.click(screen.getByRole("combobox"));
   expect(await screen.findByRole("option", { name: "Unavailable" })).toHaveAttribute("aria-disabled", "true");
 });
+
+it("names the unchanged execution project and offers a separate chat in the browsed project", () => {
+  const onStartChat = vi.fn();
+  const onSelect = vi.fn();
+  render(
+    <I18nProvider locale="en" resources={{ en: { chat: enChat } }}>
+      <ChatProjectSelector projects={[{ id: "b", workspace_id: "ws", title: "Beta", role: "available" }]}
+        selectedProjectId="b" selectionRequired={false} onSelect={onSelect}
+        executionProject="Alpha" showDestination onStartChat={onStartChat} />
+    </I18nProvider>,
+  );
+  expect(screen.getByText("Sending to Alpha")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "New chat in Beta" }));
+  expect(onStartChat).toHaveBeenCalledOnce();
+  expect(onSelect).not.toHaveBeenCalled();
+});

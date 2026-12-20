@@ -283,7 +283,9 @@ Na própria página **Runtimes**, abra o menu **⋯** de uma linha de máquina (
 
 Quando o proprietário remove membros, restringe um runtime público para membros específicos ou o torna **privado** novamente, o Multica exibe os agentes e execuções ativas afetados, incluindo sessões do Agent Builder, antes de aplicar a alteração. A confirmação desvincula os agentes desses colegas, cancela suas execuções na fila, despachadas, em andamento, aguardando diretório local e adiadas com `runtime_access_revoked`, e pausa automações ativas atribuídas aos agentes desvinculados. Agentes e execuções pertencentes ao proprietário ou a membros que mantêm acesso não são afetados. Um plano alterado exige nova confirmação; escritas simultâneas no chat podem exigir uma nova tentativa. Para retomar o trabalho, vincule o agente a um runtime acessível e depois retome explicitamente suas automações pausadas.
 
-O cancelamento preserva o histórico do chat e armazena dados de recuperação de rascunho/anexos no servidor. Web e desktop usam a interface existente de recuperação de rascunho; o mobile ainda não expõe essa interface de recuperação. Um turno iniciado sem saída aguarda a confirmação de cancelamento do daemon ou o período de carência de finalização do servidor antes de decidir se restaura a mensagem digitada. Um daemon conectado observa o cancelamento na verificação periódica. Se o computador estiver offline, o acesso no servidor é revogado imediatamente, mas o processo local pode continuar até receber o cancelamento após reconectar; o servidor não pode garantir uma interrupção remota imediata.
+O cancelamento preserva o histórico do chat e armazena dados de recuperação de rascunho/anexos no servidor. Na Web, no Desktop e no iPhone, os rascunhos recuperáveis voltam quando o campo de edição está vazio. Um turno iniciado sem saída aguarda a confirmação de cancelamento do daemon ou o período de carência de finalização do servidor antes de decidir se restaura a mensagem digitada. Um daemon conectado observa o cancelamento na verificação periódica. Se o computador estiver offline, o acesso no servidor é revogado imediatamente, mas o processo local pode continuar até receber o cancelamento após reconectar; o servidor não pode garantir uma interrupção remota imediata.
+
+A configuração do Jev é registrada quando a tarefa entra na fila. Mudanças valem para novas tarefas. No iPhone, selecione até 1.000 ambientes por operação. A lista de ambientes e o arquivo são atualizados ao fim da operação, inclusive em caso de falha ou interrupção.
 
 ### Remover um runtime local nativo [#remove-a-runtime]
 
@@ -445,9 +447,19 @@ Ao espelhar a tela de um runtime na Web em uma tela pequena, feche o inspetor pa
 
 No celular, abra a área de trabalho na prévia de uma tarefa em execução. Use a pinça para ampliar. Solicite o controle e aguarde a autorização. No trackpad, toque para clicar, toque com dois dedos para clicar com o botão direito ou deslize dois dedos para rolar. No toque direto, mantenha pressionado, mova e solte para arrastar. Clique no campo do Mac remoto e digite diretamente. Se o teclado não abrir, toque no botão do teclado. Só o texto confirmado aparece no dispositivo remoto. Use a pinça ou Ctrl / ⌘ com a roda do mouse na Web para ampliar ao redor do ponteiro. Ao encerrar o controle, você ainda pode assistir. Após uma reconexão, solicite o controle novamente.
 
+No iPhone, o proprietário do runtime ou um administrador do espaço pode aprovar ou recusar um pedido de controle e retomar o controle de outro membro. Confira o nome antes de agir. Se o pedido expirar ou mudar, confira o novo pedido.
+
+O cancelamento de solicitações e a liberação ou retomada do controle se aplicam à solicitação ou sessão exibida. Atualize a tela após uma transferência. Trocar de equipe no espelhamento preserva o projeto selecionado. Se a equipe não tiver acesso, escolha outro projeto antes de enviar.
+
 Nas opções, ajuste a escala, consulte as estatísticas e edite os atalhos. Ao alterar a qualidade, a conexão volta apenas para visualização. No Mac, arraste com três dedos ou deslize quatro dedos conforme os atalhos do sistema. Com controle e um runtime compatível, confirme uma foto ou arquivo de até 100 MB para salvá-lo em uma nova pasta em `~/Downloads`. Na conversa vinculada, envie instruções ao agente. No iOS, selecione e confira a região do vídeo antes de anexá-la. Uma mensagem não aprova solicitações pendentes.
 
 Na Web, amplie a prévia da tarefa. Na vertical, os atalhos e o trackpad ficam abaixo do vídeo. Na horizontal, os atalhos ficam à esquerda e as ferramentas à direita. O mouse e o teclado físicos também funcionam.
+
+**Configurações → Ambientes de execução → Transcrição de voz**
+
+A consulta de estado da transcrição não envia áudio. Teste o comando configurado com uma gravação real. Visualize os itens antes de limpar o cache ou arquivar um ambiente. Se a conexão cair, consulte a operação original no histórico antes de tentar novamente. Testes, visualização de tela, controle de entrada e envio de arquivos têm verificações de acesso separadas.
+
+A lista de ambientes e o histórico de arquivos são atualizados ao concluir a limpeza, o arquivamento ou a restauração. Se a atualização falhar, verifique a operação original e atualize a lista antes de iniciar outro lote.
 
 ## Próximos passos
 

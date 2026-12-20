@@ -15,9 +15,7 @@ import { useStatusLabel } from "../issues/utils/status-label";
 import { renderDiffRows } from "./task-transcript/detail-surfaces";
 import { diffTraceLines } from "./task-transcript/trace-event-presenter";
 
-export function isRequirementReviewCard(request: HumanRequest) {
-  return ["requirement-confirm", "requirement-change-review", "requirement-acceptance", "requirement-breakdown"].includes(request.payload.key);
-}
+export { isRequirementReviewCard } from "@multica/core/human-requests/requirements";
 
 export function useRequirementReviewDocuments(workspaceId: string, request: HumanRequest) {
   const review = request.payload.requirement_review;

@@ -10,14 +10,20 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 )
 
+type testGroupLeader struct {
+	Process *os.Process
+	Wait    func() error
+}
+
 // startTestGroup runs script as a process group leader and returns the group
 // once the script printed a line. The line holds the PIDs of its children.
-func startTestGroup(t *testing.T, script string) (g ProcessGroup, children []int, leader *exec.Cmd) {
+func startTestGroup(t *testing.T, script string) (g ProcessGroup, children []int, leader testGroupLeader) {
 	t.Helper()
 	cmd := newRuntimeCmd(exec.CommandContext(t.Context(), "/bin/sh", "-c", script))
 	stdout, err := cmd.StdoutPipe()
@@ -27,9 +33,12 @@ func startTestGroup(t *testing.T, script string) (g ProcessGroup, children []int
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	// A test may reap the leader asynchronously while its children are
+	// stopping. Cleanup joins the same wait, including on early failures.
+	leader = testGroupLeader{Process: cmd.Process, Wait: sync.OnceValue(cmd.Wait)}
 	t.Cleanup(func() {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		_ = cmd.Wait()
+		_ = leader.Wait()
 	})
 	line, err := bufio.NewReader(stdout).ReadString('\n')
 	if err != nil {
@@ -42,7 +51,7 @@ func startTestGroup(t *testing.T, script string) (g ProcessGroup, children []int
 		}
 		children = append(children, pid)
 	}
-	return ProcessGroup{Owner: exitedProcess(t), Leader: identify(t, cmd.Process.Pid), Boot: bootID()}, children, cmd
+	return ProcessGroup{Owner: exitedProcess(t), Leader: identify(t, cmd.Process.Pid), Boot: bootID()}, children, leader
 }
 
 func identify(t *testing.T, pid int) ProcessIdentity {

@@ -10334,20 +10334,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if d.cfg.LLM2JevEnabled && autonomyPolicy.allows("decision") {
 		ctx = withJevDecisionReporter(ctx, d.enqueueJevDecision)
 
-		var llm2jevConfig json.RawMessage
-		var llm2jevServer interface{ Close() }
-		var llm2jevErr error
-		if task.JevConfig != nil {
-			llm2jevConfig, llm2jevServer, llm2jevErr = d.startTaskConfiguredJevMCP(ctx, task, provider, taskLog)
-		} else {
-			var legacyServer *llm2jevMCPSet
-			llm2jevConfig, legacyServer, llm2jevErr = startTaskLLM2JevMCPAtWithLimitsAndBroker(
-				ctx, task.ID, provider, task, taskLog, listenHost, advertisedHost, d.cfg.LLM2JevMaxConcurrency, d.cfg.LLM2JevTimeout, int64(d.cfg.LLM2JevMaxConcurrency)*32, d.mcpBroker(),
-			)
-			if legacyServer != nil {
-				llm2jevServer = legacyServer
-			}
+		if task.JevConfig == nil {
+			defaults := protocol.DefaultWorkspaceJevConfig()
+			task.JevConfig = &defaults
 		}
+		llm2jevConfig, llm2jevServer, llm2jevErr := d.startTaskConfiguredJevMCP(ctx, task, provider, taskLog)
 		if llm2jevErr != nil {
 			return TaskResult{}, llm2jevErr
 		}
@@ -10361,19 +10352,17 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				defer cleanup()
 			}
 		}
-		if task.JevConfig == nil {
-			if reason := llm2jevMCPUnavailableReason(task, provider); reason != "" {
-				cleanup := registerTaskMCPReadinessProviderUnavailable(d, task, llm2jevMCPName, "task", reason)
-				defer cleanup()
-			}
-		}
 		if len(llm2jevConfig) > 0 {
 			merged, mergeErr := mergeTaskRemoteMCPConfig(effectiveMcpConfig, llm2jevConfig)
 			if mergeErr != nil {
 				return TaskResult{}, fmt.Errorf("merge LLM2Jev MCP configuration: %w", mergeErr)
 			}
 			effectiveMcpConfig = merged
-			taskCtx.AgentInstructions += llm2jevExecutionInstructions
+			if configuredJevSource(task.JevConfig) == "agent_context" {
+				taskCtx.AgentInstructions += selfAssessmentInstructions
+			} else {
+				taskCtx.AgentInstructions += llm2jevExecutionInstructions
+			}
 			if autonomyPolicy != nil && autonomyPolicy.Mode == autonomyModeAutonomous {
 				taskCtx.AgentInstructions += llm2jevAutonomousCompletionInstructions
 			}

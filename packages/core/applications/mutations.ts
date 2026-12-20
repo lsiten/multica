@@ -3,41 +3,20 @@ import { api } from "../api";
 import { applicationKeys } from "./queries";
 import type { ApplicationOperationRequest, CreateApplicationRequest, UpdateApplicationRequest } from "./schema";
 import { useApplicationOperationPanel } from "./operation-store";
-import { createSafeId } from "../utils";
+import { useRef } from "react";
+import { ApplicationBulkOperationError, enqueueBulk, type ApplicationBulkOperationItem, type ApplicationBulkOperationResult, type BulkAction } from "./bulk";
+import type { ApplicationRequestKey } from "./request-key";
 
-export interface ApplicationBulkOperationItem {
-  readonly applicationId: string;
-  readonly revision: number;
-  readonly runtimeId: string;
-}
-
-export interface ApplicationBulkOperationResult {
-  readonly succeeded: readonly string[];
-  readonly failed: readonly { readonly item: ApplicationBulkOperationItem; readonly error: string }[];
-}
-
-export class ApplicationBulkOperationError extends Error {
-  constructor(readonly result: ApplicationBulkOperationResult) {
-    super("Some application operations failed");
-    this.name = "ApplicationBulkOperationError";
-  }
-}
+export { ApplicationBulkOperationError, type ApplicationBulkOperationItem, type ApplicationBulkOperationResult } from "./bulk";
 
 export function useApplicationBulkOperation(workspaceId: string) {
   const client = useQueryClient();
+  const receipts = useRef(new Map<string, ApplicationRequestKey>());
   return useMutation({
-    mutationFn: async ({ action, items, force = false }: { readonly action: ApplicationOperationRequest["action"]; readonly items: readonly ApplicationBulkOperationItem[]; readonly force?: boolean }): Promise<ApplicationBulkOperationResult> => {
-      const results = await Promise.allSettled(items.map((item) => api.enqueueApplicationOperation(workspaceId, item.applicationId, { action, revision: item.revision, runtime_id: item.runtimeId, force, idempotency_key: createSafeId() })));
-      const succeeded: string[] = [];
-      const failed: { item: ApplicationBulkOperationItem; error: string }[] = [];
-      results.forEach((result, index) => {
-        const item = items[index];
-        if (!item) return;
-        if (result.status === "fulfilled") succeeded.push(result.value.id);
-        else failed.push({ item, error: result.reason instanceof Error ? result.reason.message : "Operation failed" });
-      });
-      const summary = { succeeded, failed } satisfies ApplicationBulkOperationResult;
-      if (!succeeded.length && failed.length) throw new ApplicationBulkOperationError(summary);
+    mutationFn: async (input: { action: BulkAction; items: readonly ApplicationBulkOperationItem[]; force?: boolean }): Promise<ApplicationBulkOperationResult> => {
+      const summary = await enqueueBulk(workspaceId, input, receipts.current,
+        (id, request) => api.enqueueApplicationOperation(workspaceId, id, request));
+      if (!summary.succeeded.length && summary.failed.length) throw new ApplicationBulkOperationError(summary);
       return summary;
     },
     onSettled: () => client.invalidateQueries({ queryKey: applicationKeys.all(workspaceId) }),

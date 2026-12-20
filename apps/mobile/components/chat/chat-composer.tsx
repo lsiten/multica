@@ -41,6 +41,11 @@ import { THEME } from "@/lib/theme";
 import { useT } from "@/lib/i18n";
 
 interface Props {
+  sessionId?: string | null;
+  quoteScope?: string;
+  canSupplement?: boolean;
+  hasReferences?: boolean;
+  voiceContext?: import("@/components/voice/voice-controls").DictationContext;
   /** Current draft text (controlled). Empty string = no draft. */
   value: string;
   /** Fired on every keystroke. The caller writes to the drafts store. */
@@ -48,11 +53,7 @@ interface Props {
   /** Send the serialised markdown content + the completed attachments'
    *  server ids. Caller resets the input by setting `value=""` after a
    *  successful send. */
-  onSend: (
-    content: string,
-    attachmentIds: string[],
-    options?: { queue?: boolean },
-  ) => Promise<void> | void;
+  onSend: (content: string, attachmentIds: string[], options?: { queue?: boolean }) => Promise<void> | void;
   /** Cancel the in-flight agent task. Only callable while `sending===true`. */
   onStop: () => void;
   /** True while an agent task is running for the active session. The
@@ -73,6 +74,11 @@ interface Props {
 const IS_IOS = process.env.EXPO_OS === "ios";
 
 export function ChatComposer({
+  quoteScope,
+  canSupplement,
+  sessionId,
+  hasReferences,
+  voiceContext,
   value,
   onChangeText,
   onSend,
@@ -112,6 +118,11 @@ export function ChatComposer({
 
   return (
     <MessageComposer
+      quoteScope={quoteScope}
+      canSupplement={canSupplement}
+      replyScope={sessionId ? { channel: "chat", scopeId: sessionId } : undefined}
+      hasReferences={hasReferences}
+      voiceContext={voiceContext}
       value={value}
       onChangeText={onChangeText}
       onSubmit={onSubmit}
@@ -119,11 +130,7 @@ export function ChatComposer({
         pathname: "/[workspace]/mention-picker",
         params: { workspace: wsSlug ?? "", mode: "chat" },
       }}
-      placeholder={
-        sending && !allowSendWhileSending
-          ? t("composer.working")
-          : t("composer.message")
-      }
+      placeholder={sending && !allowSendWhileSending ? t("composer.working") : t("composer.message")}
       pillLabel={
         sending
           ? t("composer.working")
@@ -148,11 +155,7 @@ function StopButton({ onPress }: { onPress: () => void }) {
   const { t } = useT("chat");
   const theme = THEME[colorScheme];
   return (
-    <Animated.View
-      key="stop"
-      entering={FadeIn.duration(120)}
-      exiting={FadeOut.duration(120)}
-    >
+    <Animated.View key="stop" entering={FadeIn.duration(120)} exiting={FadeOut.duration(120)}>
       <Pressable
         onPress={onPress}
         className="h-8 w-8 items-center justify-center rounded-full bg-foreground active:opacity-80"

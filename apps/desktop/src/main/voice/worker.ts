@@ -46,7 +46,19 @@ function decode(recognizer: unknown, samples: Float32Array, sampleRate: number):
   return typeof result.text === "string" ? result.text : "";
 }
 
-function handle(request: WorkerRequest): WorkerResponse {
+let whisper: { dir: string; decode: Awaited<ReturnType<typeof import("./whisper").loadWhisper>> } | null = null;
+
+async function handle(request: WorkerRequest): Promise<WorkerResponse> {
+  if (request.spec.recognizer === "whisper") {
+    loaded = null;
+    if (whisper?.dir !== request.spec.dir) {
+      const { loadWhisper } = await import("./whisper");
+      whisper = { dir: request.spec.dir, decode: await loadWhisper(request.spec.dir) };
+    }
+    if (request.type === "load") return { id: request.id, ok: true };
+    return { id: request.id, ok: true, text: await whisper.decode(request.samples, request.spec.language) };
+  }
+  whisper = null;
   const recognizer = recognizerFor(request.spec);
   if (request.type === "load") return { id: request.id, ok: true };
   const parts = splitAtPauses(request.samples, request.sampleRate).map((segment) =>
@@ -55,13 +67,17 @@ function handle(request: WorkerRequest): WorkerResponse {
   return { id: request.id, ok: true, text: joinTranscripts(parts) };
 }
 
+// Native recognition and the asynchronous Whisper pipeline share one worker.
+let pending = Promise.resolve();
 process.parentPort.on("message", (event) => {
   const request = event.data as WorkerRequest;
-  let response: WorkerResponse;
-  try {
-    response = handle(request);
-  } catch (err) {
-    response = { id: request.id, ok: false, error: err instanceof Error ? err.message : String(err) };
-  }
-  process.parentPort.postMessage(response);
+  pending = pending.then(async () => {
+    let response: WorkerResponse;
+    try {
+      response = await handle(request);
+    } catch (err) {
+      response = { id: request.id, ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    process.parentPort.postMessage(response);
+  });
 });

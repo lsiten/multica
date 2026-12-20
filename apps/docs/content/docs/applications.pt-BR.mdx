@@ -1,0 +1,36 @@
+---
+title: Aplicações
+description: Execute serviços do projeto em runtimes, gerencie dependências e acesse os serviços remotamente.
+---
+
+Abra **Aplicações** na barra lateral para ver os serviços de um projeto ou conferir a distribuição por runtime. Cada serviço roda na máquina selecionada. O Multica coordena as operações, o estado e o acesso remoto.
+
+No iPhone, abra **Mais → Aplicações** ou use o link nos detalhes do projeto ou do ambiente de execução. Em **Instâncias**, selecione as instâncias autorizadas e confirme o início, a reinicialização ou a parada. O recibo confirma a aceitação do pedido. Confira a atividade e a integridade de cada instância antes de usar o endereço publicado.
+
+## Serviços, composições e instâncias
+
+Um serviço gerenciado tem um recurso de projeto, um diretório de trabalho, comandos de preparação e inicialização, argumentos e variáveis de ambiente. É possível configurar uma porta e uma verificação de integridade. Ao conectar um serviço externo, o Multica acessa a porta local e deixa o controle do processo com a ferramenta que o iniciou. Uma composição agrupa serviços ou outras composições sem iniciar um processo próprio.
+
+Uma instância representa uma aplicação em um runtime. Salvar uma revisão mantém a configuração da instância em execução até a próxima reinicialização explícita. Fechar a página ou encerrar a execução do agente que criou a aplicação mantém o serviço em funcionamento.
+
+A restauração cria uma nova revisão com as configurações e dependências salvas. O nome e a descrição atuais são mantidos. Reinicie a instância para aplicar a configuração restaurada.
+
+## Dependências e localização
+
+Revise o plano antes de iniciar. Confira a ordem e o runtime de cada dependência. Os serviços podem compartilhar a máquina do serviço principal ou usar outro runtime autorizado.
+
+Uma conexão entre máquinas requer um endpoint publicado. Se a publicação for retirada, uma permissão for revogada ou uma das instâncias for parada ou substituída, confira a conexão antes de continuar.
+
+## Publicação e acesso
+
+Ao iniciar, o Multica verifica se o serviço está pronto. A publicação permite que membros autorizados abram o endpoint pelo Multica. Retirar a publicação revoga o acesso remoto e mantém o serviço em execução. Um tíquete de uso único cria uma sessão independente para a aplicação e preserva as credenciais de acesso ao Multica.
+
+## Estado, registros e recuperação
+
+No iPhone, acompanhe o andamento pelo ID da operação. Cada operação aceita em lote tem seu próprio ID. Confira o projeto e o runtime na atividade antes de cancelar. Após a aceitação do início, o serviço ainda passa pelas verificações de prontidão. A publicação do endereço tem um estado separado.
+
+Se a sincronização falhar temporariamente no iPhone, a atividade mantém o último estado confirmado e a hora da verificação. Atualize o recibo antes de repetir a operação. Os filtros de runtime, estado e publicação se aplicam à mesma instância, inclusive em cada etapa de uma composição.
+
+Confira separadamente a conexão do runtime, a integridade do serviço, a publicação e o túnel. Se a máquina ficar offline, o serviço pode continuar em execução. Após uma interrupção, examine as etapas da operação original antes de repetir o pedido.
+
+Os registros têm limites de tamanho e retenção. Use referências a variáveis de ambiente locais para valores sigilosos. Antes de excluir uma aplicação, pare as instâncias e remova as dependências de outros serviços que apontam para ela.

@@ -70,6 +70,8 @@ export interface UpdateIssueRequest {
   /** Authoritative description the editor had adopted before producing this
    * update. The server uses it to merge channel media that landed meanwhile. */
   description_base?: string;
+  /** The adopted text revision guards against overlapping description edits. */
+  description_base_revision?: number;
   status?: IssueStatus;
   priority?: IssuePriority;
   assignee_type?: IssueAssigneeType | null;

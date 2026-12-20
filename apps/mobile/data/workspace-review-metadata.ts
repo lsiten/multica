@@ -1,3 +1,4 @@
+import {directoryTarget} from "@/data/project-directory";
 import { z } from "zod";
 import { WORKSPACE_ITEM_CAPABILITY, WORKSPACE_REVIEW_PEER_CAPABILITY, WORKSPACE_REVIEW_PREVIEW_CAPABILITY, WORKSPACE_REVIEW_PREVIEW_RANGES_CAPABILITY } from "@multica/core/api/workspace-item";
 import { parsePreviewRange, WORKSPACE_REVIEW_PREVIEW_PEER_WAIT_MS } from "@multica/core/api/workspace-review-preview";
@@ -37,7 +38,7 @@ export function resolveProjectWorkspaceItem(
   signal: AbortSignal,
 ) {
   return api.resolveWorkspaceItem(source.workspaceId, {
-    runtime_id: source.runtimeId, project_resource_id: source.resourceId, path: source.rootPath, relative_path: path,
+    runtime_id: source.runtimeId, ...directoryTarget(source), path: source.rootPath, relative_path: path,
   }, signal);
 }
 

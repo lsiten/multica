@@ -4,13 +4,15 @@
  * serve them without being trusted.
  */
 
+import { VOICE_ASSETS, VOICE_REVISION } from "../voice-assets";
+
 export interface CatalogFile {
   name: string;
   size: number;
   sha256: string;
 }
 
-export type RecognizerKind = "qwen3-asr" | "sense-voice" | "nemo-transducer";
+export type RecognizerKind = "whisper" | "qwen3-asr" | "sense-voice" | "nemo-transducer";
 
 export interface CatalogModel {
   id: string;
@@ -31,7 +33,15 @@ export interface CatalogModel {
 /** Tried in order; each serves `{base}/{repo}/resolve/{revision}/{file}`. */
 export const MODEL_MIRRORS = ["https://huggingface.co", "https://hf-mirror.com"];
 
+export const WHISPER_MODEL_ID = "whisper-base";
 export const VOICE_MODELS: readonly CatalogModel[] = [
+  {
+    id: WHISPER_MODEL_ID, name: "Whisper Base", author: "OpenAI",
+    licenseUrl: "https://huggingface.co/Xenova/whisper-base",
+    repo: "Xenova/whisper-base", revision: VOICE_REVISION,
+    languages: ["zh", "en", "ja", "ko", "es", "fr", "ru", "pt"],
+    languageHint: true, hotwords: false, recognizer: "whisper", files: [...VOICE_ASSETS],
+  },
   {
     id: "qwen3-asr-0.6b",
     name: "Qwen3-ASR 0.6B",

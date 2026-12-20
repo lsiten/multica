@@ -13,7 +13,7 @@ import (
 // F3, the task worker afterwards) hands to the AI service for one JEV
 // evaluation. It is deliberately narrow: the AI receives only the owner
 // namespace, the resolved source/model identity, one resolved model credential
-// for remote/agent_context, limits, budget/usage policy and explicit logging
+// for remote, limits, budget/usage policy and explicit logging
 // metadata. It never carries the full Task/Agent/Config, CustomEnv, an account
 // PAT or unrelated MCP credentials; the raw agent environment and the model
 // lease stay in their own owners. Local selection obtains its lease inside AI,
@@ -47,7 +47,7 @@ type EvaluationContext struct {
 	Device         string
 	ConfigRevision int64
 	// ResolvedEndpoint and ResolvedCredential are populated only for
-	// remote/agent_context. Local carries neither and obtains its lease in AI.
+	// remote. Local carries neither and obtains its lease in AI.
 	ResolvedEndpoint   string
 	ResolvedCredential string
 
@@ -81,7 +81,7 @@ const (
 )
 
 func (c *EvaluationContext) isRemote() bool {
-	return c.Source == "remote" || c.Source == "agent_context"
+	return c.Source == "remote"
 }
 
 // Validate enforces the F2 boundary invariants. It is intentionally a superset
@@ -103,7 +103,7 @@ func (c *EvaluationContext) Validate() error {
 		return fmt.Errorf("evaluation context has unsupported source %q", c.Source)
 	}
 	switch c.ProtocolMode {
-	case "semantic", "systemone":
+	case "semantic", "systemone", selfAssessmentMode:
 	default:
 		return fmt.Errorf("evaluation context has unsupported protocol mode %q", c.ProtocolMode)
 	}
@@ -127,12 +127,10 @@ func (c *EvaluationContext) Validate() error {
 			return fmt.Errorf("evaluation context has a goal anchor over %d bytes", evalContextMaxGoalAnchorBytes)
 		}
 	}
-	// One resolved model credential only for remote/agent_context; local must
-	// carry neither endpoint nor credential because it leases inside AI.
-	// remote explicitly configures an endpoint, so it must be present and valid.
-	// agent_context reuses the agent's existing model adapter: its endpoint is
-	// resolved at MCP start and may legitimately be absent (a no-op, not an
-	// illegal context), so only a present endpoint is validated, not its absence.
+	// Only explicit remote evaluation may carry resolved credentials.
+	if (c.Source == "agent_context") != (c.ProtocolMode == selfAssessmentMode) {
+		return fmt.Errorf("evaluation source and protocol disagree")
+	}
 	switch c.Source {
 	case "remote":
 		if strings.TrimSpace(c.ResolvedEndpoint) == "" {
@@ -141,15 +139,9 @@ func (c *EvaluationContext) Validate() error {
 		if _, err := url.Parse(c.ResolvedEndpoint); err != nil {
 			return fmt.Errorf("evaluation context has an invalid remote endpoint: %w", err)
 		}
-	case "agent_context":
-		if c.ResolvedEndpoint != "" {
-			if _, err := url.Parse(c.ResolvedEndpoint); err != nil {
-				return fmt.Errorf("evaluation context has an invalid endpoint: %w", err)
-			}
-		}
 	default:
 		if c.ResolvedEndpoint != "" || c.ResolvedCredential != "" {
-			return fmt.Errorf("local evaluation context must not carry a resolved endpoint or credential")
+			return fmt.Errorf("non-remote evaluation context must not carry a resolved endpoint or credential")
 		}
 	}
 	return nil
@@ -190,6 +182,10 @@ func (d *Daemon) buildEvaluationContext(effective Task, provider string, cfg *pr
 		ec.Device = cfg.Device
 	}
 	ec.ProtocolMode = protocolModeFor(effective)
+	if ec.Source == "agent_context" {
+		ec.ProtocolMode = selfAssessmentMode
+		ec.UsageRequired = false
+	}
 	ec.ModelID = effective.Agent.Model
 	if cfg != nil && cfg.ModelID != "" {
 		ec.ModelID = cfg.ModelID

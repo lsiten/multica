@@ -79,6 +79,13 @@
     "frame_error": "Frame unavailable. Move the remote pointer and try again."
   },
   "desktop_control": {
+    "approval_pending": "Control request",
+    "other_controller": "Another member is controlling",
+    "approve_control": "Approve control",
+    "deny_control": "Deny",
+    "take_back_control": "Take back control",
+    "take_back_control_hint": "Ends the current controller's lease immediately and returns input to the agent.",
+    "changed": "Control changed or expired. Review the current request.",
     "open": "Open desktop",
     "back": "Back",
     "view": "View only",
@@ -201,7 +208,18 @@
     "decline": "Decline",
     "submitting": "Sending response...",
     "submit_failed": "Could not verify the response. Refresh this request, then retry.",
-    "refresh": "Refresh request"
+    "refresh": "Refresh request",
+    "reply_confirmed": "Confirmed: {{answer}}",
+    "reply_target": "Reply to request",
+    "reply_auto": "Match an answer",
+    "reply_preview": "You’re replying to “{{title}}” with “{{answer}}”.",
+    "reply_plain": "Ordinary message",
+    "reply_submit": "Submit answer",
+    "reply_choose_target": "Select the request this answer belongs to before submitting.",
+    "reply_stale": "This request changed or ended. Review its latest version.",
+    "reply_unsupported": "Text replies are not supported by this server. Use the original card; your draft is retained.",
+    "reply_no_match": "This message doesn't match the request, so it won't answer it. Fix the message or send it as an ordinary message.",
+    "reply_options": "Options"
   },
   "error_boundary": {
     "title": "Something went wrong",

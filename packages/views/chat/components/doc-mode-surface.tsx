@@ -1,5 +1,6 @@
 "use client";
 
+import { chatViewId, useChatTabId } from "./chat-view-scope";
 import { AlertTriangle, Check, X, GitCompare, Loader2, Pencil, MessageSquareQuote, MessageSquarePlus, Code2, Eye } from "@multica/ui/icons";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -97,11 +98,12 @@ function documentCounts(content: string): {
 export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string; sessionId: string; onAddToChat?: (input: DocumentReferenceInput) => void }) {
   const { t } = useT("chat");
   const queryClient = useQueryClient();
-  const doc = useDocModeStore(selectActiveDocument(sessionId));
-  const requestedLocation = useDocModeStore((state) => state.locationBySession[sessionId]);
+  const viewId = chatViewId(sessionId, useChatTabId());
+  const doc = useDocModeStore(selectActiveDocument(viewId));
+  const requestedLocation = useDocModeStore((state) => state.locationBySession[viewId]);
   const clearLocation = useDocModeStore((state) => state.clearLocation);
-  const working = useDocModeStore(selectWorking(sessionId));
-  const diffView = useDocModeStore(selectDiffView(sessionId));
+  const working = useDocModeStore(selectWorking(viewId));
+  const diffView = useDocModeStore(selectDiffView(viewId));
   const closeDoc = useDocModeStore((s) => s.closeDoc);
   const setDiffView = useDocModeStore((s) => s.setDiffView);
   const setDocumentDraft = useDocModeStore((s) => s.setDocumentDraft);
@@ -202,13 +204,13 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
     staleTime: 60_000,
     retry: false,
   });
-  const readingScope = JSON.stringify([wsId, sessionId, documentDraftId]);
+  const readingScope = JSON.stringify([wsId, viewId, documentDraftId]);
   const legacyReadingScope = doc?.fileId ? JSON.stringify([wsId, sessionId, legacyDocumentDraftKey(doc)]) : undefined;
   const readingContainer = useDocumentReadingPosition(readingScope, !editing && (isTextAttachment ? !!attachmentTextContent.data : !!current.data), legacyReadingScope);
   const openComments = () => {
     setCommentsOpen(true);
     setOutlineVisible(false);
-    setDiffView(sessionId, false);
+    setDiffView(viewId, false);
   };
   const addComment = (anchor: DocumentCommentAnchor) => {
     if (!doc) return;
@@ -457,8 +459,8 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
     setEditBase(editSnapshot);
     setEdited(editSnapshot.content);
     setEditing(true);
-    setDiffView(sessionId, false);
-  }, [current.data, setDiffView, sessionId]);
+    setDiffView(viewId, false);
+  }, [current.data, setDiffView, viewId]);
 
   const updateVersionDraft = useCallback((content: string) => {
     setEdited(content);
@@ -540,14 +542,14 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
     const saved = await autosave.saveNow(true);
     if (saved || !versionDirty) {
       setEditing(false);
-      setDiffView(sessionId, false);
+      setDiffView(viewId, false);
     }
-  }, [autosave, editing, sessionId, setDiffView, versionDirty]);
+  }, [autosave, editing, viewId, setDiffView, versionDirty]);
   const leaveEditor = useCallback(() => {
     if (versionDirty) void autosave.saveNow(true);
     setEditing(false);
-    setDiffView(sessionId, false);
-  }, [autosave, sessionId, setDiffView, versionDirty]);
+    setDiffView(viewId, false);
+  }, [autosave, viewId, setDiffView, versionDirty]);
 
   useEffect(() => {
     if (!editing) return;
@@ -555,7 +557,7 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
       if (event.shiftKey && event.key.toLowerCase() === "h") {
         event.preventDefault();
-        setDiffView(sessionId, !diffView);
+        setDiffView(viewId, !diffView);
       } else if (event.shiftKey && event.key.toLowerCase() === "s") {
         event.preventDefault();
         createCheckpoint();
@@ -571,7 +573,7 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
     diffView,
     editing,
     finishEditing,
-    sessionId,
+    viewId,
     setDiffView,
   ]);
   const closeDocument = () => {
@@ -581,7 +583,7 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
     setWorkspaceEditing(false);
     setWorkspaceEdited("");
     setWorkspaceEditBase("");
-    closeDoc(sessionId);
+    closeDoc(viewId);
   };
   const latestContent = current.data?.content ?? null;
   const latestRevision = current.data?.owner_revision;
@@ -802,6 +804,14 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
     // The content query only fetches the first page; a truncated file reports
     // has_more, so surface the full size instead of silently cutting the text.
     const fileContent = workspacePreview?.content;
+    const fileReference = {
+      resource: {
+        ...doc, workDir: workspacePath, runtimeId: workspaceRuntimeId,
+        fileId: workspacePreview?.file_id ?? doc.fileId,
+        directoryId: workspacePreview?.directory_id ?? doc.directoryId,
+      },
+      contentRevision: workspacePreview?.content_revision,
+    };
     const downloadRevision = workspacePreview?.file_id && workspacePreview.file_id === doc.fileId &&
       !("file_identity_ambiguous" in workspacePreview && workspacePreview.file_identity_ambiguous)
       ? workspacePreview.content_revision : undefined;
@@ -856,7 +866,7 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
             </Button>
           )}
           {onAddToChat && workspaceReadableContent !== null && (
-            <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => onAddToChat({ resource: doc, content: workspaceEditing ? workspaceEdited : workspaceReadableContent, state: workspaceDirty ? "draft" : "saved", extent: "document" })}>
+            <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => onAddToChat({ ...fileReference, content: workspaceEditing ? workspaceEdited : workspaceReadableContent, state: workspaceDirty ? "draft" : "saved", extent: "document" })}>
               <MessageSquareQuote className="h-4 w-4" />
               {t(($) => $.doc_mode.add_to_chat)}
             </Button>
@@ -898,7 +908,7 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
           location={searchLocation}
           onClearLocation={() => {
             if (!workspaceContent.isFetching && !workspaceContent.isError) rememberWorkspacePreview(workspaceRequest?.file_id, undefined);
-            clearLocation(sessionId);
+            clearLocation(viewId);
           }}
           readingScope={readingScope}
           legacyReadingScope={legacyReadingScope}
@@ -914,7 +924,7 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
           onLoadFull={workspacePreview?.content_revision ? () => void loadFullWorkspaceContent() : undefined}
           label={doc.relativePath ?? doc.label ?? "File"}
           path={doc.relativePath ?? doc.label ?? "File"}
-          onAddToChat={onAddToChat ? (selection) => onAddToChat({ resource: doc, content: selection, state: "saved", extent: "selection" }) : undefined}
+          onAddToChat={onAddToChat ? (selection) => onAddToChat({ ...fileReference, content: selection, state: "saved", extent: "selection" }) : undefined}
           onAddComment={user ? addComment : undefined}
         />
       )}
@@ -968,12 +978,12 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
             </Button>
           )}
           {user && <Button variant={commentsOpen ? "secondary" : "ghost"} size="sm" onClick={() => commentsOpen ? setCommentsOpen(false) : openComments()}><MessageSquarePlus className="size-4" />{t(($) => $.document_comments.title)}</Button>}
-          {doc.kind === "issue" && <Button variant={outlineVisible ? "secondary" : "ghost"} size="sm" aria-expanded={outlineVisible} onClick={() => { setCommentsOpen(false); setDiffView(sessionId, false); setOutlineVisible((visible) => !visible); }}>{t(($) => $.doc_mode.outline)}</Button>}
+          {doc.kind === "issue" && <Button variant={outlineVisible ? "secondary" : "ghost"} size="sm" aria-expanded={outlineVisible} onClick={() => { setCommentsOpen(false); setDiffView(viewId, false); setOutlineVisible((visible) => !visible); }}>{t(($) => $.doc_mode.outline)}</Button>}
           <Button
             variant={diffView ? "secondary" : "ghost"}
             size="sm"
             className="gap-1.5"
-            onClick={() => { setCommentsOpen(false); setOutlineVisible(false); setDiffView(sessionId, !diffView); }}
+            onClick={() => { setCommentsOpen(false); setOutlineVisible(false); setDiffView(viewId, !diffView); }}
           >
             <GitCompare className="h-4 w-4" />
             {t(($) => $.doc_mode.history)}
@@ -1041,7 +1051,7 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
           <aside data-chat-inspector className="absolute inset-0 z-10 flex w-full shrink-0 flex-col overflow-hidden border-l bg-card @3xl/document:static @3xl/document:w-80">
             <div className="flex items-center justify-between border-b px-3 py-2">
               <h3 className="text-caption font-semibold">{t(($) => $.doc_mode.history)}</h3>
-              <Button size="icon-xs" variant="ghost" aria-label={t(($) => $.doc_mode.close_history)} onClick={() => setDiffView(sessionId, false)}>
+              <Button size="icon-xs" variant="ghost" aria-label={t(($) => $.doc_mode.close_history)} onClick={() => setDiffView(viewId, false)}>
                 <X aria-hidden="true" />
               </Button>
             </div>

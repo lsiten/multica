@@ -4,7 +4,7 @@ import {
   collaborationDateBoundary,
   collaborationStatusFromParam,
   collaborationViewFromParam,
-} from "./collaboration-filter-state";
+} from "@multica/core/collaboration/filters";
 
 describe("collaboration URL filters", () => {
   it.each([

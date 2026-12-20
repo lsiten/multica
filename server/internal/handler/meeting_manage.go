@@ -22,13 +22,20 @@ func (h *Handler) UpdateMeeting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req UpdateMeetingRequest
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid meeting update")
 		return
 	}
 
+	if req.ExpectedUpdatedAt != "" {
+		observed, err := time.Parse(time.RFC3339Nano, req.ExpectedUpdatedAt)
+		if err != nil || !observed.Equal(meeting.UpdatedAt.Time) {
+			writeError(w, http.StatusConflict, "meeting changed, refresh before retrying")
+			return
+		}
+	}
 	title := meeting.Title
 	if req.Title != nil {
 		title = strings.TrimSpace(*req.Title)
@@ -67,15 +74,8 @@ func (h *Handler) UpdateMeeting(w http.ResponseWriter, r *http.Request) {
 		if !valid {
 			return
 		}
-		if parsed.Valid {
-			if _, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: parsed, WorkspaceID: meeting.WorkspaceID}); err != nil {
-				if errors.Is(err, pgx.ErrNoRows) {
-					writeError(w, http.StatusNotFound, "project not found")
-				} else {
-					writeError(w, http.StatusInternalServerError, "failed to validate project")
-				}
-				return
-			}
+		if !h.validateMeetingProject(w, r, meeting.WorkspaceID, parsed) {
+			return
 		}
 		projectID = parsed
 	}
@@ -89,10 +89,10 @@ func (h *Handler) UpdateMeeting(w http.ResponseWriter, r *http.Request) {
 	}
 	updated, err := h.Queries.UpdateMeetingSessionMetadata(r.Context(), db.UpdateMeetingSessionMetadataParams{
 		ID: meeting.ID, WorkspaceID: meeting.WorkspaceID, Title: title, Topic: topic, ProjectID: projectID,
-		Summary: summary, Transcript: transcript, Decisions: decisions, ActionItems: actionItems,
+		Summary: summary, Transcript: transcript, Decisions: decisions, ActionItems: actionItems, UpdatedAt: meeting.UpdatedAt,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to update meeting")
+		meetingWriteFailed(w, err, "failed to update meeting")
 		return
 	}
 	writeJSON(w, http.StatusOK, meetingResponse(updated, nil, false))
@@ -118,9 +118,9 @@ func (h *Handler) ArchiveMeeting(w http.ResponseWriter, r *http.Request) {
 	if req.Archived {
 		archivedAt = pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}
 	}
-	updated, err := h.Queries.SetMeetingSessionArchived(r.Context(), db.SetMeetingSessionArchivedParams{ID: meeting.ID, WorkspaceID: meeting.WorkspaceID, ArchivedAt: archivedAt})
+	updated, err := h.Queries.SetMeetingSessionArchived(r.Context(), db.SetMeetingSessionArchivedParams{ID: meeting.ID, WorkspaceID: meeting.WorkspaceID, ArchivedAt: archivedAt, UpdatedAt: meeting.UpdatedAt})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to archive meeting")
+		meetingWriteFailed(w, err, "failed to archive meeting")
 		return
 	}
 	writeJSON(w, http.StatusOK, meetingResponse(updated, nil, false))
@@ -131,6 +131,10 @@ func (h *Handler) DeleteMeeting(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !meetingEditable(meeting.Status) {
+		writeError(w, http.StatusConflict, "finish or cancel the recording before deleting it")
+		return
+	}
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete meeting")
@@ -138,6 +142,17 @@ func (h *Handler) DeleteMeeting(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	queries := h.Queries.WithTx(tx)
+	current, err := queries.LockMeetingSession(r.Context(), db.LockMeetingSessionParams{
+		ID: meeting.ID, WorkspaceID: meeting.WorkspaceID,
+	})
+	if err != nil {
+		meetingWriteFailed(w, err, "failed to lock meeting")
+		return
+	}
+	if !current.UpdatedAt.Time.Equal(meeting.UpdatedAt.Time) || !meetingEditable(current.Status) {
+		writeError(w, http.StatusConflict, "meeting changed, refresh before deleting")
+		return
+	}
 	if err := queries.DeleteMeetingDistributionsByMeeting(r.Context(), db.DeleteMeetingDistributionsByMeetingParams{MeetingID: meeting.ID, WorkspaceID: meeting.WorkspaceID}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete meeting")
 		return
@@ -181,4 +196,23 @@ func meetingListJSON(w http.ResponseWriter, current []byte, requested *[]string,
 		return nil, false
 	}
 	return encoded, true
+}
+
+func (h *Handler) validateMeetingProject(w http.ResponseWriter, r *http.Request, workspaceID, projectID pgtype.UUID) bool {
+	if !h.requireProjectVisible(w, r, uuidToString(workspaceID), projectID, http.StatusNotFound, "project not found") {
+		return false
+	}
+	if !projectID.Valid {
+		return true
+	}
+	_, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: projectID, WorkspaceID: workspaceID})
+	if err == nil {
+		return true
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "project not found")
+	} else {
+		writeError(w, http.StatusInternalServerError, "failed to validate project")
+	}
+	return false
 }

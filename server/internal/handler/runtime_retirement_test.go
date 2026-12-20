@@ -157,25 +157,40 @@ func TestProfileRuntimeRetirementPreservesUnfinishedSystemAgentWork(t *testing.T
 	}
 }
 
+// Scope the fault to the drain query. A shadow temporary table can be
+// bypassed by a statement already prepared on a pooled connection.
+type retirementDrainFaultTx struct {
+	pgx.Tx
+	injected bool
+}
+
+func (tx *retirementDrainFaultTx) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
+	if strings.Contains(query, "-- name: CountUndrainedTasksByRuntimeOrAgent :one") {
+		tx.injected = true
+		return tx.Tx.QueryRow(ctx, "SELECT 1 / 0")
+	}
+	return tx.Tx.QueryRow(ctx, query, args...)
+}
+
 func TestProfileRuntimeRetirementDrainQueryFailureRollsBack(t *testing.T) {
 	target, _ := createProfileBackedRuntime(t, t.Context(), "Drain query unavailable")
 	dbfx.Exec(t, `UPDATE agent_runtime SET status='offline' WHERE id=$1`, target)
 	archived := dbfx.Agent(t, "Archived agent", target, testutil.Cols{"archived_at": testutil.Raw("now()")})
 	h := *testHandler
+	fault := &retirementDrainFaultTx{}
 	h.TxStarter = privacyBeginHook(func(ctx context.Context) (pgx.Tx, error) {
 		tx, err := testPool.Begin(ctx)
 		if err != nil {
 			return nil, err
 		}
-		// Omit completed_at so the drain check fails in this transaction alone.
-		if _, err := tx.Exec(ctx, `CREATE TEMP TABLE agent_task_queue(id uuid, runtime_id uuid, agent_id uuid) ON COMMIT DROP`); err != nil {
-			tx.Rollback(ctx)
-			return nil, err
-		}
-		return tx, nil
+		fault.Tx = tx
+		return fault, nil
 	})
 	req := withURLParam(newRequest("DELETE", "/", nil), "runtimeId", target)
 	testutil.Call(t, h.DeleteAgentRuntime, req).Want(http.StatusInternalServerError)
+	if !fault.injected {
+		t.Fatal("retirement failed before the drain query")
+	}
 	var bound string
 	dbfx.QueryRow(t, `SELECT runtime_id FROM agent WHERE id=$1`, archived).Scan(&bound)
 	if bound != target {

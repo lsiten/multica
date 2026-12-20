@@ -1,7 +1,8 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import { api } from "../api";
 
-export type ProjectCollaborationFilters = { sort?: "newest" | "oldest"; node_agent_id?: string; task_query?: string; from?: string; to?: string; offset?: number; status?: string; activity?: "active" | "all" | "ended"; issue_id?: string; squad_id?: string; agent_id?: string; relation_type?: string };
+import type { ProjectCollaborationFilters } from "./filters";
+export type { ProjectCollaborationFilters } from "./filters";
 
 export const collaborationGraphKeys = {
   project: (wsId: string, projectId: string, filters: ProjectCollaborationFilters = {}) => ["collaboration-graph", "project", wsId, projectId, filters] as const,

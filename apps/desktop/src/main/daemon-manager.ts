@@ -1,3 +1,4 @@
+import { registerWorktreeResources } from "./worktree-resource-ipc";
 import { saveRuntimeNetworkPreferences } from "./network-preferences";
 import { app, ipcMain, BrowserWindow, shell, dialog, net, type MessageBoxOptions } from "electron";
 import { execFile } from "child_process";
@@ -1864,6 +1865,8 @@ export function resumeDaemonAfterAbortedUpdateInstall(): void {
 }
 
 export interface SetupDaemonManagerOptions {
+  onQuitCancelled?: () => void;
+  trustedWorktreeWindow?: (event: Electron.IpcMainInvokeEvent) => boolean;
   onStatusChange?: (status: DaemonStatus) => void;
   onPrefsChange?: (prefs: DaemonPrefs) => void;
 }
@@ -1926,6 +1929,7 @@ export function setupDaemonManager(
   ipcMain.handle("daemon:start", requestStart);
   ipcMain.handle("daemon:stop", requestStop);
   ipcMain.handle("daemon:restart", requestRestart);
+  registerWorktreeResources(fetchWorktreeManager, options.trustedWorktreeWindow ?? (() => false));
   ipcMain.handle("daemon:list-worktrees", async (): Promise<ManagedWorktree[]> =>
     parseManagedWorktrees(await fetchWorktreeManager("/worktrees")),
   );
@@ -2208,6 +2212,7 @@ export function setupDaemonManager(
       stopPolling();
     },
     resume: (restoreDesired) => {
+      options.onQuitCancelled?.();
       restoreQuitWindows();
       if (!restoreDesired) autoStartSuppressedAfterQuit = true;
       quitting = false;

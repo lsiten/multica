@@ -140,7 +140,7 @@ func TestTaskTokenCannotAccessRuntimesInOtherWorkspace(t *testing.T) {
 			}
 			rec := call(tokenA, wsHeader, rt.method, path, body)
 			want := http.StatusNotFound
-			if rt.pattern == "/api/runtimes/{runtimeId}/environments/execute" || rt.pattern == "/api/runtimes/{runtimeId}/voice/transcribe" {
+			if rt.pattern == "/api/runtimes/{runtimeId}/environments/execute" || rt.pattern == "/api/runtimes/{runtimeId}/voice/transcribe" || rt.pattern == "/api/runtimes/{runtimeId}/voice/status" {
 				want = http.StatusForbidden
 			}
 			if rec.Code != want {
@@ -156,6 +156,12 @@ func TestTaskTokenCannotAccessRuntimesInOtherWorkspace(t *testing.T) {
 	}
 	if customName != "Original B" || visibility != "private" {
 		t.Fatalf("runtimeB mutated: custom_name=%q visibility=%q", customName, visibility)
+	}
+
+	// A voice probe, like transcription itself, is reserved for human actors
+	// even if the task token belongs to the target workspace.
+	if rec := call(tokenA, wsA, http.MethodGet, "/api/runtimes/"+runtimeA+"/voice/status", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("task token voice status = %d, want 403", rec.Code)
 	}
 
 	// Same-workspace task token controls still succeed.

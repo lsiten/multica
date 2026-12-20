@@ -16,6 +16,7 @@ import type { LocalReviewRequest } from "@multica/core/types/local-review";
 import { canCleanWorktree, canDiscardWorktree } from "@multica/core/types/managed-worktree";
 import { compareWorktreeLifecycle, type WorktreeAction } from "@multica/core/types/worktree-lifecycle";
 import { invalidateWorktreeInventory } from "@multica/views/platform";
+import { WorktreeArchiveManager } from "./worktree-archive-manager";
 import { WorktreeCacheManager } from "./worktree-cache-manager";
 import { WorktreeInventoryFilters } from "@multica/views/settings/worktree-inventory-filters";
 import { emptyWorktreeFilters, filterWorktreeInventory } from "@multica/core/types/worktree-filters";
@@ -37,6 +38,7 @@ export function WorktreeManager({ status }: { status: DaemonStatus }) {
   });
   const [grouped, setGrouped] = useState(true);
   const [filters, setFilters] = useState(emptyWorktreeFilters);
+  const [archivePending, setArchivePending] = useState(false);
   const [cachePending, setCachePending] = useState(false);
   const [pending, setPending] = useState<readonly ManagedWorktree[] | null>(null);
   const [discardChanges, setDiscardChanges] = useState(false);
@@ -115,7 +117,7 @@ export function WorktreeManager({ status }: { status: DaemonStatus }) {
   // Background inventory refreshes must not disable actions. The daemon
   // rechecks lifecycle safety when cleanup starts, so only a failed inventory,
   // a mutation, or cache work is a real action barrier.
-  const blocked = !enabled || inventory.isError || cleanup.isPending || cachePending;
+  const blocked = !enabled || inventory.isError || cleanup.isPending || cachePending || archivePending;
   return (
     <SettingsSection title={t(($) => $.desktop.worktrees.title)} description={t(($) => $.desktop.worktrees.description)}>
       <WorktreeInventorySummary rows={rows} />
@@ -131,8 +133,17 @@ export function WorktreeManager({ status }: { status: DaemonStatus }) {
         <SettingsRow label={t(($) => $.desktop.worktrees.group_by_agent)}>
           <Switch checked={grouped} onCheckedChange={setGrouped} aria-label={t(($) => $.desktop.worktrees.group_by_agent)} />
         </SettingsRow>
-        <WorktreeInventoryFilters rows={inventory.data ?? []} filters={filters} onChange={setFilters} disabled={cleanup.isPending || cachePending} />
+        <WorktreeInventoryFilters rows={inventory.data ?? []} filters={filters} onChange={setFilters} disabled={cleanup.isPending || cachePending || archivePending} />
         <WorktreeCacheManager key={`cache:${userId}:${status.profile}:${status.daemonId}:${JSON.stringify(filters)}`} rows={rows} disabled={blocked} workspaceId={filters.workspace || undefined} onPendingChange={setCachePending} />
+        <WorktreeArchiveManager
+          key={JSON.stringify([userId, status.profile, status.daemonId, filters])}
+          queryKey={["desktop-archives", userId, status.profile, status.daemonId, filters.workspace]}
+          rows={rows}
+          enabled={enabled}
+          disabled={blocked}
+          filters={filters}
+          onPendingChange={setArchivePending}
+        />
         {!enabled && <p className="px-4 py-3 text-body text-muted-foreground">{t(($) => $.desktop.worktrees.offline)}</p>}
         {inventory.isError && <p role="alert" className="px-4 py-3 text-body text-destructive">{t(($) => $.desktop.worktrees.load_failed)} {inventory.error.message}</p>}
         {Object.keys(retained).length > 0 && <div role="status" className="space-y-2 px-4 py-3"><p className="text-body">{t(($) => $.desktop.worktrees.retained, { count: Object.keys(retained).length })}</p>{Object.entries(retained).map(([path, reason]) => <div key={path}><p className="break-all font-mono text-caption">{path}</p><WorktreeReason reason={reason} /></div>)}</div>}

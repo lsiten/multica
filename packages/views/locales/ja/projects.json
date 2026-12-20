@@ -47,7 +47,8 @@
     "request_details": "調整の詳細を見る",
     "save_failed": "保存失敗または設定変更がありました。下書きは保持されています。",
     "save": "保存",
-    "cancel": "キャンセル"
+    "cancel": "キャンセル",
+    "invalid": "値の範囲を確認し、準備完了のステータスを選択してください。バッチサイズは同時実行の上限以下にしてください。"
   },
   "page": {
     "title": "プロジェクト",
@@ -171,6 +172,8 @@
     "scope_effective": "有効範囲：エージェント {{count}} 件",
     "scope_effective_saved": "最後に保存した有効範囲を表示しています。",
     "scope_save_preserved": "保存に失敗しました。下書きは保持されています。",
+    "scope_conflict": "別の端末で実行範囲が変更されました。下書きは保持されています。キャンセルして最新の範囲を確認してください。",
+    "start_chat": "このプロジェクトでチャット",
     "scope_retry": "再試行",
     "subscribe_action": "すべてのタスクを購読",
     "unsubscribe_action": "プロジェクトの購読を解除",

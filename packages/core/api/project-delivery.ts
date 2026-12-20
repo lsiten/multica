@@ -94,3 +94,26 @@ export interface MoveDelivery {
   readonly to_revision: number;
   readonly reason: string;
 }
+
+export function confirmsDeliverySave(revision: DeliveryRevision, input: SaveDelivery): boolean {
+  return (!input.id || input.id === revision.id) && revision.revision === input.expected_revision + 1 &&
+    revision.state === input.state && revision.title === input.title.trim() && revision.due_date === input.due_date &&
+    revision.scope.length === input.scope.length && input.scope.every((item) =>
+      revision.scope.some((entry) => entry.issue_id === item.issue_id && entry.required === item.required));
+}
+
+export function confirmsDeliveryMove(revisions: DeliveryRevision[], input: MoveDelivery): boolean {
+  const source = revisions.find((entry) => entry.id === input.from_id);
+  const destination = revisions.find((entry) => entry.id === input.to_id);
+  return revisions.length === 2 && !!source && !!destination && source.id !== destination.id &&
+    source.revision === input.from_revision + 1 && destination.revision === input.to_revision + 1 &&
+    !source.scope.some((entry) => entry.issue_id === input.issue_id) &&
+    destination.scope.some((entry) => entry.issue_id === input.issue_id);
+}
+
+export function deliveryReadiness(batch: DeliveryRevision, requirements: ProjectDelivery["requirements"]) {
+  const required = batch.scope.filter((item) => item.required);
+  const accepted = new Set(requirements.filter((item) => item.phase === "accepted").map((item) => item.id));
+  return { total: required.length, accepted: batch.state === "closed"
+    ? required.length : required.filter((item) => accepted.has(item.issue_id)).length };
+}

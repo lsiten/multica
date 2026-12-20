@@ -17,6 +17,7 @@ import {
   VOICE_MODELS_LIST_CHANNEL,
   VOICE_PREPARE_CHANNEL,
   VOICE_SAMPLE_RATE,
+  VOICE_RUNTIME_MODEL_CHANNEL,
   VOICE_TRANSCRIBE_CHANNEL,
   type VoiceHistoryAudio,
   type VoiceHistoryEntry,
@@ -24,7 +25,12 @@ import {
   type VoiceModelsSnapshot,
   type VoiceTranscribeResult,
 } from "../../shared/voice";
-import { findVoiceModel } from "./catalog";
+import { VOICE_REVISION } from "../voice-assets";
+import { startVoiceBridge } from "../voice-bridge";
+import { decodeVoiceAudio } from "../voice-decoder";
+import { VoiceTranscriptionError } from "../voice-error";
+import { findVoiceModel, VOICE_MODELS, WHISPER_MODEL_ID } from "./catalog";
+import { BridgeModel, speechLanguage } from "./bridge-model";
 import { VoiceEngine } from "./engine";
 import { MAX_HISTORY_AUDIO_BYTES, VoiceHistoryStore } from "./history-store";
 import { ModelStore } from "./model-store";
@@ -44,7 +50,7 @@ function broadcast(channel: string, payload?: unknown) {
 }
 
 /** Matches VOICE_LANGUAGES in @multica/core/voice. */
-const LANGUAGES = new Set(["auto", "zh", "en", "ja", "ko", "yue"]);
+const LANGUAGES = new Set(["auto", "zh", "en", "ja", "ko", "yue", "pt", "es", "fr", "ru"]);
 
 /**
  * `asarUnpack: resources/**` puts the engine's native files next to the
@@ -54,18 +60,29 @@ function engineDir(): string {
   return join(app.getAppPath(), "resources", "voice-engine").replace("app.asar", "app.asar.unpacked");
 }
 
-export function setupVoiceInput(): void {
+export async function setupVoiceInput(): Promise<void> {
   const engine = new VoiceEngine({
     engineDir: engineDir(),
     fork: (args) => utilityProcess.fork(workerPath, args, { serviceName: "Multica Voice" }),
   });
-  const snapshot = (): VoiceModelsSnapshot => ({ engineAvailable: engine.available(), models: store.list() });
+  const userData = app.getPath("userData");
+  const catalog = VOICE_MODELS.filter((model) => model.recognizer === "whisper" || engine.available());
+  const snapshot = (): VoiceModelsSnapshot => ({
+    engineAvailable: catalog.length > 0,
+    models: store.list(),
+    runtimeModelId: shared.id,
+  });
   const store: ModelStore = new ModelStore({
-    root: join(app.getPath("userData"), "voice-models"),
+    root: join(userData, "voice-models"),
+    catalog,
+    legacyFolders: { [WHISPER_MODEL_ID]: join(userData, "voice", VOICE_REVISION) },
     fetch: (url, init) => net.fetch(url, init),
     onChange: () => broadcast(VOICE_MODELS_CHANGED_CHANNEL, snapshot()),
   });
-  const ready = store.init();
+  const shared = new BridgeModel(userData, store);
+  const ready = store.init().then(() => shared.init());
+  let verified: string | null = null;
+  let sharing: AbortController | undefined;
   const history = new VoiceHistoryStore({
     root: join(app.getPath("userData"), "voice-history"),
     onChange: () => broadcast(VOICE_HISTORY_CHANGED_CHANNEL),
@@ -76,8 +93,10 @@ export function setupVoiceInput(): void {
     if (!request || typeof request !== "object") return null;
     const { modelId, language, hotwords } = request as { modelId?: unknown; language?: unknown; hotwords?: unknown };
     const model = typeof modelId === "string" ? findVoiceModel(modelId) : undefined;
-    if (!model) return null;
-    const hint = model.languageHint && typeof language === "string" && LANGUAGES.has(language) ? language : "auto";
+    if (!model || !catalog.includes(model)) return null;
+    if (language !== undefined && (typeof language !== "string" || !LANGUAGES.has(language))) return null;
+    if (typeof language === "string" && language !== "auto" && !model.languages.includes(language)) return null;
+    const hint = model.languageHint && typeof language === "string" ? language : "auto";
     const words = model.hotwords ? hotwordList(hotwords) : "";
     return {
       key: `${model.id}@${model.revision}:${hint}:${words}`,
@@ -89,6 +108,19 @@ export function setupVoiceInput(): void {
   };
   const modelIdOf = (request: unknown) => (request as { modelId: string }).modelId;
 
+  const changeSharing = async (value: unknown) => {
+    await shared.select(value);
+    verified = null;
+    sharing?.abort();
+    broadcast(VOICE_MODELS_CHANGED_CHANNEL, snapshot());
+  };
+  ipcMain.handle(VOICE_RUNTIME_MODEL_CHANNEL, async (event, value: unknown) => {
+    if (!BrowserWindow.fromWebContents(event.sender) || event.senderFrame !== event.sender.mainFrame) {
+      throw new Error("Untrusted voice settings sender");
+    }
+    await ready;
+    await changeSharing(value);
+  });
   ipcMain.handle(VOICE_MODELS_LIST_CHANNEL, async () => {
     await ready;
     return snapshot();
@@ -103,23 +135,23 @@ export function setupVoiceInput(): void {
   ipcMain.handle(VOICE_MODEL_DELETE_CHANNEL, async (_event, id: unknown) => {
     if (typeof id !== "string" || !findVoiceModel(id)) return;
     await ready;
+    if (shared.id === id) await changeSharing(null);
     engine.stop();
     await store.remove(id);
   });
   ipcMain.on(VOICE_PREPARE_CHANNEL, (_event, request: unknown) => {
     void ready.then(() => {
       const spec = loadSpec(request);
-      if (spec && engine.available() && store.isReady(modelIdOf(request))) engine.prepare(spec);
+      if (spec && store.isReady(modelIdOf(request))) engine.prepare(spec);
     });
   });
   ipcMain.handle(VOICE_TRANSCRIBE_CHANNEL, async (_event, request: unknown): Promise<VoiceTranscribeResult> => {
     await ready;
     const spec = loadSpec(request);
     const samples = (request as { samples?: unknown } | null)?.samples;
-    if (!spec || !(samples instanceof Float32Array) || samples.length === 0 || samples.length > MAX_VOICE_SAMPLES) {
+    if (!spec || !(samples instanceof Float32Array) || samples.length === 0 || samples.length > MAX_VOICE_SAMPLES || !samples.every(Number.isFinite)) {
       return { ok: false, reason: "failed", error: "invalid request" };
     }
-    if (!engine.available()) return { ok: false, reason: "engine-unavailable" };
     if (!store.isReady(modelIdOf(request))) return { ok: false, reason: "model-missing" };
     try {
       return { ok: true, text: await engine.transcribe(spec, samples, VOICE_SAMPLE_RATE) };
@@ -163,5 +195,44 @@ export function setupVoiceInput(): void {
     await history.clear();
   });
 
-  app.on("will-quit", () => engine.stop());
+  const descriptorPath = join(userData, "voice-bridge.json");
+  let stopBridge: (() => void) | undefined;
+  try {
+    stopBridge = await startVoiceBridge(descriptorPath, async (audio, signal) => {
+      await ready;
+      const modelId = shared.id;
+      const spec = loadSpec({ modelId, language: speechLanguage(audio.language) });
+      if (!modelId || !spec) throw new Error("No compatible runtime voice model");
+      sharing = new AbortController();
+      const lifetime = AbortSignal.any([signal, sharing.signal]);
+      try {
+        const samples = await decodeVoiceAudio(audio, lifetime);
+        lifetime.throwIfAborted();
+        const text = await engine.transcribe(spec, samples, VOICE_SAMPLE_RATE, lifetime);
+        lifetime.throwIfAborted();
+        verified = modelId;
+        return text;
+      } catch (error) {
+        if (error instanceof Error && (error.message === "no_speech" || error.message === "unreliable_transcript")) {
+          throw new VoiceTranscriptionError(error.message);
+        }
+        verified = null;
+        throw error;
+      } finally {
+        sharing = undefined;
+      }
+    }, () => {
+      const model = shared.id && findVoiceModel(shared.id);
+      return model
+        ? { phase: model.id === verified ? "ready" : "configured", languages: model.languages }
+        : { phase: "unconfigured" };
+    });
+    process.env.MULTICA_DESKTOP_VOICE_DESCRIPTOR = descriptorPath;
+  } catch (error) {
+    console.warn("Desktop voice bridge unavailable", error);
+  }
+  app.on("will-quit", () => {
+    stopBridge?.();
+    engine.stop();
+  });
 }

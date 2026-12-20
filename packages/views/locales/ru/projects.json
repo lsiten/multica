@@ -129,6 +129,8 @@
     "scope_effective": "Effective scope: {{count}} agents",
     "scope_effective_saved": "Shows the last saved effective scope.",
     "scope_save_preserved": "Save failed. Your draft is preserved.",
+    "scope_conflict": "Область выполнения изменена на другом устройстве. Черновик сохранён. Отмените правки, чтобы увидеть актуальные данные.",
+    "start_chat": "Начать чат в проекте",
     "scope_retry": "Retry",
     "meetings": "Встречи",
     "guest_readonly_note": "Гости могут просматривать этот проект, но не могут менять его свойства.",
@@ -395,7 +397,8 @@
     "request_details": "View coordination details",
     "save_failed": "Save failed or settings changed. Your draft is retained.",
     "save": "Save",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "invalid": "Проверьте ограничения и выберите статус готовности. Размер пакета не может превышать лимит одновременных задач."
   },
   "work_progress": {
     "attention": "Needs attention",

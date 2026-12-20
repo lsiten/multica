@@ -13,7 +13,11 @@
 
 ## 1. 概览
 
-### 当前边界：工作区 Git 与历史功能
+### 三端入口和权限
+
+Web、Desktop 和 iPhone 按同一工作区、项目与运行时授权协作。项目对话、转写、会议、需求、交付、应用、环境及管理设置的入口见[三端协作与验收](engineering/fork-client-parity.md)。下方文件数和提交数保留历史快照口径。
+
+### 工作区 Git 与历史功能
 
 当前 Git 面板读取所选运行时目录，提供 **未提交、分支差异、提交历史** 三个范围。同一目录跨多次运行显示同一份当前状态，不追踪单次运行贡献，也不把较早运行当作历史工作目录。运行时需在线，源目录和仓库需可访问；不可用时显示原因，不当作空差异。
 
@@ -48,9 +52,9 @@ Git 面板只读。本地 MR 入口以及提交评审、批准、要求修改、
 | 远程交互（历史设计） | 无 | 历史人工输入与代操作方案，不作为当前入口 | `mirror/input_arbiter.go`、`vscreen` |
 | 虚拟屏（历史设计） | 无 | 历史托管显示与窗口方案，不作为当前入口 | `server/internal/vscreen` |
 | 会话形态 | 对话流 | 文档化对话、内容版本化、选区工具栏与同一会话输入区 | `packages/views/chat` |
-| 语音输入 | 无 | runtime 承载的按住说话 + 流式听写；桌面端离线 whisper | `apps/desktop`、`views/chat` |
+| 语音输入和会议 | 以统计快照为准 | 按授权运行时排序，录音前固定转写目标，Desktop 支持本机模型 | `core/voice`、`views/voice`、`apps/mobile/components/voice`、`apps/desktop` |
 | Git 查看 | 走上游评审流程 | 当前目录的未提交变更、分支差异、提交历史；旧本地 MR 已退役 | `views` Git 组件；`LOCAL_MR_*.md` 仅供历史参考 |
-| 决策模型 | 单一执行路径 | Jev 三来源（local / agent_context / remote），按 daemon 安装 | `server/internal/jevmodels`、`llm2jev` |
+| 决策模型 | 单一执行路径 | 当前智能体自评、显式本机或远程推理，日志区分评估方式 | `server/internal/daemon/jev_self_assessment.go`、`server/internal/jevmodels` |
 | 桌面分发 | 上游 Release 产物 | fork 自有版本线（1.0.x）+ 自有更新源 | `fork-desktop.yml` |
 | 部署镜像 | 官方镜像 | 自建 GHCR 镜像 + Helm | `fork-images.yml`、`deploy/helm` |
 | CI 发布链路 | 单一 `release.yml` | 双通道，上游 `release.yml` 在 fork 中整体跳过 | `.github/workflows/*` |
@@ -82,13 +86,12 @@ Git 面板只读。本地 MR 入口以及提交评审、批准、要求修改、
 - 能力：原生显示宿主与有界媒体 IPC；runtime lease 与原生所有权；受租约约束的应用控制与有界快照；跨任务复用托管窗口；本地用户选择既有应用窗口并由运行时认领；PID 输入策略绑定到已校验的原生身份。
 - 桌面端配套：`apps/desktop/scripts/` 下有 20+ 个 `vscreen-*.mjs` 脚本，覆盖原生冒烟、远程 headless、性能度量、协议与传输验证。
 
-### 3.3 Chat 文档化协作（`packages/views/chat`，31 个新增文件）
+### 3.3 项目对话、语音和会议
 
-- 文档模式已挂载到 `ChatPage`，任务预览、附件与运行目录文件可从文件面板打开。文档替换消息正文区，原会话输入、提示与排队任务继续挂载。
-- 选区工具栏与整篇引用接入同一会话输入。编辑开始时冻结正文、任务 `owner_revision` 或文件 `edit_base`，查询刷新保留草稿，版本差异显示历史内容的增删。
-- 语音包含 runtime 转写与桌面离线适配。本轮修复重新订阅后的状态刷新、监听恢复和取消清理，真实麦克风及模型准备仍按安装环境验收。
-- **输入体验**：Codex 风格输入历史导航；项目文件、issue、附件多 Tab；群组协作上下文与来源控制。`ChatPage` 恢复单 agent 直聊和多 agent 群聊入口，多选后保留 lead agent 并立即写入列表缓存。
-- 文件面板在桌面宽布局默认展开、紧凑布局默认收起，可手动切换。Tab 按需加载，目录分页并按需展开。提交事件与运行完成定向刷新正文及版本。
+- 选择器读取智能体的完整执行范围。项目或小队权限变化后重新检查，发送和领取任务时仍由服务端校验。
+- 执行项目、浏览项目和引用各有自己的身份。跨项目工作从目标项目新建会话。文件面板可按需打开任务、附件和文件，文档编辑保留保存基准。Desktop 的页签分别保存浏览和引用状态。
+- Web 和手机默认跟随智能体的运行时，Desktop 默认使用本机。设置中的优先级只允许在录音前切换候选。转写失败时不把音频转发给其他机器。
+- 会议保留来源项目，按序保存片段，支持纪要编辑、导出、归档及发送给智能体。发送前检查目标小队与项目权限。
 
 ### 3.4 Daemon 与运行时隔离（`server/internal/daemon`，585 个 Go 文件 / 320 个测试文件）
 
@@ -100,20 +103,16 @@ Git 面板只读。本地 MR 入口以及提交评审、批准、要求修改、
 
 配套：`runtimeproc`（33 文件，进程提交与准入错误分类）、`daemonws`（22 文件，daemon WebSocket hub 与断连观测）。
 
-### 3.5 本地评审 / 本地 MR
+### 3.5 本地评审与本地 MR 的历史边界
 
-> 已退役的历史方案。以下能力和验收说明不再是可用入口；当前只读工作区 Git 见 §1。
-
-- 文档：`LOCAL_MR_ACCEPTANCE.md`（验收口径）、`LOCAL_MR_IMPLEMENTATION.md`（实现状态）。
-- 能力：runtime 持有的暂存区、暂存 diff 预览、选择性文件合并事务、待合并选择与批量文件控制，以及本地评审闭环。
-- 安全要点：MR mutation 的 ID 生成走 core 的 `createSafeId`（`randomUUID` 不可用时回退 `getRandomValues`，无安全随机源则拒绝下发），而不是直接调用 `crypto.randomUUID`。
+旧入口和专用 QA 脚本已退役。`LOCAL_MR_ACCEPTANCE.md` 与 `LOCAL_MR_IMPLEMENTATION.md` 只记录历史。工作区 Git 的当前边界见第 1 节。
 
 ### 3.6 Jev 决策模型（`server/internal/jevmodels` + `internal/daemon/llm2jev*`）
 
 - 模型：`Mapika/decider-2b`，固定 revision `533964dae8be954c5b5e19fa4948e48408094c1e`，推理引擎 `1.8.1`。
 - 安装：桌面端提供模型目录与按需下载；安装包不含权重；安装/升级/仅切换选项都不触发下载；安装与就绪状态逐 daemon 记录，不能用 A 机器的状态授权 B 机器运行。
-- 三来源：`local`（本机模型，记录模型/revision/设备/校准元数据）、`agent_context`（复用当前 agent 上下文，不另起模型进程）、`remote`。
-- 默认 `agent_context`，避免未经选择就下载模型或外发上下文。
+- 本机和远程来源需要显式配置。默认 `agent_context` 由执行中的智能体按任务、运行和尝试提交逐项自评，引用本轮证据。即使存在模型端点也不会为此再发一次推理请求。
+- 日志使用 `evaluation_mode` 区分自评与额外推理。自评没有校准分数，不能代替人工批准。旧日志未记录方式时保持未知。
 - `llm2jev` MCP：耐久决策日志与可搜索历史、置信度/概率元数据、任务结果验证元数据、能力协商引导。
 - 设计说明：`docs/jev-model-sources.md`（明确标注为需求设计，非全量已实现声明）。
 

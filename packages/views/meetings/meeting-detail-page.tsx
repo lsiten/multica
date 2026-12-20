@@ -1,127 +1,339 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@multica/ui/components/ui/button";
+import { Input } from "@multica/ui/components/ui/input";
+import { Textarea } from "@multica/ui/components/ui/textarea";
 import { useWorkspaceId } from "@multica/core";
+import { useAuthStore } from "@multica/core/auth";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { meetingDetailOptions } from "@multica/core/meetings/queries";
-import { useArchiveMeeting, useDownloadMeetingFile, useUpdateMeeting } from "@multica/core/meetings/mutations";
+import { meetingDetailOptions, meetingKeys } from "@multica/core/meetings/queries";
+import {
+  meetingDraft,
+  meetingEditable,
+  meetingFields,
+  meetingPatch,
+  type MeetingDraft,
+} from "@multica/core/meetings/edit";
+import {
+  useArchiveMeeting,
+  useCancelMeeting,
+  useDownloadMeetingFile,
+  useFinishMeeting,
+  useUpdateMeeting,
+} from "@multica/core/meetings/mutations";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { runtimeDisplayLabel } from "@multica/core/runtimes";
-import type { Meeting, UpdateMeetingRequest } from "@multica/core/types";
-import { useNavigation } from "../navigation";
-import { useT } from "../i18n";
+import { projectListOptions } from "@multica/core/projects/queries";
+import { useNavigation, useNavigationGuard } from "../navigation";
+import { confirmNavigation } from "../platform/navigation-confirmation";
+import { useLocale, useT } from "../i18n";
+
+type Edit = { fields: MeetingDraft; version: string; projectId: string };
 
 export function MeetingDetailPage({ meetingId }: { readonly meetingId: string }) {
+  const workspace = useWorkspaceId();
+  const accountId = useAuthStore((state) => state.user?.id);
+  return (
+    <MeetingRecord
+      key={JSON.stringify([accountId, workspace, meetingId])}
+      workspace={workspace}
+      accountId={accountId}
+      meetingId={meetingId}
+    />
+  );
+}
+
+function MeetingRecord({
+  workspace,
+  accountId,
+  meetingId,
+}: {
+  workspace: string;
+  accountId?: string;
+  meetingId: string;
+}) {
   const { t } = useT("chat");
-  const workspaceId = useWorkspaceId();
+  const { t: common } = useT("common");
+  const locale = useLocale();
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
-  const detail = useQuery({ ...meetingDetailOptions(workspaceId, meetingId), enabled: workspaceId.length > 0 && meetingId.length > 0 });
-  const runtimes = useQuery({ ...runtimeListOptions(workspaceId), enabled: workspaceId.length > 0 });
-  const updateMeeting = useUpdateMeeting();
-  const archiveMeeting = useArchiveMeeting();
-  const downloadMeeting = useDownloadMeetingFile();
+  const client = useQueryClient();
+  const detail = useQuery({
+    ...meetingDetailOptions(workspace, meetingId),
+    enabled: !!workspace && !!meetingId,
+  });
+  const runtimes = useQuery({ ...runtimeListOptions(workspace), enabled: !!workspace });
+  const projects = useQuery({ ...projectListOptions(workspace), enabled: !!workspace });
+  const update = useUpdateMeeting();
+  const archive = useArchiveMeeting();
+  const download = useDownloadMeetingFile();
+  const finish = useFinishMeeting();
+  const cancel = useCancelMeeting();
+  const [draft, setDraft] = useState<Edit>();
+  const [failed, setFailed] = useState(false);
+  const busy = update.isPending || archive.isPending || finish.isPending || cancel.isPending;
+  const guard = useCallback(
+    () =>
+      !busy &&
+      (!draft ||
+        confirmNavigation({
+          message: t(($) => $.input.meeting_discard),
+          cancelLabel: common(($) => $.cancel),
+          confirmLabel: common(($) => $.confirm),
+        })),
+    [busy, draft, t, common],
+  );
+  useNavigationGuard(guard, !!draft || busy);
   const meeting = detail.data;
-  const [editing, setEditing] = useState(false);
-  const [documentText, setDocumentText] = useState("");
-  const runtimeNames = useMemo(() => new Map((runtimes.data ?? []).map((runtime) => [runtime.id, runtimeDisplayLabel(runtime)])), [runtimes.data]);
+  if (detail.isLoading)
+    return (
+      <main className="flex flex-1 items-center justify-center p-6 text-body text-muted-foreground">
+        {t(($) => $.input.meeting_finishing)}
+      </main>
+    );
+  if (!meeting || (detail.isError && !draft))
+    return (
+      <main className="flex flex-1 flex-col items-center justify-center gap-3 p-6">
+        <p role="alert">{t(($) => $.input.meeting_action_failed)}</p>
+        <Button variant="outline" onClick={() => void detail.refetch()}>
+          {t(($) => $.input.scope_retry)}
+        </Button>
+      </main>
+    );
 
-  useEffect(() => {
-    if (!meeting || editing) return;
-    setDocumentText(meetingMarkdownDocument(meeting));
-  }, [editing, meeting]);
-
-  if (detail.isLoading) return <main className="flex flex-1 items-center justify-center p-6 text-body text-muted-foreground">{t(($) => $.input.meeting_finishing)}</main>;
-  if (!meeting) return <main className="flex flex-1 items-center justify-center p-6 text-body text-muted-foreground">{t(($) => $.input.meeting_empty)}</main>;
-
-  const save = async () => {
-    const parsed = parseMeetingMarkdown(documentText, meeting);
-    const data: UpdateMeetingRequest = parsed;
-    await updateMeeting.mutateAsync({ meetingId, data, workspace: workspaceId });
-    await detail.refetch();
-    setEditing(false);
+  const runtime = runtimes.data?.find((item) => item.id === meeting.runtime_id);
+  const host = runtime
+    ? runtimeDisplayLabel(runtime)
+    : meeting.runtime_id || t(($) => $.input.meeting_on_device);
+  const project = projects.data?.find((item) => item.id === meeting.project_id);
+  const editable = meetingEditable(meeting);
+  const recording = ["recording", "paused"].includes(meeting.status);
+  const changed = !!draft && (detail.isError || draft.version !== meeting.updated_at);
+  const fields = draft?.fields ?? meetingDraft(meeting);
+  const labels: Record<keyof MeetingDraft, string> = {
+    heading: t(($) => $.input.meeting_title),
+    topic: t(($) => $.input.meeting_topic),
+    summary: t(($) => $.input.meeting_summary),
+    decisions: t(($) => $.input.meeting_decisions),
+    action_items: t(($) => $.input.meeting_action_items),
+    transcript: t(($) => $.input.meeting_transcript),
+  };
+  const action = async (kind: "finish" | "cancel" | "archive" | "save" | "download") => {
+    if (busy || (kind === "cancel" && !window.confirm(t(($) => $.input.meeting_cancel)))) return;
+    setFailed(false);
+    try {
+      const scope = { meetingId, workspace };
+      if (kind === "download") {
+        const content = await download.mutateAsync(scope);
+        const url = URL.createObjectURL(new Blob([content], { type: "text/markdown;charset=utf-8" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download =
+          (meeting.title || "meeting-record").replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) + ".md";
+        try {
+          link.click();
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+        return;
+      }
+      if (kind === "save" && draft) {
+        await update.mutateAsync({
+          ...scope,
+          data: meetingPatch(meeting, draft.fields, draft.projectId, draft.version),
+        });
+        setDraft(undefined);
+      } else if (kind === "archive") {
+        await archive.mutateAsync({ ...scope, archived: !meeting.archived_at });
+      } else if (kind === "finish") {
+        await finish.mutateAsync(scope);
+      } else if (kind === "cancel") {
+        await cancel.mutateAsync(scope);
+      }
+    } catch {
+      setFailed(true);
+    } finally {
+      if (kind !== "download") await client.invalidateQueries({ queryKey: meetingKeys.all(workspace) });
+    }
   };
 
-  const download = async () => {
-    const content = await downloadMeeting.mutateAsync({ meetingId, workspace: workspaceId });
-    const url = URL.createObjectURL(new Blob([content], { type: "text/markdown;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${(meeting.title || "meeting-record").replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) || "meeting-record"}.md`;
-    link.click();
-    URL.revokeObjectURL(url);
-  };
-
-  return <main className="min-h-0 flex-1 overflow-auto bg-muted/20 p-4 md:p-8">
-    <article className="mx-auto max-w-4xl rounded-xl border border-border/70 bg-background shadow-surface">
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border/70 p-6">
-        <div className="min-w-0">
-          <button type="button" className="mb-3 text-body text-muted-foreground underline" onClick={() => navigation.push(paths.meetings())}>{t(($) => $.input.meeting_back)}</button>
-          <h1 className="text-2xl font-semibold tracking-tight">{meeting.title || t(($) => $.input.meeting_page_title)}</h1>
-          <p className="mt-2 text-body text-muted-foreground">{new Date(meeting.started_at).toLocaleString()} · {t(($) => $.input.meeting_runtime_value, { runtime: meeting.runtime_id ? runtimeNames.get(meeting.runtime_id) ?? meeting.runtime_id : t(($) => $.input.meeting_empty) })}</p>
+  return (
+    <main className="min-h-0 flex-1 overflow-auto bg-muted/20 p-4 md:p-8">
+      <article className="mx-auto max-w-4xl rounded-xl border border-border/70 bg-background shadow-surface">
+        <header className="flex flex-wrap items-start justify-between gap-4 border-b p-6">
+          <div className="min-w-0">
+            <button
+              type="button"
+              className="mb-3 text-body text-muted-foreground underline"
+              onClick={() => navigation.push(paths.meetings())}
+            >
+              {t(($) => $.input.meeting_back)}
+            </button>
+            <h1 className="break-words text-2xl font-semibold tracking-tight">
+              {meeting.title || t(($) => $.input.meeting_page_title)}
+            </h1>
+            <p className="mt-2 text-body text-muted-foreground">
+              {new Date(meeting.started_at).toLocaleString(locale)} ·{" "}
+              {t(($) => $.input.meeting_runtime_value, { runtime: host })}
+            </p>
+            {project && (
+              <p className="text-body text-muted-foreground">
+                {t(($) => $.input.meeting_project_value, { project: project.title })}
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {draft ? (
+              <>
+                <Button size="sm" disabled={busy || changed} onClick={() => void action("save")}>
+                  {t(($) => $.input.meeting_save)}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    setDraft(undefined);
+                    setFailed(false);
+                  }}
+                >
+                  {t(($) => $.input.meeting_cancel_edit)}
+                </Button>
+              </>
+            ) : (
+              <>
+                {editable && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => {
+                        setFailed(false);
+                        setDraft({
+                          fields,
+                          version: meeting.updated_at,
+                          projectId: meeting.project_id ?? "",
+                        });
+                      }}
+                    >
+                      {t(($) => $.input.meeting_edit)}
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={busy} onClick={() => void action("archive")}>
+                      {meeting.archived_at
+                        ? t(($) => $.input.meeting_unarchive)
+                        : t(($) => $.input.meeting_archive)}
+                    </Button>
+                  </>
+                )}
+                {meeting.status === "ready" && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy || download.isPending}
+                    onClick={() => void action("download")}
+                  >
+                    {t(($) => $.input.meeting_download)}
+                  </Button>
+                )}
+                {recording && meeting.creator_id === accountId && (
+                  <>
+                    <Button
+                      disabled={busy || !meeting.segments?.length}
+                      size="sm"
+                      onClick={() => void action("finish")}
+                    >
+                      {t(($) => $.input.meeting_stop)}
+                    </Button>
+                    <Button disabled={busy} variant="outline" size="sm" onClick={() => void action("cancel")}>
+                      {t(($) => $.input.meeting_cancel)}
+                    </Button>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        </header>
+        <div className="space-y-5 p-6">
+          {(failed || changed) && (
+            <p role="alert" className="text-body text-destructive">
+              {changed ? t(($) => $.input.meeting_changed) : t(($) => $.input.meeting_action_failed)}
+            </p>
+          )}
+          {recording && (
+            <p role="status" className="text-body text-muted-foreground">
+              {t(($) => $.input.meeting_recording)}
+            </p>
+          )}
+          {draft && (
+            <label className="block space-y-2">
+              <span className="text-body font-medium">{t(($) => $.input.meeting_project)}</span>
+              <select
+                className="block h-9 w-full rounded-md border bg-background px-2 text-body"
+                value={draft.projectId}
+                disabled={busy || !projects.isSuccess}
+                onChange={(event) => setDraft({ ...draft, projectId: event.target.value })}
+              >
+                <option value="">{t(($) => $.input.meeting_project_none)}</option>
+                {projects.data?.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {meetingFields.map((name) => {
+            const field = fields[name];
+            const list = name === "decisions" || name === "action_items";
+            if (!draft)
+              return name === "heading" || !field ? null : (
+                <section key={name}>
+                  <h2 className="text-title font-semibold">{labels[name]}</h2>
+                  {list ? (
+                    <ul className="mt-2 list-disc space-y-1 pl-5">
+                      {meeting[name].map((item, index) => (
+                        <li key={index} className="whitespace-pre-wrap break-words">
+                          {item}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-2 whitespace-pre-wrap break-words text-body leading-7">{field}</p>
+                  )}
+                </section>
+              );
+            const change = (value: string) => setDraft({ ...draft, fields: { ...fields, [name]: value } });
+            return (
+              <label key={name} className="block space-y-2">
+                <span className="text-body font-medium">{labels[name]}</span>
+                {list && (
+                  <span className="ml-2 text-caption text-muted-foreground">
+                    {t(($) => $.input.meeting_per_line)}
+                  </span>
+                )}
+                {name === "heading" || name === "topic" ? (
+                  <Input
+                    disabled={busy}
+                    value={field}
+                    maxLength={name === "heading" ? 200 : 120}
+                    onChange={(event) => change(event.target.value)}
+                  />
+                ) : (
+                  <Textarea
+                    disabled={busy}
+                    rows={name === "transcript" ? 12 : 4}
+                    value={field}
+                    onChange={(event) => change(event.target.value)}
+                  />
+                )}
+              </label>
+            );
+          })}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {editing ? <>
-            <Button size="sm" variant="secondary" disabled={updateMeeting.isPending} onClick={() => void save()}>{t(($) => $.input.meeting_save)}</Button>
-            <Button size="sm" variant="ghost" disabled={updateMeeting.isPending} onClick={() => setEditing(false)}>{t(($) => $.input.meeting_cancel_edit)}</Button>
-          </> : <Button size="sm" variant="secondary" onClick={() => setEditing(true)}>{t(($) => $.input.meeting_edit_document)}</Button>}
-          <Button size="sm" variant="ghost" disabled={downloadMeeting.isPending} onClick={() => void download()}>{t(($) => $.input.meeting_download)}</Button>
-          <Button size="sm" variant="ghost" disabled={archiveMeeting.isPending} onClick={() => void archiveMeeting.mutateAsync({ meetingId, archived: !meeting.archived_at, workspace: workspaceId }).then(() => detail.refetch())}>{meeting.archived_at ? t(($) => $.input.meeting_unarchive) : t(($) => $.input.meeting_archive)}</Button>
-        </div>
-      </header>
-
-      {editing ? <div className="p-6 md:p-10"><label className="block text-body font-medium">{t(($) => $.input.meeting_document)}<textarea className="mt-3 min-h-[36rem] w-full resize-y rounded-lg border border-input bg-background p-4 font-mono text-body leading-6" aria-label={t(($) => $.input.meeting_document)} value={documentText} onChange={(event) => setDocumentText(event.target.value)} /></label></div> : <div className="space-y-8 p-6 md:p-10">
-        <section><h2 className="text-title font-semibold">{t(($) => $.input.meeting_summary)}</h2><p className="mt-3 whitespace-pre-wrap leading-7 text-muted-foreground">{meeting.summary || t(($) => $.input.meeting_empty)}</p></section>
-        <section><h2 className="text-title font-semibold">{t(($) => $.input.meeting_decisions)}</h2><MeetingList items={meeting.decisions} empty={t(($) => $.input.meeting_empty)} /></section>
-        <section><h2 className="text-title font-semibold">{t(($) => $.input.meeting_action_items)}</h2><MeetingList items={meeting.action_items} empty={t(($) => $.input.meeting_empty)} /></section>
-        <section><h2 className="text-title font-semibold">{t(($) => $.input.meeting_transcript)}</h2><pre className="mt-3 max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-4 font-mono text-body leading-6 text-muted-foreground">{meeting.transcript || t(($) => $.input.meeting_empty)}</pre></section>
-      </div>}
-    </article>
-  </main>;
-}
-
-function meetingMarkdownDocument(meeting: Meeting): string {
-  return [
-    `# ${meeting.title || "会议记录"}`,
-    "",
-    `- 主题：${meeting.topic || "未分类"}`,
-    meeting.project_id ? `- 项目：${meeting.project_id}` : "- 项目：未关联",
-    `- 日期：${meeting.started_at}`,
-    "",
-    "## 摘要",
-    meeting.summary || "",
-    "",
-    "## 决策",
-    ...(meeting.decisions.length ? meeting.decisions.map((item) => `- ${item}`) : ["- 暂无"]),
-    "",
-    "## 行动项",
-    ...(meeting.action_items.length ? meeting.action_items.map((item) => `- ${item}`) : ["- 暂无"]),
-    "",
-    "## 原始转写",
-    meeting.transcript || "",
-    "",
-  ].join("\n");
-}
-
-function parseMeetingMarkdown(documentText: string, meeting: Meeting): UpdateMeetingRequest {
-  const lines = documentText.replace(/\r\n/g, "\n").split("\n");
-  const title = lines.find((line) => line.startsWith("# "))?.slice(2).trim() || meeting.title;
-  const topic = lines.find((line) => line.startsWith("- 主题："))?.slice("- 主题：".length).trim() || meeting.topic;
-  const section = (heading: string) => {
-    const index = lines.findIndex((line) => line.trim() === heading);
-    if (index < 0) return [];
-    const end = lines.findIndex((line, lineIndex) => lineIndex > index && line.startsWith("## "));
-    return lines.slice(index + 1, end < 0 ? lines.length : end).map((line) => line.trim()).filter(Boolean);
-  };
-  const summary = section("## 摘要").join("\n");
-  const decisions = section("## 决策").map((line) => line.replace(/^[-*]\s*/, "").trim()).filter((line) => line && line !== "暂无");
-  const actionItems = section("## 行动项").map((line) => line.replace(/^[-*]\s*/, "").trim()).filter((line) => line && line !== "暂无");
-  const transcript = section("## 原始转写").join("\n");
-  return { title, topic, summary, transcript, decisions, action_items: actionItems, project_id: meeting.project_id ?? "" };
-}
-
-function MeetingList({ items, empty }: { readonly items: readonly string[]; readonly empty: string }) {
-  return items.length ? <ul className="mt-3 list-disc space-y-2 pl-5 leading-7 text-muted-foreground">{items.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul> : <p className="mt-3 text-muted-foreground">{empty}</p>;
+      </article>
+    </main>
+  );
 }

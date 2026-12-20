@@ -1,3 +1,4 @@
+import {directoryTarget} from "@/data/project-directory";
 import { Directory, File, FileMode, Paths } from "expo-file-system";
 import { onlineManager } from "@tanstack/react-query";
 import { cancelWorkspaceDownloadSession, isWorkspaceDownloadRevisionChanged, selectRegisteredDownloadRuntime, startWorkspaceDownloadLease, waitForWorkspacePeerConnectivity, WORKSPACE_DOWNLOAD_RECONNECT_MS, type WorkspaceDownloadOffer, type WorkspaceDownloadSource } from "@multica/core/api/workspace-download";
@@ -54,7 +55,7 @@ export async function downloadProjectFile(source: ProjectDirectorySource, path: 
     } else {
       const resolved = await api.resolveWorkspaceItem(source.workspaceId, {
         runtime_id: runtimeId,
-        project_resource_id: source.resourceId,
+        ...directoryTarget(source),
         path: source.rootPath,
         relative_path: path,
       }, active);
@@ -70,7 +71,7 @@ export async function downloadProjectFile(source: ProjectDirectorySource, path: 
     check();
     const transferSource: WorkspaceDownloadSource = {
       runtime_id: runtimeId,
-      project_resource_id: source.resourceId,
+      ...directoryTarget(source),
       path: source.rootPath,
       file_id: item.fileId,
       snapshot_id: item.contentRevision,

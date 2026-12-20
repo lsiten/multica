@@ -54,8 +54,8 @@ export class VoiceEngine {
     this.send({ type: "load", spec }).catch(() => {});
   }
 
-  async transcribe(spec: LoadSpec, samples: Float32Array, sampleRate: number): Promise<string> {
-    const response = await this.send({ type: "transcribe", spec, samples, sampleRate });
+  async transcribe(spec: LoadSpec, samples: Float32Array, sampleRate: number, signal?: AbortSignal): Promise<string> {
+    const response = await this.send({ type: "transcribe", spec, samples, sampleRate }, signal);
     if (!response.ok) throw new Error(response.error);
     return response.text ?? "";
   }
@@ -69,17 +69,30 @@ export class VoiceEngine {
     child?.kill();
   }
 
-  private send(request: Request): Promise<WorkerResponse> {
+  private send(request: Request, signal?: AbortSignal): Promise<WorkerResponse> {
+    signal?.throwIfAborted();
     this.clearIdle();
     const child = this.ensureChild();
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
+        this.pending.get(id)?.reject(new Error("voice engine timed out"));
         this.pending.delete(id);
-        reject(new Error("voice engine timed out"));
         this.stop();
       }, this.timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      const cancel = () => {
+        if (!this.pending.delete(id)) return;
+        clearTimeout(timer);
+        reject(new Error("voice request cancelled"));
+        if (this.pending.size === 0) this.stop();
+      };
+      const cleanup = () => signal?.removeEventListener("abort", cancel);
+      signal?.addEventListener("abort", cancel, { once: true });
+      this.pending.set(id, {
+        resolve: (result) => { cleanup(); resolve(result); },
+        reject: (error) => { cleanup(); reject(error); },
+        timer,
+      });
       child.postMessage({ ...request, id } satisfies WorkerRequest);
     });
   }

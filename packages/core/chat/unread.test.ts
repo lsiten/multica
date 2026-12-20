@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { countUnreadChatMessages } from "./unread";
 import type { ChatSession } from "../types/chat";
@@ -18,6 +19,10 @@ function session(id: string, unread_count?: number): ChatSession {
 }
 
 describe("countUnreadChatMessages", () => {
+  it("ignores unread counts from archived sessions returned by status=all", () => {
+    expect(countUnreadChatMessages([{ ...session("archived", 5), status:"archived" }, session("live",2)])).toBe(2);
+  });
+
   it("sums unread messages across sessions (not session count)", () => {
     expect(
       countUnreadChatMessages([session("a", 2), session("b", 3), session("c", 0)]),

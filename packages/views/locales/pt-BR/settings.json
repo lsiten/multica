@@ -2682,7 +2682,7 @@
     }
   },
   "voice_input": {
-    "description": "Dite no chat, nos comentários e nas respostas. A fala é transcrita neste computador e nunca sai dele.",
+    "description": "Dite mensagens, comentários e respostas. Antes de gravar, verifique qual dispositivo receberá o áudio.",
     "model_title": "Modelo de fala",
     "model_hint": "Os modelos rodam neste computador. Baixe um ou alterne entre os que você já tem.",
     "engine_unavailable": "A transcrição local no dispositivo não está disponível neste computador.",
@@ -2778,7 +2778,21 @@
       "copy_failed": "Não foi possível copiar",
       "retry_failed": "Não foi possível transcrever esta gravação",
       "show_more": "Mostrar mais"
-    }
+    },
+    "priority": "Prioridade de transcrição",
+    "priority_hint": "O primeiro dispositivo disponível recebe a gravação. Não há reenvio automático para outro dispositivo.",
+    "destination": "Dispositivo de transcrição",
+    "agent_host": "Ambiente do agente atual",
+    "automatic": "Automático",
+    "add_host": "Adicionar dispositivo de transcrição",
+    "raise_host": "Mover {{name}} para cima",
+    "lower_host": "Mover {{name}} para baixo",
+    "remove_host": "Remover {{name}}",
+    "unsupported_language": "Idioma não compatível",
+    "provide_voice": "Transcrever para este ambiente",
+    "provide_hint": "Membros com acesso a este ambiente podem enviar áudio para o modelo local selecionado.",
+    "sharing_off": "Desativado",
+    "sharing_failed": "Não foi possível alterar o compartilhamento. Tente novamente."
   },
   "private_projects": {
     "title": "Projetos privados",
@@ -4809,7 +4823,8 @@
     "loading": "Loading…",
     "daemon_invalid": "The daemon returned an invalid status payload.",
     "conflict": "Another administrator changed this configuration. Reload and retry.",
-    "retry": "Retry"
+    "retry": "Retry",
+    "self_assessment_hint": "O agente registra as evidências de cada critério. A autoavaliação não faz chamadas extras ao modelo nem substitui a aprovação humana."
   },
   "notification_bots": {
     "title": "Notification bots",
@@ -4993,7 +5008,9 @@
     "success": "Success",
     "error": "Failed",
     "rejected": "Rejected",
-    "native_protocol": "SystemOne protocol"
+    "native_protocol": "SystemOne protocol",
+    "self_assessment": "Autoavaliação do agente",
+    "historical": "Registro anterior · método desconhecido"
   },
   "environments": {
     "host_summary": "Multica {{version}} · {{source}}",
@@ -5046,6 +5063,8 @@
       "failed": "Failed",
       "interrupted": "Interrupted",
       "unknown": "Unknown"
-    }
+    },
+    "unconfirmed": "Resultado não confirmado. Verifique a operação original antes de tentar novamente.",
+    "retry_same": "Tentar com o mesmo ID"
   }
 }

@@ -162,8 +162,19 @@ SELECT * FROM application_operation WHERE id=$1 AND workspace_id=$2;
 SELECT * FROM application_operation WHERE workspace_id=$1 AND user_id=$2 AND idempotency_key=$3;
 
 -- name: ListApplicationOperations :many
-SELECT * FROM application_operation WHERE workspace_id=$1 AND (sqlc.narg(application_id)::uuid IS NULL OR application_id=sqlc.narg(application_id)::uuid)
-ORDER BY created_at DESC,id DESC LIMIT 100;
+-- Only terminal history is bounded. A long-running operation must stay visible
+-- when newer operations finish first.
+WITH recent AS (
+    SELECT id FROM application_operation
+    WHERE workspace_id = sqlc.arg(workspace_id)
+      AND (sqlc.narg(application_id)::uuid IS NULL OR application_id = sqlc.narg(application_id)::uuid)
+    ORDER BY created_at DESC, id DESC LIMIT 100
+)
+SELECT op.* FROM application_operation op
+WHERE op.workspace_id = sqlc.arg(workspace_id)
+  AND (sqlc.narg(application_id)::uuid IS NULL OR op.application_id = sqlc.narg(application_id)::uuid)
+  AND (op.state NOT IN ('completed','partial','failed','cancelled') OR op.id IN (SELECT id FROM recent))
+ORDER BY op.created_at DESC, op.id DESC;
 
 -- name: SetApplicationOperationState :exec
 UPDATE application_operation SET state=$3,error=$4,updated_at=now(),completed_at=CASE WHEN $3::text IN ('completed','partial','failed','cancelled') THEN now() ELSE NULL END

@@ -79,6 +79,13 @@
     "frame_error": "没有取到视频帧，请移动远端指针后重试。"
   },
   "desktop_control": {
+    "approval_pending": "控制请求",
+    "other_controller": "其他成员正在控制",
+    "approve_control": "批准控制",
+    "deny_control": "拒绝",
+    "take_back_control": "收回控制权",
+    "take_back_control_hint": "立即结束当前控制者的租约，并把输入交还 Agent。",
+    "changed": "控制状态已变化或申请已过期，请核对最新请求。",
     "open": "全屏查看桌面",
     "back": "返回",
     "view": "仅查看",
@@ -201,7 +208,18 @@
     "decline": "暂不执行",
     "submitting": "正在提交回复...",
     "submit_failed": "无法确认回复是否提交成功。请刷新此请求后重试。",
-    "refresh": "刷新请求"
+    "refresh": "刷新请求",
+    "reply_confirmed": "已确认：{{answer}}",
+    "reply_target": "答复请求",
+    "reply_auto": "匹配答复",
+    "reply_preview": "将向「{{title}}」提交「{{answer}}」",
+    "reply_plain": "改发普通消息",
+    "reply_submit": "提交答复",
+    "reply_choose_target": "请先选择这条答复对应的请求。",
+    "reply_stale": "请求已变化或结束，请核对最新版本。",
+    "reply_unsupported": "当前服务端不支持文字提交，请使用原确认卡，草稿已保留。",
+    "reply_no_match": "这条消息与请求不匹配，无法作为答复提交。请修改消息，或作为普通消息发送。",
+    "reply_options": "选项"
   },
   "error_boundary": {
     "title": "出错了",

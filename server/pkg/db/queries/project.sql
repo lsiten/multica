@@ -72,6 +72,11 @@ RETURNING *;
 -- Defense-in-depth: workspace_id is a SQL-layer tenant guard. See DeleteIssue.
 DELETE FROM project WHERE id = $1 AND workspace_id = $2;
 
+-- name: GetProjectScopeBindings :one
+-- Both sets must come from the same statement snapshot.
+SELECT ARRAY(SELECT b.agent_id FROM agent_project_binding b WHERE b.project_id = sqlc.arg(project_id)::uuid AND b.active ORDER BY b.agent_id)::uuid[] AS agent_ids,
+       ARRAY(SELECT b.squad_id FROM squad_project_binding b WHERE b.project_id = sqlc.arg(project_id)::uuid AND b.active ORDER BY b.squad_id)::uuid[] AS squad_ids;
+
 -- name: ListProjectAgentBindings :many
 SELECT agent_id, project_id
 FROM agent_project_binding

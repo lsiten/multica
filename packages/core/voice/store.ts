@@ -5,23 +5,8 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { defaultStorage } from "../platform/storage";
 import { VOICE_HISTORY_RETENTIONS, type VoiceHistoryRetention } from "./history";
 
-/**
- * How a press of the mic (or the voice shortcut) starts a recording.
- * - auto: a tap toggles dictation, holding talks until release
- * - toggle: every press toggles
- * - hold: record only while held
- */
-export type VoiceActivation = "auto" | "toggle" | "hold";
-
-/**
- * Languages a model can be told to expect, for models that take a hint;
- * "auto" lets the model detect.
- */
-export const VOICE_LANGUAGES = ["auto", "zh", "en", "ja", "ko", "yue"] as const;
-export type VoiceLanguage = (typeof VOICE_LANGUAGES)[number];
-
-export const MAX_VOCABULARY_WORDS = 40;
-export const MAX_VOCABULARY_WORD_LENGTH = 40;
+import { MAX_VOCABULARY_WORDS, MAX_VOCABULARY_WORD_LENGTH, VOICE_LANGUAGES, type VoiceActivation, type VoiceLanguage } from "./contracts";
+export { MAX_VOCABULARY_WORDS, MAX_VOCABULARY_WORD_LENGTH, VOICE_LANGUAGES, type VoiceActivation, type VoiceLanguage } from "./contracts";
 
 export interface VoiceSettings {
   /** Show the mic in composers and listen for the voice shortcut. Off until the user turns it on. */

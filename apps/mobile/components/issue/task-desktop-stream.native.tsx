@@ -27,11 +27,11 @@ type StreamState =
   | { readonly kind: "video"; readonly url: string; readonly ready: boolean; readonly Video: ComponentType<RTCVideoViewProps>;
       readonly onDimensionsChange: NonNullable<RTCVideoViewProps["onDimensionsChange"]> };
 
-type TaskDesktopStreamProps = {
+type TaskDesktopStreamProps = ({ readonly taskId: string; runtimeView?: never } | { readonly runtimeView: true; taskId?: never }) & {
   readonly binding: import("@multica/core/types/vscreen").MirrorSourceBinding;
   readonly disconnect?: () => void;
   readonly chatId?: string; readonly agentName?: string; readonly runtimeName?: string;
-  readonly taskId: string; readonly accountId: string; readonly label: string;
+ readonly accountId: string; readonly label: string;
 };
 
 const TransportFailure = z.object({ reason: z.literal("transport") });
@@ -236,7 +236,7 @@ function TaskDesktopStreamAttempt({ binding, taskId, accountId, label, profile, 
         send: () => {
           const sdp = peer?.localDescription?.sdp;
           if (!sdp) throw new Error("Missing mirror offer");
-          return mirror.open({ taskId, videoProfile: profile, binding: source, viewerId, offer: { type: "offer", sdp } }, signal);
+          return mirror.open({ ...(taskId ? { taskId } : { runtimeView: true as const }), videoProfile: profile, binding: source, viewerId, offer: { type: "offer", sdp } }, signal);
         },
       });
       if (!session?.viewerGrant) return fail();
@@ -280,7 +280,7 @@ function TaskDesktopStreamAttempt({ binding, taskId, accountId, label, profile, 
   }, [source, taskId, accountId, isReconnect, onReconnect, profile, setFullscreen]);
   if (state.kind === "video" && state.ready && connected && fullscreen && sessionId) {
     return <TaskDesktopConsole key={revision} accountId={accountId} binding={source} sessionId={sessionId}
-      info={{ disconnect, refreshFrame: () => refreshFrame.current?.(), profile, changeProfile, stats, pixels, stream: state.url, taskId, chatId, runtimeName, agentName }}
+      info={{ disconnect, refreshFrame: () => refreshFrame.current?.(), profile, changeProfile, stats, pixels, stream: state.url, taskId: taskId ?? "", chatId, runtimeName, agentName }}
       label={label} ratio={ratio} onClose={() => setFullscreen(false)}>
       <state.Video streamURL={state.url} objectFit="contain" style={{ width: "100%", height: "100%" }}
         accessibilityLabel={label} onDimensionsChange={state.onDimensionsChange} />

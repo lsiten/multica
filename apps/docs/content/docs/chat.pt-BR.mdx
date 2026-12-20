@@ -1,6 +1,6 @@
 ---
 title: Conversar com agentes
-description: Uma conversa individual com um agente que só você consegue ver. O agente começa sem contexto de tarefa e não cria tarefas por conta própria; quando você pede explicitamente, ele age com o seu acesso ao espaço de trabalho.
+description: "Escolha um projeto, converse com um ou mais agentes e acompanhe decisões e atas de reunião."
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -9,11 +9,31 @@ import { ChatDemo } from "@/components/demos/chat-demo";
 
 O Chat combina com trabalhos que ainda não viraram uma tarefa clara: organizar ideias, consultar o espaço de trabalho, discutir uma abordagem, fazer uma pergunta que não pertence a nenhuma tarefa ou pedir a um agente para concluir algo pequeno primeiro.
 
-O Chat é uma conversa individual entre você e um [agente](/agents), fora do quadro de [tarefas](/issues). Toda a conversa é **totalmente privada**: ninguém mais no [espaço de trabalho](/workspaces), nem mesmo administradores, consegue vê-la.
+Só você pode ler o chat individual com um [agente](/agents). Os outros membros do [espaço de trabalho](/workspaces), inclusive administradores, não têm acesso. As mensagens ficam fora do quadro de [tarefas](/issues). Para incluir vários agentes, crie um chat em grupo.
 
 Um chat **não está vinculado a nenhuma tarefa**. O agente não fica observando o seu quadro, não recebe automaticamente a descrição e os comentários de uma tarefa e não transforma a conversa em tarefas por conta própria. Ele ainda pode usar a CLI do Multica para consultar espaços de trabalho, projetos, tarefas e skills dentro das suas permissões e, quando você pede explicitamente, age com o seu acesso ao espaço de trabalho — por exemplo, para criar uma tarefa.
 
-Um chat também pode carregar contexto de fundo. Clique em **+** no canto inferior esquerdo do campo de entrada e escolha **Contexto do projeto** para anexar um [projeto](/projects) à conversa; quando o agente executa, ele recebe a descrição, os repositórios e outros recursos daquele projeto.
+Ao abrir uma conversa, selecione o agente, o [projeto](/projects) e a equipe no campo de mensagem. O servidor verifica todos os integrantes das equipes. Se houver várias equipes disponíveis, escolha uma antes de enviar. O agente pode usar a descrição, os repositórios e os demais recursos do projeto. Abrir os arquivos de outro projeto mantém a conversa vinculada ao projeto original. Para executar o trabalho no outro projeto, inicie uma nova conversa nele.
+
+Na web ou no Desktop, selecione primeiro o agente líder e depois os demais agentes. Confira a equipe e o projeto do líder. No iPhone, crie o grupo pela lista de conversas ou pelo contexto do chat. Nas configurações do chat, você pode gerenciar os agentes, renomear, fixar, arquivar ou restaurar a conversa. O grupo padrão acompanha o estado do projeto para fins de arquivamento.
+
+Cada agente convidado precisa ter acesso ao projeto selecionado e fazer parte da equipe escolhida, quando especificada. O sistema verifica novamente os vínculos e as permissões antes da execução.
+
+As restrições de projeto também valem para conversas existentes e convites. O histórico continua disponível. Se o projeto e a equipe forem incompatíveis, ajuste a seleção antes de enviar. O grupo padrão acompanha o estado do projeto. Cancelar o planejamento impede a distribuição de novas tarefas aos demais agentes.
+
+A fila do grupo mostra apenas suas próximas mensagens. Limpar a fila ou interromper o trabalho de um membro ou o resumo final preserva a instrução original e os anexos. As tentativas automáticas verificam as permissões do remetente original e usam o orçamento restante da etapa. O líder indica quais contribuições faltaram.
+
+## Ditado e reuniões [#dictation-meetings]
+
+Ative a **entrada por voz** nas configurações e autorize o microfone. Na web e no iPhone, a conversa usa por padrão o ambiente de execução do agente. O Desktop começa pelo modelo local. Você pode ordenar os ambientes autorizados nas configurações. Confira o destino antes de gravar. A seleção automática pode pular dispositivos indisponíveis antes da gravação. A escolha manual fica fixa, e uma gravação que falhou no envio não é encaminhada a outro dispositivo.
+
+Para ditar fora de um chat, adicione um runtime à lista. Cada dispositivo salva as prioridades por conta e espaço de trabalho. Na transcrição remota, o áudio passa pelo servidor até chegar ao runtime selecionado.
+
+Use **Reuniões** para gravar e organizar as atas. Uma reunião iniciada em uma conversa mantém o projeto da conversa. Só quem iniciou a gravação pode adicionar trechos, encerrar ou cancelar. É possível editar as notas, exportar em Markdown ou enviar o arquivo a um agente do mesmo projeto. Se o agente participar de várias equipes, selecione uma. Confira a conversa antes de repetir um envio sem confirmação.
+
+As reuniões usam o dispositivo de transcrição salvo para elas mesmo com o ditado desligado. Você pode trocar o dispositivo apenas para esta gravação. A próxima reunião usará a preferência salva. O gravador aguarda o carregamento do dispositivo prioritário. No iPhone, sair do app pausa a gravação. Volte para retomar ou encerrar. Uma transcrição parcial mantém o aviso sobre trechos ausentes. Se o projeto ou as notas mudarem, atualize e confira a versão antes do envio.
+
+A reunião mantém o projeto do início da gravação, inclusive se não havia projeto. Filtrar a lista mantém a gravação em andamento. No iPhone, uma mudança na conversa de origem pausa a gravação e envia o último trecho à reunião original. Mesmo se não for possível confirmar o cancelamento, o microfone é desligado. Tente cancelar de novo ou consulte os detalhes.
 
 ## Iniciar uma conversa
 
@@ -100,13 +120,19 @@ Se o agente ainda não tiver produzido nada, a mensagem que você acabou de envi
 
 Você pode continuar digitando enquanto o agente está respondendo. **Enviar** adiciona à resposta atual uma mensagem sem link de skill — anexos incluídos — sem interrompê-la, quando o runtime suporta direcionamento. O agente a lê no próximo ponto seguro e continua a tarefa original. Atualize seu daemon para habilitar este recurso.
 
-Na web e no desktop, **Adicionar à execução atual** acima do rascunho significa que sua mensagem se juntará à resposta em andamento. **Iniciar após esta execução** significa que a mensagem entrará na fila, por exemplo quando tiver um link de skill, ou quando a execução atual não suportar direcionamento.
+Na web e no desktop, **Adicionar à execução atual** acima do rascunho significa que sua mensagem se juntará à resposta em andamento. **Iniciar após esta execução** significa que a mensagem entrará na fila, por exemplo quando tiver um link de skill, ou quando a execução atual não suportar direcionamento. Escolha **Enviar no próximo turno** para separar uma mensagem que poderia entrar na resposta atual. Citações e alterações do modo de execução também iniciam outro turno.
 
 Mensagens com links de skill, e mensagens enviadas antes de uma resposta começar ou para um runtime sem suporte a direcionamento, entram na fila. Se uma orientação não for entregue antes de a resposta terminar, ela automaticamente se torna uma mensagem na fila; você não precisa reenviar. Se você parar enquanto a entrega está em andamento, o Chat aguarda o resultado dela antes de enfileirar orientações não entregues. Se a resposta for tentada novamente de forma automática, a orientação permanece com a solicitação original para que ambas sejam processadas juntas. Ao retomar a mesma sessão, orientações já entregues ali não são enviadas novamente.
 
-Mensagens na fila aparecem acima do campo de entrada e são executadas em ordem. Você pode removê-las, usar **⋯ → Editar mensagem na fila** para restaurá-las no campo de entrada ou **⋯ → Limpar tudo** para retirá-las. **Enviar agora (para a resposta atual)** move uma mensagem da fila para a frente e interrompe a resposta atual. Isso exige uma resposta ativa e permissão para executar o agente.
+Mensagens na fila aparecem acima do campo de entrada e são executadas em ordem. Você pode removê-las, usar **⋯ → Editar mensagem na fila** para restaurá-las no campo de entrada ou **⋯ → Limpar tudo** para retirá-las. **Enviar agora (para a resposta atual)** move uma mensagem da fila para a frente e interrompe a resposta atual. Isso exige uma resposta ativa e permissão para executar o agente. Use **Mover para o início sem interromper a resposta** para alterar a ordem e manter a execução atual.
 
-O direcionamento se aplica a sessões diretas de Chat em clientes web, desktop e mobile atualizados. No mobile, mensagens na fila aparecem no final da conversa; remova ou edite na web ou no desktop. Clientes mais antigos e conversas de canais do Slack e Lark mantêm o comportamento de fila anterior.
+No iPhone, toque no relógio para enfileirar uma mensagem que poderia entrar na resposta atual. Se a mensagem já exigir um novo turno, a seta de envio a coloca na fila. Novas mensagens mantêm a ordem escolhida.
+
+No iPhone, abra o menu abaixo de uma mensagem na fila para editar, remover ou mover para o início. **Enviar agora** também interrompe a resposta atual. **Tentar novamente** restaura o texto e cópias dos anexos no campo de edição. Confira antes de enviar. Clientes antigos e conversas no Slack e Lark mantêm o comportamento anterior.
+
+Nos três clientes, tentar novamente restaura a instrução original e os complementos entregues em ordem. As mensagens movidas para outro turno ficam lá. Os anexos são copiados e as fontes citadas são verificadas antes do envio. Revise o rascunho, principalmente as restrições adicionadas durante a execução.
+
+Os limites da execução autônoma valem para uma mensagem. O planejamento, cada agente convidado e o resumo final recebem partes iguais. Se o limite for pequeno demais, só o líder responde. Quando a solicitação aceitar texto, confira o destino e a resposta acima do campo de edição. Você também pode enviar uma mensagem comum. Autorizações e conclusões manuais ainda exigem o cartão.
 
 ## Acompanhar depois [#follow-up-later]
 

@@ -1,9 +1,11 @@
 "use client";
+import { agreementRequest, checkAgreements, newAgreement } from "@multica/core/collaboration/agreements";
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@multica/core/api";
 import { collaborationGraphKeys, squadCollaborationHistoryOptions } from "@multica/core/collaboration";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { createSafeId } from "@multica/core/utils";
 import type { SquadCollaborationGraphResponse, SquadCollaborationRelation } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "../../i18n";
@@ -38,10 +40,7 @@ export function SquadCollaborationGraphTab({
   }, [dirty, graph?.revision, graph?.relations]);
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
   const save = useMutation({
-    mutationFn: () => api.updateSquadCollaborationGraph(squadId, {
-      expected_revision: baseRevision,
-      relations: relations.map(({ id: _id, ...relation }) => ({ ...relation, deliverables: relation.deliverables.map((item) => item.trim()).filter(Boolean) })),
-    }),
+    mutationFn: () => api.updateSquadCollaborationGraph(squadId, agreementRequest(baseRevision, relations)),
     onSuccess: (next) => {
       setRelations(next.relations);
       setBaseRevision(next.revision);
@@ -51,22 +50,11 @@ export function SquadCollaborationGraphTab({
     },
   });
   const members = graph?.members ?? [];
+  const availableRelation = newAgreement(members, relations, "");
   const addRelation = () => {
-    if (members.length < 2) return;
-    const pair = members.flatMap((from) => members.map((to) => ({ from, to }))).find(({ from, to }) =>
-      (from.member_id !== to.member_id || from.member_type !== to.member_type) &&
-      !relations.some((relation) => relation.type === "handoff" &&
-        relation.from_member_id === from.member_id && relation.from_member_type === from.member_type &&
-        relation.to_member_id === to.member_id && relation.to_member_type === to.member_type));
-    const from = pair?.from ?? members[0];
-    const to = pair?.to ?? members[1];
-    if (!from || !to) return;
-    setRelations((current) => [...current, {
-      id: `draft-${crypto.randomUUID()}`,
-      from_member_id: from.member_id, to_member_id: to.member_id,
-      from_member_type: from.member_type, to_member_type: to.member_type,
-      type: "handoff", label: "", trigger: "", deliverables: [], acceptance: "",
-    }]);
+    if (!availableRelation) return;
+    const next = { ...availableRelation, id: "draft-" + createSafeId() };
+    setRelations((current) => [...current, next]);
     setDirty(true);
   };
   const updateRelation = (id: string, patch: Partial<SquadCollaborationRelation>) => { setRelations((current) => current.map((item) => item.id === id ? { ...item, ...patch } : item)); setDirty(true); };
@@ -85,12 +73,7 @@ export function SquadCollaborationGraphTab({
   const isHistorical = historyRevision !== null;
   const canEdit = canManage && !isHistorical;
   const saveConflict = changedRemotely || (save.error instanceof ApiError && save.error.status === 409);
-  const relationKeys = relations.map((relation) => `${relation.from_member_type}:${relation.from_member_id}:${relation.to_member_type}:${relation.to_member_id}:${relation.type}`);
-  const invalidRelations = relations.some((relation) =>
-    (relation.from_member_id === relation.to_member_id && relation.from_member_type === relation.to_member_type) ||
-    !members.some((member) => member.member_id === relation.from_member_id && member.member_type === relation.from_member_type) ||
-    !members.some((member) => member.member_id === relation.to_member_id && member.member_type === relation.to_member_type));
-  const duplicateRelations = new Set(relationKeys).size !== relationKeys.length;
+  const { invalidRelations, duplicateRelations } = checkAgreements(members, relations);
   const editorHint = !canManage
     ? collaborationT(($) => $.read_only)
     : isHistorical
@@ -145,7 +128,7 @@ export function SquadCollaborationGraphTab({
               size="sm"
               variant="outline"
               onClick={addRelation}
-              disabled={save.isPending || members.length < 2}
+              disabled={save.isPending || !availableRelation || saveConflict}
               title={members.length < 2 ? collaborationT(($) => $.need_members) : undefined}
               aria-describedby={editorHint ? editorHintId : undefined}
             >

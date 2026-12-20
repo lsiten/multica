@@ -10,8 +10,11 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // GroupChatMemberResponse is one participant in a group chat.
@@ -37,7 +40,7 @@ func (h *Handler) ListGroupParticipants(w http.ResponseWriter, r *http.Request) 
 	}
 	workspaceID := h.resolveWorkspaceID(r)
 	sessionID := chi.URLParam(r, "sessionId")
-	session, ok := h.loadChatSessionForUser(w, r, userID, workspaceID, sessionID)
+	session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, sessionID)
 	if !ok {
 		return
 	}
@@ -62,6 +65,50 @@ type addGroupParticipantRequest struct {
 	MemberID   string `json:"member_id"`
 }
 
+func (h *Handler) allowGroupParticipant(q *db.Queries, w http.ResponseWriter, r *http.Request, chat db.ChatSession, kind string, id pgtype.UUID) bool {
+	ctx := r.Context()
+	if kind == "agent" {
+		_, err := service.ResolveGroupChatAgent(ctx, q, chat, id, chat.CreatorID)
+		switch {
+		case err == nil:
+			return true
+		case errors.Is(err, service.ErrGroupAgentUnavailable), errors.Is(err, service.ErrProjectAccessDenied):
+			writeError(w, http.StatusForbidden, "group participant unavailable")
+		case errors.Is(err, service.ErrExecutionAgentProject), errors.Is(err, service.ErrExecutionSquadProject),
+			errors.Is(err, service.ErrExecutionAgentSquad), errors.Is(err, service.ErrExecutionSquadUnavailable):
+			writeChatScopeError(w, err)
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to resolve group access")
+		}
+		return false
+	}
+	if kind != "member" {
+		writeError(w, http.StatusBadRequest, "member_type must be member or agent")
+		return false
+	}
+	_, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: id, WorkspaceID: chat.WorkspaceID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "group participant unavailable")
+		return false
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load group member")
+		return false
+	}
+	if chat.ProjectID.Valid {
+		hidden, err := projectaccess.ForPrincipals(ctx, q, chat.WorkspaceID, id)
+		if err != nil {
+			writeProjectAccessError(w, r, uuidToString(chat.WorkspaceID), err)
+			return false
+		}
+		if !hidden.CanSeeProject(chat.ProjectID) {
+			writeError(w, http.StatusForbidden, "group participant unavailable")
+			return false
+		}
+	}
+	return true
+}
+
 // AddGroupParticipant adds a member to a group chat.
 func (h *Handler) AddGroupParticipant(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
@@ -70,7 +117,7 @@ func (h *Handler) AddGroupParticipant(w http.ResponseWriter, r *http.Request) {
 	}
 	workspaceID := h.resolveWorkspaceID(r)
 	sessionID := chi.URLParam(r, "sessionId")
-	session, ok := h.loadChatSessionForUser(w, r, userID, workspaceID, sessionID)
+	session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, sessionID)
 	if !ok {
 		return
 	}
@@ -83,15 +130,24 @@ func (h *Handler) AddGroupParticipant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.MemberType != "member" && req.MemberType != "agent" {
-		writeError(w, http.StatusBadRequest, "member_type must be member or agent")
+	if session.Status != "active" {
+		writeError(w, http.StatusConflict, "the chat is archived")
 		return
 	}
 	memberID, ok := parseUUIDOrBadRequest(w, req.MemberID, "member_id")
 	if !ok {
 		return
 	}
-	m, err := h.Queries.AddGroupParticipant(r.Context(), db.AddGroupParticipantParams{
+	tx, session, ok := h.lockGroupForMembership(w, r, session)
+	if !ok {
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+	if !h.allowGroupParticipant(qtx, w, r, session, req.MemberType, memberID) {
+		return
+	}
+	m, err := qtx.AddGroupParticipant(r.Context(), db.AddGroupParticipantParams{
 		ChatSessionID: session.ID,
 		MemberType:    req.MemberType,
 		MemberID:      memberID,
@@ -105,6 +161,11 @@ func (h *Handler) AddGroupParticipant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to add participant")
 		return
 	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit group membership")
+		return
+	}
+	h.publishGroupUpdate(session)
 	writeJSON(w, http.StatusCreated, groupMemberToResponse(m))
 }
 
@@ -116,7 +177,7 @@ func (h *Handler) RemoveGroupParticipant(w http.ResponseWriter, r *http.Request)
 	}
 	workspaceID := h.resolveWorkspaceID(r)
 	sessionID := chi.URLParam(r, "sessionId")
-	session, ok := h.loadChatSessionForUser(w, r, userID, workspaceID, sessionID)
+	session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, sessionID)
 	if !ok {
 		return
 	}
@@ -130,7 +191,20 @@ func (h *Handler) RemoveGroupParticipant(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	if err := h.Queries.RemoveGroupParticipant(r.Context(), db.RemoveGroupParticipantParams{
+	if memberType != "member" && memberType != "agent" {
+		writeError(w, http.StatusBadRequest, "member_type must be member or agent")
+		return
+	}
+	if session.Status != "active" || (memberType == "agent" && memberUUID == session.AgentID) {
+		writeError(w, http.StatusConflict, "group membership cannot be changed")
+		return
+	}
+	tx, session, ok := h.lockGroupForMembership(w, r, session)
+	if !ok {
+		return
+	}
+	defer tx.Rollback(r.Context())
+	if err := h.Queries.WithTx(tx).RemoveGroupParticipant(r.Context(), db.RemoveGroupParticipantParams{
 		ChatSessionID: session.ID,
 		MemberType:    memberType,
 		MemberID:      memberUUID,
@@ -138,6 +212,11 @@ func (h *Handler) RemoveGroupParticipant(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to remove participant")
 		return
 	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit group membership")
+		return
+	}
+	h.publishGroupUpdate(session)
 	writeJSON(w, http.StatusOK, map[string]any{"removed": true})
 }
 
@@ -165,6 +244,9 @@ func (h *Handler) CreateGroupChat(w http.ResponseWriter, r *http.Request) {
 	}
 	workspaceID := ctxWorkspaceID(r.Context())
 
+	if !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+		return
+	}
 	var req createGroupChatRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -214,6 +296,9 @@ func (h *Handler) CreateGroupChat(w http.ResponseWriter, r *http.Request) {
 		writeChatScopeError(w, err)
 		return
 	}
+	if !h.requireChatProjectVisible(w, r, workspaceID, projectID, agent.ID) {
+		return
+	}
 	// Invocation gate: starting a chat produces agent runs, so it uses the invoke
 	// permission (MUL-3963), not the softer view gate.
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
@@ -231,31 +316,14 @@ func (h *Handler) CreateGroupChat(w http.ResponseWriter, r *http.Request) {
 		memberID   pgtype.UUID
 	}
 	resolved := []resolvedParticipant{{memberType: "member", memberID: creatorID}}
+	scope := db.ChatSession{WorkspaceID: workspaceUUID, CreatorID: creatorID, AgentID: agentID, ProjectID: projectID, SquadID: squadID}
 	for _, p := range req.Participants {
-		if p.MemberType != "member" && p.MemberType != "agent" {
-			writeError(w, http.StatusBadRequest, "member_type must be member or agent")
-			return
-		}
 		memberID, ok := parseUUIDOrBadRequest(w, p.MemberID, "member_id")
 		if !ok {
 			return
 		}
-		if p.MemberType == "agent" {
-			participantAgent, participantErr := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
-				ID: memberID, WorkspaceID: workspaceUUID,
-			})
-			if errors.Is(participantErr, pgx.ErrNoRows) {
-				writeError(w, http.StatusNotFound, "participant agent not found")
-				return
-			}
-			if participantErr != nil {
-				writeError(w, http.StatusInternalServerError, "failed to load participant agent")
-				return
-			}
-			if participantAgent.ArchivedAt.Valid {
-				writeError(w, http.StatusBadRequest, "participant agent is archived")
-				return
-			}
+		if !h.allowGroupParticipant(h.Queries, w, r, scope, p.MemberType, memberID) {
+			return
 		}
 		resolved = append(resolved, resolvedParticipant{memberType: p.MemberType, memberID: memberID})
 	}
@@ -318,12 +386,6 @@ func (h *Handler) CreateGroupChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create group chat")
 		return
 	}
-	session, err = qtx.MarkChatSessionExplicitlyCreated(r.Context(), session.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to mark group chat explicit")
-		return
-	}
-
 	// Add the creator and requested participants in the same transaction.
 	// ON CONFLICT DO NOTHING dedups, so an already-present member is a no-op
 	// (ErrNoRows) rather than an error.
@@ -333,8 +395,8 @@ func (h *Handler) CreateGroupChat(w http.ResponseWriter, r *http.Request) {
 			MemberType:    p.memberType,
 			MemberID:      p.memberID,
 		}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			// Non-duplicate participant errors are non-fatal: the session is
-			// already created and a missing participant is a soft failure.
+			writeError(w, http.StatusInternalServerError, "failed to save group participants")
+			return
 		}
 	}
 
@@ -343,64 +405,174 @@ func (h *Handler) CreateGroupChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.publishChatCreated(session)
 	writeJSON(w, http.StatusCreated, chatSessionToResponse(session))
 }
 
-// archiveProjectGroupOnTerminalStatus archives a project's default group when the
-// project reaches a terminal status (completed/cancelled). The group is never
-// archived manually; this is the only path to archive it. Best-effort: the
-// project status update already committed.
-func (h *Handler) archiveProjectGroupOnTerminalStatus(ctx context.Context, project db.Project) {
-	if project.Status != "completed" && project.Status != "cancelled" {
-		return
+// Membership changes and dispatch share the session lock, so a removal that
+// commits before dispatch cannot invite a removed participant.
+func (h *Handler) lockGroupForMembership(w http.ResponseWriter, r *http.Request, original db.ChatSession) (pgx.Tx, db.ChatSession, bool) {
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start membership change")
+		return nil, db.ChatSession{}, false
 	}
-	_ = h.Queries.ArchiveProjectDefaultGroup(ctx, project.ID)
+	session, err := h.Queries.WithTx(tx).LockChatSessionForEnqueue(r.Context(), original.ID)
+	if err != nil || session.Status != "active" || session.Kind != "group" || session.WorkspaceID != original.WorkspaceID || session.CreatorID != original.CreatorID {
+		_ = tx.Rollback(r.Context())
+		writeError(w, http.StatusConflict, "group membership cannot be changed")
+		return nil, db.ChatSession{}, false
+	}
+	return tx, session, true
 }
 
-// isGroupChatManualArchive reports whether archiving this session is a manual
-// (not project-driven) archive of a group chat, which is disallowed.
 func isGroupChatManualArchive(session db.ChatSession) bool {
 	return session.Kind == "group" && session.IsProjectDefault
 }
 
-var _ pgtype.UUID
+func (h *Handler) publishChatCreated(session db.ChatSession) {
+	id, ws, user := uuidToString(session.ID), uuidToString(session.WorkspaceID), uuidToString(session.CreatorID)
+	h.publishChat(protocol.EventChatSessionCreated, ws, "member", user, id, protocol.ChatSessionCreatedPayload{
+		WorkspaceID: ws, ChatSessionID: id, AgentID: uuidToString(session.AgentID), CreatorID: user, Title: session.Title,
+	})
+}
 
-// ensureProjectGroupChat creates a project's default group chat when it does not
-// exist yet. Default members: the project lead (when it is an agent) and the
-// caller (the project creator). Idempotent: a re-call returns the existing
-// group. Returns the session, or an error when the project has no agent.
-func (h *Handler) ensureProjectGroupChat(ctx context.Context, project db.Project, creator pgtype.UUID) (db.ChatSession, error) {
-	if existing, err := h.Queries.GetProjectDefaultGroup(ctx, project.ID); err == nil {
-		return existing, nil
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return db.ChatSession{}, err
+func (h *Handler) publishGroupUpdate(session db.ChatSession) {
+	id := uuidToString(session.ID)
+	h.publishChat(protocol.EventChatSessionUpdated, uuidToString(session.WorkspaceID), "member", uuidToString(session.CreatorID), id, protocol.ChatSessionUpdatedPayload{
+		ChatSessionID: id, Title: session.Title, Status: &session.Status, UpdatedAt: timestampToString(session.UpdatedAt),
+	})
+}
+
+type projectGroupChange struct {
+	session   db.ChatSession
+	created   bool
+	cancelled []db.AgentTaskQueue
+}
+
+// The project insert or update already holds the project row lock. Initialize
+// the session, both participants and its final status in that same transaction.
+func syncProjectGroup(ctx context.Context, q *db.Queries, project db.Project, creator pgtype.UUID) (change projectGroupChange, err error) {
+	terminal := project.Status == "completed" || project.Status == "cancelled"
+	session, err := q.GetProjectDefaultGroup(ctx, project.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if !project.LeadType.Valid || project.LeadType.String != "agent" || !project.LeadID.Valid {
+			return change, nil
+		}
+		// Lead type and ID can arrive in separate partial edits. Never create
+		// an agent session from a previous member ID or another workspace.
+		lead, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: project.LeadID, WorkspaceID: project.WorkspaceID})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && lead.ArchivedAt.Valid) {
+			return change, nil
+		}
+		if err != nil {
+			return change, err
+		}
+		if !creator.Valid {
+			return change, errors.New("missing project group owner")
+		}
+		session, err = q.CreateGroupChatSession(ctx, db.CreateGroupChatSessionParams{
+			ID: dbid.NewV7(), WorkspaceID: project.WorkspaceID, AgentID: project.LeadID, CreatorID: creator,
+			ProjectID: project.ID, Title: "Group", IsProjectDefault: true,
+		})
+		if err != nil {
+			return change, err
+		}
+		for _, participant := range []db.AddGroupParticipantParams{
+			{ChatSessionID: session.ID, MemberType: "member", MemberID: creator},
+			{ChatSessionID: session.ID, MemberType: "agent", MemberID: project.LeadID},
+		} {
+			if _, err = q.AddGroupParticipant(ctx, participant); err != nil {
+				return change, err
+			}
+		}
+		change.created = true
+		change.session = session
+	} else if err != nil {
+		return change, err
 	}
-	if !project.LeadType.Valid || project.LeadType.String != "agent" || !project.LeadID.Valid {
-		return db.ChatSession{}, errors.New("project lead is not an agent; cannot create a group chat yet")
+	if (session.Status == "archived") == terminal {
+		return change, nil
 	}
-	session, err := h.Queries.CreateGroupChatSession(ctx, db.CreateGroupChatSessionParams{
-		WorkspaceID:      project.WorkspaceID,
-		AgentID:          project.LeadID,
-		CreatorID:        creator,
-		Title:            "Group",
-		IsAgentIntro:     false,
-		IsProjectDefault: true,
-		ProjectID:        project.ID,
+	change.session, err = q.SetChatSessionArchived(ctx, db.SetChatSessionArchivedParams{ID: session.ID, Archived: terminal})
+	if err != nil || !terminal {
+		return change, err
+	}
+	return settleArchivedProjectGroup(ctx, q, change)
+}
+
+func settleArchivedProjectGroup(ctx context.Context, q *db.Queries, change projectGroupChange) (projectGroupChange, error) {
+	session := change.session
+	if err := q.CancelHumanRequestsByChat(ctx, db.CancelHumanRequestsByChatParams{WorkspaceID: session.WorkspaceID, ChatSessionID: session.ID}); err != nil {
+		return change, err
+	}
+	var err error
+	change.cancelled, err = q.CancelAgentTasksByChatSession(ctx, session.ID)
+	if err != nil {
+		return change, err
+	}
+	return change, service.SettleTerminalTaskState(ctx, q, change.cancelled...)
+}
+
+func (h *Handler) publishProjectGroup(ctx context.Context, change projectGroupChange) {
+	if !change.session.ID.Valid {
+		return
+	}
+	if change.created {
+		h.publishChatCreated(change.session)
+	}
+	if !change.created || change.session.Status == "archived" {
+		h.publishGroupUpdate(change.session)
+	}
+	if change.session.Status == "archived" {
+		h.TaskService.BroadcastCancelledTasks(ctx, uuidToString(change.session.WorkspaceID), change.cancelled, nil)
+		h.chatWakeups().EndForArchivedSession(ctx, change.session.ID)
+	}
+}
+
+// Retire defaults and their outstanding work while the project is still
+// locked. Independent chats keep their history and their archive state.
+func detachDeletedProjectChats(ctx context.Context, q *db.Queries, project db.Project) ([]db.ChatSession, []projectGroupChange, error) {
+	groups, err := q.RetireProjectDefaultGroups(ctx, db.RetireProjectDefaultGroupsParams{
+		WorkspaceID: project.WorkspaceID, ProjectID: project.ID,
 	})
 	if err != nil {
-		return db.ChatSession{}, err
+		return nil, nil, err
 	}
-	// Add the creator and the lead as participants (best-effort; dedup is
-	// enforced by the unique index on (session, member_type, member_id)).
-	_, _ = h.Queries.AddGroupParticipant(ctx, db.AddGroupParticipantParams{
-		ChatSessionID: session.ID,
-		MemberType:    "member",
-		MemberID:      creator,
+	changes := make([]projectGroupChange, 0, len(groups))
+	for _, session := range groups {
+		change, err := settleArchivedProjectGroup(ctx, q, projectGroupChange{session: session})
+		if err != nil {
+			return nil, nil, err
+		}
+		changes = append(changes, change)
+	}
+	chats, err := q.ClearChatSessionProjectByProject(ctx, db.ClearChatSessionProjectByProjectParams{
+		WorkspaceID: project.WorkspaceID, ProjectID: project.ID,
 	})
-	_, _ = h.Queries.AddGroupParticipant(ctx, db.AddGroupParticipantParams{
-		ChatSessionID: session.ID,
-		MemberType:    "agent",
-		MemberID:      project.LeadID,
-	})
-	return session, nil
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = q.DeleteProjectAgentBindings(ctx, project.ID); err != nil {
+		return nil, nil, err
+	}
+	if err = q.DeleteProjectSquadBindings(ctx, project.ID); err != nil {
+		return nil, nil, err
+	}
+	return chats, changes, nil
+}
+
+func (h *Handler) publishDetachedProjectChats(ctx context.Context, chats []db.ChatSession, groups []projectGroupChange) {
+	for _, session := range chats {
+		id := uuidToString(session.ID)
+		project, selected, squad := uuidToPtr(session.ProjectID), uuidToPtr(session.SelectedProjectID), uuidToPtr(session.SquadID)
+		h.publishChat(protocol.EventChatSessionUpdated, uuidToString(session.WorkspaceID), "member", uuidToString(session.CreatorID), id, protocol.ChatSessionUpdatedPayload{
+			ChatSessionID: id, Title: session.Title, Status: &session.Status, UpdatedAt: timestampToString(session.UpdatedAt),
+			ProjectID: &project, SelectedProjectID: &selected, SquadID: &squad, IsProjectDefault: &session.IsProjectDefault,
+		})
+	}
+	for _, change := range groups {
+		h.TaskService.BroadcastCancelledTasks(ctx, uuidToString(change.session.WorkspaceID), change.cancelled)
+		h.chatWakeups().EndForArchivedSession(ctx, change.session.ID)
+	}
 }

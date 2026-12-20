@@ -283,7 +283,9 @@ From the **Runtimes** page itself, open a machine row's **⋯** menu (or right-c
 
 When the owner removes members, narrows a public runtime to specific members, or makes it **private** again, Multica shows the affected agents and active runs, including Agent Builder sessions, before applying the change. Confirmation unbinds those teammates' agents, cancels their queued, dispatched, running, local-directory-waiting and deferred runs with `runtime_access_revoked`, and pauses active autopilots assigned to the unbound agents. Agents and runs belonging to the owner or to members who keep access are unaffected. A changed plan requires renewed confirmation; concurrent chat writes may require a retry. To resume work, bind the agent to an accessible runtime, then explicitly resume its paused autopilots.
 
-Cancellation preserves chat history and stores draft/attachment recovery data on the server. Web and desktop use the existing draft recovery UI; mobile does not yet expose that recovery UI. A started turn with no output waits for the daemon's cancellation acknowledgement or the server's finalize grace period before deciding whether to restore the input. A connected daemon observes cancellation through its regular check. If the computer is offline, server-side access is still revoked immediately, but the local process may continue until it receives cancellation after reconnecting; the server cannot guarantee an immediate remote stop.
+Cancellation preserves chat history and stores draft/attachment recovery data on the server. Web, Desktop and iPhone restore eligible drafts when the composer is empty. A started turn with no output waits for the daemon's cancellation acknowledgement or the server's finalize grace period before deciding whether to restore the input. A connected daemon observes cancellation through its regular check. If the computer is offline, server-side access is still revoked immediately, but the local process may continue until it receives cancellation after reconnecting; the server cannot guarantee an immediate remote stop.
+
+The Jev configuration is fixed when a task enters the queue. Changes apply to future tasks. On iPhone, select up to 1,000 environments per operation. The inventory and archive list refresh after an operation ends, including after a failure or interruption.
 
 ### Remove a built-in local runtime [#remove-a-runtime]
 
@@ -325,6 +327,10 @@ Multica no longer creates virtual displays for agent work. Desktop actions run o
 Screen Recording is required to view a physical or system display. Accessibility is required by `agent-desktop` to inspect and operate accessible applications. The daemon checks both without opening permission prompts or resetting system settings. Missing permissions, an offline runtime, or an unavailable display are reported in the viewer and do not enable any control path.
 
 On mobile, open the desktop from a running task preview. Pinch to zoom while viewing. Select **Request control** and wait for approval. On the trackpad, tap to click, tap with two fingers to right-click, or slide two fingers to scroll. In direct touch mode, press and hold before moving, then release to submit the drag. Click a text field on the remote Mac and type directly. If the device cannot detect the field or the browser keeps the keyboard closed, tap **Keyboard**. Only committed text is forwarded, with no separate message box or Send step. Pinch or use Ctrl/⌘ and the wheel to zoom around the pointer. **Stop control** keeps the preview open. After a disconnect, request control again.
+
+On iPhone, the runtime owner or a workspace administrator can review a control request, approve or deny it, and take back control from another member. Check the member’s name before acting. An expired or replaced request needs a new review.
+
+Control actions apply to the specific request or session displayed. If control has changed hands, refresh before taking action. Switching teams in the mirror keeps the selected project. If the team cannot use it, choose a compatible project before sending.
 
 In **More**, choose Fit, Fill or 100%, check the link statistics and customize shortcuts. Changing quality reconnects in view-only mode. On Mac, drag with three fingers or swipe with four. **Gestures** maps a single swipe to window and desktop shortcuts. System settings determine which shortcuts work. With control and a compatible runtime, confirm a photo or file up to 100 MB to save it in a new folder under `~/Downloads` on the host. In a linked conversation, **Agent** sends a message to that agent. On iOS you can select and preview part of the video before attaching it. Sending a message does not approve a pending request.
 
@@ -502,7 +508,11 @@ If the problem persists, see [Troubleshooting](/troubleshooting).
 
 ## Sandbox tests and devices [#sandbox-tests]
 
-Use **Settings → Runtime environments → Voice transcription** to check the selected runtime’s connection and speech engine. The check does not record audio. A command-based engine can report that it is configured before its transcription is verified.
+**Settings → Runtime environments → Voice transcription**
+
+A voice status check sends no audio. A configured transcription command still needs a successful recording to verify it. Use the runtime environment controls to preview cache cleanup or archiving. If the connection drops, check the original operation in history before trying again. Device testing, screen viewing, input control, and file transfers have separate access checks.
+
+When a cleanup, archive or restore finishes, the environment inventory and archive history refresh. If a refresh fails, check the existing operation and retry the refresh before starting another batch.
 
 Open **Settings → Runtime environments** to configure sandbox testing and view devices reported by runtimes in the workspace. A runtime with an available local Docker Engine can prepare and start the managed OpenSandbox service. If the runtime starts before Docker, it checks again while waiting for the engine. If components are missing, confirm **Install and enable**. The macOS setup uses an isolated Colima profile, and the Debian and Ubuntu setup uses Docker Engine where the daemon has administrator access. You can also configure a remote OpenSandbox and a compatible runner image.
 

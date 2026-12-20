@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -16,6 +17,24 @@ func (h *Handler) GetMeetingFile(w http.ResponseWriter, r *http.Request) {
 	}
 	if meeting.Status != "ready" {
 		writeError(w, http.StatusConflict, "meeting is not ready")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	query := r.URL.Query()
+	if query.Has("expected_project_id") || query.Has("expected_updated_at") {
+		// Compare and export the same authorized row. A second read would
+		// allow a concurrent project move to change the document being sent.
+		project := uuidToOptionalString(meeting.ProjectID)
+		version := meeting.UpdatedAt.Time.UTC().Format(time.RFC3339Nano)
+		if len(query["expected_project_id"]) != 1 || len(query["expected_updated_at"]) != 1 ||
+			query.Get("expected_project_id") != project || query.Get("expected_updated_at") != version {
+			writeEditConflict(w, "meeting", meeting.ID)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{
+			"id": uuidToString(meeting.ID), "workspace_id": uuidToString(meeting.WorkspaceID),
+			"project_id": project, "updated_at": version, "status": meeting.Status, "markdown": meetingMarkdown(meeting),
+		})
 		return
 	}
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")

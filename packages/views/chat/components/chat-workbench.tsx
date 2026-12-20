@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useGroupRef } from "react-resizable-panels";
 import { Columns2, Folder, Maximize2, RotateCcw, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -27,8 +30,10 @@ export function ChatWorkbench({ scope, documentKey, selectedDocument: _selectedD
   const { t } = useT("chat");
   const root = useRef<HTMLDivElement>(null);
   const group = useGroupRef();
+  const reduceMotion = useReducedMotion();
   const [wide, setWide] = useState(false);
   const [fileScope, setFileScope] = useState<string | null>(null);
+  const inlineFiles = wide && !documentKey;
   const selectionKey = JSON.stringify([scope, documentKey]);
   const [selection, setSelection] = useState({ key: "", pane: "document" });
   const selectedPane = selection.key === selectionKey ? selection.pane : "document";
@@ -76,7 +81,11 @@ export function ChatWorkbench({ scope, documentKey, selectedDocument: _selectedD
       style={floatingStyle} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b px-3 py-1">
         {actions}
-        <Sheet open={fileScope === scope} onOpenChange={(open) => setFileScope(open ? scope : null)}>
+        {inlineFiles ? (
+          <Button variant="ghost" size="sm" aria-expanded={fileScope === scope} onClick={() => setFileScope(fileScope === scope ? null : scope)}>
+            <Folder aria-hidden="true" />{t(($) => $.doc_file_list.toggle)}
+          </Button>
+        ) : <Sheet open={fileScope === scope} onOpenChange={(open) => setFileScope(open ? scope : null)}>
           <SheetTrigger render={<Button variant="ghost" size="sm" />}>
             <Folder aria-hidden="true" />{t(($) => $.doc_file_list.toggle)}
           </SheetTrigger>
@@ -87,7 +96,7 @@ export function ChatWorkbench({ scope, documentKey, selectedDocument: _selectedD
             </SheetHeader>
             <div className="flex min-h-0 flex-1 flex-col">{files}</div>
           </SheetContent>
-        </Sheet>
+        </Sheet>}
         {tabs}
         {!!documentKey && (
           <>
@@ -122,6 +131,7 @@ export function ChatWorkbench({ scope, documentKey, selectedDocument: _selectedD
           </>
         )}
       </div>
+      <div className="flex min-h-0 min-w-0 flex-1">
       <ResizablePanelGroup data-chat-workbench-body orientation="horizontal" groupRef={group} disabled={!parallel} className="relative min-h-0 flex-1"
         onLayoutChanged={(sizes) => {
           if (parallel && sizes.conversation !== undefined) setLayout(scope, { conversationPercent: sizes.conversation });
@@ -150,6 +160,28 @@ export function ChatWorkbench({ scope, documentKey, selectedDocument: _selectedD
           </section>
         </ResizablePanel>
       </ResizablePanelGroup>
+      <AnimatePresence initial={false}>
+        {inlineFiles && fileScope === scope && (
+          <motion.aside
+            key={scope}
+            aria-label={t(($) => $.doc_file_list.toggle)}
+            className="min-h-0 shrink-0 overflow-hidden border-l"
+            initial={{ width: 0, opacity: 0 }}
+            animate={{ width: 336, opacity: 1 }}
+            transition={{ duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }}
+            exit={{ width: 0, opacity: 0, transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN } }}
+          >
+            <div className="flex h-full w-[336px] flex-col">
+              <div className="flex items-center justify-between border-b p-2">
+                <span className="text-body font-medium">{t(($) => $.doc_file_list.toggle)}</span>
+                <IconButton label={t(($) => $.doc_mode.close)} onClick={() => setFileScope(null)}><X /></IconButton>
+              </div>
+              <div className="min-h-0 flex-1">{files}</div>
+            </div>
+          </motion.aside>
+        )}
+      </AnimatePresence>
+      </div>
     </div>
   );
 }

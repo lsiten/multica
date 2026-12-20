@@ -11,6 +11,7 @@ import { api } from "@/data/api";
 import { DesktopControl, type ControlView } from "@multica/core/runtimes/desktop-control";
 import { CameraFrames, desktopFrame, fit, moveCamera, type DesktopInput, type Point } from "@multica/core/runtimes/desktop-gestures";
 import { useT } from "@/lib/i18n";
+import {useDesktopManagement} from "./desktop-management";
 import { DesktopTouchArea } from "./desktop-touch-area";
 
 import * as SecureStore from "expo-secure-store";
@@ -163,9 +164,10 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
     if (owner && view.state !== "stop_failed" && !await owner.stop()) return;
     onClose();
   };
-  const controlUnavailable = (state: string) => state === "requesting" || state === "stopping";
+  const management=useDesktopManagement(transport,accountId,binding.resource.workspaceId,binding.resource.runtimeId,sessionId,view.state);
+  const controlUnavailable = (state: string) => management.unavailable || state === "requesting" || state === "stopping";
   const canStop = ["active", "waiting", "stop_failed"].includes(view.state);
-  const stateLabel = t(`desktop_control.${view.state}`);
+  const stateLabel = t(`desktop_control.${management.label}`);
   const missing = readiness.data?.permissions;
   const reason = missing?.accessibility === "denied" ? "accessibility"
     : missing?.screenRecording === "denied" ? "recording" : "unavailable";
@@ -205,13 +207,14 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
       {tab === "launch" && systemKeys.map(([action, shortcut]) => <Button key={action} variant="outline" disabled={!mac || !active}
         onPress={() => { setTools(null); send({ action: "press", key: shortcut }); }}><Text>{t(`desktop_tools.${action}`)}</Text></Button>)}
       {tab === "toolbox" && <>{toolButton("keys")}{active && readiness.data?.fileUpload && toolButton("transfer")}
-        {info.chatId && info.agentName && toolButton("agent")}</>}
+        {(!info.taskId || (info.chatId && info.agentName)) && toolButton("agent")}</>}
     </ScrollView>
   </View>;
   const restore = () => { setCamera(fit); setFold(false); };
   return <Modal presentationStyle="fullScreen" supportedOrientations={["portrait", "landscape"]}
     onRequestClose={() => tools ? setTools(null) : void close()}>
     <SafeAreaView className="flex-1 bg-secondary">
+      {management.actions}
       <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === "ios" ? "padding" : "height"}>
         <View className={wide ? "flex-1 flex-row" : "flex-1"}>
           {wide && <View className="w-14">{strip}<GestureKey {...rail} /></View>}
@@ -293,7 +296,7 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
                 { text: t("desktop_control.to_remote"), onPress: () => void exchange(false) },
                 { text: t("desktop_control.dismiss"), style: "cancel" },
               ])}><Text>{t("desktop_control.clipboard")}</Text></Button>}
-              {info.chatId && info.agentName && toolButton("agent")}
+              {(!info.taskId || (info.chatId && info.agentName)) && toolButton("agent")}
               <View className="flex-row items-center"><Text className="flex-1">{t("desktop_ref.assist")}</Text><Switch value={gestureEnabled} onValueChange={setGestureEnabled} /></View>
               <View className="flex-row items-center"><Text className="flex-1">{t("desktop_ref.three")}</Text><Switch value={threeDrag} onValueChange={setThreeDrag} /></View>
               <View className="flex-row items-center"><Text className="flex-1">{t("desktop_ref.auto_fold")}</Text><Switch value={autoFold} onValueChange={setAutoFold} /></View>
@@ -326,7 +329,7 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
               save={next => { setKeys(next); setTools(null); }}
               press={active ? key => { setTools(null); send({ action: "press", key }); } : undefined} />}
             {tools === "transfer" && active && <DesktopTransfer initialPhoto={pickKind} target={target} send={input => control.current?.send(input) ?? Promise.resolve(null)} />}
-            {tools === "agent" && info.chatId && info.agentName && <DesktopAgent binding={binding} taskId={info.taskId}
+            {tools === "agent" && <DesktopAgent binding={binding} taskId={info.taskId}
               refreshFrame={info.refreshFrame} agentName={info.agentName} chatId={info.chatId} stream={info.stream} ratio={ratio} draft={agentDraft} setDraft={setAgentDraft} />}
           </ScrollView>
           </View>

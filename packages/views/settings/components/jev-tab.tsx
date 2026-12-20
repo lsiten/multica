@@ -10,8 +10,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "../../i18n";
 import { SettingsSection, SettingsTab } from "./settings-layout";
 
-const LOCAL_MODEL = "Mapika/decider-2b";
-const LOCAL_REVISION = "533964dae8be954c5b5e19fa4948e48408094c1e";
+import { DEFAULT_JEV_MODEL as LOCAL_MODEL, DEFAULT_JEV_REVISION as LOCAL_REVISION, validRemoteJev } from "@multica/core/types/jev";
 const ACTIVE_INSTALL_STATES = new Set(["accepted", "pending", "queued", "downloading", "verifying", "installing"]);
 
 type DaemonJevAPI = {
@@ -149,7 +148,7 @@ export function JevTab() {
     }
   };
   const saveConfig = () => {
-    if (source === "remote" && (!draft.endpoint?.startsWith("https://") || !draft.model_id?.trim())) {
+    if (source === "remote" && !validRemoteJev(draft)) {
       setValidationError(t(($) => $.jev.remote_invalid));
       return;
     }
@@ -206,7 +205,7 @@ export function JevTab() {
   return (
     <SettingsTab title={t(($) => $.page.tabs.jev)} description={t(($) => $.jev.description)} scope="workspace">
       <fieldset disabled={save.isPending} className="max-w-2xl space-y-6">
-        <SettingsSection title={t(($) => $.jev.source_title)} description={t(($) => $.jev.source_description)}>
+        <SettingsSection title={t(($) => $.jev.source_title)} description={source === "agent_context" ? t(($) => $.jev.self_assessment_hint) : t(($) => $.jev.source_description)}>
           <label className="block text-caption">
             <span className="mb-1 block text-muted-foreground">{t(($) => $.jev.source_label)}</span>
             <select aria-label={t(($) => $.jev.source_label)} className="h-9 w-full rounded-md border bg-background px-2" disabled={modelBusy} value={source} onChange={(event) => selectSource(event.target.value as JevSource)}>

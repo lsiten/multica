@@ -1,16 +1,21 @@
 // @vitest-environment jsdom
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { Agent, ChatSession } from "@multica/core/types";
 import enChat from "../../locales/en/chat.json";
 
 const mocks = vi.hoisted(() => ({
+  scope: vi.fn(),
   update: vi.fn(),
   add: vi.fn(),
   remove: vi.fn(),
+}));
+
+vi.mock("@multica/core/api", () => ({
+  api: { getChatExecutionScope: mocks.scope, listChatGroupParticipants: async () => session.participants },
 }));
 
 vi.mock("@multica/core/chat/mutations", () => ({
@@ -59,6 +64,7 @@ function renderManagement() {
 
 describe("GroupChatManagement", () => {
   beforeEach(() => {
+    mocks.scope.mockReset().mockResolvedValue({ requires_project: false, project_ids: [], squads: [] });
     mocks.update.mockReset();
     mocks.add.mockReset().mockResolvedValue({ member_type: "agent", member_id: "agent-three", joined_at: "" });
     mocks.remove.mockReset();
@@ -76,10 +82,24 @@ describe("GroupChatManagement", () => {
     expect(mocks.update).toHaveBeenCalledWith({ sessionId: "session-1", title: "Launch crew" });
   });
 
+  it("checks project requirements even in a standalone group", async () => {
+    mocks.scope.mockResolvedValue({ requires_project: true, project_ids: ["project"], squads: [] });
+    renderManagement();
+    fireEvent.click(screen.getByRole("button", { name: "Add agents" }));
+    fireEvent.click(screen.getByRole("button", { name: /Third/ }));
+    await waitFor(() => expect(mocks.scope).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Third.*group linked to a project/);
+    const add = screen.getByRole("button", { name: /Add selected/ });
+    expect(add).toBeDisabled();
+    fireEvent.click(add);
+    expect(mocks.add).not.toHaveBeenCalled();
+  });
+
   it("selects and adds multiple available agents", async () => {
     renderManagement();
     fireEvent.click(screen.getByRole("button", { name: "Add agents" }));
     fireEvent.click(screen.getByRole("button", { name: /Third/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Add selected/ })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: /Add selected/ }));
     expect(mocks.add).toHaveBeenCalledWith({ sessionId: "session-1", memberId: "agent-three" });
   });
@@ -93,6 +113,7 @@ describe("GroupChatManagement", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add agents" }));
     fireEvent.click(screen.getByRole("button", { name: /Third/ }));
     fireEvent.click(screen.getByRole("button", { name: /Fourth/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Add selected/ })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: /Add selected/ }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("1 remain selected for retry");

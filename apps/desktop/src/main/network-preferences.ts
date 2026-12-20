@@ -77,10 +77,10 @@ async function probeConnection(network: Electron.Session, url: string, signal: A
   return { status, elapsedMs: Math.round(performance.now() - start) };
 }
 
-export async function setupNetworkPreferences(apiUrl: string | undefined, rendererURL: string) {
+export async function setupNetworkPreferences(apiUrl: string | undefined, rendererURL: string, desktop = session.defaultSession) {
   const path = join(app.getPath("userData"), "network-proxy-mode");
   const sessions: Record<BrowserNetworkScope, Electron.Session> = {
-    desktop: session.defaultSession,
+    desktop,
     "mirror-viewer": session.fromPartition("mirror-network"),
   };
   const systemNetwork = session.fromPartition("system-proxy-diagnostics");

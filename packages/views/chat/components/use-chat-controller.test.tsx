@@ -82,6 +82,7 @@ const h = vi.hoisted(() => {
     sessions: [] as ChatSession[],
     agents: [] as Agent[],
     projects: [] as Project[],
+    scopeError: false,
     pendingTask: null as ChatPendingTask | null,
     messagesQueryEnabled: undefined as boolean | undefined,
     draftRestores: null as
@@ -146,7 +147,7 @@ vi.mock("@multica/core/chat/mutations", () => ({
   useCreateChatSession: () => ({ mutateAsync: h.createSessionMutate }),
   useCreateGroupChatSession: () => ({ mutate: vi.fn() }),
   useMarkChatSessionRead: () => ({ mutate: h.markReadMutate }),
-  useSetChatSessionArchived: () => ({ mutate: h.archivedMutate }),
+  useSetChatSessionArchived: () => ({ mutateAsync: h.archivedMutate }),
   useSetChatSessionProject: () => ({
     mutate: h.setProjectMutate,
     isPending: false,
@@ -179,6 +180,11 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
     ...actual,
     useQuery: (options: { queryKey?: unknown[] }) => {
       const key = options.queryKey ?? [];
+      if (key.includes("squads")) return { data: [], isSuccess: true };
+      if (key.includes("execution-scope")) return {
+        data: { project_ids: h.projects.map((item) => item.id), squads: [], requires_project: false },
+        isSuccess: !h.scopeError, isError: h.scopeError,
+      };
       if (key.includes("agents")) return { data: h.agents };
       if (key.includes("members")) {
         return { data: [{ user_id: "user-1", role: "admin" }] };
@@ -389,6 +395,43 @@ describe("useChatController project context", () => {
     expect(h.setProjectMutate).not.toHaveBeenCalled();
     expect(h.store.setSelectedProjectId).not.toHaveBeenCalled();
     expect(h.store.setActiveSession).not.toHaveBeenCalled();
+  });
+
+  it("requires an explicit reset instead of falling back when a draft project disappears", () => {
+    h.store.activeSessionId = null;
+    h.store.selectedAgentId = agentA.id;
+    h.store.selectedProjectId = project.id;
+    h.sessions = [];
+    h.agents = [agentA];
+    h.projects = [otherProject];
+    const { result, rerender } = renderHook(() => useChatController());
+    expect(h.store.selectedProjectId).toBe(project.id);
+    expect(result.current.invalidScope).toBe(true);
+    expect(result.current.scopeBlocked).toBe(true);
+    act(() => result.current.resetDraftScope());
+    rerender();
+    expect(result.current.activeProjectId).toBeNull();
+    expect(result.current.scopeBlocked).toBe(false);
+  });
+
+  it("keeps the selected project and draft on a failed scope refresh", async () => {
+    h.scopeError = true;
+    h.store.activeSessionId = null;
+    h.store.selectedProjectId = project.id;
+    h.agents = [agentA];
+    h.projects = [project, otherProject];
+    const commit = vi.fn();
+    try {
+      const { result } = renderHook(() => useChatController());
+      expect(result.current.projects).toEqual([]);
+      expect(result.current.scopeBlocked).toBe(true);
+      await act(async () => { await result.current.handleSend("hello", undefined, commit); });
+      expect(h.createSessionMutate).not.toHaveBeenCalled();
+      expect(h.store.selectedProjectId).toBe(project.id);
+      expect(commit).not.toHaveBeenCalled();
+    } finally {
+      h.scopeError = false;
+    }
   });
 
   it("uses the selected project when lazy-creating a session", async () => {
@@ -636,7 +679,8 @@ describe("useChatController slash skills", () => {
 
   it("stays empty while the open chat's session row has not loaded", () => {
     const result = render(reviewSession.id, [], [planner, reviewer]);
-    expect(result.current.activeAgent?.id).toBe(planner.id);
+    expect(result.current.activeAgent).toBeNull();
+    expect(result.current.scopeBlocked).toBe(true);
     expect(result.current.slashSkills).toEqual([]);
   });
 
@@ -759,9 +803,9 @@ describe("useChatController.advanceSelectionAfterArchive", () => {
 });
 
 describe("useChatController.archiveSession", () => {
-  it("fires the archive mutation for the given session", () => {
+  it("fires the archive mutation for the given session", async () => {
     const result = setup("sA", [sA, sB, sC], [agentA, agentB]);
-    act(() => result.current.archiveSession("sA"));
+    await act(async () => { await result.current.archiveSession("sA") });
 
     expect(h.archivedMutate).toHaveBeenCalledWith({ sessionId: "sA", archived: true });
   });
@@ -1022,6 +1066,20 @@ describe("useChatController queued task actions", () => {
     expect(h.queryClient.invalidateQueries).toHaveBeenCalledWith(
       expect.objectContaining({ queryKey: expect.arrayContaining(["messages-page"]) }),
     );
+  });
+
+  it("never stops a different reply when the queue head changed before confirmation", async () => {
+    vi.mocked(api.prioritizeQueuedChatTask).mockResolvedValue({
+      task_id: "task-queued",
+      active_task_id: "other-reply",
+    });
+    const result = setup("sA", [sA], [agentA], {
+      task_id: "visible-reply",
+      status: "running",
+      queued_tasks: [{ task_id: "task-queued", status: "queued", created_at: "2026-07-01T00:00:01Z" }],
+    });
+    await act(async () => { await result.current.handleSendQueuedTaskNow("task-queued"); });
+    expect(api.cancelTaskById).not.toHaveBeenCalled();
   });
 
   it("prioritizes send-now before stopping the active task", async () => {
@@ -1375,6 +1433,7 @@ describe("useChatController.handleSend — compose target tracking", () => {
     // Bound to the workspace the send started in, not the newly active one.
     expect(api.sendChatMessage).toHaveBeenCalledWith("new-session", "hello", undefined, {
       queue: undefined,
+      expectedContext: expect.objectContaining({ agent_id: expect.any(String) }),
       workspace: { workspaceId: "ws-1" },
     }, undefined);
     expect(h.store.setActiveSession).not.toHaveBeenCalled();
@@ -1483,10 +1542,12 @@ describe("useChatController.handleSend — compose target tracking", () => {
     expect(api.sendChatMessage).toHaveBeenCalledTimes(2);
     expect(api.sendChatMessage).toHaveBeenCalledWith("source-session", "from source", undefined, {
       queue: undefined,
+      expectedContext: expect.objectContaining({ agent_id: expect.any(String) }),
       workspace: { workspaceId: "ws-1" },
     }, undefined);
     expect(api.sendChatMessage).toHaveBeenCalledWith("new-session", "from target", undefined, {
       queue: undefined,
+      expectedContext: expect.objectContaining({ agent_id: expect.any(String) }),
       workspace: { workspaceId: "ws-2" },
     }, undefined);
   });

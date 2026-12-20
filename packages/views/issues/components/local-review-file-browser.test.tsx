@@ -156,3 +156,32 @@ it("offers fixed content pages and before/after switching when a patch cannot be
   await screen.findByText("旧内容");
   expect(readReviewContent).toHaveBeenLastCalledWith(expect.objectContaining({ version_id: id, side: "old", offset: 0 }), expect.any(AbortSignal));
 });
+
+it("reads Unicode and untracked paths from the same immutable review without offering writes", async () => {
+  const files = [
+    { path: "src/reviews/确认与合并.ts", status: "modified", preview: "text" as const, additions: 3, deletions: 1 },
+    { path: "docs/local-review.md", status: "untracked", preview: "text" as const, additions: 2, deletions: 0 },
+  ];
+  const snapshot: ReviewManifest = {
+    ...manifest,
+    header: { ...manifest.header, dirty: true },
+    page: { files, total_files: 2, has_more: false, next_offset: 2, additions: 5, deletions: 1 },
+  };
+  vi.mocked(readReviewFile).mockImplementation(async (input) => ({
+    version_id: id, path: input.file_path ?? "", preview: "text",
+    page: { lines: [{ text: "+" + input.file_path, kind: "add", new_line: 1 }], next_line: 1, has_more: false },
+  }));
+  renderWithI18n(<QueryClientProvider client={new QueryClient()}>
+    <LocalReviewFileBrowser request={request} manifest={snapshot} />
+  </QueryClientProvider>, { locale: "en" });
+  await screen.findByText("+src/reviews/确认与合并.ts");
+  fireEvent.click(screen.getByText("local-review.md"));
+  await screen.findByText("+docs/local-review.md");
+  for (const file of files) {
+    expect(readReviewFile).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "file", version_id: id, file_path: file.path, target: "main" }),
+      expect.any(AbortSignal), expect.anything(),
+    );
+  }
+  expect(screen.queryByRole("button", { name: /^(approve|merge|stage|commit)\b/i })).not.toBeInTheDocument();
+});

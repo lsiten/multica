@@ -99,7 +99,7 @@ describe("IdentityTab", () => {
     expect(api.getAgentIdentity).toHaveBeenCalledTimes(1);
     expect(api.updateAgentIdentity).toHaveBeenCalledWith("agent-1", {
       email: "draft@example.com", phone: identity.phone,
-    });
+    }, "ws-1");
     expect(screen.getByRole("button", { name: "Save identity" })).toBeDisabled();
     expect(onDirtyChange).toHaveBeenLastCalledWith(false);
   });

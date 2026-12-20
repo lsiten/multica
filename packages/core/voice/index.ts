@@ -31,12 +31,15 @@ export {
   getVoiceState,
   noteVoiceFocus,
   pressVoice,
+  pauseVoice,
+  type RemoteVoiceTarget,
   registerVoiceTarget,
   releaseVoice,
   retryVoice,
   stopVoice,
   toggleVoice,
   transcribeVoiceClip,
+  localVoiceTranscriber,
   useVoiceMeter,
   useVoiceState,
   type VoiceClip,
@@ -49,3 +52,9 @@ export {
   type VoiceRuntime,
   type VoiceState,
 } from "./session";
+export {
+  AGENT_VOICE, DEVICE_VOICE, DEFAULT_WEB_VOICE, DEFAULT_DESKTOP_VOICE,
+  resolveVoiceDestination, voiceHostPhase, voicePreferenceKey, useVoiceRouting,
+  type VoiceDestination, type VoiceHost,
+} from "./routing";
+export type { RuntimeVoiceStatus } from "../types/runtime-voice-status";

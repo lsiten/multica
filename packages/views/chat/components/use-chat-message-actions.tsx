@@ -1,5 +1,6 @@
 "use client";
 
+import { chatDraftScope, useChatTabId } from "./chat-view-scope";
 import { useCallback, useRef, useState } from "react";
 import { useChatReferenceDraftStore, type ChatReference } from "@multica/core/chat";
 import { createSafeId } from "@multica/core/utils";
@@ -16,6 +17,7 @@ type Controller = Pick<ChatController, "wsId" | "activeSessionId" | "activeAgent
 export function useChatMessageActions(c: Controller, startNewChat = c.handleStartNewChat) {
   const { t } = useT("chat");
   const locale = useLocale();
+  const tabId = useChatTabId();
   const [selected, setSelected] = useState<ChatMessage | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const { activeSessionId, requestInputFocus } = c;
@@ -32,12 +34,12 @@ export function useChatMessageActions(c: Controller, startNewChat = c.handleStar
     };
   }, [c.wsId, locale, t]);
   const addReference = useCallback((sessionId: string | null, message: ChatMessage) => {
-    const scope = JSON.stringify([c.wsId, sessionId]);
+    const scope = chatDraftScope(c.wsId, sessionId, tabId);
     const reference = makeReference(message);
     const store = useChatReferenceDraftStore.getState();
     const quoted = store.byScope[scope]?.some((existing) => existing.messageSource?.sessionId === message.chat_session_id && existing.messageSource.messageId === message.id && existing.content === reference.content);
     if (!quoted) store.add(scope, reference);
-  }, [c.wsId, makeReference]);
+  }, [c.wsId, makeReference, tabId]);
   const quoteMessage = useCallback((message: ChatMessage) => {
     addReference(activeSessionId, message);
     requestInputFocus();

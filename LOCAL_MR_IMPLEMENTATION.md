@@ -1,4 +1,10 @@
-# Local MR implementation status
+# Historical local MR implementation notes
+
+The entries below describe earlier builds. The local MR write flow and its
+interactive QA fixture have been retired. The [read-only review tests](packages/views/issues/components/local-review-file-browser.test.tsx)
+cover the retained file examples. Refer to the [retirement contract](packages/core/types/local-review-retirement.ts)
+for the behavior of older clients.
+
 
 HTTP-origin ID compatibility fixed: MR mutations now use core's existing
 `createSafeId` instead of directly calling crypto.randomUUID. A regression first
@@ -402,7 +408,7 @@ state or claim local-first routing is implemented.
   remain non-source metadata; tests cover hunk resets and untracked text.
 - A saved MR can be opened by its server ID even after its task worktree was
   finalized. End-to-end finalized-directory recovery is still pending.
-- Isolated real-component browser fixture: `scripts/qa/local-mr/` (Vite port 5189).
+- The isolated browser fixture exercised the former write workflow and has been retired.
   Screenshots `/tmp/multica-mr-visual.12H30I/final-{375,768,1280}.png` captured in
   Chromium; no page errors, no dialog horizontal overflow. Independent visual
   review found no blocking CJK/layout issues in those three resting states.

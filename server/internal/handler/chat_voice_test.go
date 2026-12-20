@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/daemonws"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func TestVoiceHandlerAuthorizationAndValidation(t *testing.T) {
@@ -88,4 +90,41 @@ func TestVoiceLocaleRequiresRuntimeSupportWithoutBreakingLegacyAudio(t *testing.
 			}
 		})
 	}
+}
+
+func TestPinnedVoiceChecksAgentAndRuntimeIndependently(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	h := *testHandler
+	h.DaemonHub = daemonws.NewHub()
+	bound := dbfx.Runtime(t, "bound voice host")
+	target := dbfx.Runtime(t, "selected voice host", testutil.Cols{"daemon_id": "selected-voice", "visibility": "public", "metadata": testutil.Raw(`'{"capabilities":["voice-transcription-v1"]}'::jsonb`)})
+	agent := dbfx.Agent(t, "voice chat", bound)
+	archived := dbfx.Agent(t, "archived voice chat", bound, testutil.Cols{"archived_at": testutil.Raw("now()")})
+	call := func(query string, status int) {
+		t.Helper()
+		req := withURLParam(newRequest(http.MethodPost, "/voice/transcribe?"+query, map[string]string{"mime_type": "audio/webm", "audio_base64": "YQ=="}), "runtimeId", target)
+		testutil.Call(t, h.TranscribeRuntimeVoice, req).Want(status)
+	}
+	call("agent_id="+archived, http.StatusForbidden)
+	call("agent_id="+agent+"&follow_agent=true", http.StatusConflict)
+	call("agent_id="+agent, http.StatusServiceUnavailable)
+	other := dbfx.User(t, "Voice member", "voice-scope-member@example.test")
+	dbfx.Member(t, testWorkspaceID, other, "member")
+	req := withURLParam(newRequestAsUser(other, http.MethodGet, "/voice/status", nil), "runtimeId", target)
+	var status struct {
+		Phase string `json:"phase"`
+	}
+	testutil.Call(t, h.GetRuntimeVoiceStatus, req).Want(http.StatusOK).JSON(&status)
+	if status.Phase != "upgrade_required" {
+		t.Fatalf("unexpected probe %q", status.Phase)
+	}
+	req = withURLParam(newRequestAsUser(other, http.MethodPost, "/environments/execute", map[string]string{"action": "inventory"}), "runtimeId", target)
+	member, err := h.Queries.GetMemberByUserAndWorkspace(t.Context(), db.GetMemberByUserAndWorkspaceParams{WorkspaceID: parseUUID(testWorkspaceID), UserID: parseUUID(other)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req = req.WithContext(middleware.SetMemberContext(req.Context(), testWorkspaceID, member))
+	testutil.Call(t, h.ForwardRuntimeEnvironment, req).Want(http.StatusForbidden)
 }

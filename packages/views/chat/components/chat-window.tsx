@@ -1,5 +1,6 @@
 "use client";
 
+import { chatViewId, useChatTabId } from "./chat-view-scope";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
@@ -174,10 +175,11 @@ export function ChatWindow() {
   });
   const controls = useChatRunControls(c);
   useChatTaskPreviews(c.wsId, isOpen ? c.activeSessionId : null, c.messages, c.pendingTask, c.currentSession?.title);
+  const tabId = useChatTabId();
   const messageActions = useChatMessageActions(c);
   const openMessageReference = useMessageSourceNavigation(wsId, (session, messageId) => {
     c.handleSelectSession(session);
-    useDocModeStore.getState().selectChat(session.id);
+    useDocModeStore.getState().selectChat(chatViewId(session.id, tabId));
     openFullChat(session.id, messageId);
   });
   const references = useChatReferences(c.wsId, c.activeSessionId, c.requestInputFocus, openMessageReference);
@@ -217,12 +219,12 @@ export function ChatWindow() {
       pendingTaskId,
     });
     setOpen(false);
-    if (currentSession) dismissChatFromBar(currentSession.id, chatActivity(currentSession));
+    if (!useChatStore.getState().isOpen && currentSession) dismissChatFromBar(currentSession.id, chatActivity(currentSession));
   }, [activeSessionId, pendingTaskId, currentSession, setOpen, dismissChatFromBar]);
 
-  const handleArchiveSession = (session: ChatSession) => {
+  const handleArchiveSession = async (session: ChatSession) => {
+    if (session.is_project_default || !(await c.archiveSession(session.id))) return;
     c.advanceSelectionAfterArchive(session);
-    c.archiveSession(session.id);
   };
 
   const { renderWidth, renderHeight, isAtMax, boundsReady, isDragging, toggleExpand, startDrag } = useChatResize(windowRef);
@@ -481,7 +483,7 @@ export function ChatWindow() {
             referenceWorkspaceId={wsId}
             onOpenDocumentReference={(reference) => {
               if (!activeSessionId) return;
-              useDocModeStore.getState().openDoc(activeSessionId, reference.resource);
+              useDocModeStore.getState().openDoc(chatViewId(activeSessionId, tabId), reference.resource);
               openFullChat();
             }}
             sessionId={activeSessionId}
@@ -539,6 +541,7 @@ export function ChatWindow() {
         wakeups={wakeups}
         headStatus={pendingTask?.status}
         onSendNow={c.handleSendQueuedTaskNow}
+        onPrioritize={c.handlePrioritizeQueuedTask}
         sendNowDisabled={c.isAgentAccessRevoked}
         onEdit={c.handleEditQueuedTask}
         onRemove={c.handleRemoveQueuedTask}
@@ -552,6 +555,11 @@ export function ChatWindow() {
         inputProps={{
           ...references.inputProps,
           hidden: !isOpen,
+          floating: true,
+          onOpenMeeting: navigation && workspaceSlug ? (id) => {
+            navigation.push(paths.workspace(workspaceSlug).meetingDetail(id));
+            setOpen(false);
+          } : undefined,
           leftAdornment: (
           <AgentDropdown
             agents={c.availableAgents}

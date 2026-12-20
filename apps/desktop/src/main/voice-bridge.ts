@@ -2,12 +2,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { writeFile, rename, rm } from "node:fs/promises";
 import { z } from "zod";
-import type { LocalVoiceStatus } from "@multica/core/platform";
+import type { RuntimeVoiceStatus } from "@multica/core/voice";
 import { VoiceTranscriptionError } from "./voice-error";
 
 const MAX_AUDIO_BYTES = 512 * 1024;
 const AudioRequest = z.object({
-  language: z.enum(["en", "zh", "zh-Hans", "zh-Hant", "es", "fr", "ja", "ko", "ru"]).optional(),
+  language: z.enum(["en", "zh", "zh-Hans", "zh-Hant", "es", "fr", "ja", "ko", "ru", "pt", "pt-BR", "yue"]).optional(),
   mime_type: z.string().max(128).regex(/^audio\/(webm|ogg|mp4|wav|x-wav)(;.*)?$/),
   audio_base64: z.string().min(1).max(Math.ceil(MAX_AUDIO_BYTES / 3) * 4),
 }).strict();
@@ -17,7 +17,7 @@ export type VoiceBridgeTranscribe = (audio: VoiceBridgeAudio, signal: AbortSigna
 export async function startVoiceBridge(
   descriptorPath: string,
   transcribe: VoiceBridgeTranscribe,
-  readStatus?: () => LocalVoiceStatus | { readonly phase: "busy" },
+  readStatus?: () => RuntimeVoiceStatus,
 ) {
   const token = randomBytes(32).toString("hex");
   let active = false;

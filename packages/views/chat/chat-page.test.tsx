@@ -224,6 +224,8 @@ vi.mock("./components/use-chat-controller", async () => {
     useChatController: () => ({
       wsId: "ws-1",
       user: { id: "user-1" },
+      projects: [],
+      squads: [],
       agents: availableAgentsRef.current,
       availableAgents: availableAgentsRef.current,
       agentsSettled: agentsSettledRef.current,
@@ -362,6 +364,7 @@ beforeEach(() => {
   layout.width = DESKTOP;
   lastMessageListProps.current = null;
   mockArchiveOutcome.current = { moved: false };
+  mockArchiveSession.mockResolvedValue(true);
   mockHasMessages.current = false;
   mockCurrentSession.current = null;
 });
@@ -479,6 +482,12 @@ describe("ChatPage ?agent= deep link", () => {
     expect(replace).toHaveBeenCalledWith("/acme/chat");
     // composingNew opened the conversation pane instead of the neutral prompt.
     expect(screen.getByText("chat-input")).toBeInTheDocument();
+  });
+
+  it("keeps the explicit project for a new chat without attaching it to the previous session", () => {
+    const {replace} = renderPage("agent=agent-1&project=project-2");
+    expect(mockStartNewChat).toHaveBeenCalledWith(agent,"project-2");
+    expect(replace).toHaveBeenCalledWith("/acme/chat");
   });
 
   it("consumes the intent only once even while the param is still in the URL", () => {
@@ -689,7 +698,20 @@ describe("ChatPage archive and session transitions", () => {
     expect(list).toHaveAttribute("data-enter-transition", "");
   });
 
-  it("applies the 'next' transition when archiving advances to the following thread", () => {
+  it("keeps the current conversation when archiving is pending or rejected", async () => {
+    mockHasMessages.current = true;
+    storeRef.current = { activeSessionId:"session-1" };
+    let finish!: (confirmed: boolean) => void;
+    mockArchiveSession.mockImplementationOnce(() => new Promise<boolean>((resolve) => { finish=resolve }));
+    renderPage("session=session-1");
+    fireEvent.click(screen.getByRole("button", { name:"archive-active-thread" }));
+    expect(mockAdvanceSelectionAfterArchive).not.toHaveBeenCalled();
+    await act(async () => { finish(false) });
+    expect(mockAdvanceSelectionAfterArchive).not.toHaveBeenCalled();
+    expect(screen.getByTestId("chat-message-list")).toHaveAttribute("data-reveal-key","session-1");
+  });
+
+  it("applies the 'next' transition when archiving advances to the following thread", async () => {
     mockHasMessages.current = true;
     storeRef.current = { activeSessionId: "session-1" };
     mockArchiveOutcome.current = {
@@ -699,7 +721,7 @@ describe("ChatPage archive and session transitions", () => {
     };
     renderPage("session=session-1");
 
-    fireEvent.click(screen.getByRole("button", { name: "archive-active-thread" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "archive-active-thread" })); });
 
     expect(mockAdvanceSelectionAfterArchive).toHaveBeenCalledTimes(1);
     expect(mockArchiveSession).toHaveBeenCalledWith("session-1");
@@ -708,7 +730,7 @@ describe("ChatPage archive and session transitions", () => {
     expect(list).toHaveAttribute("data-enter-transition", "next");
   });
 
-  it("applies the 'prev' transition when archiving the last thread falls back upward", () => {
+  it("applies the 'prev' transition when archiving the last thread falls back upward", async () => {
     mockHasMessages.current = true;
     storeRef.current = { activeSessionId: "session-3" };
     mockArchiveOutcome.current = {
@@ -718,14 +740,14 @@ describe("ChatPage archive and session transitions", () => {
     };
     renderPage("session=session-3");
 
-    fireEvent.click(screen.getByRole("button", { name: "archive-active-thread" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "archive-active-thread" })); });
 
     const list = screen.getByTestId("chat-message-list");
     expect(list).toHaveAttribute("data-reveal-key", "session-2");
     expect(list).toHaveAttribute("data-enter-transition", "prev");
   });
 
-  it("fades in the neutral select prompt when archiving the only thread on desktop", () => {
+  it("fades in the neutral select prompt when archiving the only thread on desktop", async () => {
     mockHasMessages.current = true;
     storeRef.current = { activeSessionId: "session-only" };
     mockArchiveOutcome.current = {
@@ -735,19 +757,19 @@ describe("ChatPage archive and session transitions", () => {
     };
     renderPage("session=session-only");
 
-    fireEvent.click(screen.getByRole("button", { name: "archive-active-thread" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "archive-active-thread" })); });
 
     const prompt = screen.getByText("Pick a conversation, or start a new one with +");
     expect(prompt.parentElement?.className).toContain("animate-chat-enter-fade");
   });
 
   describe("under reduced motion", () => {
-    function archiveOnlyThread() {
+    async function archiveOnlyThread() {
       mockHasMessages.current = true;
       storeRef.current = { activeSessionId: "session-only" };
       mockArchiveOutcome.current = { moved: true, targetSessionId: null, direction: null };
       renderPage("session=session-only");
-      fireEvent.click(screen.getByRole("button", { name: "archive-active-thread" }));
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "archive-active-thread" })); });
       return screen.getByText("Pick a conversation, or start a new one with +").parentElement!;
     }
     afterEach(() => {
@@ -755,18 +777,18 @@ describe("ChatPage archive and session transitions", () => {
       vi.unstubAllGlobals();
     });
 
-    it("shows the select prompt at once with the Appearance Reduce motion switch", () => {
+    it("shows the select prompt at once with the Appearance Reduce motion switch", async () => {
       useAppearanceStore.getState().set({ reduceMotion: true });
-      expect(archiveOnlyThread().className).not.toMatch(/animate-chat-enter/);
+      expect((await archiveOnlyThread()).className).not.toMatch(/animate-chat-enter/);
     });
 
-    it("shows the select prompt at once with the system reduced-motion setting", () => {
+    it("shows the select prompt at once with the system reduced-motion setting", async () => {
       vi.stubGlobal("matchMedia", vi.fn((query: string) => ({
         matches: query === "(prefers-reduced-motion: reduce)",
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
       })));
-      expect(archiveOnlyThread().className).not.toMatch(/animate-chat-enter/);
+      expect((await archiveOnlyThread()).className).not.toMatch(/animate-chat-enter/);
     });
   });
 
@@ -785,14 +807,14 @@ describe("ChatPage archive and session transitions", () => {
     expect(list).toHaveAttribute("data-enter-transition", "fade");
   });
 
-  it("returns to the thread list without advancing when archiving in compact layout", () => {
+  it("returns to the thread list without advancing when archiving in compact layout", async () => {
     layout.width = FOLD_INNER_PORTRAIT;
     mockHasMessages.current = true;
     mockCurrentSession.current = { id: "session-1", agent_id: "agent-1" };
     storeRef.current = { activeSessionId: "session-1" };
     renderPage("session=session-1");
 
-    fireEvent.click(screen.getByRole("button", { name: "archive-from-header" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "archive-from-header" })); });
 
     expect(mockSetActiveSession).toHaveBeenCalledWith(null);
     expect(mockArchiveSession).toHaveBeenCalledWith("session-1");

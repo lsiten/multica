@@ -2588,7 +2588,7 @@ describe("ApiClient", () => {
       const [, init] = fetchMock.mock.calls[0]!;
       expect(JSON.parse(init?.body as string)).toEqual({
         content: "open the selected app",
-        steer: true,
+        steer: false,
         mirror_source: {
           resource: { backend_identity: "https://api.example.test", workspace_id: "ws", runtime_id: "rt", uid: 501, display_id: 7 },
           source: { kind: "physical", source_id: "display-7" },
@@ -2609,7 +2609,15 @@ describe("ApiClient", () => {
         mode: "autonomous", max_duration_seconds: 60, max_token_count: 50000, max_cost_usd_ticks: 2500,
       });
       const init = fetchMock.mock.calls[0]?.[1];
-      expect(JSON.parse(String(init?.body))).toMatchObject({ autonomy_policy: { mode: "autonomous", max_duration_seconds: 60, max_token_count: 50000, max_cost_usd_ticks: 2500 } });
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        steer: false,
+        autonomy_policy: {
+          mode: "autonomous",
+          max_duration_seconds: 60,
+          max_token_count: 50000,
+          max_cost_usd_ticks: 2500,
+        },
+      });
     });
 
     it("serialises an explicit normal-mode reset while leaving omitted policy undefined", async () => {

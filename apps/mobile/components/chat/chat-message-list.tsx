@@ -9,7 +9,7 @@ import { HumanRequestCard } from "@/components/human-requests/human-request-card
  * without adding a border that would shift the layout.
  */
 import { useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, View } from "react-native";
+import { ActionSheetIOS, ActivityIndicator, Pressable, View } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
@@ -49,8 +49,15 @@ import {
 } from "@/components/ui/collapsible";
 import { useLocale, useT } from "@/lib/i18n";
 
+import { Button } from "@/components/ui/button";
+import { canPrioritizeChatQueue } from "@multica/core/chat/pending";
+import type { QueueAction } from "./use-chat-queue";
+
 interface Props {
+  queueAction?: (kind: QueueAction, id: string) => void;
+  queueBusy?: boolean;
   messages: ChatMessage[];
+  groupAuthors?: ReadonlyMap<string, string>;
   loading: boolean;
   /** Has the workspace ever started a chat? Drives empty-state copy. */
   hasSessions: boolean;
@@ -82,6 +89,7 @@ interface Props {
 
 export function ChatMessageList({
   messages: allMessages,
+  groupAuthors,
   loading,
   hasSessions,
   agent,
@@ -91,6 +99,8 @@ export function ChatMessageList({
   pendingTask,
   liveTaskMessages,
   queuedMessages = [],
+  queueAction,
+  queueBusy,
   availability,
   onFailureAction,
   failureActionsDisabled = false,
@@ -177,87 +187,103 @@ export function ChatMessageList({
     // also dismiss, matching iOS Notes / iMessage behaviour. Scroll
     // gestures are unaffected (Pressable only intercepts non-drag taps).
     <ImageSequenceProvider blocks={imageBlocks}>
-    <Pressable
-      onPress={
-        selectingId
-          ? () => useChatSelectStore.getState().clear()
-          : undefined
-      }
-      disabled={!selectingId}
-      style={{ flex: 1 }}
-    >
-    {/* `key` on first message id forces remount on session switch so
+      <Pressable
+        onPress={selectingId ? () => useChatSelectStore.getState().clear() : undefined}
+        accessible={false}
+        disabled={!selectingId}
+        style={{ flex: 1 }}
+      >
+        {/* `key` on first message id forces remount on session switch so
         `startRenderingFromBottom` re-fires and we land at the new
         session's bottom (instead of inheriting the previous session's
         scroll position). Cheap because sessions are switched, not
         re-rendered every keystroke. */}
-    <FlashList
-      key={messages[0]?.id ?? "empty"}
-      data={messages}
-      keyExtractor={(m) => m.id}
-      renderItem={({ item }) => (
-        <MessageRow
-          message={item}
-          onQuickAction={onQuickAction}
-          quickActionsDisabled={quickActionsDisabled}
-          onFailureAction={onFailureAction}
-          failureActionsDisabled={failureActionsDisabled}
-          failureInput={item.task_id
-            ? inputMessageByTaskId.get(item.input_task_id ?? item.task_id)
-            : undefined}
-        />
-      )}
-      ItemSeparatorComponent={MessageSeparator}
-      ListFooterComponent={
-        showLiveSection || queuedMessages.length > 0 ? (
-          <View style={{ paddingTop: 12 }} className="gap-2">
-            {showLiveTimeline ? (
-              <ChatTimeline items={liveTaskMessages ?? []} isStreaming />
-            ) : null}
-            {showLiveSection ? (
-              <StatusPill
-                pendingTask={pendingTask}
-                taskMessages={liveTaskMessages}
-                availability={availability}
+        <FlashList
+          key={messages[0]?.id ?? "empty"}
+          data={messages}
+          extraData={groupAuthors}
+          keyExtractor={(m) => m.id}
+          renderItem={({ item }) => {
+            const author =
+              item.author_type && item.author_id
+                ? groupAuthors?.get(item.author_type + ":" + item.author_id)
+                : undefined;
+            const row = (
+              <MessageRow
+                message={item}
+                onQuickAction={onQuickAction}
+                quickActionsDisabled={quickActionsDisabled}
+                onFailureAction={onFailureAction}
+                failureActionsDisabled={failureActionsDisabled}
+                failureInput={
+                  item.task_id ? inputMessageByTaskId.get(item.input_task_id ?? item.task_id) : undefined
+                }
               />
-            ) : null}
-            {queuedMessages.map((row) => (
-              <QueuedMessageRow key={row.task_id} message={row} />
-            ))}
-          </View>
-        ) : null
-      }
-      // Outer padding mirrors web's max-w-4xl px-5 py-4 container at
-      // mobile scale. Vertical gap between bubbles handled by
-      // ItemSeparatorComponent (FlashList doesn't honour `gap-*` on
-      // contentContainer the way FlatList's gap-via-NativeWind did).
-      contentContainerStyle={{
-        paddingHorizontal: 16,
-        paddingTop: 12,
-        paddingBottom: 16,
-      }}
-      // Chat behavior: initial render at the bottom; when new messages
-      // arrive AND the user is within 20% of the bottom, auto-scroll.
-      // Reading history (further than 20% up) is preserved. This single
-      // prop replaces the entire FlatList-era guard ref dance.
-      maintainVisibleContentPosition={{
-        autoscrollToBottomThreshold: 0.2,
-        startRenderingFromBottom: true,
-      }}
-      // Any user-initiated scroll exits message text-selection mode —
-      // matches iMessage's behavior where scrolling implicitly commits /
-      // dismisses the selection caret. Hooks both drag-start and the
-      // momentum kick after a flick so a fast scroll can't escape.
-      onScrollBeginDrag={() => useChatSelectStore.getState().clear()}
-      onMomentumScrollBegin={() => useChatSelectStore.getState().clear()}
-      // iMessage-style keyboard dismissal: dragging the list pulls the
-      // keyboard down with the finger (iOS); tapping empty space between
-      // bubbles dismisses it. `handled` keeps Pressables inside bubbles
-      // (long-press action sheet etc.) firing normally.
-      keyboardDismissMode="interactive"
-      keyboardShouldPersistTaps="handled"
-    />
-    </Pressable>
+            );
+            return author ? (
+              <View className="gap-1">
+                <Text className="text-xs font-semibold text-muted-foreground">{author}</Text>
+                {row}
+              </View>
+            ) : (
+              row
+            );
+          }}
+          ItemSeparatorComponent={MessageSeparator}
+          ListFooterComponent={
+            showLiveSection || queuedMessages.length > 0 ? (
+              <View style={{ paddingTop: 12 }} className="gap-2">
+                {showLiveTimeline ? <ChatTimeline items={liveTaskMessages ?? []} isStreaming /> : null}
+                {showLiveSection ? (
+                  <StatusPill
+                    pendingTask={pendingTask}
+                    taskMessages={liveTaskMessages}
+                    availability={availability}
+                  />
+                ) : null}
+                {queuedMessages.map((row) => (
+                  <QueuedMessageRow
+                    key={row.task_id}
+                    message={row}
+                    action={queueAction}
+                    busy={queueBusy}
+                    head={pendingTask?.status}
+                  />
+                ))}
+              </View>
+            ) : null
+          }
+          // Outer padding mirrors web's max-w-4xl px-5 py-4 container at
+          // mobile scale. Vertical gap between bubbles handled by
+          // ItemSeparatorComponent (FlashList doesn't honour `gap-*` on
+          // contentContainer the way FlatList's gap-via-NativeWind did).
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingTop: 12,
+            paddingBottom: 16,
+          }}
+          // Chat behavior: initial render at the bottom; when new messages
+          // arrive AND the user is within 20% of the bottom, auto-scroll.
+          // Reading history (further than 20% up) is preserved. This single
+          // prop replaces the entire FlatList-era guard ref dance.
+          maintainVisibleContentPosition={{
+            autoscrollToBottomThreshold: 0.2,
+            startRenderingFromBottom: true,
+          }}
+          // Any user-initiated scroll exits message text-selection mode —
+          // matches iMessage's behavior where scrolling implicitly commits /
+          // dismisses the selection caret. Hooks both drag-start and the
+          // momentum kick after a flick so a fast scroll can't escape.
+          onScrollBeginDrag={() => useChatSelectStore.getState().clear()}
+          onMomentumScrollBegin={() => useChatSelectStore.getState().clear()}
+          // iMessage-style keyboard dismissal: dragging the list pulls the
+          // keyboard down with the finger (iOS); tapping empty space between
+          // bubbles dismisses it. `handled` keeps Pressables inside bubbles
+          // (long-press action sheet etc.) firing normally.
+          keyboardDismissMode="interactive"
+          keyboardShouldPersistTaps="handled"
+        />
+      </Pressable>
     </ImageSequenceProvider>
   );
 }
@@ -269,41 +295,68 @@ function MessageSeparator() {
 /**
  * A follow-up waiting for its turn. Sits after the live reply, where it will
  * run, dimmed and captioned so it does not read as part of the current
- * reply. Read-only on mobile: removing or editing queued messages stays on
- * web and desktop. Once its turn starts the server row returns to the
- * transcript in this position.
+ * reply. Queue changes always use task identity and server-side status guards.
  */
-function QueuedMessageRow({ message }: { message: QueuedChatMessage }) {
+function QueuedMessageRow({
+  message,
+  action,
+  busy,
+  head,
+}: {
+  head?: string;
+  message: QueuedChatMessage;
+  action?: Props["queueAction"];
+  busy?: boolean;
+}) {
   const { t } = useT("chat");
   const { colorScheme } = useColorScheme();
   return (
-    <View className="self-end max-w-[80%] items-end gap-1 opacity-60">
+    <View className="self-end max-w-[80%] items-end gap-1">
       <View
         className="gap-1.5 rounded-xl border-2 border-transparent bg-muted px-3.5 py-2"
         style={continuousCorners}
       >
         {message.content.trim() ? (
-          <Markdown
-            content={message.content}
-            attachments={message.attachments}
-            compact
-          />
+          <Markdown content={message.content} attachments={message.attachments} compact />
         ) : null}
-        <CommentAttachmentList
-          attachments={message.attachments}
-          content={message.content}
-        />
+        <CommentAttachmentList attachments={message.attachments} content={message.content} />
       </View>
       <View className="flex-row items-center gap-1 px-1">
-        <Ionicons
-          name="time-outline"
-          size={12}
-          color={THEME[colorScheme].mutedForeground}
-        />
-        <Text className="text-xs text-muted-foreground">
-          {t("status.queued")}
-        </Text>
+        <Ionicons name="time-outline" size={12} color={THEME[colorScheme].mutedForeground} />
+        <Text className="text-xs text-muted-foreground">{t("status.queued")}</Text>
       </View>
+      {action && (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onPress={() => {
+            const actions: readonly Exclude<QueueAction, "stop">[] = canPrioritizeChatQueue(head)
+              ? ["edit", "next", "now", "remove", "clear"]
+              : ["edit", "remove", "clear"];
+            const labels = {
+              edit: t("queue.edit"),
+              next: t("queue.next"),
+              now: t("queue.steer"),
+              remove: t("queue.remove"),
+              clear: t("queue.clear"),
+            };
+            ActionSheetIOS.showActionSheetWithOptions(
+              {
+                options: [t("collaboration:cancel"), ...actions.map((kind) => labels[kind])],
+                cancelButtonIndex: 0,
+                destructiveButtonIndex: [actions.indexOf("remove") + 1, actions.indexOf("clear") + 1],
+              },
+              (index) => {
+                const kind = actions[index - 1];
+                if (kind) action(kind, message.task_id);
+              },
+            );
+          }}
+        >
+          <Text>{t("queue.more")}</Text>
+        </Button>
+      )}
     </View>
   );
 }
@@ -341,7 +394,7 @@ function MessageRow({
         isSelecting={isSelecting}
         longPress={longPress}
         message={message}
-        hasOriginalInput={!!failureInput}
+        hasOriginalInput={!!failureInput || !!message.input_task_id}
         onAction={onFailureAction}
         disabled={failureActionsDisabled}
       />

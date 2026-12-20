@@ -581,7 +581,8 @@ type ChatSessionUpdatedPayload struct {
 	// project without changing the execution context used for new turns.
 	SelectedProjectID **string `json:"selected_project_id,omitempty"`
 	// SquadID follows the same omitted-vs-null convention as ProjectID.
-	SquadID **string `json:"squad_id,omitempty"`
+	SquadID          **string `json:"squad_id,omitempty"`
+	IsProjectDefault *bool    `json:"is_project_default,omitempty"`
 	// Pinned is set only by the pin/unpin path; nil on a plain rename so a
 	// receiver leaves the existing pin state untouched.
 	Pinned *bool `json:"pinned,omitempty"`

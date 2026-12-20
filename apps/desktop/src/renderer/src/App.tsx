@@ -1,7 +1,6 @@
 import { fetchMirror } from "./platform/mirror-fetch";
 import { MirrorNetworkSettings } from "./components/network-settings-tab";
 import { MirrorPlatformProvider, TaskPreviewProvider, type MirrorPlatform } from "@multica/views/runtimes/mirror";
-import { LocalVoiceProvider } from "./platform/local-voice-provider";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { CoreProvider } from "@multica/core/platform";
@@ -42,6 +41,8 @@ import { captureEvent } from "@multica/core/analytics";
 import { AppearanceSync } from "@multica/views/common/appearance-sync";
 import { MotionProvider } from "@multica/views/common/motion-provider";
 import { useT } from "@multica/views/i18n";
+import { I18nProvider } from "@multica/core/i18n/react";
+import { AppSettingsTab } from "./components/app-settings-tab";
 import { RESOURCES } from "@multica/views/locales";
 import { DesktopClientUsageReporter } from "./platform/client-usage-reporter";
 import { DiagnosticRouteReporter } from "./platform/diagnostic-route-reporter";
@@ -524,8 +525,9 @@ function BlockingRuntimeConfigError({
 }) {
   const copy = DESKTOP_EMERGENCY_COPY[resolveDesktopEmergencyLocale(locale)];
   return (
-    <div className="flex h-screen items-center justify-center bg-background p-8 text-foreground">
-      <div className="max-w-xl rounded-lg border bg-card p-6 shadow-surface">
+    <div className="flex h-screen flex-col overflow-auto bg-background text-foreground">
+      <DragStrip />
+      <div className="mx-auto my-8 max-w-xl rounded-lg border bg-card p-6 shadow-surface">
         <h1 className="text-title font-semibold">{copy.configTitle}</h1>
         <p className="mt-3 text-body text-muted-foreground">
           {copy.configDescriptionBefore}
@@ -535,6 +537,11 @@ function BlockingRuntimeConfigError({
         <pre className="mt-4 whitespace-pre-wrap rounded-md bg-muted p-3 text-caption text-muted-foreground">
           {message}
         </pre>
+        {!import.meta.env.DEV && (
+          <I18nProvider locale={locale} resources={RESOURCES}>
+            <AppSettingsTab />
+          </I18nProvider>
+        )}
       </div>
     </div>
   );
@@ -680,7 +687,6 @@ export default function App() {
             resources={resources}
             localeAdapter={localeAdapter}
           >
-            <LocalVoiceProvider locale={locale}>
             <MirrorPlatformProvider value={mirrorPlatform}>
             <TaskPreviewProvider>
             <DesktopAuthSessionBridge />
@@ -707,7 +713,6 @@ export default function App() {
               )}
             </TaskPreviewProvider>
             </MirrorPlatformProvider>
-            </LocalVoiceProvider>
           </CoreProvider>
         ) : (
           <BlockingRuntimeConfigError

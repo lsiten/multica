@@ -1,10 +1,11 @@
 /**
  * @vitest-environment jsdom
  */
-import { focusManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { focusManager, QueryObserver, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { chatKeys } from "../chat/queries";
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import type { WSClient } from "../api/ws-client";
@@ -29,6 +30,7 @@ vi.mock("../paths", () => ({
 function createRecordingWs() {
   const handlers: Record<string, (p: unknown) => void> = {};
   const anyHandlers: ((msg: { type: string; payload: unknown }) => void)[] = [];
+  const reconnect: (() => void)[] = [];
   const ws = {
     on: vi.fn((event: string, handler: (p: unknown) => void) => {
       handlers[event] = handler;
@@ -38,9 +40,9 @@ function createRecordingWs() {
       anyHandlers.push(handler);
       return () => {};
     }),
-    onReconnect: vi.fn(() => () => {}),
+    onReconnect: vi.fn((fn: () => void) => { reconnect.push(fn); return () => {}; }),
   } as unknown as WSClient;
-  return { ws, handlers, anyHandlers };
+  return { ws, handlers, anyHandlers, reconnect };
 }
 
 const stores = {
@@ -145,6 +147,34 @@ describe("useRealtimeSync — project recent activity", () => {
     focusManager.setFocused(undefined);
     vi.useRealTimers();
     vi.clearAllMocks();
+  });
+
+  it.each(["update", "reconnect"])("discards stale in-flight scope reads on %s", async (event) => {
+    const { ws, anyHandlers, reconnect } = createRecordingWs();
+    renderHook(() => useRealtimeSync(ws, stores), { wrapper });
+    let resolve!: (value: string) => void;
+    const before = new Promise<string>((done) => { resolve = done; });
+    const keys = [["project-execution-scope-bindings", "ws-1", "p"], [...chatKeys.executionScopes("ws-1"), "user", "agent"]];
+    const off = keys.map((queryKey) => {
+      let started = false;
+      return new QueryObserver(qc, { queryKey, queryFn: async () => {
+        if (started) return "current";
+        started = true;
+        return before;
+      } }).subscribe(() => {});
+    });
+    try {
+      await act(async () => {
+        if (event === "update") anyHandlers.forEach((notify) => notify({ type: "project:updated", payload: {} }));
+        else reconnect.forEach((notify) => notify());
+        await vi.advanceTimersByTimeAsync(250);
+        resolve("old");
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(keys.map((key) => qc.getQueryData(key))).toEqual(["current", "current"]);
+    } finally {
+      off.forEach((unsubscribe) => unsubscribe());
+    }
   });
 
   it("refetches the project list once per burst of issue activity while a view shows it", async () => {

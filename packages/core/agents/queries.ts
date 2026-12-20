@@ -211,7 +211,7 @@ export const agentIdentityKeys = {
 export function agentIdentityOptions(wsId: string, agentId: string) {
   return queryOptions({
     queryKey: agentIdentityKeys.detail(wsId, agentId),
-    queryFn: () => api.getAgentIdentity(agentId),
+    queryFn: ({ signal }) => api.getAgentIdentity(agentId, wsId, signal),
     enabled: wsId.length > 0 && agentId.length > 0,
     staleTime: 0,
   });

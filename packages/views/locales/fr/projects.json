@@ -47,7 +47,8 @@
     "request_details": "Voir les détails de coordination",
     "save_failed": "Échec ou configuration modifiée. Votre brouillon est conservé.",
     "save": "Enregistrer",
-    "cancel": "Annuler"
+    "cancel": "Annuler",
+    "invalid": "Vérifiez les limites et sélectionnez un statut prêt. La taille du lot ne peut pas dépasser la limite de tâches en cours."
   },
   "page": {
     "title": "Projets",
@@ -172,6 +173,8 @@
     "scope_effective": "Périmètre effectif : {{count}} agents",
     "scope_effective_saved": "Dernier périmètre enregistré.",
     "scope_save_preserved": "Échec de l’enregistrement. Le brouillon est conservé.",
+    "scope_conflict": "Le périmètre a changé sur un autre appareil. Le brouillon est conservé. Annulez pour charger la dernière version.",
+    "start_chat": "Discuter dans ce projet",
     "scope_retry": "Réessayer",
     "subscribe_action": "S'abonner à toutes les tâches",
     "unsubscribe_action": "Se désabonner du projet",

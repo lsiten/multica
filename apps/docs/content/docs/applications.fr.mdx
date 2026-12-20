@@ -5,11 +5,15 @@ description: Exécuter et composer des services de projet, puis y accéder à di
 
 Ouvrez **Applications** dans la barre latérale. Le panneau regroupe les applications par projet, affiche leur environnement d’exécution et propose un tableau des états. Les services s’exécutent sur l’ordinateur sélectionné, tandis que Multica coordonne leur gestion et leur accès distant.
 
+Sur iPhone, ouvrez **Plus → Applications** ou passez par la fiche d’un projet ou d’un environnement. Dans **Instances**, sélectionnez les instances autorisées puis confirmez le démarrage, le redémarrage ou l’arrêt. L’accusé de réception confirme la prise en charge de la demande. Vérifiez l’activité et l’état de chaque instance avant d’utiliser son adresse publiée.
+
 ## Services, compositions et instances
 
 Un service géré utilise une ressource de projet, un répertoire, des commandes de préparation et de démarrage, des variables d’environnement et éventuellement un port et un contrôle de santé. Un service externe connecte un port existant sans gérer son processus. Une composition regroupe des services ou d’autres compositions sans lancer de processus.
 
 Une instance désigne une application sur un environnement d’exécution. Enregistrer une nouvelle révision ne modifie pas une instance active ; redémarrez-la explicitement. Fermer la page ou terminer l’exécution de l’agent créateur n’arrête pas le service.
+
+La restauration crée une révision avec les paramètres et dépendances enregistrés. Le nom et la description actuels sont conservés. Redémarrez l’instance pour appliquer la configuration restaurée.
 
 ## Relations et connexions
 
@@ -20,6 +24,10 @@ Arrêter une composition libère son utilisation et protège les services encore
 Une liaison HTTP comme `API_URL` nécessite une relation de dépendance et un port cible. Sur le même ordinateur, elle utilise une adresse locale. Entre environnements, la cible doit être publiée ; un proxy local privé transmet la connexion sans exposer ses identifiants au processus. Un arrêt, un changement de génération, une dépublication ou une révocation d’accès invalide la connexion.
 
 ## Publication et suivi
+
+Sur iPhone, suivez la progression avec l’identifiant de l’opération. Chaque opération acceptée dans un lot a son propre identifiant. Avant d’annuler, vérifiez le projet et le runtime dans l’activité. Une demande de démarrage acceptée doit encore passer les contrôles de disponibilité. La publication du point d’accès a un état distinct.
+
+Sur iPhone, si la synchronisation échoue temporairement, l’activité conserve le dernier état confirmé avec son heure de vérification. Actualisez cette opération avant de la répéter. Les filtres de runtime, d’état et de publication s’appliquent à la même instance, y compris pour chaque étape d’une composition.
 
 Démarrer exécute le service ; publier crée un accès authentifié. La publication automatique intervient après la disponibilité. Dépublier révoque l’accès sans arrêter le processus.
 

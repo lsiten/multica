@@ -2,6 +2,7 @@ export type JevDecisionResult = "running" | "success" | "error" | "rejected" | "
 export type JevDecisionSource = "agent_context" | "local" | "remote" | "system_one" | "unknown";
 
 export interface JevDecisionLogSummary {
+  evaluation_mode?: "self_assessment" | "unknown";
   id: string;
   workspace_id: string;
   task_id: string;

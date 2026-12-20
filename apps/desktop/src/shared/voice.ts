@@ -4,6 +4,7 @@
  * renderer records, decodes to 16 kHz mono samples and asks for text.
  */
 
+export const VOICE_RUNTIME_MODEL_CHANNEL = "voice:runtime-model";
 export const VOICE_MODELS_LIST_CHANNEL = "voice:models:list";
 export const VOICE_MODELS_CHANGED_CHANNEL = "voice:models:changed";
 export const VOICE_MODEL_DOWNLOAD_CHANNEL = "voice:models:download";
@@ -50,6 +51,7 @@ export interface VoiceModelInfo {
 export interface VoiceModelsSnapshot {
   /** False when this build has no speech engine for this platform. */
   engineAvailable: boolean;
+  runtimeModelId?: string | null;
   models: VoiceModelInfo[];
 }
 

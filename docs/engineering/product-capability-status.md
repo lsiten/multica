@@ -1,9 +1,13 @@
 # 项目能力与优化实施状态
 
-核验日期：2026-11-18。本文按当前源码、路由和已执行检查区分仓库实现、部署前提与验收证据。
+原核验日期为 2026-11-18。本文按当前源码、路由和已执行检查区分仓库实现、部署前提与验收证据。
 “仓库已实现”不代表生产已启用，也不代表已完成原生设备或外部服务验收。
 
 剩余工作的优先级、实施方式与验收标准见[优化收尾方案](optimization-follow-up.md)。
+
+## 三端协作
+
+[Web、Desktop 和 iPhone 的入口及验收](fork-client-parity.md)说明项目对话、会议、转写优先级、需求确认、协作、监督、交付、应用与设备管理的现行边界。工作区管理员还能设置决策来源、查阅判断日志和管理镜像网络。智能体身份由有权管理该智能体的人修改。运行时权限和实际执行结果由服务端判定。
 
 ## 范围调整
 
@@ -34,14 +38,14 @@
 | 待处理与人工请求 | 复用项目 Attention 面板、任务上下文和现有人工请求卡；请求修订、指定响应人、步骤、影响与下一步由原有协议控制 | `packages/views/issues/components/work-progress-panel.tsx`、`common/human-request-card.tsx`、`apps/mobile/components/human-requests/`；相关测试通过 | 跨端回复及过期/权限变化场景 |
 | iOS 后台推送 | 原生 APNs：配置就绪、明确授权、令牌注册/退出清理、持久队列、按偏好与权限投递、通知跳转与已读同步；删除工作区清理其投递记录并保留账号设备及其他工作区记录 | `server/internal/mobilepush/`、`server/internal/handler/mobile_push*.go`、`apps/mobile/data/mobile-push-*`；HTTP/2 签名、真实数据库与客户端生命周期回归 | Apple 凭据、带推送签名的实体设备、前后台与冷启动收发 |
 | iOS 分发与更新 | EAS TestFlight/生产配置；独立环境与递增构建号；通过签名二进制分发更新 | [原生推送与分发](../../apps/mobile/docs/push-and-release.md) | 所属 EAS/Apple 项目绑定、签名 IPA、TestFlight 上传、覆盖安装；未配置 OTA |
-| 多项目聊天文件面板 | 当前项目与可用项目分组；项目文件、源码管理、当前附件、项目问题分 Tab；未选择项目时不读取任何 worktree；单一聊天 worktree 可直接作为源码范围；切换项目清理目录、搜索和 Git 上下文；浮动聊天和文档标题都可拖入桌面 Tab 栏提升为独立聊天页签；文件操作 pending scope 包含 workspace、runtime、task 和根路径；移动/恢复 receipt 更新打开文档，回收关闭旧 Tab 但保留草稿 | `server/internal/handler/chat.go`、`packages/core/chat/file-directories.ts`、`packages/core/chat/document-tab-drag.ts`、`packages/core/chat/workspace-file-operation-store.ts`、`packages/core/chat/workspace-file-document-state.ts`、`packages/views/chat/components/doc-file-list.tsx`、`packages/views/chat/components/chat-window.tsx`、`apps/desktop/src/renderer/src/components/tab-bar.tsx`；多项目选择隔离、独立源码 Tab、无 Git 空状态、单 worktree 初始范围、HTML5 拖放、指针提升、文档拖拽提升、操作身份隔离和文件 receipt 连续性回归；桌面端已实际看到四个独立 Tab 及“当前聊天没有可用的 Git 工作区”空状态 | 多项目桌面全流程、项目失效后的原生提示、真实 Git 目录切换矩阵、原生拖放自动化工具的 HTML5 DataTransfer 限制仍需真实鼠标/设备复核 |
+| 多项目聊天文件面板 | 当前项目与可用项目分组；项目文件、源码管理、当前附件、项目问题分 Tab；未选择项目时不读取任何 worktree；单一聊天 worktree 可直接作为源码范围；切换项目清理目录、搜索和 Git 上下文；浮动聊天和文档标题都可拖入桌面 Tab 栏提升为独立聊天页签；文件操作 pending scope 包含 workspace、runtime、task 和根路径；移动/恢复 receipt 更新打开文档，回收关闭旧 Tab 但保留草稿 | `server/internal/handler/chat.go`、`packages/core/chat/file-directories.ts`、`packages/core/chat/document-tab-drag.ts`、`packages/core/chat/workspace-file-operation-store.ts`、`packages/core/chat/workspace-file-document-state.ts`、`packages/views/chat/components/chat-project-panel.tsx`、`packages/views/chat/components/chat-window.tsx`、`apps/desktop/src/renderer/src/components/tab-bar.tsx`；多项目选择隔离、独立源码 Tab、无 Git 空状态、单 worktree 初始范围、HTML5 拖放、指针提升、文档拖拽提升、操作身份隔离和文件 receipt 连续性回归；桌面端已实际看到四个独立 Tab 及“当前聊天没有可用的 Git 工作区”空状态 | 多项目桌面全流程、项目失效后的原生提示、真实 Git 目录切换矩阵、原生拖放自动化工具的 HTML5 DataTransfer 限制仍需真实鼠标/设备复核 |
 
 ## 现有能力不能再笼统列为“未实现”
 
 | 能力 | 已有实现 | 实际边界与后续工作 |
 | --- | --- | --- |
 | 飞书 / Lark | `server/internal/integrations/lark/` 包含区域识别、接入、入站处理和回传；服务端有实际路由 | 需部署密钥、对应区域应用和权限；国际版与飞书需分别验收，不能由单一代码存在推断已部署 |
-| 语音转文字 | `server/internal/handler/chat_voice.go`、daemon voice 通道和转写执行器；校验执行权限、运行时能力与在线状态 | 需转写程序、麦克风许可和支持该能力的运行时；不等于所有聊天通道都支持语音消息 |
+| 语音转文字 | 三端按账号和工作区选择转写设备，录音开始后固定目标。Desktop 也可使用本机模型 | 需麦克风许可和可用引擎。远程转写会把录音经服务器发到所选运行时 |
 | 品牌资源生成 | `scripts/brand/README.md`、`packages/ui/lib/multica-brand.ts` 统一生成品牌资源 | 属于构建资源管理；没有据此确认完整的租户级白标产品流程。品牌授权遵循仓库实际许可条件 |
 | Qoder 用量 | `server/internal/qoderruntime/usage.go` 记录服务商积分，`TaskUsage.credits_micros` 与运行详情单独显示 | 会话使用量快照不是最终账单；不杜撰积分兑美元汇率；运行时 token/USD 聚合不代表 Qoder 完整账单 |
 | agent-desktop | 任务注入、诊断及授权人工接管已存在 | [统一桌面操作方案](agent-desktop-computer-use.md) 明确列出生产迁移与平台验收缺口；仓库实现与生产验收分开记录 |
@@ -68,7 +72,7 @@ Web 连接本机 daemon、额外服务商、Linux 原生镜像、Android 客户�
 交付顺序为：完成当前回归 → Web/Desktop 真实交互 → iOS 原生交互与跨端同步 → APNs 真机收发 →
 签名分发与覆盖更新 → 生产部署验证。外部凭据、设备与审批结果须有实际证据，不能由测试替代。
 
-## 验证记录
+## 历史验证记录
 
 已通过的定向检查覆盖移动端分页/通知注册、工作流并发、应用编辑器、搜索、运行时诊断、
 用量、人工请求与项目关注面板。移动端全套 49 个文件、387 项测试及 iOS 构建脚本测试通过；

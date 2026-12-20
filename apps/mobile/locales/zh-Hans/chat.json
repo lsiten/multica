@@ -2,6 +2,22 @@
   "tabs": {
     "title": "聊天"
   },
+  "queue": {
+    "title_other": "{{count}} 条排队消息",
+    "clear": "全部清空",
+    "steer": "立即发送（停止当前回复）",
+    "steer_unavailable": "当前回复开始后可立即发送",
+    "steer_no_permission": "你已没有运行该智能体的权限",
+    "steer_unavailable_toast": "暂时无法立即发送，正在刷新队列。",
+    "edit": "编辑排队消息",
+    "remove": "移除排队消息",
+    "more": "更多队列操作",
+    "fallback": "排队消息",
+    "action_failed_toast": "无法更新排队消息",
+    "next": "移到队首",
+    "restore_failed": "无法恢复原消息和附件。",
+    "waiting": "清空或发送当前草稿后，将恢复待编辑的消息。"
+  },
   "composer": {
     "no_agent": "未选择智能体",
     "revoked": "你已无法运行该智能体",
@@ -14,6 +30,18 @@
     "upload_image": "上传图片",
     "upload_file": "上传文件",
     "send": "发送",
+    "autonomy_mode": "自主执行",
+    "autonomy_off": "标准模式",
+    "autonomy_configure": "设置上限",
+    "autonomy_duration": "时间上限（秒）",
+    "autonomy_tokens": "Token 上限",
+    "autonomy_cost": "执行成本上限（USD ticks）",
+    "autonomy_enabled": "已启用自主执行",
+    "autonomy_hint": "这些上限只作用于本条消息。",
+    "autonomy_zero_unlimited": "0 表示不限，上限仅对本条消息生效。",
+    "autonomy_invalid": "请输入 0 或非负整数；时间上限不能超过 86400 秒。",
+    "add_to_reply": "追加到当前回复",
+    "next_turn": "排入下一轮",
     "queue": "排队发送",
     "default_placeholder": "输入消息...",
     "unavailable": "聊天不可用",
@@ -68,6 +96,7 @@
     "runtime_title": "需要运行时",
     "runtime_message": "发送消息前，请先在网页端或桌面端为该智能体绑定运行时。",
     "not_sent": "消息未发送",
+    "attachment_missing": "消息已发送，部分附件未能附加。重试前请核对消息。",
     "delete_title": "删除这个聊天？",
     "delete_confirm": "删除"
   },
@@ -87,6 +116,11 @@
     "projects": "项目",
     "unavailable": "无法加载此对话的文件。",
     "directory_unavailable": "此目录未关联你拥有的运行时。",
+    "start_chat": "在此项目对话",
+    "chat_dirs": "当前对话工作目录",
+    "other_dirs": "其他任务目录",
+    "attachments": "附件",
+    "issues": "项目事项",
     "empty": "此对话没有可用的已注册项目文件夹。"
   },
   "a11y": {

@@ -48,7 +48,7 @@ export const environmentPolicySchema = z.object({
   max_directory_bytes: z.number().int().min(0).max(2 ** 50),
   minimum_free_bytes: z.number().int().min(0).max(2 ** 50),
 }).refine((policy) => policy.cache_after_hours === 0 || policy.pressure_cache_after_hours <= policy.cache_after_hours, { message: "Pressure cache retention must not exceed normal cache retention" });
-const environmentPolicyStatusSchema = z.object({
+export const environmentPolicyStatusSchema = z.object({
 	task_retention_supported: z.boolean().optional().default(false),
   workspace_id: z.string(), runtime_id: z.string(), policy: environmentPolicySchema,
   effective_enabled: z.boolean(), scan_interval_seconds: z.number().int().positive(),
@@ -70,7 +70,7 @@ export const environmentCommandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.enum(["operation_status", "operation_cancel"]), operation_id: identity }),
 ]);
 
-const operationStatusSchema = z.object({
+export const operationStatusSchema = z.object({
   id: identity, action: z.string(), status: z.enum(["running", "cancelling", "completed", "cancelled", "failed", "interrupted", "unknown"]).catch("unknown"),
   automatic: z.boolean().optional().default(false),
   workspace_id: z.string(), runtime_id: z.string(), daemon_id: z.string(), profile: z.string(),
@@ -114,4 +114,15 @@ export function parseEnvironmentOperationList(value: unknown): EnvironmentOperat
   const result = parseWithFallback<EnvironmentOperationStatus[] | null>(value, z.array(operationStatusSchema), null, { endpoint: "environment operations" });
   if (result === null || result.some((item) => item.completed > item.total)) throw new Error("Invalid environment operation list");
   return result;
+}
+
+/** A transport timeout leaves the original operation authoritative. */
+export function assertEnvironmentOperation(
+  receipt: EnvironmentOperationStatus, workspaceId: string, runtimeId: string, requested?: string, action?: string,
+) {
+  if (receipt.workspaceId !== workspaceId || receipt.runtimeId !== runtimeId || receipt.completed > receipt.total ||
+      (requested && receipt.id !== requested) || (action && receipt.action !== action)) {
+    throw new Error("Invalid environment operation receipt");
+  }
+  return receipt;
 }

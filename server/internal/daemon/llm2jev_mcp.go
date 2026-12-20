@@ -88,6 +88,7 @@ func (set *llm2jevMCPSet) Close() {
 }
 
 type llm2jevMCPServer struct {
+	self               *selfAssessmentRun
 	taskID             string
 	goalAnchors        []string
 	model              string
@@ -127,26 +128,34 @@ func startTaskLLM2JevMCPAtWithLimits(lifetimeCtx context.Context, taskID, provid
 }
 
 func startTaskLLM2JevMCPAtWithLimitsAndBroker(lifetimeCtx context.Context, taskID, provider string, task Task, logger *slog.Logger, listenHost, advertisedHost string, maxConcurrent int, callTimeout time.Duration, maxCalls int64, broker mcpBroker) (json.RawMessage, *llm2jevMCPSet, error) {
-	if task.Agent == nil || len(task.Agent.CustomEnv) == 0 || task.Agent.Model == "" || !providerSupportsLLM2JevMCP(provider) {
+	if task.Agent == nil || !providerSupportsLLM2JevMCP(provider) {
 		return nil, nil, nil
 	}
-	providerEndpoint := strings.TrimSpace(task.Agent.CustomEnv["OPENAI_BASE_URL"])
-	if providerEndpoint == "" {
-		providerEndpoint = strings.TrimSpace(task.Agent.CustomEnv["OPENAI_API_BASE"])
-	}
-	apiKey := strings.TrimSpace(task.Agent.CustomEnv["OPENAI_API_KEY"])
-	if providerEndpoint == "" {
-		return nil, nil, nil
-	}
-	systemOne := task.Agent.CustomEnv["MULTICA_JEV_SYSTEMONE"] == "1"
+	self := configuredJevSource(task.JevConfig) == "agent_context"
+	var providerEndpoint, apiKey string
+	var systemOne bool
 	var err error
-	if systemOne {
-		providerEndpoint, err = normalizeJevSystemOneEndpoint(providerEndpoint)
-	} else {
-		providerEndpoint, err = normalizeLLM2JevEndpoint(providerEndpoint)
-	}
-	if err != nil {
-		return nil, nil, err
+	if !self {
+		if len(task.Agent.CustomEnv) == 0 || task.Agent.Model == "" {
+			return nil, nil, nil
+		}
+		providerEndpoint = strings.TrimSpace(task.Agent.CustomEnv["OPENAI_BASE_URL"])
+		if providerEndpoint == "" {
+			providerEndpoint = strings.TrimSpace(task.Agent.CustomEnv["OPENAI_API_BASE"])
+		}
+		apiKey = strings.TrimSpace(task.Agent.CustomEnv["OPENAI_API_KEY"])
+		if providerEndpoint == "" {
+			return nil, nil, nil
+		}
+		systemOne = task.Agent.CustomEnv["MULTICA_JEV_SYSTEMONE"] == "1"
+		if systemOne {
+			providerEndpoint, err = normalizeJevSystemOneEndpoint(providerEndpoint)
+		} else {
+			providerEndpoint, err = normalizeLLM2JevEndpoint(providerEndpoint)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	if err := lifetimeCtx.Err(); err != nil {
 		return nil, nil, err
@@ -177,7 +186,11 @@ func startTaskLLM2JevMCPAtWithLimitsAndBroker(lifetimeCtx context.Context, taskI
 		},
 		logger: logger,
 		path:   "/" + token, semaphore: make(chan struct{}, maxConcurrent), maxCalls: maxCalls, callTimeout: callTimeout, gate: gate,
-		systemOne: task.Agent.CustomEnv["MULTICA_JEV_SYSTEMONE"] == "1",
+		systemOne: systemOne,
+	}
+	if self {
+		handler.self = newSelfAssessmentRun()
+		handler.client = nil
 	}
 	if systemOne && configuredJevSource(task.JevConfig) == "remote" {
 		handler.systemOneModel = task.Agent.Model
@@ -342,7 +355,9 @@ func (s *llm2jevMCPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeLLM2JevMCPResult(w, req.ID, map[string]any{})
 	case "tools/list":
 		tools := []map[string]any{llm2jevToolDescriptor(), s.completionDescriptor(), llm2jevCapabilitiesDescriptor()}
-		if s.systemOne {
+		if s.self != nil {
+			tools = []map[string]any{s.selfDescriptor(false), s.selfDescriptor(true), llm2jevCapabilitiesDescriptor()}
+		} else if s.systemOne {
 			tools = []map[string]any{jevSystemOneDescriptor(), s.completionDescriptor(), llm2jevCapabilitiesDescriptor()}
 		}
 		writeLLM2JevMCPResult(w, req.ID, map[string]any{"tools": tools})
@@ -415,10 +430,16 @@ func (s *llm2jevMCPServer) defaultCompletionGoal() string {
 }
 
 func (s *llm2jevMCPServer) completionExample() map[string]any {
+	if s.self != nil {
+		return s.selfExample(true)
+	}
 	return map[string]any{"criteria": []string{"<acceptance condition for this task>"}, "evidence": []string{"<actual observed result or artifact supporting that condition>"}}
 }
 
 func (s *llm2jevMCPServer) completionDescriptor() map[string]any {
+	if s.self != nil {
+		return s.selfDescriptor(true)
+	}
 	descriptor := llm2jevCompletionDescriptor()
 	schema := descriptor["inputSchema"].(map[string]any)
 	properties := schema["properties"].(map[string]any)
@@ -441,6 +462,10 @@ func (s *llm2jevMCPServer) handleCall(w http.ResponseWriter, r *http.Request, re
 	if params.Name == llm2jevMCPCapabilityTool {
 		capability := struct {
 			llm2jev.Capabilities
+			RunID                 string         `json:"run_id,omitempty"`
+			NextDecisionAttempt   uint64         `json:"next_decision_attempt,omitempty"`
+			NextCompletionAttempt uint64         `json:"next_completion_attempt,omitempty"`
+			DecisionInputSchema   map[string]any `json:"decision_input_schema,omitempty"`
 			TaskID                string         `json:"task_id"`
 			GoalAnchors           []string       `json:"goal_anchors"`
 			CompletionExample     map[string]any `json:"completion_example"`
@@ -451,7 +476,13 @@ func (s *llm2jevMCPServer) handleCall(w http.ResponseWriter, r *http.Request, re
 			Calibrated            bool           `json:"calibrated"`
 			ReturnsProbabilities  bool           `json:"returns_probabilities"`
 		}{Capabilities: llm2jev.SemanticCapabilities(), TaskID: s.taskID, GoalAnchors: append([]string{}, s.goalAnchors...), CompletionExample: s.completionExample(), CompletionInputSchema: s.completionDescriptor()["inputSchema"].(map[string]any)}
-		if s.systemOne {
+		if s.self != nil {
+			capability.Mode = selfAssessmentMode
+			capability.RunID = s.self.id
+			capability.NextDecisionAttempt = s.self.next(false)
+			capability.NextCompletionAttempt = s.self.next(true)
+			capability.DecisionInputSchema = s.selfDescriptor(false)["inputSchema"].(map[string]any)
+		} else if s.systemOne {
 			capability.Mode = "system_one"
 			capability.SupportsChoice, capability.SupportsScore, capability.SupportsNoul, capability.ReturnsProbabilities = true, true, true, true
 		}
@@ -499,10 +530,12 @@ func (s *llm2jevMCPServer) handleCall(w http.ResponseWriter, r *http.Request, re
 	var result []byte
 	var err error
 	completionAttempt := uint64(0)
-	if params.Name == llm2jevMCPCompletionTool && s.gate != nil {
+	if s.self == nil && params.Name == llm2jevMCPCompletionTool && s.gate != nil {
 		completionAttempt = s.gate.begin()
 	}
-	if s.systemOne && params.Name == llm2jevMCPCompletionTool {
+	if s.self != nil {
+		result, err = s.recordSelfAssessment(ctx, params.Arguments, params.Name == llm2jevMCPCompletionTool)
+	} else if s.systemOne && params.Name == llm2jevMCPCompletionTool {
 		result, err = s.evaluateCompletionSystemOne(ctx, params.Arguments, completionAttempt)
 	} else if s.systemOne {
 		result, err = s.evaluateSystemOne(ctx, params.Arguments)
@@ -523,7 +556,9 @@ func (s *llm2jevMCPServer) handleCall(w http.ResponseWriter, r *http.Request, re
 		code := llm2jevErrorCode(err)
 		if code == "invalid_request" || code == "completion_task_mismatch" || code == "completion_goal_mismatch" {
 			descriptor := llm2jevToolDescriptor()
-			if s.systemOne {
+			if s.self != nil {
+				descriptor = s.selfDescriptor(false)
+			} else if s.systemOne {
 				descriptor = jevSystemOneDescriptor()
 			}
 			if params.Name == llm2jevMCPCompletionTool {

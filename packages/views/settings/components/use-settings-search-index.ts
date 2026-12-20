@@ -1,5 +1,7 @@
 "use client";
 
+import { useVoiceSettingsStore } from "@multica/core/voice";
+import { localVoiceAPI } from "../../platform/local-voice";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useCurrentWorkspace } from "@multica/core/paths";
@@ -40,6 +42,8 @@ export function useSettingsSearchIndex(
 ): SettingsSearchIndexEntry[] {
   const { t } = useT("settings");
   const workspace = useCurrentWorkspace();
+  const desktopVoice = !!localVoiceAPI();
+  const voiceEnabled = useVoiceSettingsStore((state) => state.enabled);
   // Reads what the Notifications tab loaded; never fetches on its own.
   const { data: notificationPreferences } = useQuery({
     ...notificationPreferenceOptions(workspace?.id ?? ""),
@@ -286,6 +290,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "voice-input",
+        anchor: "voice-priority",
+        title: t(($) => $.voice_input.priority),
+        description: t(($) => $.voice_input.priority_hint),
+      },
+      {
+        tab: "voice-input",
         anchor: "voice-model",
         title: t(($) => $.voice_input.model_title),
         description: t(($) => $.voice_input.model_hint),
@@ -446,6 +456,11 @@ export function useSettingsSearchIndex(
     return [
       ...pageEntries,
       ...rows.filter((row) => row.anchor || row.integration),
-    ].filter((entry) => visible.has(entry.tab));
-  }, [pages, t, commentsOn]);
+    ].filter((entry) => {
+      if (!visible.has(entry.tab)) return false;
+      if (entry.tab !== "voice-input" || !entry.anchor || entry.anchor === "voice-enabled") return true;
+      if (entry.anchor === "voice-model" || entry.anchor === "voice-history") return desktopVoice;
+      return voiceEnabled;
+    });
+  }, [pages, t, commentsOn, desktopVoice, voiceEnabled]);
 }

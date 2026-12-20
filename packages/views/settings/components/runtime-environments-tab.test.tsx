@@ -8,6 +8,11 @@ import { parseEnvironmentOperationStatus, type EnvironmentCommand } from "@multi
 import { renderWithI18n } from "../../test/i18n";
 import { RuntimeEnvironments } from "./runtime-environments-tab";
 
+vi.mock("./runtime-sandbox-testing", () => ({ RuntimeSandboxTesting: ({ runtimeId }: { runtimeId: string }) => <div data-testid="testing">{runtimeId}</div> }));
+vi.mock("./runtime-voice-readiness", () => ({ RuntimeVoiceReadiness: ({ runtimeId }: { runtimeId: string }) => <div data-testid="voice-readiness">{runtimeId}</div> }));
+vi.mock("./workspace-test-devices", () => ({ WorkspaceTestDevices: ({ scanRuntimeId }: { scanRuntimeId?: string }) => <div data-testid="scan">{scanRuntimeId}</div> }));
+vi.mock("../../navigation", () => ({ AppLink: ({ href }: { href: string }) => <a href={href}>Manage</a> }));
+
 const mocks = vi.hoisted(() => ({ list: vi.fn(), execute: vi.fn() }));
 const policyStatus = { workspace_id: "ws", runtime_id: "runtime", policy: { enabled: true, archive_after_hours: 24, cache_after_hours: 12, pressure_cache_after_hours: 1, max_idle_environments: 100, max_directory_bytes: 20 * 1024 ** 3, minimum_free_bytes: 5 * 1024 ** 3 }, effective_enabled: true, scan_interval_seconds: 300, free_bytes: null, last_scan_at: null, idle_environments: 0, directory_bytes: 0, under_pressure: false };
 vi.mock("@multica/core/api", () => ({ api: { listEnvironmentRuntimes: mocks.list, executeRuntimeEnvironment: mocks.execute } }));
@@ -43,6 +48,7 @@ it("recovers an automatic operation on another runtime and allows cancellation",
   mount();
   const user = await selectRuntime();
   expect(await screen.findByRole("status")).toHaveTextContent("处理中");
+  for (const id of ["testing", "voice-readiness", "scan"]) expect(screen.getByTestId(id)).toHaveTextContent(runtime.id);
   expect(screen.getByRole("combobox", { name: "回收记录" })).toHaveTextContent("自动回收");
   expect(screen.getByRole("button", { name: "清理无任务目录" })).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "取消操作" }));
@@ -89,7 +95,7 @@ it("groups a host's providers and distinguishes same-name hosts with version, so
   expect(screen.getByText("下方环境和操作记录仅属于当前选中的运行时。")).toBeInTheDocument();
   await user.click(screen.getByRole("combobox", { name: "选择运行时" }));
   await user.click(await screen.findByRole("option", { name: /codex/ }));
-  await waitFor(() => expect(mocks.execute).toHaveBeenCalledWith("ws", "codex-run", { action: "inventory" }));
+  await waitFor(() => expect(mocks.execute).toHaveBeenCalledWith("ws", "codex-run", { action: "inventory" }, expect.any(AbortSignal)));
   expect(screen.getByText("codex · 0.118.0 · 在线")).toBeInTheDocument();
 });
 
@@ -148,4 +154,30 @@ it("confirms permanent deletion and submits only verified unused selections", as
   await user.click(within(dialog).getByRole("button", { name: "清理" }));
   await waitFor(() => expect(mocks.execute).toHaveBeenCalledWith("ws", "runtime", expect.objectContaining({ action: "operation_start", operation: expect.objectContaining({ action: "cleanup", selections: [{ environment_id: id, revision }] }) })));
   expect(screen.queryByRole("button", { name: /归档|恢复/ })).not.toBeInTheDocument();
+});
+
+it("opens archive history on demand, confirms the original path and restores by archive id", async () => {
+  const id = "b".repeat(64);
+  mocks.execute.mockImplementation(async (_ws: string, _runtime: string, command: EnvironmentCommand) => {
+    if (command.action === "policy") return policyStatus;
+    if (command.action === "archives") return [{
+      workspaceId: "ws", runtimeId: "runtime", archiveId: id, taskId: "old", taskName: "Archived run",
+      originalPath: "/runtime/old", createdAt: "2026-10-03T00:00:00Z", restoreReason: "",
+    }];
+    if (command.action === "operation_start") return { ...receipt("completed"), id: command.operation.id, action: "restore" };
+    if (command.action === "operation_status") return { ...receipt("completed"), id: command.operation_id, action: "restore" };
+    return [];
+  });
+  mount();
+  const user = await selectRuntime();
+  expect(mocks.execute.mock.calls.some((call) => call[2].action === "archives")).toBe(false);
+  await user.click(await screen.findByText("已归档环境"));
+  await user.click(await screen.findByRole("button", { name: "恢复工作副本" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toHaveTextContent("/runtime/old");
+  expect(mocks.execute.mock.calls.some((call) => call[2].action === "operation_start")).toBe(false);
+  await user.click(within(dialog).getByRole("button", { name: "恢复工作副本" }));
+  await waitFor(() => expect(mocks.execute).toHaveBeenCalledWith("ws", "runtime", expect.objectContaining({
+    action: "operation_start", operation: expect.objectContaining({ action: "restore", archive_id: id, selections: [] }),
+  })));
 });

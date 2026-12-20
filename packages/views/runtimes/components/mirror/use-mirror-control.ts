@@ -105,14 +105,15 @@ export function useMirrorControl(scope: VscreenScope, enabled: boolean, sourceKe
     return () => window.clearInterval(timer);
   }, [active]);
   useEffect(() => {
-    if (!active) return;
+    const lease = status.data?.controlId;
+    if (!active || !lease) return;
     const stop = () => {
       resetInputQueue();
-      void api.stopAgentDesktopControl();
+      void api.stopAgentDesktopControl(lease).catch(() => setError(true));
     };
     window.addEventListener("pagehide", stop);
     return () => window.removeEventListener("pagehide", stop);
-  }, [active, api, resetInputQueue]);
+  }, [active, api, resetInputQueue, status.data?.controlId]);
 
   const run = useCallback(async (operation: () => Promise<AgentDesktopControlStatus>) => {
     setActionPending(true);
@@ -145,6 +146,7 @@ export function useMirrorControl(scope: VscreenScope, enabled: boolean, sourceKe
       await api.denyAgentDesktopControl(requestId);
       await status.refetch();
     } catch (reason) {
+      await status.refetch();
       if (reason instanceof Error) setError(true);
       else throw reason;
     } finally {
@@ -225,7 +227,14 @@ export function useMirrorControl(scope: VscreenScope, enabled: boolean, sourceKe
     setActionPending(true);
     setError(false);
     try {
-      await api.stopAgentDesktopControl();
+      const current = status.data;
+      if (current?.state === "waiting_for_approval" && current.requestId) {
+        await api.cancelAgentDesktopControlRequest(current.requestId);
+      } else if ((current?.state === "controlling" || current?.state === "other_controller") && current.controlId) {
+        await api.stopAgentDesktopControl(current.controlId);
+      } else {
+        throw new Error("Control lease unavailable");
+      }
       await status.refetch();
     } catch (reason) {
       if (reason instanceof Error) setError(true);

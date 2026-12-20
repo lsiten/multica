@@ -22,6 +22,14 @@ describe("composerActions", () => {
     });
   });
 
+  it("offers just one send action when the message must start another turn", () => {
+    expect(composerActions({ ...chatDuringReply, hasQueueAction: false })).toEqual({
+      canSend: true,
+      showStop: false,
+      showQueue: false,
+    });
+  });
+
   it("keeps Stop for an empty composer during a reply", () => {
     expect(composerActions({ ...chatDuringReply, hasContent: false })).toEqual({
       canSend: false,

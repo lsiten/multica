@@ -10,7 +10,7 @@ export const worktreeArchiveRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("restore"), workspaceId: z.string().min(1).optional(), archiveId: archiveIdentitySchema }),
 ]);
 
-const archiveResultSchema = z.object({
+export const archiveResultSchema = z.object({
   environment_id: z.string(), workspace_id: z.string(), task_id: z.string(), revision: z.string(), archive_id: z.string(), reason: z.string(),
   original_bytes: z.number().finite().nonnegative(), archive_bytes: z.number().finite().nonnegative(), reclaimed: z.boolean(), restored: z.boolean(),
 }).transform((row) => ({
@@ -18,7 +18,7 @@ const archiveResultSchema = z.object({
   originalBytes: row.original_bytes, archiveBytes: row.archive_bytes, reclaimed: row.reclaimed, restored: row.restored,
 }));
 
-const archiveSummarySchema = z.object({
+export const archiveSummarySchema = z.object({
   archive_id: archiveIdentitySchema, workspace_id: z.string().min(1), task_id: z.string().min(1), task_name: z.string(),
   agent_id: z.string(), agent_name: z.string(), runtime_id: z.string(), project_id: z.string(), project_name: z.string(), squad_id: z.string(), squad_name: z.string(),
   kind: z.string(), original_path: z.string().min(1), created_at: z.iso.datetime(), archive_bytes: z.number().finite().nonnegative(), logical_bytes: z.number().finite().nonnegative(), restore_reason: z.string(),

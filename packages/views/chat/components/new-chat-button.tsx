@@ -13,7 +13,11 @@ import {
   PropertyPicker,
 } from "../../issues/components/pickers/property-picker";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
-import type { Agent } from "@multica/core/types";
+import type { Agent, Project, Squad } from "@multica/core/types";
+import { useQuery } from "@tanstack/react-query";
+import { chatExecutionScopeOptions } from "@multica/core/chat/queries";
+import { useGroupAgentChecks } from "./use-group-agent-checks";
+import { resolveChatExecutionScope, selectChatExecutionContext } from "@multica/core/chat/execution-scope";
 import { isAgentRuntimeBound } from "@multica/core/agents";
 import { toast } from "sonner";
 import { useT } from "../../i18n";
@@ -28,6 +32,18 @@ import {
   DialogTrigger,
 } from "@multica/ui/components/ui/dialog";
 
+export type GroupContextChoice = { projectId: string | null; squadId: string | null };
+type GroupCatalog = {
+  workspaceId: string;
+  projects: Project[];
+  squads: Squad[];
+  loaded: boolean;
+  failed: boolean;
+  retry: () => void;
+  currentAgentId?: string;
+  current: GroupContextChoice;
+};
+
 /**
  * Agent picker: a searchable, grouped (My agents / Others) list of agents in a
  * PropertyPicker. The caller supplies the trigger. `currentAgentId` marks one
@@ -40,6 +56,7 @@ export function AgentPicker({
   currentAgentId,
   onSelect,
   onSelectMany,
+  groupCatalog,
   multiSelect = false,
   trigger,
   triggerRender,
@@ -51,7 +68,12 @@ export function AgentPicker({
   userId: string | undefined;
   currentAgentId?: string;
   onSelect: (agent: Agent) => void;
-  onSelectMany?: (agents: Agent[], title?: string) => void;
+  onSelectMany?: (
+    agents: Agent[],
+    title: string | undefined,
+    context: GroupContextChoice,
+  ) => Promise<boolean>;
+  groupCatalog?: GroupCatalog;
   multiSelect?: boolean;
   trigger: React.ReactNode;
   triggerRender: React.ReactElement;
@@ -64,6 +86,7 @@ export function AgentPicker({
   const [filter, setFilter] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [groupTitle, setGroupTitle] = useState("");
+  const [creating, setCreating] = useState(false);
   const { mine, others } = useMemo(() => {
     const mine: Agent[] = [];
     const others: Agent[] = [];
@@ -82,38 +105,56 @@ export function AgentPicker({
 
   const handlePick = (agent: Agent) => {
     if (multiSelect) {
-      setSelectedIds((ids) => ids.includes(agent.id) ? ids.filter((id) => id !== agent.id) : [...ids, agent.id]);
+      if (creating) return;
+      setSelectedIds((ids) =>
+        ids.includes(agent.id) ? ids.filter((id) => id !== agent.id) : [...ids, agent.id],
+      );
       return;
     }
     onSelect(agent);
     setOpen(false);
   };
 
-  const handleCreateGroup = () => {
-    // Preserve click order: the first selected agent is the group lead and
-    // owns the session's execution context. Filtering the source array here
-    // silently changed the lead whenever the picker was searched or sorted.
-    const selected = selectedIds
-      .map((id) => agents.find((agent) => agent.id === id))
-      .filter((agent): agent is Agent => !!agent && isAgentRuntimeBound(agent));
-    if (selected.length < 2 || !onSelectMany) return;
-    onSelectMany(selected, groupTitle.trim() || undefined);
-    setSelectedIds([]);
-    setGroupTitle("");
-    setFilter("");
-    setOpen(false);
+  // Never promote a different lead when a selected agent disappears.
+  const selected = selectedIds
+    .map((id) => agents.find((agent) => agent.id === id))
+    .filter((agent): agent is Agent => !!agent && isAgentRuntimeBound(agent));
+  const lead = selected[0];
+  const stale = selected.length !== selectedIds.length;
+  const handleCreateGroup = async (choice: GroupContextChoice) => {
+    if (creating || stale || selected.length < 2 || !onSelectMany) return;
+    setCreating(true);
+    try {
+      if (!(await onSelectMany(selected, groupTitle.trim() || undefined, choice))) return;
+      setSelectedIds([]);
+      setGroupTitle("");
+      setFilter("");
+      setOpen(false);
+    } finally {
+      setCreating(false);
+    }
   };
 
   if (multiSelect) {
     return (
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!creating) setOpen(next);
+        }}
+      >
         <DialogTrigger render={triggerRender}>{trigger}</DialogTrigger>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-h-[90%] max-w-md overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{t(($) => $.window.create_group)}</DialogTitle>
             <DialogDescription>{t(($) => $.window.new_group_chat_tooltip)}</DialogDescription>
           </DialogHeader>
-          <Input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={t(($) => $.window.agent_filter_placeholder)} aria-label={t(($) => $.window.agent_filter_placeholder)} />
+          <Input
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            placeholder={t(($) => $.window.agent_filter_placeholder)}
+            aria-label={t(($) => $.window.agent_filter_placeholder)}
+          />
           <div className="max-h-72 space-y-1 overflow-y-auto">
             {filteredMine.length === 0 && filteredOthers.length === 0 ? (
               <PickerEmpty />
@@ -122,26 +163,61 @@ export function AgentPicker({
                 {filteredMine.length > 0 && (
                   <PickerSection label={t(($) => $.window.my_agents)}>
                     {filteredMine.map((agent) => (
-                      <AgentPickerItem key={agent.id} agent={agent} isCurrent={selectedIds.includes(agent.id)} onSelect={handlePick} />
+                      <AgentPickerItem
+                        key={agent.id}
+                        agent={agent}
+                        isCurrent={selectedIds.includes(agent.id)}
+                        onSelect={handlePick}
+                      />
                     ))}
                   </PickerSection>
                 )}
                 {filteredOthers.length > 0 && (
                   <PickerSection label={t(($) => $.window.others)}>
                     {filteredOthers.map((agent) => (
-                      <AgentPickerItem key={agent.id} agent={agent} isCurrent={selectedIds.includes(agent.id)} onSelect={handlePick} />
+                      <AgentPickerItem
+                        key={agent.id}
+                        agent={agent}
+                        isCurrent={selectedIds.includes(agent.id)}
+                        onSelect={handlePick}
+                      />
                     ))}
                   </PickerSection>
                 )}
               </>
             )}
           </div>
-          <Input value={groupTitle} onChange={(event) => setGroupTitle(event.target.value)} placeholder={t(($) => $.window.group_title_placeholder)} aria-label={t(($) => $.window.group_title_placeholder)} />
-          <DialogFooter>
-            <Button type="button" className="w-full" disabled={selectedIds.length < 2} onClick={handleCreateGroup}>
-              {t(($) => $.window.create_group)}{selectedIds.length > 0 ? ` (${selectedIds.length})` : ""}
-            </Button>
-          </DialogFooter>
+          <Input
+            disabled={creating}
+            value={groupTitle}
+            onChange={(event) => setGroupTitle(event.target.value)}
+            placeholder={t(($) => $.window.group_title_placeholder)}
+            aria-label={t(($) => $.window.group_title_placeholder)}
+          />
+          {stale ? (
+            <div role="alert" className="flex items-center gap-2 text-body text-warning">
+              {t(($) => $.input.scope_changed)}
+              <Button type="button" size="sm" variant="outline" onClick={() => setSelectedIds([])}>
+                {t(($) => $.input.scope_retry)}
+              </Button>
+            </div>
+          ) : lead && groupCatalog && userId ? (
+            <GroupScopeFields
+              key={JSON.stringify([groupCatalog.workspaceId, userId, lead.id])}
+              catalog={groupCatalog}
+              accountId={userId}
+              lead={lead}
+              invited={selected.slice(1)}
+              busy={creating}
+              create={handleCreateGroup}
+            />
+          ) : (
+            <DialogFooter>
+              <Button type="button" disabled>
+                {t(($) => $.window.create_group)}
+              </Button>
+            </DialogFooter>
+          )}
         </DialogContent>
       </Dialog>
     );
@@ -191,15 +267,147 @@ export function AgentPicker({
           )}
         </>
       )}
-      {multiSelect && (
-        <div className="border-t p-2 space-y-2">
-          <Input value={groupTitle} onChange={(event) => setGroupTitle(event.target.value)} placeholder={t(($) => $.window.group_title_placeholder)} aria-label={t(($) => $.window.group_title_placeholder)} />
-          <Button type="button" size="sm" className="w-full" disabled={selectedIds.length < 2} onClick={handleCreateGroup}>
-            {t(($) => $.window.create_group)}{selectedIds.length > 0 ? ` (${selectedIds.length})` : ""}
+    </PropertyPicker>
+  );
+}
+
+function GroupScopeFields({
+  catalog,
+  accountId,
+  lead,
+  invited,
+  busy,
+  create,
+}: {
+  catalog: GroupCatalog;
+  accountId: string;
+  lead: Agent;
+  invited: Agent[];
+  busy: boolean;
+  create: (choice: GroupContextChoice) => Promise<void>;
+}) {
+  const { t } = useT("chat");
+  const [choice, setChoice] = useState<GroupContextChoice>(() =>
+    catalog.currentAgentId === lead.id ? catalog.current : { projectId: null, squadId: null },
+  );
+  const query = useQuery(chatExecutionScopeOptions(catalog.workspaceId, accountId, lead.id));
+  const loaded = query.isSuccess && catalog.loaded;
+  const scope = resolveChatExecutionScope({
+    projects: catalog.projects,
+    squads: catalog.squads,
+    scope: loaded ? query.data : undefined,
+    selectedSquadId: choice.squadId,
+  });
+  const selection = selectChatExecutionContext(scope, { ...choice, bound: false, loaded });
+  const { projectId, squadId } = selection;
+  const checks = useGroupAgentChecks(catalog.workspaceId, accountId, invited, selection);
+  const { unavailable } = checks;
+  const failed = catalog.failed || query.isError || checks.failed;
+  const selectClass = "h-9 min-w-0 rounded-md border border-input bg-background px-2 text-body";
+  return (
+    <>
+      <p className="text-caption text-muted-foreground">
+        {t(($) => $.group.lead_agent)} · {lead.name}
+      </p>
+      {failed ? (
+        <div role="alert" className="flex items-center gap-2 text-body text-warning">
+          {t(($) => $.input.scope_unavailable)}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              catalog.retry();
+              checks.retry();
+              void query.refetch();
+            }}
+          >
+            {t(($) => $.input.scope_retry)}
           </Button>
         </div>
+      ) : (
+        loaded && (
+          <>
+            {scope.availableSquads.length > 0 && (
+              <label className="flex flex-col gap-1 text-caption">
+                {t(($) => $.input.squad_context)}
+                <select
+                  disabled={busy}
+                  className={selectClass}
+                  value={squadId ?? ""}
+                  onChange={(event) => setChoice({ squadId: event.target.value || null, projectId: null })}
+                >
+                  <option disabled value="">
+                    {t(($) => $.input.squad_context)}
+                  </option>
+                  {scope.availableSquads.map((squad) => (
+                    <option key={squad.id} value={squad.id}>
+                      {squad.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {!scope.needsSquad && (scope.needsProject || scope.availableProjects.length > 0) && (
+              <label className="flex flex-col gap-1 text-caption">
+                {t(($) => $.input.project_context)}
+                <select
+                  disabled={busy}
+                  className={selectClass}
+                  value={projectId ?? ""}
+                  onChange={(event) => setChoice({ squadId, projectId: event.target.value || null })}
+                >
+                  <option value="" disabled={scope.needsProject}>
+                    {scope.needsProject
+                      ? t(($) => $.input.project_context)
+                      : t(($) => $.input.workspace_context)}
+                  </option>
+                  {scope.availableProjects.map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {selection.invalid ? (
+              <div className="flex items-center gap-2 text-caption text-warning" role="alert">
+                {t(($) => $.input.scope_changed)}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setChoice({ squadId: null, projectId: null })}
+                >
+                  {t(($) => $.input.scope_retry)}
+                </Button>
+              </div>
+            ) : (
+              selection.missing && (
+                <p className="text-caption text-muted-foreground">{t(($) => $.input.scope_required)}</p>
+              )
+            )}
+          </>
+        )
       )}
-    </PropertyPicker>
+      {unavailable.length > 0 && !failed && !selection.blocked && (
+        <p role="alert" className="text-caption text-warning">
+          {t(($) => checks.requiresProject ? $.group.project_required : $.group.out_of_scope, {
+            names: unavailable.map((agent) => agent.name).join(", "),
+          })}
+        </p>
+      )}
+      <DialogFooter>
+        <Button
+          type="button"
+          className="w-full"
+          disabled={!invited.length || busy || failed || selection.blocked || checks.blocked}
+          onClick={() => void create({ projectId, squadId })}
+        >
+          {t(($) => $.window.create_group)} ({invited.length + 1})
+        </Button>
+      </DialogFooter>
+    </>
   );
 }
 
@@ -218,23 +426,13 @@ function AgentPickerItem({
     <PickerItem
       selected={isCurrent}
       disabled={!runtimeBound}
-      tooltip={
-        runtimeBound ? undefined : t(($) => $.window.agent_needs_runtime_hint)
-      }
+      tooltip={runtimeBound ? undefined : t(($) => $.window.agent_needs_runtime_hint)}
       onClick={() => onSelect(agent)}
     >
-      <ActorAvatar
-        actorType="agent"
-        actorId={agent.id}
-        size="md"
-        enableHoverCard
-        showStatusDot
-      />
+      <ActorAvatar actorType="agent" actorId={agent.id} size="md" enableHoverCard showStatusDot />
       <span className="truncate flex-1">{agent.name}</span>
       {!runtimeBound && (
-        <span className="shrink-0 text-micro text-warning">
-          {t(($) => $.window.agent_needs_runtime)}
-        </span>
+        <span className="shrink-0 text-micro text-warning">{t(($) => $.window.agent_needs_runtime)}</span>
       )}
     </PickerItem>
   );

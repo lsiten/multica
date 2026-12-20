@@ -5,6 +5,8 @@ description: Run project services, compose dependencies, and access them remotel
 
 Open **Applications** in the sidebar to see project applications, runtime placement, and the status board. Project and runtime details also link to their applications. Services execute on the selected runtime's computer; Multica coordinates their lifecycle and remote access.
 
+On iPhone, open **More → Applications** or follow the link from a project or runtime. **Instances** lets you select authorized instances and confirm a start, restart, or stop. A receipt confirms that the request was accepted. Check the activity and health of each instance before using its published address.
+
 ## Definitions and instances
 
 A **service** runs a process. Managed services use a project resource, working directory, preparation commands, an executable with arguments, environment variables, and optional port and health check. External services connect to an existing local port without taking ownership of its process.
@@ -12,6 +14,8 @@ A **service** runs a process. Managed services use a project resource, working d
 A **composition** contains services or other compositions and does not run its own process. One project can have several independent services and compositions. Each application has configuration revisions; saving changes does not restart a running instance. Restart explicitly to apply the current revision.
 
 An **instance** identifies one application on one runtime. Select the runtime before controlling an application with several instances. Application execution does not depend on keeping a browser page or the agent run that created it open.
+
+Restoring a configuration creates a new revision with the saved settings and dependencies. It keeps the current name and description. Restart an instance to apply the restored revision.
 
 ## Relationships and placement
 
@@ -36,6 +40,10 @@ When `MULTICA_APPLICATION_ORIGIN` is unset, open applications at `/app/<endpoint
 Open an endpoint from Multica to exchange a single-use launch ticket for an application-only session. Platform login credentials are not forwarded to services. HTTP, WebSocket, SSE, uploads, and downloads use the runtime's outgoing tunnel. Public anonymous sharing is not supported.
 
 ## Status, logs, and recovery
+
+On iPhone, the operation view follows the receipt ID and shows progress by runtime. Bulk actions have one receipt per accepted operation. Check the project and runtime in Activity before cancelling. An accepted start still needs to pass its readiness checks. A published endpoint has its own status.
+
+On iPhone, if a status check fails temporarily, Activity keeps the last confirmed receipt and shows when it was checked. Refresh that receipt before repeating the action. Runtime, status and publication filters apply to the same instance, including individual steps of a composition.
 
 Process, health, publication, and runtime connectivity are separate facts. An offline runtime does not prove its service stopped. Check operation steps for partial failures and blocked dependencies; accepting an operation does not confirm completion.
 

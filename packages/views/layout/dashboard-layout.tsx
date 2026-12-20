@@ -14,6 +14,7 @@ import { DashboardGuard } from "./dashboard-guard";
 import { NavigationProgress } from "./navigation-progress";
 import { ShellRouteDataPrefetch } from "./route-data-prefetch";
 import { SpacePanel } from "./space-panel";
+import { VoiceWorkspaceProvider, VoiceWorkspaceWords } from "../voice";
 import { WorkspacePresencePrefetch } from "./workspace-presence-prefetch";
 import { AppShellSkeleton } from "./workspace-loader";
 import { GlobalShortcuts } from "./global-shortcuts";
@@ -70,6 +71,8 @@ export function DashboardLayout({
           className="h-svh bg-page-canvas pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] [--sidebar-wrapper-fill:var(--page-canvas)] md:bg-app-shell md:[--sidebar-wrapper-fill:var(--app-shell)]"
         >
           <AppShellProvider>
+            <VoiceWorkspaceProvider>
+            <VoiceWorkspaceWords />
             <TaskPreviewProvider>
             <ShellRouteDataPrefetch>
               <GlobalShortcuts />
@@ -89,6 +92,7 @@ export function DashboardLayout({
               </div>
             </ShellRouteDataPrefetch>
             </TaskPreviewProvider>
+            </VoiceWorkspaceProvider>
           </AppShellProvider>
         </SidebarProvider>
       </DashboardGuard>

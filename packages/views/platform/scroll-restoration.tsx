@@ -63,6 +63,8 @@ export interface ExternalScrollSource {
 }
 
 export interface ScrollRestorationAdapter {
+  /** The host tab that owns navigation and restored selection in this view. */
+  readonly tabId?: string;
   /**
    * The saved entry for a container key on the current route, or undefined
    * when there is nothing to restore.

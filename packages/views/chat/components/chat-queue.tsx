@@ -10,6 +10,7 @@ import {
   Pencil,
   Trash2,
 } from "@multica/ui/icons";
+import { canPrioritizeChatQueue } from "@multica/core/chat/pending";
 import { useReducedMotion } from "@multica/core/appearance";
 import type { ChatQueuedTask, ChatWakeup } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
@@ -33,6 +34,7 @@ interface ChatQueueProps {
   wakeups?: ChatWakeup[];
   headStatus: string | undefined;
   onSendNow: (taskId: string) => Promise<void> | void;
+  onPrioritize?: (taskId: string) => Promise<void> | void;
   /** Blocks "send now" independently of the head task's status — used when the
    *  caller may no longer invoke the agent, since steering a queued task
    *  dispatches a run the server would refuse (MUL-6380). */
@@ -85,6 +87,7 @@ export function ChatQueue({
   wakeups,
   headStatus,
   onSendNow,
+  onPrioritize,
   sendNowDisabled = false,
   onEdit,
   onRemove,
@@ -93,11 +96,7 @@ export function ChatQueue({
   const { t } = useT("chat");
   const prefersReducedMotion = useReducedMotion();
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const dispatchableHead =
-    headStatus === "dispatched" ||
-    headStatus === "running" ||
-    headStatus === "waiting_local_directory";
-  const canSendNow = !sendNowDisabled && dispatchableHead;
+  const canSendNow = !sendNowDisabled && canPrioritizeChatQueue(headStatus);
   // The two blocked states need different copy: "wait for the reply to start"
   // is actionable, "you cannot run this agent" is not — telling a user to wait
   // for something waiting cannot fix is the bug (MUL-6380).
@@ -164,6 +163,7 @@ export function ChatQueue({
                 <AnimatePresence initial={false}>
                   {tasks.map((task) => {
                     const sendNowKey = `send-now:${task.task_id}`;
+                    const nextKey = `next:${task.task_id}`;
                     const editKey = `edit:${task.task_id}`;
                     const removeKey = `remove:${task.task_id}`;
                     const clearKey = `clear:${task.task_id}`;
@@ -241,6 +241,15 @@ export function ChatQueue({
                               sideOffset={6}
                               className="w-auto"
                             >
+                              {onPrioritize && (
+                                <DropdownMenuItem
+                                  disabled={!canSendNow || busyAction !== null}
+                                  onClick={() => void run(nextKey, () => onPrioritize(task.task_id))}
+                                >
+                                  <ListEnd aria-hidden="true" />
+                                  {t(($) => $.queue.prioritize)}
+                                </DropdownMenuItem>
+                              )}
                               <DropdownMenuItem
                                 disabled={busyAction !== null}
                                 onClick={() => void run(editKey, () => onEdit(task.task_id))}

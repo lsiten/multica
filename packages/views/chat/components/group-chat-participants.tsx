@@ -5,13 +5,10 @@ import type { Agent, ChatSession } from "@multica/core/types";
 import { useAddChatGroupParticipant } from "@multica/core/chat/mutations";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
+import { groupParticipantKey } from "@multica/core/chat/group";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { cn } from "@multica/ui/lib/utils";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@multica/ui/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 import { Button } from "@multica/ui/components/ui/button";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
@@ -33,8 +30,9 @@ export function GroupChatParticipants({
   const { t } = useT("chat");
   const { getActorName } = useActorName();
   const participantsQuery = useQuery({
-    queryKey: ["chat-group-participants", session.id],
-    queryFn: () => api.listChatGroupParticipants(session.id),
+    queryKey: groupParticipantKey(session.workspace_id, session.id),
+    queryFn: ({ signal }) =>
+      api.listChatGroupParticipants(session.id, { workspaceId: session.workspace_id }, signal),
     // The session list does not carry participants. Always refresh the
     // group-specific projection so an empty/stale inline cache cannot mask
     // the server's member list.
@@ -48,8 +46,12 @@ export function GroupChatParticipants({
     (session.participants?.length ?? 0) > 0 ||
     !participantsQuery.isPending;
   const addParticipant = useAddChatGroupParticipant();
-  const participantIds = new Set(participants.filter((p) => p.member_type === "agent").map((p) => p.member_id));
-  const availableAgents = agents.filter((candidate) => !participantIds.has(candidate.id) && candidate.id !== session.agent_id);
+  const participantIds = new Set(
+    participants.filter((p) => p.member_type === "agent").map((p) => p.member_id),
+  );
+  const availableAgents = agents.filter(
+    (candidate) => !participantIds.has(candidate.id) && candidate.id !== session.agent_id,
+  );
 
   if (session.kind !== "group") return null;
 
@@ -78,40 +80,48 @@ export function GroupChatParticipants({
         </div>
         <ul className="space-y-1.5">
           {participants.map((p) => (
-            <li
-              key={p.member_type + p.member_id}
-              className="flex items-center gap-2"
-            >
-              <ActorAvatar
-                actorType={p.member_type}
-                actorId={p.member_id}
-                size="sm"
-              />
+            <li key={p.member_type + p.member_id} className="flex items-center gap-2">
+              <ActorAvatar actorType={p.member_type} actorId={p.member_id} size="sm" />
               <span className="truncate text-body">{getActorName(p.member_type, p.member_id)}</span>
             </li>
           ))}
         </ul>
-        {availableAgents.length > 0 && (
-          <div className="mt-3 border-t pt-3">
-            <div className="mb-1 text-caption font-medium text-muted-foreground">{t(($) => $.group.add_agent)}</div>
-            <div className="max-h-32 space-y-1 overflow-y-auto">
-              {availableAgents.map((candidate) => (
-                <Button
-                  key={candidate.id}
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="w-full justify-start gap-2"
-                  disabled={addParticipant.isPending}
-                  onClick={() => addParticipant.mutate({ sessionId: session.id, memberId: candidate.id })}
-                >
-                  <Plus className="size-3.5" />
-                  <span className="truncate">{candidate.name}</span>
-                </Button>
-              ))}
-            </div>
-          </div>
+        {participantsQuery.isError && (
+          <Button type="button" size="sm" variant="outline" onClick={() => void participantsQuery.refetch()}>
+            {t(($) => $.input.scope_retry)}
+          </Button>
         )}
+        {addParticipant.isError && (
+          <p role="alert" className="text-caption text-destructive">
+            {t(($) => $.input.scope_changed)}
+          </p>
+        )}
+        {availableAgents.length > 0 &&
+          session.status === "active" &&
+          participantsLoaded &&
+          !participantsQuery.isError && (
+            <div className="mt-3 border-t pt-3">
+              <div className="mb-1 text-caption font-medium text-muted-foreground">
+                {t(($) => $.group.add_agent)}
+              </div>
+              <div className="max-h-32 space-y-1 overflow-y-auto">
+                {availableAgents.map((candidate) => (
+                  <Button
+                    key={candidate.id}
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="w-full justify-start gap-2"
+                    disabled={addParticipant.isPending}
+                    onClick={() => addParticipant.mutate({ sessionId: session.id, memberId: candidate.id })}
+                  >
+                    <Plus className="size-3.5" />
+                    <span className="truncate">{candidate.name}</span>
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
       </PopoverContent>
     </Popover>
   );

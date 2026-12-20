@@ -87,3 +87,16 @@ describe("VoiceEngine", () => {
     expect(workers[0]!.killed).toBe(true);
   });
 });
+
+it("cancels the bridge request without losing a concurrent local transcription", async () => {
+  const { voice, workers } = engine(() => null);
+  const controller = new AbortController();
+  const local = voice.transcribe(SPEC, new Float32Array(1), 16000);
+  const remote = voice.transcribe(SPEC, new Float32Array(1), 16000, controller.signal);
+  controller.abort();
+  await expect(remote).rejects.toThrow("cancelled");
+  expect(workers[0]!.killed).toBe(false);
+  workers[0]!.emit("message", { id: workers[0]!.sent[0]!.id, ok: true, text: "local" });
+  await expect(local).resolves.toBe("local");
+  voice.stop();
+});

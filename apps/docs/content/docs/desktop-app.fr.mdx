@@ -58,12 +58,10 @@ La déconnexion efface tous les onglets enregistrés sur la machine : la personn
 
 ## Saisie vocale
 
-La ligne **Moteur vocal local** affiche l’état du téléchargement et du démarrage. Utilisez le test du microphone pour vérifier l’entrée audio.
-
-Desktop peut transcrire votre voix sur cet ordinateur pour remplir les chats, commentaires, réponses et descriptions lors de la création de tâches. La saisie vocale est **désactivée par défaut** et n'est pas disponible dans l'application web.
+La saisie vocale est **désactivée par défaut**. Desktop peut transcrire localement ou sur un environnement d’exécution. Le Web et l’iPhone utilisent un environnement d’exécution. La destination s’affiche avant l’enregistrement.
 
 1. Ouvrez **Paramètres → Saisie vocale** et activez **Saisie vocale**.
-2. Téléchargez un modèle vocal adapté aux langues que vous utilisez. Le téléchargement nécessite une connexion Internet ; une fois le modèle installé, la transcription s'effectue localement. Si la page indique que la transcription sur l'appareil est indisponible, cette version de l'application n'a pas de moteur vocal utilisable sur cet ordinateur.
+2. Pour une transcription locale, téléchargez un modèle adapté aux langues utilisées. Le téléchargement démarre à votre demande. Pour proposer cet ordinateur aux autres clients autorisés, choisissez un modèle installé dans **Transcrire pour cet environnement**. Ce réglage est indépendant de la dictée sur Desktop.
 3. Autorisez l'accès au micro lorsque la demande apparaît. Vous pouvez aussi choisir et tester le micro sur cette page.
 
 Le mode par défaut **Appui ou maintien** permet de cliquer sur le micro pour commencer, puis sur la coche pour insérer le texte, ou de maintenir le micro enfoncé pour parler et de le relâcher pour insérer. Le texte reste dans l'éditeur pour que vous puissiez le relire. Dans les chats et les commentaires, le bouton d'envoi de la barre d'enregistrement, ou `Enter` pendant l'enregistrement dans cette barre, transcrit puis envoie. `Esc` annule.
@@ -72,11 +70,15 @@ Le raccourci vocal est **non défini par défaut**. Attribuez-le dans **Paramèt
 
 ### Enregistrements et historique
 
-La transcription s'effectue sur cet ordinateur, sans envoyer l'audio à un service de transcription. Le texte que vous envoyez est soumis comme un message de chat ou un commentaire ordinaire.
+La dictée locale conserve l’audio sur cet ordinateur. Si vous choisissez un environnement d’exécution, Multica lui transmet l’enregistrement via le serveur. Les extraits distants ne figurent pas dans l’historique local de Desktop. Le texte envoyé est enregistré comme un message ou un commentaire ordinaire.
 
 Les enregistrements et transcriptions sont conservés localement **30 jours par défaut**. Dans **Paramètres → Saisie vocale → Historique**, vous pouvez écouter les enregistrements, copier le texte, relancer la transcription, supprimer une entrée ou tout effacer. **Conserver l'historique** propose de ne rien conserver, ou de conserver les entrées 1 jour, 7 jours, 30 jours ou toujours.
 
 Désactiver **Saisie vocale** masque le micro et désactive son raccourci. Les enregistrements déjà sauvegardés ne sont pas supprimés ; l'historique reste accessible sur la même page.
+
+Desktop attend le chargement du modèle prioritaire ou de la liste des runtimes avant de choisir un autre appareil. Les réunions conservent leur propre réglage de transcription quand la dictée est désactivée. Deux onglets peuvent afficher des projets différents dans la même discussion.
+
+La fenêtre de recopie indépendante utilise la dictée sur un runtime du compte et de l’espace de travail actifs. Vérifiez la destination avant de parler. Les modèles locaux sont disponibles dans la fenêtre principale de Desktop.
 
 ## Daemon intégré
 
@@ -121,7 +123,7 @@ Les mises à jour sont distribuées par système d'exploitation et par architect
 
 ## Se connecter à une instance auto-hébergée
 
-Desktop se connecte par défaut à Multica Cloud. Pour vous connecter à une instance auto-hébergée, créez `desktop.json` dans le répertoire `.multica` de votre répertoire personnel, avec ce contenu :
+Dans l’application Desktop installée, ouvrez **Paramètres → Application** pour modifier l’adresse du serveur, le nom ou l’icône de l’application. Redémarrez lorsque vous y êtes invité pour appliquer le changement de connexion. Chaque serveur conserve sa propre session. Vous pouvez aussi utiliser le fichier de configuration suivant.
 
 ```json
 {
@@ -188,10 +190,8 @@ En général, `apiUrl` seul suffit. Ne les définissez explicitement que si la d
 
 Redémarrez Desktop après l'enregistrement : le fichier n'est lu qu'une fois, au démarrage. Les deux modes d'échec se manifestent différemment :
 
-- **Fichier introuvable** (mauvais répertoire, ou nom de fichier qui n'est pas exactement `desktop.json`) : Desktop utilise la configuration Cloud par défaut et n'affiche aucune erreur. Donc, si Desktop indique toujours une adresse Cloud sans aucune erreur de configuration, le fichier ne se trouve pas là où Desktop le cherche.
-- **Fichier trouvé mais invalide** (JSON, version ou URL) : Desktop affiche une erreur de configuration et ne se rabat pas sur Cloud.
-
-Supprimez le fichier et redémarrez pour revenir à la configuration Cloud par défaut.
+- Si `desktop.json` est introuvable, Desktop utilise le serveur par défaut de cette version. Vérifiez le dossier et le nom du fichier si la modification ne prend pas effet.
+- Si le JSON, la version ou une URL est invalide, Desktop affiche une erreur. Corrigez le fichier ou supprimez-le et redémarrez pour revenir au serveur par défaut.
 
 <Callout type="warning">
 Desktop ne peut se connecter qu'à des adresses joignables à la fois depuis le navigateur et depuis la machine d'exécution. Si une instance auto-hébergée distante n'utilise pas HTTPS ou ne fait pas passer le WebSocket par son proxy, Desktop ne peut pas établir de connexion ; consultez le [démarrage rapide en auto-hébergement](/self-host-quickstart#remote-access) pour la configuration complète.

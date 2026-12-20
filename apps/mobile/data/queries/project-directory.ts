@@ -25,7 +25,7 @@ export const projectDirectoryKey = (source: ProjectDirectorySource) =>
   [
     ...projectDirectoryOwnerKey(source),
     source.projectId,
-    source.resourceId,
+    source.taskId ? "task:"+source.taskId : source.resourceId,
     source.runtimeId,
     source.rootPath,
   ] as const;

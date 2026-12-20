@@ -1,4 +1,3 @@
-import { issueRouteRef } from "@multica/core/paths/paths";
 /**
  * Issue detail screen.
  *
@@ -12,7 +11,7 @@ import { issueRouteRef } from "@multica/core/paths/paths";
  * lands so the navigation bar shows `MUL-123` (Linear-style).
  */
 import { useCallback, useEffect } from "react";
-import { paths } from "@multica/core/paths/paths";
+import { issueRouteRef, paths } from "@multica/core/paths/paths";
 import {
   ActionSheetIOS,
   ActivityIndicator,
@@ -130,13 +129,14 @@ export default function IssueDetail() {
       : null;
     const actions = ["cancel", "pin"];
     if (isPinned) actions[1] = "unpin";
-    if (!guest) actions.push("edit");
+    if (!guest) actions.push("progress", "edit");
     if (issueLink) actions.push("copy_link");
     if (issueLink) actions.push("open_web");
     if (!guest) actions.push("delete");
     const options = actions.map((action) =>
       action === "cancel"
         ? t("common:actions.cancel")
+        : action === "progress" ? t("projects:work_progress.remaining")
         : action === "pin"
           ? t("menu.pin")
           : action === "unpin"
@@ -159,7 +159,9 @@ export default function IssueDetail() {
       },
       (i) => {
         const action = actions[i];
-        if (action === "pin") {
+        if (action === "progress") {
+          router.push({ pathname: "/[workspace]/issue/[id]/progress", params: { workspace: wsSlug, id: issue.id } });
+        } else if (action === "pin") {
           createPin.mutate({ item_type: "issue", item_id: issue.id });
         } else if (action === "unpin") {
           deletePin.mutate({ itemType: "issue", itemId: issue.id });

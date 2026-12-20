@@ -11,7 +11,8 @@ WHERE jev_decision_log.workspace_id = EXCLUDED.workspace_id AND jev_decision_log
 RETURNING id;
 
 -- name: ListJevDecisionLogs :many
-SELECT id, task_id, agent_id, agent_name, issue_identifier, tool, source, model, result_class, error_code, started_at, duration_ms
+SELECT id, task_id, agent_id, agent_name, issue_identifier, tool, source, model, result_class, error_code, started_at, duration_ms,
+       COALESCE(payload->>'evaluation_mode', '')::text AS evaluation_mode
 FROM jev_decision_log
 WHERE workspace_id = sqlc.arg(workspace_id) AND created_at <= sqlc.arg(as_of)::timestamptz
   AND (sqlc.narg('hidden_task_ids')::uuid[] IS NULL OR NOT (task_id = ANY(sqlc.narg('hidden_task_ids')::uuid[])))

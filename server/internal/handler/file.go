@@ -124,7 +124,7 @@ type AttachmentResponse struct {
 	// download path; never a substitute for the original in viewers or
 	// downloads.
 	ThumbnailURL string `json:"thumbnail_url,omitempty"`
-	LocalRef string `json:"local_ref,omitempty"`
+	LocalRef     string `json:"local_ref,omitempty"`
 }
 
 // attachmentURLMode selects how DownloadURL is rendered on a response.
@@ -620,102 +620,7 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			params.ChatSessionID = task.ChatSessionID
 		}
 
-		// Every field is validated; check the storage limit before writing
-		// the object, so a refused upload stores nothing.
-		if err := h.storageQuota().Admit(r.Context(), params.WorkspaceID, params.SizeBytes, service.StorageSourceUpload); err != nil {
-			// The role read with membership above decides, so a failed
-			// second lookup cannot show a guest the workspace's usage.
-			if !writeStorageLimitReached(w, err, !projectaccess.IsGuestRole(member.Role)) {
-				writeError(w, http.StatusInternalServerError, "upload failed")
-			}
-			return
-		}
-
-		if dimensions, ok := imagemetadata.Dimensions(data); ok {
-			params.Width = pgtype.Int4{Int32: dimensions.Width, Valid: true}
-			params.Height = pgtype.Int4{Int32: dimensions.Height, Valid: true}
-		}
-		link, err := h.Storage.Upload(r.Context(), key, data, contentType, header.Filename)
-		if err != nil {
-			if writeRequestCancellation(w, r, err) {
-				return
-			}
-			slog.Error("file upload failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "upload failed")
-			return
-		}
-		params.Url = link
-
-		var att db.CreateAttachmentRow
-		if params.CommentID.Valid {
-			// A comment attachment is written under the comment's lock, so a
-			// delete that commits while the object uploaded cannot leave it on
-			// a tombstone. A refused upload takes its stored object with it.
-			err = h.withLiveCommentLock(r.Context(), params.CommentID, params.WorkspaceID, func(qtx *db.Queries) error {
-				var createErr error
-				att, createErr = qtx.CreateAttachment(r.Context(), params)
-				return createErr
-			})
-			if errors.Is(err, pgx.ErrNoRows) {
-				h.deleteS3Objects(r.Context(), []string{link})
-				writeError(w, http.StatusForbidden, "invalid comment_id")
-				return
-			}
-		} else {
-			att, err = wakeupWrite(h, r, func(q *db.Queries) (db.CreateAttachmentRow, error) {
-				return q.CreateAttachment(r.Context(), params)
-			})
-		}
-		if err != nil {
-			if writeRequestCancellation(w, r, err) {
-				// The record write may have committed. Deleting uploaded bytes
-				// could leave a committed attachment pointing at a missing object.
-				return
-			}
-			if params.ChatSessionID.Valid && isForeignKeyViolation(err) {
-				// The chat was deleted while the file uploaded (its owner, or
-				// their account, deleted it). Nothing can reference the object,
-				// so it goes too. A failed delete leaves an object nothing
-				// points at; it is logged at error level so it can be removed.
-				if delErr := h.deleteStoredObjects(r.Context(), h.storedObjectKeys([]string{link})); delErr != nil {
-					slog.Error("upload to a deleted chat: stored object left behind", "key", key, "error", delErr)
-				}
-				writeError(w, http.StatusNotFound, "chat session not found")
-				return
-			}
-			slog.Error("failed to create attachment record", "error", err)
-			// S3 upload succeeded but DB record failed — still return the link
-			// so the file is usable. Log the error for investigation.
-		} else {
-			h.prewarmAttachmentThumbnail(att.Attachment())
-			if att.IssueRevision > 0 && att.IssueID.Valid {
-				h.publish(protocol.EventIssueAttachmentsChanged, workspaceID, uploaderType, uploaderID, map[string]any{
-					"issue_id":       uuidToString(att.IssueID),
-					"issue_revision": att.IssueRevision,
-				})
-			}
-			if att.CommentRevision > 0 && att.CommentID.Valid {
-				if comment, loadErr := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{
-					ID:          att.CommentID,
-					WorkspaceID: att.WorkspaceID,
-				}); loadErr == nil {
-					commentID := uuidToString(comment.ID)
-					reactions := h.groupReactions(r, []pgtype.UUID{comment.ID})
-					attachments := h.groupAttachments(r, []pgtype.UUID{comment.ID})
-					h.publish(protocol.EventCommentUpdated, workspaceID, uploaderType, uploaderID, map[string]any{
-						"comment": commentToResponse(comment, reactions[commentID], attachments[commentID]),
-					})
-				}
-			}
-			writeJSON(w, http.StatusOK, h.attachmentToResponse(att.Attachment(), attachmentURLModeFromRequest(r)))
-			return
-		}
-
-		writeJSON(w, http.StatusOK, map[string]string{
-			"id":       "",
-			"url":      link,
-			"filename": header.Filename,
-		})
+		h.storeWorkspaceUpload(w, r, key, data, params, !projectaccess.IsGuestRole(member.Role))
 		return
 	}
 
@@ -1840,4 +1745,105 @@ func (h *Handler) deleteS3Objects(ctx context.Context, urls []string) {
 		}
 	}
 	h.Storage.DeleteKeys(ctx, keys)
+}
+
+func (h *Handler) storeWorkspaceUpload(w http.ResponseWriter, r *http.Request, key string, data []byte, params db.CreateAttachmentParams, showUsage bool) {
+	workspaceID, uploaderType, uploaderID := uuidToString(params.WorkspaceID), params.UploaderType, uuidToString(params.UploaderID)
+	// Every field is validated; check the storage limit before writing
+	// the object, so a refused upload stores nothing.
+	if err := h.storageQuota().Admit(r.Context(), params.WorkspaceID, params.SizeBytes, service.StorageSourceUpload); err != nil {
+		// The role read with membership above decides, so a failed
+		// second lookup cannot show a guest the workspace's usage.
+		if !writeStorageLimitReached(w, err, showUsage) {
+			writeError(w, http.StatusInternalServerError, "upload failed")
+		}
+		return
+	}
+
+	if dimensions, ok := imagemetadata.Dimensions(data); ok {
+		params.Width = pgtype.Int4{Int32: dimensions.Width, Valid: true}
+		params.Height = pgtype.Int4{Int32: dimensions.Height, Valid: true}
+	}
+	link, err := h.Storage.Upload(r.Context(), key, data, params.ContentType, params.Filename)
+	if err != nil {
+		if writeRequestCancellation(w, r, err) {
+			return
+		}
+		slog.Error("file upload failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "upload failed")
+		return
+	}
+	params.Url = link
+
+	var att db.CreateAttachmentRow
+	if params.CommentID.Valid {
+		// A comment attachment is written under the comment's lock, so a
+		// delete that commits while the object uploaded cannot leave it on
+		// a tombstone. A refused upload takes its stored object with it.
+		err = h.withLiveCommentLock(r.Context(), params.CommentID, params.WorkspaceID, func(qtx *db.Queries) error {
+			var createErr error
+			att, createErr = qtx.CreateAttachment(r.Context(), params)
+			return createErr
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			h.deleteS3Objects(r.Context(), []string{link})
+			writeError(w, http.StatusForbidden, "invalid comment_id")
+			return
+		}
+	} else {
+		att, err = wakeupWrite(h, r, func(q *db.Queries) (db.CreateAttachmentRow, error) {
+			return q.CreateAttachment(r.Context(), params)
+		})
+	}
+	if err != nil {
+		if writeRequestCancellation(w, r, err) {
+			// The record write may have committed. Deleting uploaded bytes
+			// could leave a committed attachment pointing at a missing object.
+			return
+		}
+		if params.ChatSessionID.Valid && isForeignKeyViolation(err) {
+			// The chat was deleted while the file uploaded (its owner, or
+			// their account, deleted it). Nothing can reference the object,
+			// so it goes too. A failed delete leaves an object nothing
+			// points at; it is logged at error level so it can be removed.
+			if delErr := h.deleteStoredObjects(r.Context(), h.storedObjectKeys([]string{link})); delErr != nil {
+				slog.Error("upload to a deleted chat: stored object left behind", "key", key, "error", delErr)
+			}
+			writeError(w, http.StatusNotFound, "chat session not found")
+			return
+		}
+		slog.Error("failed to create attachment record", "error", err)
+		// S3 upload succeeded but DB record failed — still return the link
+		// so the file is usable. Log the error for investigation.
+	} else {
+		h.prewarmAttachmentThumbnail(att.Attachment())
+		if att.IssueRevision > 0 && att.IssueID.Valid {
+			h.publish(protocol.EventIssueAttachmentsChanged, workspaceID, uploaderType, uploaderID, map[string]any{
+				"issue_id":       uuidToString(att.IssueID),
+				"issue_revision": att.IssueRevision,
+			})
+		}
+		if att.CommentRevision > 0 && att.CommentID.Valid {
+			if comment, loadErr := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{
+				ID:          att.CommentID,
+				WorkspaceID: att.WorkspaceID,
+			}); loadErr == nil {
+				commentID := uuidToString(comment.ID)
+				reactions := h.groupReactions(r, []pgtype.UUID{comment.ID})
+				attachments := h.groupAttachments(r, []pgtype.UUID{comment.ID})
+				h.publish(protocol.EventCommentUpdated, workspaceID, uploaderType, uploaderID, map[string]any{
+					"comment": commentToResponse(comment, reactions[commentID], attachments[commentID]),
+				})
+			}
+		}
+		writeJSON(w, http.StatusOK, h.attachmentToResponse(att.Attachment(), attachmentURLModeFromRequest(r)))
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{
+		"id":       "",
+		"url":      link,
+		"filename": params.Filename,
+	})
+	return
 }

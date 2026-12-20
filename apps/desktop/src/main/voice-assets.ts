@@ -1,6 +1,5 @@
 // Pinned multilingual Whisper base ONNX weights (Apache-2.0), never user-supplied URLs.
 export const VOICE_REVISION = "64da57285918e20ea79ea5c88eed7197933abaa8";
-export const VOICE_BASE_URL = "https://huggingface.co/Xenova/whisper-base/resolve/" + VOICE_REVISION + "/";
 export const VOICE_ASSETS = [
   {
     "name": "config.json",

@@ -25,9 +25,9 @@ import { create } from "zustand";
 interface ChatSessionPickerState {
   activeSessionId: string | null;
   setActiveSessionId: (id: string | null) => void;
-  selectRequest: { id: string | null; nonce: number } | null;
-  requestSelect: (id: string | null) => void;
-  consumeSelect: () => void;
+  selectRequest: { id: string | null; agentId?: string; nonce: number } | null;
+  requestSelect: (id: string | null, agentId?: string) => void;
+  consumeSelect: (request: NonNullable<ChatSessionPickerState["selectRequest"]>) => void;
   reset: () => void;
 }
 
@@ -40,9 +40,9 @@ export const useChatSessionPickerStore = create<ChatSessionPickerState>(
   (set, get) => ({
     ...INITIAL,
     setActiveSessionId: (id) => set({ activeSessionId: id }),
-    requestSelect: (id) =>
-      set({ selectRequest: { id, nonce: (get().selectRequest?.nonce ?? 0) + 1 } }),
-    consumeSelect: () => set({ selectRequest: null }),
+    requestSelect: (id, agentId) =>
+      set({ selectRequest: { id, agentId, nonce: (get().selectRequest?.nonce ?? 0) + 1 } }),
+    consumeSelect: (request) => set((state) => state.selectRequest === request ? { selectRequest: null } : state),
     reset: () => set({ ...INITIAL }),
   }),
 );

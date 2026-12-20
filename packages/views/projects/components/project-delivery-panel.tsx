@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
-import type { DeliveryRevision, ProjectDelivery } from "@multica/core/api/project-delivery";
+import { deliveryReadiness, type DeliveryRevision, type ProjectDelivery } from "@multica/core/api/project-delivery";
 import { isPastDateOnly } from "@multica/core/issues/date";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -100,7 +100,7 @@ function DeliveryBatchView({ batch, requirements, canManage, hasDestination, onD
   };
   const current = batch.current;
   const required = current.scope.filter(item => item.required);
-  const accepted = current.state === "closed" ? required.length : required.filter(item => refs.get(item.issue_id)?.phase === "accepted").length;
+  const { accepted } = deliveryReadiness(current, requirements);
   const overdue = current.state === "open" && accepted < required.length && isPastDateOnly(current.due_date);
   const initialScope = new Map(batch.baseline.scope.map(item => [item.issue_id, item.required]));
   const currentScope = new Map(current.scope.map(item => [item.issue_id, item.required]));

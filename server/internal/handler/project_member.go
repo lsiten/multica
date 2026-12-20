@@ -341,14 +341,6 @@ func (h *Handler) requireExistingProjectMembers(w http.ResponseWriter, r *http.R
 // access update, so a rejected member list leaves the project untouched.
 func (h *Handler) writeProjectUpdate(w http.ResponseWriter, r *http.Request, params db.UpdateProjectParams, access projectAccessUpdate, actorUserID string) (db.Project, bool) {
 	ctx := r.Context()
-	if access.empty() {
-		project, err := h.Queries.UpdateProject(ctx, params)
-		if err != nil {
-			h.writeProjectWriteError(w, r, err, "update")
-			return db.Project{}, false
-		}
-		return project, true
-	}
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to start transaction")
@@ -387,14 +379,22 @@ func (h *Handler) writeProjectUpdate(w http.ResponseWriter, r *http.Request, par
 			return db.Project{}, false
 		}
 	}
-	if err := touchProjectSearchIndex(r, qtx, project); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to update search index")
+	if !access.empty() {
+		if err := touchProjectSearchIndex(r, qtx, project); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update search index")
+			return db.Project{}, false
+		}
+	}
+	group, err := syncProjectGroup(ctx, qtx, project, parseUUIDOrInvalid(actorUserID))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update project group")
 		return db.Project{}, false
 	}
 	if err := tx.Commit(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to commit project update")
 		return db.Project{}, false
 	}
+	h.publishProjectGroup(ctx, group)
 	if access.visibility != "" {
 		slog.Info("project visibility changed", append(logger.RequestAttrs(r),
 			"project_id", uuidToString(project.ID), "visibility", project.Visibility)...)

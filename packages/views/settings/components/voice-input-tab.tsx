@@ -16,7 +16,6 @@ import { useShortcut } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
 import {
   MAX_VOCABULARY_WORDS,
-  pickVoiceModel,
   useVoiceSettingsStore,
   VOICE_LANGUAGES,
   type VoiceActivation,
@@ -25,7 +24,8 @@ import {
 import { SegmentedToggle } from "../../common/segmented-toggle";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { AppLink, useOptionalNavigation } from "../../navigation";
-import { useLocalVoice } from "../../platform";
+import { localVoiceAPI } from "../../platform/local-voice";
+import { VoicePrioritySettings } from "./voice-priority-settings";
 import { useLocale, useT } from "../../i18n";
 import { useVoiceModels, VoiceModelRows, voiceInputSupported } from "../../voice";
 import { settingsHref } from "./settings-navigation";
@@ -37,15 +37,11 @@ import {
   SettingsTab,
 } from "./settings-layout";
 
-/**
- * Speech models and how dictation behaves on this computer. Desktop only:
- * transcription runs on the device, so the tab needs Desktop's engine.
- */
 export function VoiceInputTab() {
   const { t } = useT("settings");
   const engineAvailable = useVoiceModels()?.engineAvailable;
   const enabled = useVoiceSettingsStore((state) => state.enabled);
-  const { adapter, status } = useLocalVoice();
+  const desktop = !!localVoiceAPI();
   return (
     <SettingsTab
       title={t(($) => $.page.tabs.voice_input)}
@@ -55,21 +51,9 @@ export function VoiceInputTab() {
       <SettingsSection>
         <SettingsCard>
           <EnabledRow />
-          {adapter && status && <SettingsRow label={t(($) => $.voice_readiness.local)}>
-            <div className="flex items-center gap-2" role="status">
-              <span>{t(($) => $.voice_readiness.status[status.phase])}
-                {status.phase === "downloading" ? ` · ${status.percent}%` : ""}
-              </span>
-              {status.phase === "failed" && <Button variant="outline" size="xs" onClick={adapter.retry}>
-                {t(($) => $.voice_readiness.retry)}
-              </Button>}
-            </div>
-          </SettingsRow>}
         </SettingsCard>
       </SettingsSection>
-      {enabled && (
-        <>
-          <SettingsSection
+          {desktop && <SettingsSection
             title={t(($) => $.voice_input.model_title)}
             description={
               engineAvailable === false
@@ -81,9 +65,13 @@ export function VoiceInputTab() {
             {engineAvailable && (
               <SettingsCard>
                 <VoiceModelRows manage />
+                <RuntimeVoiceModelRow />
               </SettingsCard>
             )}
-          </SettingsSection>
+          </SettingsSection>}
+      {enabled && (
+        <>
+          <VoicePrioritySettings />
           <SettingsSection title={t(($) => $.voice_input.input_title)} anchor="voice-input">
             <SettingsCard>
               <ShortcutRow />
@@ -111,8 +99,45 @@ export function VoiceInputTab() {
         </>
       )}
       {/* Recordings already on this computer stay reachable while voice input is off. */}
-      <VoiceHistorySection />
+      {desktop && <VoiceHistorySection />}
     </SettingsTab>
+  );
+}
+
+function RuntimeVoiceModelRow() {
+  const { t } = useT("settings");
+  const models = useVoiceModels();
+  const change = localVoiceAPI()?.setRuntimeModel;
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (!change || !models) return null;
+  const label = t(($) => $.voice_input.provide_voice);
+  const options = [
+    { value: "off", label: t(($) => $.voice_input.sharing_off) },
+    ...models.models.filter((model) => model.status === "ready").map((model) => ({ value: model.id, label: model.name })),
+  ];
+  const selected = models.runtimeModelId ?? "off";
+  return (
+    <SettingsRow
+      label={label}
+      description={failed ? t(($) => $.voice_input.sharing_failed) : t(($) => $.voice_input.provide_hint)}
+      size="select"
+    >
+      <Select items={options} value={selected} disabled={saving || options.length === 1}
+        onValueChange={(value) => {
+          if (!value || value === selected) return;
+          setSaving(true);
+          setFailed(false);
+          void change(value === "off" ? null : value).catch(() => setFailed(true)).finally(() => setSaving(false));
+        }}>
+        <SelectTrigger size="sm" className="w-full" aria-label={label}>
+          <SelectValue>{options.find((option) => option.value === selected)?.label}</SelectValue>
+        </SelectTrigger>
+        <SelectContent align="end">
+          {options.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </SettingsRow>
   );
 }
 
@@ -196,9 +221,7 @@ function LanguageRow() {
   const { t } = useT("settings");
   const locale = useLocale();
   const language = useVoiceSettingsStore((state) => state.language);
-  const modelId = useVoiceSettingsStore((state) => state.modelId);
   const update = useVoiceSettingsStore((state) => state.update);
-  const model = pickVoiceModel(useVoiceModels(), modelId);
   const label = t(($) => $.voice_input.language.title);
   const options = useMemo(() => {
     let names: Intl.DisplayNames | null = null;
@@ -215,8 +238,6 @@ function LanguageRow() {
           : (names?.of(value) ?? value),
     }));
   }, [locale, t]);
-  // Models without a language hint always detect the language themselves.
-  if (model && !model.languageHint) return null;
   return (
     <SettingsRow
       anchor="voice-language"

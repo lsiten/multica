@@ -1,3 +1,4 @@
+import { mayCloseChatWindow } from "./window-guards";
 import { create } from "zustand";
 import type { StorageAdapter } from "../types";
 import type { Attachment } from "../types/attachment";
@@ -486,17 +487,20 @@ export function createChatStore(options: ChatStoreOptions) {
     chatHeight: Number(storage.getItem(CHAT_HEIGHT_KEY)) || CHAT_DEFAULT_H,
     isExpanded: storage.getItem(wsKey(CHAT_EXPANDED_KEY)) === "true",
     setOpen: (open) => {
+      if (!open && get().isOpen && !mayCloseChatWindow()) return;
       logger.debug("setOpen", { from: get().isOpen, to: open });
       storage.setItem(OPEN_KEY, String(open));
       set({ isOpen: open });
     },
     toggle: () => {
       const next = !get().isOpen;
+      if (!next && !mayCloseChatWindow()) return;
       logger.debug("toggle", { to: next });
       storage.setItem(OPEN_KEY, String(next));
       set({ isOpen: next });
     },
     setFloatingChatEnabled: (enabled) => {
+      if (!enabled && get().isOpen && !mayCloseChatWindow()) return;
       logger.info("setFloatingChatEnabled", { to: enabled });
       storage.setItem(FLOATING_KEY, String(enabled));
       // Turning the feature off should also collapse an open overlay so it

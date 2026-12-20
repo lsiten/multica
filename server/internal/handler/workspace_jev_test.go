@@ -114,3 +114,42 @@ func TestWorkspaceJevSnapshotPersistsRevisionAndRejectsInvalidContext(t *testing
 		t.Fatal("invalid snapshot silently accepted")
 	}
 }
+
+func TestWorkspaceJevSnapshotFrozenAtEnqueue(t *testing.T) {
+	if testPool == nil {
+		t.Skip("test database unavailable")
+	}
+	agent := dbfx.Agent(t, "Jev enqueue", handlerTestRuntimeID(t))
+	h := jevTestHandler(t)
+	ctx := t.Context()
+	workspace := parseUUID(testWorkspaceID)
+	create := func(status string) db.AgentTaskQueue {
+		t.Helper()
+		var id string
+		err := h.DB.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id,runtime_id,status,priority,context) VALUES ($1,$2,$3,0,'{"original":true}') RETURNING id::text`, agent, testRuntimeID, status).Scan(&id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, err := h.Queries.GetAgentTask(ctx, parseUUID(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	initial := create("queued")
+	config := protocol.DefaultWorkspaceJevConfig()
+	config.TimeoutSeconds = 66
+	testutil.Call(t, h.UpdateWorkspaceJevConfig, jevRequest(http.MethodPut, updateWorkspaceJevConfigRequest{Config: config})).Want(200)
+	pending := create("deferred")
+	config.TimeoutSeconds = 90
+	testutil.Call(t, h.UpdateWorkspaceJevConfig, jevRequest(http.MethodPut, updateWorkspaceJevConfigRequest{Config: config, Revision: 1})).Want(200)
+	for i, task := range []db.AgentTaskQueue{initial, pending, create("queued")} {
+		for range 2 {
+			saved, err := h.captureWorkspaceJevConfig(ctx, task, workspace)
+			if err != nil || saved.Revision != int64(i) || saved.TimeoutSeconds != []int{45, 66, 90}[i] {
+				t.Fatalf("revision=%d timeout=%d err=%v", saved.Revision, saved.TimeoutSeconds, err)
+			}
+			task.Context = nil
+		}
+	}
+}

@@ -159,7 +159,7 @@ describe("useUpdateIssue blocker references", () => {
     });
     const patch = { title: "After", blocked_by: ["blocker-2"], remove_blocked_by: ["blocker-1"] };
     const mutation = useUpdateIssue(issueId).mutateAsync(patch);
-    await vi.waitFor(() => expect(api.updateIssue).toHaveBeenCalledWith(issueId, patch));
+    await vi.waitFor(() => expect(api.updateIssue).toHaveBeenCalledWith(issueId, patch, wsId));
     expect(state.qc.getQueryData<Issue>(key)).toMatchObject({ title: "After", blocked_by: [blocker], blocked_count: 1 });
     expect(state.qc.getQueryData<Issue>(key)).not.toHaveProperty("remove_blocked_by");
     request.resolve();

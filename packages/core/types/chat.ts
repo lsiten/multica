@@ -383,6 +383,8 @@ export interface ChatDraftRestoresResponse {
  */
 export interface ChatQueuedTask {
   human_response?: import("./human-request").HumanResponseReceipt | null;
+  /** Server order for follow-ups. Older servers and sparse events omit this. */
+  priority?: number;
   task_id: string;
   status: string;
   created_at: string;
@@ -412,7 +414,9 @@ export interface ChatPendingTask {
   wait_reason?: string;
   /** Explicit capability gate; absent on servers predating follow-up queues. */
   supports_queue?: boolean;
-  /** This caller can add text to the exact running turn; absent on older servers. */
+  /** An internal group stage has no editable user draft of its own. */
+  group_continuation?: boolean;
+  /** This caller can add to the exact running turn; absent on older servers. */
   can_supplement?: boolean;
   /**
    * Ordered follow-ups behind the root task. The root may itself still have

@@ -7,7 +7,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { useOptionalWS, type WSStatus } from "../realtime/context";
 import { useTaskMessageSubscription } from "../realtime/task-message-subscription";
 import type { TaskMessagePayload } from "../types/events";
@@ -56,7 +56,9 @@ export const chatKeys = {
   /** Active-only list used by shell badges and the closed chat launcher. */
   activeSessions: (wsId: string) => [...chatKeys.all(wsId), "sessions", "active"] as const,
   session: (wsId: string, id: string) => [...chatKeys.all(wsId), "session", id] as const,
-  sessionFiles: (wsId: string, id: string, projectId?: string | null, includeAttachments?: boolean) => [...chatKeys.all(wsId), "session-files", id, projectId ?? null, includeAttachments ?? null] as const,
+  executionScopes: (wsId: string) => [...chatKeys.all(wsId), "execution-scope"] as const,
+  sessionFilesPrefix: (wsId: string, id: string) => [...chatKeys.all(wsId), "session-files", id] as const,
+  sessionFiles: (wsId: string, id: string, projectId?: string | null, includeAttachments?: boolean) => [...chatKeys.sessionFilesPrefix(wsId, id), projectId ?? null, includeAttachments ?? null] as const,
   messagesAll: () => ["chat", "messages"] as const,
   messages: (sessionId: string) => [...chatKeys.messagesAll(), sessionId] as const,
   messagesPageAll: () => ["chat", "messages-page"] as const,
@@ -130,6 +132,18 @@ export function chatActiveSessionsOptions(wsId: string) {
   });
 }
 
+export type ChatExecutionScope = Awaited<ReturnType<typeof api.getChatExecutionScope>>;
+
+export function chatExecutionScopeOptions(wsId: string, accountId: string, agentId: string) {
+  return queryOptions({
+    queryKey: [...chatKeys.executionScopes(wsId), accountId, agentId] as const,
+    queryFn: ({ signal }) => api.getChatExecutionScope(wsId, agentId, signal),
+    enabled: !!wsId && !!accountId && !!agentId,
+    retry: false,
+    staleTime: 30_000,
+  });
+}
+
 export function chatSessionFilesOptions(wsId: string, sessionId: string, projectId?: string | null, includeAttachments?: boolean) {
   return queryOptions({
     queryKey: chatKeys.sessionFiles(wsId, sessionId, projectId, includeAttachments),
@@ -137,7 +151,8 @@ export function chatSessionFilesOptions(wsId: string, sessionId: string, project
     enabled: !!wsId && !!sessionId,
     staleTime: 15_000,
     refetchOnMount: "always",
-    retry: 2,
+    retry: (attempt, error) =>
+      !(error instanceof ApiError && [403, 404].includes(error.status)) && attempt < 2,
   });
 }
 

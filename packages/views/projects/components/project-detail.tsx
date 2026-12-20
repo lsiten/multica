@@ -2,7 +2,7 @@
 
 import { useMemo, useState, useCallback, useRef, useEffect } from "react";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
-import { Archive, ArchiveRestore, BellOff, BellRing, Link2, PanelRight, Pencil, Pin, PinOff, Trash2, Type } from "@multica/ui/icons";
+import { Archive, ArchiveRestore, MessageSquarePlus, BellOff, BellRing, Link2, PanelRight, Pencil, Pin, PinOff, Trash2, Type } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText, copyTextAndHtml } from "@multica/ui/lib/clipboard";
@@ -37,6 +37,8 @@ import {
 } from "@multica/core/projects/tab-store";
 import { currentPath, useNavigation } from "../../navigation";
 import { usePaidFeatureErrorMessage } from "../../billing";
+import { AgentPicker } from "../../chat/components/new-chat-button";
+import { canAssignAgent } from "../../issues/components/pickers/assignee-picker";
 import { ProjectExecutionScope } from "./project-execution-scope";
 import { ProjectDetailContent, type ProjectDetailTab } from "./project-detail-content";
 import { ProjectWorkflowMenuItem, ProjectWorkflowSheet } from "../../workflows/project-workflow-sheet";
@@ -582,23 +584,40 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     </>
   );
 
+  const chatAgents = agents.filter((a) => !a.archived_at && canAssignAgent(a, userId, role ?? undefined));
   const sidebarToggle = (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant={sidebarOpen ? "secondary" : "ghost"}
-            size="icon-sm"
-            className={sidebarOpen ? "" : "text-muted-foreground"}
-            aria-label={t(($) => $.detail.sidebar_tooltip)}
-            onClick={handleToggleSidebar}
-          >
-            <PanelRight />
-          </Button>
-        }
-      />
-      <TooltipContent side="bottom">{t(($) => $.detail.sidebar_tooltip)}</TooltipContent>
-    </Tooltip>
+    <>
+      {!archived && !guest && chatAgents.length > 0 && (
+        <AgentPicker
+          agents={chatAgents}
+          userId={userId}
+          align="end"
+          onSelect={(agent) => {
+            const params = new URLSearchParams({ agent: agent.id, project: project.id });
+            router.push(wsPaths.chat() + "?" + params.toString());
+          }}
+          triggerRender={<Button size="icon-sm" variant="ghost" aria-label={t(($) => $.detail.start_chat)} />}
+          trigger={<MessageSquarePlus />}
+          tooltip={t(($) => $.detail.start_chat)}
+        />
+      )}
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant={sidebarOpen ? "secondary" : "ghost"}
+              size="icon-sm"
+              className={sidebarOpen ? "" : "text-muted-foreground"}
+              aria-label={t(($) => $.detail.sidebar_tooltip)}
+              onClick={handleToggleSidebar}
+            >
+              <PanelRight />
+            </Button>
+          }
+        />
+        <TooltipContent side="bottom">{t(($) => $.detail.sidebar_tooltip)}</TooltipContent>
+      </Tooltip>
+    </>
   );
 
   const projectTabs = (

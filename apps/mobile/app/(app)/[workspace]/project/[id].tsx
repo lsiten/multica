@@ -216,6 +216,38 @@ export default function ProjectDetail() {
               if (wsSlug) router.push(`/${wsSlug}/project/${id}/edit`);
             }}
           />
+          {wsSlug && <View className="mx-4 mb-2 flex-row gap-2">
+            <Button className="flex-1" variant="outline" onPress={() => router.push({
+              pathname: "/[workspace]/more/agents", params: { workspace: wsSlug, projectId: id },
+            })}><Text numberOfLines={1}>{t("collaboration:chat.start")}</Text></Button>
+            <Button className="flex-1" variant="outline" onPress={() => router.push({
+              pathname: "/[workspace]/more/meetings", params: { workspace: wsSlug, projectId: id },
+            })}><Text numberOfLines={1}>{t("collaboration:meeting.title")}</Text></Button>
+          </View>}
+          {wsSlug && <Button className="mx-4 mb-2" variant="outline" onPress={() => router.push({
+            pathname: "/[workspace]/more/applications", params: { workspace: wsSlug, projectId: id },
+          })}><Text>{t("navigation:more_menu.applications")}</Text></Button>}
+          {wsSlug && <View className="mx-4 mb-2 gap-2">
+            <View className="flex-row gap-2">
+              <Button className="flex-1" variant="outline" onPress={() => router.push({
+                pathname: "/[workspace]/project/[id]/supervision", params: { workspace: wsSlug, id: project.id },
+              })}><Text numberOfLines={1}>{t("supervision.title")}</Text></Button>
+              <Button className="flex-1" variant="outline" onPress={() => router.push({
+                pathname: "/[workspace]/project/[id]/collaboration", params: { workspace: wsSlug, id: project.id },
+              })}><Text numberOfLines={1}>{t("graph.project_tab_graph")}</Text></Button>
+            </View>
+            <View className="flex-row gap-2">
+              <Button className="flex-1" variant="outline" onPress={() => router.push({
+                pathname: "/[workspace]/project/[id]/attention", params: { workspace: wsSlug, id: project.id },
+              })}><Text numberOfLines={1}>{t("work_progress.attention")}</Text></Button>
+              <Button className="flex-1" variant="outline" onPress={() => router.push({
+                pathname: "/[workspace]/project/[id]/delivery", params: { workspace: wsSlug, id: project.id },
+              })}><Text numberOfLines={1}>{t("delivery.title")}</Text></Button>
+            </View>
+            {(role === "admin" || role === "owner") && <Button variant="outline" onPress={() => router.push({
+              pathname: "/[workspace]/project/[id]/scope", params: { workspace: wsSlug, id: project.id },
+            })}><Text>{t("detail.execution_scope")}</Text></Button>}
+          </View>}
           <ProjectPropertiesSection
             project={project}
             onPressStatus={() => {

@@ -23,7 +23,7 @@ export const testDeviceUpdateSchema = z.object({
   policy: policySchema,
 });
 
-const deviceSchema = z.object({
+export const deviceSchema = z.object({
   id: z.uuid(),
   runtime_id: z.uuid(),
   runtime_name: z.string(),

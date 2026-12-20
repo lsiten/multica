@@ -1,5 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
+import { useChatTabProject } from "./local-directory-store";
+import { groupParticipantKey, sameChatParticipant } from "./group";
 import { useWorkspaceId } from "../hooks";
 import { chatKeys, sortChatSessions, QUICK_ACTIONS_PENDING_TIMEOUT_MS } from "./queries";
 import { createLogger } from "../logger";
@@ -14,14 +16,6 @@ import type {
 
 const logger = createLogger("chat.mut");
 
-export function useTranscribeChatVoice() {
-  return useMutation({
-    mutationFn: ({ agentId, recording, signal, locale }: { agentId: string; recording: Blob; signal: AbortSignal; locale?: string }) =>
-      api.transcribeChatVoice(agentId, recording, signal, locale),
-    retry: false,
-    gcTime: 0,
-  });
-}
 
 /**
  * Consume a deferred-cancellation draft restore (#5219) after the composer has
@@ -244,7 +238,7 @@ export function useCreateGroupChatSession() {
         squad_id: data.squad_id,
         participantCount: data.participants?.length ?? 0,
       });
-      return api.createGroupChat(data);
+      return api.createGroupChat(data, { workspaceId: wsId });
     },
     onSuccess: (session) => {
       logger.info("createGroupChatSession.success", { sessionId: session.id, agentId: session.agent_id });
@@ -253,8 +247,8 @@ export function useCreateGroupChatSession() {
       // optimistic cache entry its dangling-session guard can observe the old
       // list for one render and clear the active id before the refetch lands.
       qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (sessions) => {
-        if (!sessions || sessions.some((current) => current.id === session.id)) return sessions;
-        return sortChatSessions([session, ...sessions]);
+        if (sessions?.some((current) => current.id === session.id)) return sessions;
+        return sortChatSessions([session, ...(sessions ?? [])]);
       });
     },
     onError: (err) => {
@@ -271,23 +265,23 @@ export function useAddChatGroupParticipant() {
   const wsId = useWorkspaceId();
   return useMutation({
     mutationFn: ({ sessionId, memberId }: { sessionId: string; memberId: string }) =>
-      api.addChatGroupParticipant(sessionId, { member_type: "agent", member_id: memberId }),
+      api.addChatGroupParticipant(sessionId, { member_type: "agent", member_id: memberId }, { workspaceId: wsId }),
     onSuccess: (participant, { sessionId }) => {
       qc.setQueryData<import("../types").ChatSession[]>(chatKeys.sessions(wsId), (sessions) =>
         sessions?.map((session) =>
-          session.id === sessionId
+          session.id === sessionId && !session.participants?.some((entry) => sameChatParticipant(entry, participant))
             ? { ...session, participants: [...(session.participants ?? []), participant] }
             : session,
         ),
       );
-      qc.setQueryData<import("../types/chat").ChatParticipant[]>(["chat-group-participants", sessionId], (participants) =>
-        participants?.some((entry) => entry.member_type === participant.member_type && entry.member_id === participant.member_id)
+      qc.setQueryData<import("../types/chat").ChatParticipant[]>(groupParticipantKey(wsId, sessionId), (participants) =>
+        participants?.some((entry) => sameChatParticipant(entry, participant))
           ? participants
           : [...(participants ?? []), participant],
       );
-      qc.invalidateQueries({ queryKey: chatKeys.session(wsId, sessionId) });
     },
     onSettled: (_data, _error, { sessionId }) => {
+      qc.invalidateQueries({ queryKey: groupParticipantKey(wsId, sessionId) });
       qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
       qc.invalidateQueries({ queryKey: chatKeys.session(wsId, sessionId) });
     },
@@ -299,25 +293,21 @@ export function useRemoveChatGroupParticipant() {
   const wsId = useWorkspaceId();
   return useMutation({
     mutationFn: ({ sessionId, memberType, memberId }: { sessionId: string; memberType: string; memberId: string }) =>
-      api.removeChatGroupParticipant(sessionId, { member_type: memberType, member_id: memberId }),
-    onMutate: async ({ sessionId, memberType, memberId }) => {
-      await qc.cancelQueries({ queryKey: ["chat-group-participants", sessionId] });
-      const previous = qc.getQueryData<import("../types/chat").ChatParticipant[]>(["chat-group-participants", sessionId]);
-      qc.setQueryData<import("../types/chat").ChatParticipant[]>(["chat-group-participants", sessionId], (participants) =>
-        participants?.filter((participant) => !(participant.member_type === memberType && participant.member_id === memberId)),
+      api.removeChatGroupParticipant(sessionId, { member_type: memberType, member_id: memberId }, { workspaceId: wsId }),
+    onSuccess: (_result, { sessionId, memberType, memberId }) => {
+      const keep = (participant: import("../types/chat").ChatParticipant) =>
+        participant.member_type !== memberType || participant.member_id !== memberId;
+      qc.setQueryData<import("../types/chat").ChatParticipant[]>(groupParticipantKey(wsId, sessionId), (participants) =>
+        participants?.filter(keep),
       );
-      qc.setQueryData<import("../types").ChatSession[]>(chatKeys.sessions(wsId), (sessions) =>
+      qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (sessions) =>
         sessions?.map((session) => session.id === sessionId
-          ? { ...session, participants: session.participants?.filter((participant) => !(participant.member_type === memberType && participant.member_id === memberId)) }
+          ? { ...session, participants: session.participants?.filter(keep) }
           : session),
       );
-      return { previous };
-    },
-    onError: (_error, { sessionId }, context) => {
-      if (context?.previous) qc.setQueryData(["chat-group-participants", sessionId], context.previous);
     },
     onSettled: (_data, _error, { sessionId }) => {
-      qc.invalidateQueries({ queryKey: ["chat-group-participants", sessionId] });
+      qc.invalidateQueries({ queryKey: groupParticipantKey(wsId, sessionId) });
       qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
     },
   });
@@ -491,45 +481,23 @@ export function useSetChatSessionProject() {
   });
 }
 
-/** Persist the file-browser project without changing the execution context. */
-export function useSetChatSessionSelectedProject() {
+/** Serialize browser choices per chat so a slow write cannot overwrite the last one. */
+export function useSetChatSessionSelectedProject(wsId: string, sessionId: string, tabScope?: string) {
   const qc = useQueryClient();
-  const wsId = useWorkspaceId();
-
   return useMutation({
-    mutationFn: (data: { sessionId: string; projectId: string | null }) =>
-      api.updateChatSession(data.sessionId, { selected_project_id: data.projectId }),
-    onMutate: async ({ sessionId, projectId }) => {
-      await qc.cancelQueries({ queryKey: chatKeys.sessions(wsId) });
-      const previous = qc.getQueryData<ChatSession[]>(chatKeys.sessions(wsId));
-      qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) =>
-        old?.map((session) => session.id === sessionId ? { ...session, selected_project_id: projectId } : session),
-      );
-      return { previous };
+    scope: { id: JSON.stringify(["browse-project", wsId, sessionId]) },
+    mutationFn: (projectId: string | null) =>
+      api.updateChatSession(sessionId, { selected_project_id: projectId }, { workspaceId: wsId }),
+    onSuccess: (session, projectId) => {
+      if (tabScope && session.id === sessionId && session.selected_project_id === projectId) {
+        useChatTabProject.getState().remember(tabScope, projectId);
+      }
     },
-    onError: (error, vars, context) => {
-      logger.error("setChatSessionSelectedProject.error.rollback", { sessionId: vars.sessionId, error });
-      if (context?.previous) qc.setQueryData(chatKeys.sessions(wsId), context.previous);
-    },
-    onSettled: (_data, _error, vars) => {
-      qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
-      qc.invalidateQueries({ queryKey: chatKeys.sessionFiles(wsId, vars.sessionId) });
-    },
-  });
-}
-
-/** Update both execution-context dimensions atomically. */
-export function useSetChatSessionContext() {
-  const qc = useQueryClient();
-  const wsId = useWorkspaceId();
-  return useMutation({
-    mutationFn: (data: { sessionId: string; projectId?: string | null; squadId?: string | null }) =>
-      api.updateChatSession(data.sessionId, {
-        ...(data.projectId !== undefined ? { project_id: data.projectId } : {}),
-        ...(data.squadId !== undefined ? { squad_id: data.squadId } : {}),
-      }),
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+    onSettled: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) }),
+        qc.invalidateQueries({ queryKey: chatKeys.sessionFilesPrefix(wsId, sessionId) }),
+      ]);
     },
   });
 }

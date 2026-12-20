@@ -47,7 +47,8 @@
     "request_details": "檢視協調詳情",
     "save_failed": "儲存失敗或配置已變化，草稿已保留。",
     "save": "儲存",
-    "cancel": "取消"
+    "cancel": "取消",
+    "invalid": "請檢查參數範圍並選擇就緒狀態。批次大小不可超過並行上限。"
   },
   "page": {
     "title": "專案",
@@ -171,6 +172,8 @@
     "scope_effective": "有效範圍：{{count}} 個智慧體",
     "scope_effective_saved": "當前顯示最近儲存的有效範圍。",
     "scope_save_preserved": "儲存失敗，草稿已保留。",
+    "scope_conflict": "其他裝置已變更執行範圍。草稿已保留，取消編輯即可查看最新範圍。",
+    "start_chat": "在此專案對話",
     "scope_retry": "重試",
     "subscribe_action": "訂閱全部任務",
     "unsubscribe_action": "取消訂閱專案",

@@ -562,6 +562,7 @@ export function MirrorNetworkTab() {
   return (
     <SettingsTab
       title={t(($) => $.mirror_network.title)}
+      scope="workspace"
       description={t(($) => $.mirror_network.description)}
     >
       <Tabs defaultValue="network">

@@ -10,9 +10,9 @@ export async function requestMicrophoneAccess(): Promise<boolean> {
   }
 }
 
-export function setupMicrophonePermission(): void {
+export function setupMicrophonePermission(desktop = session.defaultSession): void {
   if (process.platform !== "darwin") return;
-  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) => {
+  desktop.setPermissionRequestHandler((_contents, permission, callback, details) => {
     if (permission !== "media" || ("mediaTypes" in details && details.mediaTypes && !details.mediaTypes.includes("audio"))) {
       callback(true);
       return;

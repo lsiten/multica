@@ -15,6 +15,14 @@ import (
 
 var ErrChatTaskScopeChanged = errors.New("the chat project or squad changed after this message was queued. Send it again in the intended chat context")
 
+type expectedChatRuntimeKey struct{}
+
+// WithExpectedChatRuntime binds a composer with a visible runtime to that
+// machine. Older callers keep following a rebind queued before their send.
+func WithExpectedChatRuntime(ctx context.Context, runtimeID pgtype.UUID) context.Context {
+	return context.WithValue(ctx, expectedChatRuntimeKey{}, runtimeID)
+}
+
 // ChatTaskProjectScopeMatches compares the immutable project snapshot
 // stamped into a chat task with the session's current project. Legacy claims
 // can use current project metadata if the snapshot field was never recorded.
@@ -59,10 +67,23 @@ func checkChatTaskStartScope(ctx context.Context, q *db.Queries, task db.AgentTa
 	if err != nil {
 		return err
 	}
-	if !ChatTaskExecutionScopeMatches(task, chat, true) {
+	if chat.Status != "active" || !ChatTaskExecutionScopeMatches(task, chat, true) {
 		return ErrChatTaskScopeChanged
 	}
-	return nil
+	if chat.Kind == "group" {
+		if err := checkGroupChatStart(ctx, q, chat, task); err != nil {
+			return err
+		}
+		if task.AgentID == chat.AgentID {
+			return nil
+		}
+	}
+	err = ValidateChatExecutionScope(ctx, q, chat.WorkspaceID, chat.AgentID, chat.ProjectID, chat.SquadID)
+	if errors.Is(err, ErrExecutionSquadUnavailable) || errors.Is(err, ErrExecutionAgentProject) ||
+		errors.Is(err, ErrExecutionSquadProject) || errors.Is(err, ErrExecutionAgentSquad) {
+		return ErrChatTaskScopeChanged
+	}
+	return err
 }
 
 // FailUnstartedChatClaim settles only the rejected delivery, never a reclaim

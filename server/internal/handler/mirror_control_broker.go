@@ -226,7 +226,7 @@ func (b *mirrorControlBroker) activateDirect(
 	}, daemonID, controlID, now)
 }
 
-func (b *mirrorControlBroker) deny(runtimeID, requestID string) bool {
+func (b *mirrorControlBroker) deny(runtimeID, requestID string, now time.Time) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	request := b.requests[requestID]
@@ -234,7 +234,7 @@ func (b *mirrorControlBroker) deny(runtimeID, requestID string) bool {
 		return false
 	}
 	delete(b.requests, requestID)
-	return true
+	return !requestExpired(request, now)
 }
 
 func (b *mirrorControlBroker) cancelRequest(runtimeID, userID, sessionID string) bool {
@@ -247,6 +247,30 @@ func (b *mirrorControlBroker) cancelRequest(runtimeID, userID, sessionID string)
 		}
 	}
 	return false
+}
+
+func (b *mirrorControlBroker) withdraw(runtimeID, userID, sessionID, expected string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	request := b.requests[expected]
+	if request == nil || request.RuntimeID != runtimeID || request.UserID != userID || request.SessionID != sessionID {
+		return false
+	}
+	delete(b.requests, expected)
+	return true
+}
+
+func (b *mirrorControlBroker) release(runtimeID, userID, sessionID, expected string, now time.Time) *mirrorControlLease {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	lease := b.active[runtimeID]
+	if expected == "" || lease == nil || lease.ID != expected || lease.UserID != userID ||
+		lease.SessionID != sessionID || mirrorControlExpired(lease, now) {
+		return nil
+	}
+	delete(b.active, runtimeID)
+	copy := *lease
+	return &copy
 }
 
 func (b *mirrorControlBroker) touch(runtimeID, userID, sessionID, controlID string, now time.Time) (*mirrorControlLease, bool) {
@@ -265,11 +289,27 @@ func (b *mirrorControlBroker) touch(runtimeID, userID, sessionID, controlID stri
 	return &copy, true
 }
 
+// A manager can only end the lease they reviewed. Compare under the broker
+// lock so a stale screen cannot release a newer controller's lease.
+func (b *mirrorControlBroker) takeBack(runtimeID, expected string, now time.Time) *mirrorControlLease {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	lease := b.active[runtimeID]
+	if expected == "" || lease == nil || lease.ID != expected || mirrorControlExpired(lease, now) {
+		return nil
+	}
+	delete(b.active, runtimeID)
+	copy := *lease
+	return &copy
+}
+
+// Revoking a native viewer ends every capability bound to that session.
+// Client-issued release requests must use release or takeBack instead.
 func (b *mirrorControlBroker) end(runtimeID, userID, sessionID string) *mirrorControlLease {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	lease := b.active[runtimeID]
-	if lease == nil || (userID != "" && (lease.UserID != userID || lease.SessionID != sessionID)) {
+	if lease == nil || userID == "" || sessionID == "" || lease.UserID != userID || lease.SessionID != sessionID {
 		return nil
 	}
 	delete(b.active, runtimeID)

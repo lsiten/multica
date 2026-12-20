@@ -4,17 +4,20 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func (h *Handler) FinishMeeting(w http.ResponseWriter, r *http.Request) {
-	meeting, ok := h.loadMeeting(w, r)
+	meeting, ok := h.loadOwnRecording(w, r)
 	if !ok {
 		return
 	}
 	if meeting.Status == "ready" {
 		writeJSON(w, http.StatusOK, meetingResponse(meeting, nil, false))
+		return
+	}
+	if meeting.Status != "recording" && meeting.Status != "paused" {
+		writeError(w, http.StatusConflict, "meeting is not recording")
 		return
 	}
 	segments, err := h.Queries.ListMeetingSegments(r.Context(), meeting.ID)
@@ -28,20 +31,34 @@ func (h *Handler) FinishMeeting(w http.ResponseWriter, r *http.Request) {
 	}
 	transcript := meetingTranscript(segments)
 	organization := organizeMeeting(r.Context(), h.LLM, transcript, meeting.StartedAt.Time)
-	projects, err := h.Queries.ListProjects(r.Context(), db.ListProjectsParams{WorkspaceID: meeting.WorkspaceID})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to classify meeting project")
-		return
-	}
-	project, found := chooseMeetingProject(projects, transcript+"\n"+organization.ProjectHint)
-	projectID := pgtype.UUID{}
-	if found {
-		projectID = project.ID
+	projectID := meeting.ProjectID
+	source := "automatic"
+	if projectID.Valid {
+		source = "project"
 	}
 	if meeting.SourceChatSessionID.Valid {
-		session, sessionErr := h.Queries.GetChatSessionInWorkspace(r.Context(), db.GetChatSessionInWorkspaceParams{ID: meeting.SourceChatSessionID, WorkspaceID: meeting.WorkspaceID})
-		if sessionErr == nil && session.ProjectID.Valid {
-			projectID = session.ProjectID
+		source = "chat"
+	}
+	// A chat's unbound project is an explicit part of its starting scope.
+	// Only a standalone recording can be classified from the transcript.
+	if !projectID.Valid && !meeting.SourceChatSessionID.Valid && meeting.SourceType == "workspace" {
+		hidden, ok := h.requestHiddenProjects(w, r, uuidToString(meeting.WorkspaceID))
+		if !ok {
+			return
+		}
+		projects, err := h.Queries.ListProjects(r.Context(), db.ListProjectsParams{WorkspaceID: meeting.WorkspaceID})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to classify meeting project")
+			return
+		}
+		visible := projects[:0]
+		for _, project := range projects {
+			if hidden.CanSeeProject(project.ID) {
+				visible = append(visible, project)
+			}
+		}
+		if project, found := chooseMeetingProject(visible, transcript+"\n"+organization.ProjectHint); found {
+			projectID = project.ID
 		}
 	}
 	decisions, err := json.Marshal(organization.Decisions)
@@ -58,7 +75,7 @@ func (h *Handler) FinishMeeting(w http.ResponseWriter, r *http.Request) {
 		"topic":              organization.Topic,
 		"project_id":         uuidToOptionalString(projectID),
 		"project_confidence": map[bool]string{true: "high", false: "none"}[projectID.Valid],
-		"source":             "automatic",
+		"source":             source,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to classify meeting")
@@ -67,17 +84,17 @@ func (h *Handler) FinishMeeting(w http.ResponseWriter, r *http.Request) {
 	updated, err := h.Queries.FinalizeMeetingSession(r.Context(), db.FinalizeMeetingSessionParams{
 		ID: meeting.ID, WorkspaceID: meeting.WorkspaceID, Status: "ready", Title: organization.Title,
 		Topic: organization.Topic, ProjectID: projectID, Transcript: transcript, Summary: organization.Summary,
-		Decisions: decisions, ActionItems: actionItems, Classification: classification,
+		Decisions: decisions, ActionItems: actionItems, Classification: classification, UpdatedAt: meeting.UpdatedAt,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to finalize meeting")
+		meetingWriteFailed(w, err, "failed to finalize meeting")
 		return
 	}
 	writeJSON(w, http.StatusOK, meetingResponse(updated, segments, true))
 }
 
 func (h *Handler) CancelMeeting(w http.ResponseWriter, r *http.Request) {
-	meeting, ok := h.loadMeeting(w, r)
+	meeting, ok := h.loadOwnRecording(w, r)
 	if !ok {
 		return
 	}
@@ -89,7 +106,7 @@ func (h *Handler) CancelMeeting(w http.ResponseWriter, r *http.Request) {
 		ID: meeting.ID, WorkspaceID: meeting.WorkspaceID, Status: "cancelled",
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to cancel meeting")
+		meetingWriteFailed(w, err, "failed to cancel meeting")
 		return
 	}
 	writeJSON(w, http.StatusOK, meetingResponse(updated, nil, false))

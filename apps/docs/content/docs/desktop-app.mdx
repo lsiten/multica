@@ -58,12 +58,10 @@ Logging out clears every tab saved on the machine, so the next person to sign in
 
 ## Voice input
 
-The **Local speech engine** row shows the model download and startup status. Use the microphone test separately to check your audio input.
-
-Desktop can transcribe speech into chat, comments, replies, and descriptions when creating issues on your computer. Voice input is **off by default** and isn't available in the web app.
+Voice input is **off by default**. Desktop supports local dictation and transcription on a runtime. Web and iPhone use a runtime for transcription. The destination is shown before recording.
 
 1. Open **Settings → Voice input** and turn on **Voice input**.
-2. Download a speech model for the languages you use. Downloads need an internet connection; transcription runs locally once the model is installed. If the page reports that on-device transcription is unavailable, this build has no usable speech engine on your computer.
+2. For local transcription, download a model for your languages. Downloads start only on request. Choose an installed model under **Transcribe for this runtime** if you also want authorized clients to use this computer. This setting is independent of dictation on Desktop.
 3. Allow microphone access when prompted. You can choose and test the microphone on the same settings page.
 
 The default **Tap or hold** mode offers two ways to dictate: click the mic to start, then click the checkmark to insert the text; or hold the mic while speaking and release it to insert. Inserting leaves the text in the editor for you to review. In chat and comments, the send button in the recording bar, or `Enter` while that bar is recording, transcribes and sends. `Esc` cancels.
@@ -72,11 +70,15 @@ The voice shortcut is **unassigned by default**. Set it under **Settings → Sho
 
 ### Recordings and history
 
-Audio is transcribed on this computer without being uploaded for transcription. Text you send is submitted as an ordinary chat message or comment.
+Local dictation keeps audio on this computer. When you choose a runtime, Multica sends the clip to that runtime through the server. Remote clips do not enter Desktop recording history. Text you send is stored like any other chat message or comment.
 
 Recordings and transcripts are kept locally for **30 days by default**. Under **Settings → Voice input → History**, you can play recordings, copy text, retry transcription, delete entries, or clear everything. **Keep history** offers no retention, 1 day, 7 days, 30 days, or forever.
 
 Turning off **Voice input** hides the mic and disables its shortcut. It does not delete recordings already saved; history remains accessible on the same page.
+
+Desktop waits for the preferred model or runtime list to load before choosing a fallback. Meetings keep their own transcription preference when dictation is off. Two tabs can browse different projects in the same chat.
+
+The standalone mirror window uses runtime dictation for the signed-in account and workspace. Check the transcription destination before speaking. Local speech models are available in the main Desktop window.
 
 ## Built-in daemon
 
@@ -121,7 +123,7 @@ Updates are distributed per OS and CPU architecture:
 
 ## Connecting to a self-hosted instance
 
-Desktop connects to Multica Cloud by default. To connect to a self-hosted instance, create `desktop.json` inside the `.multica` directory of your home directory with this content:
+In the installed desktop app, open **Settings → Application** to change the server address, application name, or icon. Restart when prompted to apply connection changes. Each server uses separate sign-in data. You can also configure the connection in the following file.
 
 ```json
 {
@@ -188,10 +190,8 @@ Usually `apiUrl` alone is enough. Override explicitly only when the derivation d
 
 Restart Desktop after saving; the file is read once at startup. The two failure modes look different:
 
-- **File not found** (wrong directory, or a filename that isn't exactly `desktop.json`): Desktop uses the default Cloud configuration and shows no error. So if Desktop still reports a Cloud address and no configuration error, the file is not where Desktop is looking.
-- **File found but invalid** (JSON, version, or URLs): Desktop shows a configuration error and does not fall back to Cloud.
-
-Delete the file and restart to return to the default Cloud configuration.
+- If `desktop.json` is missing, Desktop uses the server built into this distribution. Check the name and directory if your change does not appear.
+- If the file has invalid JSON, a supported version is missing, or a URL is invalid, Desktop displays an error. Correct the file, or remove it and restart to return to the built-in server.
 
 <Callout type="warning">
 Desktop can only connect to addresses reachable from both the browser and the executing machine. If a remote self-hosted instance doesn't use HTTPS or doesn't proxy WebSocket, Desktop can't establish a connection; see the [self-host quickstart](/self-host-quickstart#remote-access) for the full configuration.

@@ -58,10 +58,10 @@ Sair da conta limpa todas as abas salvas na máquina, garantindo que a próxima 
 
 ## Entrada por voz [#voice-input]
 
-O Desktop pode transcrever fala diretamente para chat, comentários, respostas e descrições ao criar tarefas no seu computador. A entrada por voz vem **desativada por padrão** e não está disponível no aplicativo web.
+A entrada por voz vem **desativada por padrão**. O Desktop pode transcrever localmente ou em um ambiente de execução. Na web e no iPhone a transcrição usa um ambiente de execução. O destino aparece antes da gravação.
 
 1. Abra **Configurações → Entrada por voz** e ative **Entrada por voz**.
-2. Baixe um modelo de fala para os idiomas que você usa. O download exige conexão com a internet; depois de instalado o modelo, a transcrição roda localmente. Se a página informar que a transcrição local está indisponível, esta compilação não possui um mecanismo de fala utilizável no seu computador.
+2. Para transcrever neste computador, baixe um modelo compatível com seus idiomas. O download só começa quando solicitado. Para atender outros clientes autorizados, escolha um modelo instalado em **Transcrever para este ambiente**. Essa opção é independente do ditado no Desktop.
 3. Permita o acesso ao microfone quando solicitado. Você pode escolher e testar o microfone na mesma página de configurações.
 
 O modo padrão **Tocar ou segurar** oferece duas formas de ditar: clique no microfone para começar e depois clique na marca de seleção para inserir o texto; ou segure o microfone enquanto fala e solte para inserir. A inserção coloca o texto no editor para você revisar. No chat e em comentários, o botão de enviar na barra de gravação — ou `Enter` enquanto essa barra estiver gravando — transcreve e envia. `Esc` cancela.
@@ -70,11 +70,15 @@ O atalho de voz vem **sem atribuição por padrão**. Defina-o em **Configuraç�
 
 ### Gravações e histórico
 
-O áudio é transcrito neste computador sem ser enviado para fora para transcrição. O texto que você envia é submetido como uma mensagem de chat ou comentário comum.
+No ditado local, o áudio permanece no computador. Ao escolher um ambiente de execução, o Multica transmite a gravação para ele pelo servidor. Trechos remotos não entram no histórico de gravações do Desktop. O texto enviado fica salvo como uma mensagem ou comentário comum.
 
 Gravações e transcrições são mantidas localmente por **30 dias por padrão**. Em **Configurações → Entrada por voz → Histórico**, você pode reproduzir gravações, copiar texto, tentar transcrever novamente, excluir itens ou limpar tudo. **Manter histórico** oferece as opções sem retenção, 1 dia, 7 dias, 30 dias ou para sempre.
 
 Desativar **Entrada por voz** oculta o microfone e desativa seu atalho. Isso não exclui gravações já salvas; o histórico continua acessível na mesma página.
+
+O Desktop aguarda o carregamento do modelo preferido ou da lista de runtimes antes de escolher uma alternativa. As reuniões mantêm a preferência de transcrição mesmo com o ditado desligado. Duas abas podem exibir projetos diferentes na mesma conversa.
+
+A janela de espelhamento independente usa o ditado em um runtime da conta e do espaço de trabalho ativos. Confira o destino da transcrição antes de falar. Os modelos locais estão na janela principal do Desktop.
 
 ## Daemon integrado
 
@@ -112,7 +116,7 @@ As atualizações são distribuídas por sistema operacional e arquitetura de CP
 
 ## Conectando a uma instância auto-hospedada
 
-Por padrão, o Desktop se conecta ao Multica Cloud. Para conectar a uma instância auto-hospedada, crie o arquivo `desktop.json` dentro do diretório `.multica` da sua pasta pessoal com este conteúdo:
+No Desktop instalado, abra **Configurações → Application** para alterar o endereço do servidor, o nome ou o ícone do app. Reinicie quando solicitado para aplicar as mudanças na conexão. Cada servidor usa dados de acesso separados. Você também pode configurar a conexão no arquivo abaixo.
 
 ```json
 {
@@ -179,10 +183,8 @@ Normalmente, apenas `apiUrl` já basta. Sobrescreva explicitamente apenas quando
 
 Reinicie o Desktop depois de salvar; o arquivo é lido uma única vez na inicialização. Os dois modos de falha se comportam de formas diferentes:
 
-- **Arquivo não encontrado** (diretório errado ou nome de arquivo que não seja exatamente `desktop.json`): o Desktop usa a configuração padrão do Cloud e não exibe erro. Portanto, se o Desktop continuar apontando para um endereço do Cloud sem erro de configuração, o arquivo não está onde o Desktop procura.
-- **Arquivo encontrado, mas inválido** (JSON, versão ou URLs): o Desktop mostra um erro de configuração e não recorre ao Cloud.
-
-Exclua o arquivo e reinicie para voltar à configuração padrão do Cloud.
+- Se o arquivo `desktop.json` não for encontrado, o Desktop usa o servidor padrão desta instalação. Confira a pasta e o nome do arquivo caso as alterações não apareçam.
+- Se o JSON, a versão ou um URL for inválido, o Desktop exibe um erro. Corrija o arquivo ou remova-o e reinicie para voltar ao servidor padrão.
 
 <Callout type="warning">
 O Desktop só consegue se conectar a endereços acessíveis tanto pelo navegador quanto pela máquina de execução. Se uma instância auto-hospedada remota não usar HTTPS ou não fizer proxy de WebSocket, o Desktop não conseguirá estabelecer conexão; consulte o [início rápido de auto-hospedagem](/self-host-quickstart#remote-access) para a configuração completa.

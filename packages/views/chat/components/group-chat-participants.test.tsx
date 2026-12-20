@@ -65,6 +65,6 @@ describe("GroupChatParticipants", () => {
     renderParticipants();
 
     expect(await screen.findByText("2")).toBeInTheDocument();
-    expect(listParticipants).toHaveBeenCalledWith("session-1");
+    expect(listParticipants).toHaveBeenCalledWith("session-1", { workspaceId: "ws-1" }, expect.anything());
   });
 });

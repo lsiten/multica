@@ -18,8 +18,7 @@ import { useStatusLabel } from "../../issues/utils/status-label";
 import { useNavigationGuard } from "../../navigation";
 import { confirmNavigation } from "../../platform/navigation-confirmation";
 
-const numericFields = ["max_in_flight", "batch_size", "scan_interval_seconds", "stale_after_seconds", "no_progress_limit"] as const;
-type SupervisionDraft = Pick<ProjectSupervision, "enabled" | "config" | "revision">;
+import { supervisionFields as numericFields, validSupervision, type SupervisionDraft } from "@multica/core/projects/coordination";
 
 export function ProjectSupervisionSettings({ project, view }: {
   readonly project: Project;
@@ -63,7 +62,7 @@ export function ProjectSupervisionSettings({ project, view }: {
         </SheetHeader>
         <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => {
           event.preventDefault();
-          if (draft && !save.isPending) save.mutate(draft);
+          if (draft && validSupervision(draft.config) && !save.isPending) save.mutate(draft);
         }}>
           <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4 text-caption">
             <div className="space-y-2">
@@ -97,10 +96,11 @@ export function ProjectSupervisionSettings({ project, view }: {
             </fieldset>
           </div>
           <SheetFooter className="shrink-0">
+            {draft && !validSupervision(draft.config) && <p role="alert" className="text-caption text-destructive">{t(($) => $.supervision.invalid)}</p>}
             {save.isError && <p role="alert" className="text-caption text-destructive">{t(($) => $.supervision.save_failed)}</p>}
             <div className="flex justify-end gap-2">
               <Button variant="outline" disabled={save.isPending} onClick={cancel}>{t(($) => $.supervision.cancel)}</Button>
-              <Button type="submit" disabled={!draft || save.isPending} aria-busy={save.isPending}>
+              <Button type="submit" disabled={!draft || !validSupervision(draft.config) || save.isPending} aria-busy={save.isPending}>
                 {save.isPending && <Spinner aria-hidden="true" />}{t(($) => $.supervision.save)}
               </Button>
             </div>

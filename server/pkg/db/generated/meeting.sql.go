@@ -12,8 +12,16 @@ import (
 )
 
 const appendMeetingSegment = `-- name: AppendMeetingSegment :one
+WITH active AS (
+    UPDATE meeting_session SET updated_at = clock_timestamp()
+    WHERE id = $8::uuid AND workspace_id = $9::uuid
+      AND status IN ('recording', 'paused')
+    RETURNING id
+)
 INSERT INTO meeting_segment (meeting_id, sequence, start_ms, end_ms, speaker_label, text, is_final, confidence)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+SELECT active.id, $1::bigint, $2::bigint, $3::bigint,
+    $4::text, $5::text, $6::boolean, $7::real
+FROM active
 ON CONFLICT (meeting_id, sequence) DO UPDATE SET
     start_ms = EXCLUDED.start_ms,
     end_ms = EXCLUDED.end_ms,
@@ -21,11 +29,13 @@ ON CONFLICT (meeting_id, sequence) DO UPDATE SET
     text = EXCLUDED.text,
     is_final = EXCLUDED.is_final,
     confidence = EXCLUDED.confidence
+WHERE NOT meeting_segment.is_final
+    OR (meeting_segment.start_ms, meeting_segment.end_ms, meeting_segment.speaker_label, meeting_segment.text, meeting_segment.is_final, meeting_segment.confidence)
+       IS NOT DISTINCT FROM (EXCLUDED.start_ms, EXCLUDED.end_ms, EXCLUDED.speaker_label, EXCLUDED.text, EXCLUDED.is_final, EXCLUDED.confidence)
 RETURNING id, meeting_id, sequence, start_ms, end_ms, speaker_label, text, is_final, confidence, created_at
 `
 
 type AppendMeetingSegmentParams struct {
-	MeetingID    pgtype.UUID   `json:"meeting_id"`
 	Sequence     int64         `json:"sequence"`
 	StartMs      int64         `json:"start_ms"`
 	EndMs        int64         `json:"end_ms"`
@@ -33,11 +43,12 @@ type AppendMeetingSegmentParams struct {
 	Text         string        `json:"text"`
 	IsFinal      bool          `json:"is_final"`
 	Confidence   pgtype.Float4 `json:"confidence"`
+	MeetingID    pgtype.UUID   `json:"meeting_id"`
+	WorkspaceID  pgtype.UUID   `json:"workspace_id"`
 }
 
 func (q *Queries) AppendMeetingSegment(ctx context.Context, arg AppendMeetingSegmentParams) (MeetingSegment, error) {
 	row := q.db.QueryRow(ctx, appendMeetingSegment,
-		arg.MeetingID,
 		arg.Sequence,
 		arg.StartMs,
 		arg.EndMs,
@@ -45,6 +56,8 @@ func (q *Queries) AppendMeetingSegment(ctx context.Context, arg AppendMeetingSeg
 		arg.Text,
 		arg.IsFinal,
 		arg.Confidence,
+		arg.MeetingID,
+		arg.WorkspaceID,
 	)
 	var i MeetingSegment
 	err := row.Scan(
@@ -112,9 +125,9 @@ func (q *Queries) CreateMeetingDistribution(ctx context.Context, arg CreateMeeti
 const createMeetingSession = `-- name: CreateMeetingSession :one
 INSERT INTO meeting_session (
     workspace_id, creator_id, source_type, source_chat_session_id, source_agent_id,
-    runtime_id, status, language, timezone, audio_retention
+    runtime_id, status, language, timezone, audio_retention, project_id
 )
-VALUES ($1, $2, $3, $4, $5, $6, 'recording', $7, $8, 'discard')
+VALUES ($1, $2, $3, $4, $5, $6, 'recording', $7, $8, 'discard', $9)
 RETURNING id, workspace_id, creator_id, source_type, source_chat_session_id, source_agent_id, runtime_id, status, language, title, timezone, started_at, ended_at, audio_retention, project_id, topic, transcript, summary, decisions, action_items, classification, failure_reason, created_at, updated_at, archived_at
 `
 
@@ -127,6 +140,7 @@ type CreateMeetingSessionParams struct {
 	RuntimeID           pgtype.UUID `json:"runtime_id"`
 	Language            string      `json:"language"`
 	Timezone            string      `json:"timezone"`
+	ProjectID           pgtype.UUID `json:"project_id"`
 }
 
 func (q *Queries) CreateMeetingSession(ctx context.Context, arg CreateMeetingSessionParams) (MeetingSession, error) {
@@ -139,6 +153,7 @@ func (q *Queries) CreateMeetingSession(ctx context.Context, arg CreateMeetingSes
 		arg.RuntimeID,
 		arg.Language,
 		arg.Timezone,
+		arg.ProjectID,
 	)
 	var i MeetingSession
 	err := row.Scan(
@@ -224,21 +239,23 @@ SET status = $3,
     ended_at = COALESCE(ended_at, now()),
     updated_at = now()
 WHERE id = $1 AND workspace_id = $2
+  AND status IN ('recording', 'paused') AND updated_at = $12
 RETURNING id, workspace_id, creator_id, source_type, source_chat_session_id, source_agent_id, runtime_id, status, language, title, timezone, started_at, ended_at, audio_retention, project_id, topic, transcript, summary, decisions, action_items, classification, failure_reason, created_at, updated_at, archived_at
 `
 
 type FinalizeMeetingSessionParams struct {
-	ID             pgtype.UUID `json:"id"`
-	WorkspaceID    pgtype.UUID `json:"workspace_id"`
-	Status         string      `json:"status"`
-	Title          string      `json:"title"`
-	Topic          string      `json:"topic"`
-	ProjectID      pgtype.UUID `json:"project_id"`
-	Transcript     string      `json:"transcript"`
-	Summary        string      `json:"summary"`
-	Decisions      []byte      `json:"decisions"`
-	ActionItems    []byte      `json:"action_items"`
-	Classification []byte      `json:"classification"`
+	ID             pgtype.UUID        `json:"id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	Status         string             `json:"status"`
+	Title          string             `json:"title"`
+	Topic          string             `json:"topic"`
+	ProjectID      pgtype.UUID        `json:"project_id"`
+	Transcript     string             `json:"transcript"`
+	Summary        string             `json:"summary"`
+	Decisions      []byte             `json:"decisions"`
+	ActionItems    []byte             `json:"action_items"`
+	Classification []byte             `json:"classification"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
 func (q *Queries) FinalizeMeetingSession(ctx context.Context, arg FinalizeMeetingSessionParams) (MeetingSession, error) {
@@ -254,6 +271,7 @@ func (q *Queries) FinalizeMeetingSession(ctx context.Context, arg FinalizeMeetin
 		arg.Decisions,
 		arg.ActionItems,
 		arg.Classification,
+		arg.UpdatedAt,
 	)
 	var i MeetingSession
 	err := row.Scan(
@@ -412,26 +430,29 @@ func (q *Queries) ListMeetingSegments(ctx context.Context, meetingID pgtype.UUID
 const listMeetingSessions = `-- name: ListMeetingSessions :many
 SELECT id, workspace_id, creator_id, source_type, source_chat_session_id, source_agent_id, runtime_id, status, language, title, timezone, started_at, ended_at, audio_retention, project_id, topic, transcript, summary, decisions, action_items, classification, failure_reason, created_at, updated_at, archived_at FROM meeting_session
 WHERE workspace_id = $1::uuid
-  AND ($2::text = '' OR title ILIKE '%' || $2::text || '%' OR topic ILIKE '%' || $2::text || '%' OR summary ILIKE '%' || $2::text || '%' OR transcript ILIKE '%' || $2::text || '%')
-  AND ($3::boolean OR archived_at IS NULL)
-  AND ($4::uuid IS NULL OR project_id = $4::uuid)
-  AND ($5::uuid IS NULL OR source_agent_id = $5::uuid)
+  AND ($2::uuid[] IS NULL OR NOT (COALESCE(project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($2::uuid[])))
+  AND ($3::text = '' OR title ILIKE '%' || $3::text || '%' OR topic ILIKE '%' || $3::text || '%' OR summary ILIKE '%' || $3::text || '%' OR transcript ILIKE '%' || $3::text || '%')
+  AND ($4::boolean OR archived_at IS NULL)
+  AND ($5::uuid IS NULL OR project_id = $5::uuid)
+  AND ($6::uuid IS NULL OR source_agent_id = $6::uuid)
 ORDER BY created_at DESC, id DESC
-LIMIT $6::int
+LIMIT $7::int
 `
 
 type ListMeetingSessionsParams struct {
-	WorkspaceID     pgtype.UUID `json:"workspace_id"`
-	Search          string      `json:"search"`
-	IncludeArchived bool        `json:"include_archived"`
-	ProjectID       pgtype.UUID `json:"project_id"`
-	AgentID         pgtype.UUID `json:"agent_id"`
-	Limit           int32       `json:"limit"`
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+	Search           string        `json:"search"`
+	IncludeArchived  bool          `json:"include_archived"`
+	ProjectID        pgtype.UUID   `json:"project_id"`
+	AgentID          pgtype.UUID   `json:"agent_id"`
+	Limit            int32         `json:"limit"`
 }
 
 func (q *Queries) ListMeetingSessions(ctx context.Context, arg ListMeetingSessionsParams) ([]MeetingSession, error) {
 	rows, err := q.db.Query(ctx, listMeetingSessions,
 		arg.WorkspaceID,
+		arg.HiddenProjectIds,
 		arg.Search,
 		arg.IncludeArchived,
 		arg.ProjectID,
@@ -482,11 +503,56 @@ func (q *Queries) ListMeetingSessions(ctx context.Context, arg ListMeetingSessio
 	return items, nil
 }
 
+const lockMeetingSession = `-- name: LockMeetingSession :one
+SELECT id, workspace_id, creator_id, source_type, source_chat_session_id, source_agent_id, runtime_id, status, language, title, timezone, started_at, ended_at, audio_retention, project_id, topic, transcript, summary, decisions, action_items, classification, failure_reason, created_at, updated_at, archived_at FROM meeting_session
+WHERE id = $1 AND workspace_id = $2
+FOR UPDATE
+`
+
+type LockMeetingSessionParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) LockMeetingSession(ctx context.Context, arg LockMeetingSessionParams) (MeetingSession, error) {
+	row := q.db.QueryRow(ctx, lockMeetingSession, arg.ID, arg.WorkspaceID)
+	var i MeetingSession
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.CreatorID,
+		&i.SourceType,
+		&i.SourceChatSessionID,
+		&i.SourceAgentID,
+		&i.RuntimeID,
+		&i.Status,
+		&i.Language,
+		&i.Title,
+		&i.Timezone,
+		&i.StartedAt,
+		&i.EndedAt,
+		&i.AudioRetention,
+		&i.ProjectID,
+		&i.Topic,
+		&i.Transcript,
+		&i.Summary,
+		&i.Decisions,
+		&i.ActionItems,
+		&i.Classification,
+		&i.FailureReason,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ArchivedAt,
+	)
+	return i, err
+}
+
 const setMeetingSessionArchived = `-- name: SetMeetingSessionArchived :one
 UPDATE meeting_session
 SET archived_at = $3,
     updated_at = now()
 WHERE id = $1 AND workspace_id = $2
+  AND status IN ('ready', 'failed', 'cancelled') AND updated_at = $4
 RETURNING id, workspace_id, creator_id, source_type, source_chat_session_id, source_agent_id, runtime_id, status, language, title, timezone, started_at, ended_at, audio_retention, project_id, topic, transcript, summary, decisions, action_items, classification, failure_reason, created_at, updated_at, archived_at
 `
 
@@ -494,10 +560,16 @@ type SetMeetingSessionArchivedParams struct {
 	ID          pgtype.UUID        `json:"id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
 	ArchivedAt  pgtype.Timestamptz `json:"archived_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
 func (q *Queries) SetMeetingSessionArchived(ctx context.Context, arg SetMeetingSessionArchivedParams) (MeetingSession, error) {
-	row := q.db.QueryRow(ctx, setMeetingSessionArchived, arg.ID, arg.WorkspaceID, arg.ArchivedAt)
+	row := q.db.QueryRow(ctx, setMeetingSessionArchived,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.ArchivedAt,
+		arg.UpdatedAt,
+	)
 	var i MeetingSession
 	err := row.Scan(
 		&i.ID,
@@ -540,19 +612,21 @@ SET title = $3,
     action_items = $9,
     updated_at = now()
 WHERE id = $1 AND workspace_id = $2
+  AND status IN ('ready', 'failed', 'cancelled') AND updated_at = $10
 RETURNING id, workspace_id, creator_id, source_type, source_chat_session_id, source_agent_id, runtime_id, status, language, title, timezone, started_at, ended_at, audio_retention, project_id, topic, transcript, summary, decisions, action_items, classification, failure_reason, created_at, updated_at, archived_at
 `
 
 type UpdateMeetingSessionMetadataParams struct {
-	ID          pgtype.UUID `json:"id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	Title       string      `json:"title"`
-	Topic       string      `json:"topic"`
-	ProjectID   pgtype.UUID `json:"project_id"`
-	Summary     string      `json:"summary"`
-	Transcript  string      `json:"transcript"`
-	Decisions   []byte      `json:"decisions"`
-	ActionItems []byte      `json:"action_items"`
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Title       string             `json:"title"`
+	Topic       string             `json:"topic"`
+	ProjectID   pgtype.UUID        `json:"project_id"`
+	Summary     string             `json:"summary"`
+	Transcript  string             `json:"transcript"`
+	Decisions   []byte             `json:"decisions"`
+	ActionItems []byte             `json:"action_items"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
 func (q *Queries) UpdateMeetingSessionMetadata(ctx context.Context, arg UpdateMeetingSessionMetadataParams) (MeetingSession, error) {
@@ -566,6 +640,7 @@ func (q *Queries) UpdateMeetingSessionMetadata(ctx context.Context, arg UpdateMe
 		arg.Transcript,
 		arg.Decisions,
 		arg.ActionItems,
+		arg.UpdatedAt,
 	)
 	var i MeetingSession
 	err := row.Scan(
@@ -604,6 +679,7 @@ SET status = $3,
     ended_at = CASE WHEN $3 IN ('finalizing', 'organizing', 'ready', 'failed', 'cancelled') THEN COALESCE(ended_at, now()) ELSE ended_at END,
     updated_at = now()
 WHERE id = $1 AND workspace_id = $2
+  AND status IN ('recording', 'paused')
 RETURNING id, workspace_id, creator_id, source_type, source_chat_session_id, source_agent_id, runtime_id, status, language, title, timezone, started_at, ended_at, audio_retention, project_id, topic, transcript, summary, decisions, action_items, classification, failure_reason, created_at, updated_at, archived_at
 `
 

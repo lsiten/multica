@@ -3863,7 +3863,8 @@
     "loading": "로드 중…",
     "daemon_invalid": "daemon이 잘못된 상태 데이터를 반환했습니다.",
     "conflict": "다른 관리자가 이 설정을 변경했습니다. 다시 불러온 후 재시도하세요.",
-    "retry": "다시 시도"
+    "retry": "다시 시도",
+    "self_assessment_hint": "에이전트가 기준별 자체 평가와 근거를 기록합니다. 모델을 추가로 호출하지 않으며 사람의 승인을 대신할 수 없습니다."
   },
   "notification_bots": {
     "title": "알림 봇",
@@ -4047,7 +4048,9 @@
     "success": "성공",
     "error": "실패",
     "rejected": "거부됨",
-    "native_protocol": "SystemOne 프로토콜"
+    "native_protocol": "SystemOne 프로토콜",
+    "self_assessment": "에이전트 자체 평가",
+    "historical": "이전 기록 · 평가 방식 알 수 없음"
   },
   "environments": {
     "host_summary": "Multica {{version}} · {{source}}",
@@ -4100,7 +4103,9 @@
       "failed": "실패",
       "interrupted": "중단됨",
       "unknown": "알 수 없음"
-    }
+    },
+    "unconfirmed": "결과가 확인되지 않았습니다. 원래 작업을 먼저 확인하세요.",
+    "retry_same": "같은 ID로 다시 시도"
   },
   "appearance": {
     "reset": "기본값으로 재설정",
@@ -4715,7 +4720,7 @@
     "authorization_expired": "WeChat 인증이 만료되었습니다. 다시 스캔하여 연결하세요."
   },
   "voice_input": {
-    "description": "채팅, 댓글, 답글을 말로 입력합니다. 음성은 이 컴퓨터에서 받아쓰며 외부로 나가지 않습니다.",
+    "description": "대화, 댓글, 답글에 음성으로 입력합니다. 녹음 전에 오디오를 받을 기기를 확인하세요.",
     "model_title": "음성 모델",
     "model_hint": "모델은 이 컴퓨터에서 실행됩니다. 하나를 다운로드하거나 받은 모델 사이에서 전환하세요.",
     "engine_unavailable": "이 컴퓨터에서는 기기 내 받아쓰기를 사용할 수 없습니다.",
@@ -4811,7 +4816,21 @@
       "copy_failed": "복사하지 못했습니다",
       "retry_failed": "이 녹음을 변환하지 못했습니다",
       "show_more": "더 보기"
-    }
+    },
+    "priority": "음성 변환 우선순위",
+    "priority_hint": "사용 가능한 첫 기기에 녹음을 보냅니다. 다른 기기로 자동 재전송하지 않습니다.",
+    "destination": "변환 기기",
+    "agent_host": "현재 에이전트의 런타임",
+    "automatic": "자동",
+    "add_host": "변환 기기 추가",
+    "raise_host": "{{name}} 위로",
+    "lower_host": "{{name}} 아래로",
+    "remove_host": "{{name}} 삭제",
+    "unsupported_language": "선택한 언어를 지원하지 않습니다",
+    "provide_voice": "이 런타임에 음성 변환 제공",
+    "provide_hint": "이 런타임 사용 권한이 있는 멤버는 선택한 로컬 모델로 오디오를 보낼 수 있습니다.",
+    "sharing_off": "끄기",
+    "sharing_failed": "공유 설정을 변경하지 못했습니다. 다시 시도하세요."
   },
   "private_projects": {
     "title": "비공개 프로젝트",

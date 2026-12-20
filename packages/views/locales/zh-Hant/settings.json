@@ -3863,7 +3863,8 @@
     "loading": "載入中…",
     "daemon_invalid": "daemon 返回了無效的狀態資料。",
     "conflict": "其他管理員已修改此配置，請重新載入後重試。",
-    "retry": "重試"
+    "retry": "重試",
+    "self_assessment_hint": "代理程式根據本次對話逐項記錄判斷與證據。自評不會額外呼叫模型，也無法取代人工確認。"
   },
   "notification_bots": {
     "title": "通知機器人",
@@ -4047,7 +4048,9 @@
     "success": "成功",
     "error": "失敗",
     "rejected": "已拒絕",
-    "native_protocol": "SystemOne 協議"
+    "native_protocol": "SystemOne 協議",
+    "self_assessment": "代理程式自評",
+    "historical": "歷史記錄 · 評估方式不明"
   },
   "environments": {
     "host_summary": "Multica {{version}} · {{source}}",
@@ -4100,7 +4103,9 @@
       "failed": "失敗",
       "interrupted": "已中斷",
       "unknown": "未知狀態"
-    }
+    },
+    "unconfirmed": "結果尚未確認，請先查詢原操作。",
+    "retry_same": "使用原操作編號重試"
   },
   "appearance": {
     "reset": "恢復預設",
@@ -4715,7 +4720,7 @@
     "authorization_expired": "微信授權已過期，請重新掃碼連接。"
   },
   "voice_input": {
-    "description": "在對話、留言和回覆中口述輸入。語音在這台電腦上轉寫，不會離開本機。",
+    "description": "在對話、留言和回覆中使用語音輸入。錄音前可查看哪台裝置會接收並轉寫音訊。",
     "model_title": "語音模型",
     "model_hint": "模型在這台電腦上執行。下載一個，或在已下載的模型之間切換。",
     "engine_unavailable": "這台電腦暫不支援本機語音轉寫。",
@@ -4811,7 +4816,21 @@
       "copy_failed": "複製失敗",
       "retry_failed": "這段錄音轉寫失敗",
       "show_more": "顯示更多"
-    }
+    },
+    "priority": "轉寫優先順序",
+    "priority_hint": "錄音會傳送到清單中第一台可用的裝置。失敗時不會自動改用其他裝置重傳。",
+    "destination": "轉寫裝置",
+    "agent_host": "目前智慧體的執行環境",
+    "automatic": "自動",
+    "add_host": "新增轉寫裝置",
+    "raise_host": "上移 {{name}}",
+    "lower_host": "下移 {{name}}",
+    "remove_host": "移除 {{name}}",
+    "unsupported_language": "不支援所選語言",
+    "provide_voice": "為此執行環境提供轉寫",
+    "provide_hint": "有權使用此執行環境的成員可以將音訊傳給選定的本機模型。",
+    "sharing_off": "關閉",
+    "sharing_failed": "無法變更共享設定，請重試。"
   },
   "private_projects": {
     "title": "私有專案",

@@ -166,3 +166,23 @@ describe("ModelStore", () => {
     expect(existsSync(join(root, "tiny"))).toBe(false);
   });
 });
+
+it.each([true, false])("adopts a previous cache only after verifying all files (valid=%s)", async (valid) => {
+  const folder = join(root, "previous");
+  await mkdir(join(folder, "tokenizer"), { recursive: true });
+  for (const [name, data] of Object.entries(FILES)) {
+    await writeFile(join(folder, name), valid || name !== "model.onnx" ? data : new Uint8Array(data.length));
+  }
+  const { fetch } = server();
+  const models = new ModelStore({ root, catalog: [MODEL], legacyFolders: { tiny: folder }, fetch, onChange });
+  await models.init();
+  expect(models.isReady(MODEL.id)).toBe(valid);
+  expect(fetch).not.toHaveBeenCalled();
+  if (!valid) {
+    await models.download(MODEL.id);
+    expect(models.isReady(MODEL.id)).toBe(true);
+    expect(fetch).toHaveBeenCalled();
+  }
+  await models.remove(MODEL.id);
+  expect(existsSync(folder)).toBe(false);
+});

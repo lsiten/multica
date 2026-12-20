@@ -76,8 +76,8 @@ func TestMirrorControlBrokerDistinguishesSelfReleaseFromForceEnd(t *testing.T) {
 	}
 
 	// When
-	selfRelease := broker.end("runtime-1", "someone-else", "")
-	forceRelease := broker.end("runtime-1", "", "")
+	selfRelease := broker.release("runtime-1", "someone-else", "", "control-1", now)
+	forceRelease := broker.takeBack("runtime-1", "control-1", now)
 
 	// Then
 	if selfRelease != nil {
@@ -176,5 +176,55 @@ func TestMirrorControlRejectsMovesForReplacedLease(t *testing.T) {
 	}
 	if _, ok := b.touch("runtime", "user", "", "", now); !ok {
 		t.Fatal("legacy unsequenced controller must still work")
+	}
+}
+
+func TestMirrorControlBrokerRejectsStaleManagerAction(t *testing.T) {
+	now := time.Now()
+	broker := newMirrorControlBroker()
+	requested := broker.request("runtime", "workspace", "member", "session", now)
+	if broker.deny("runtime", requested.Request.ID, now.Add(mirrorControlRequestTTL)) {
+		t.Fatal("expired request denied as if active")
+	}
+	requested = broker.request("runtime", "workspace", "member", "session", now)
+	if _, ok := broker.activate(requested.Request, "daemon", "current", now); !ok {
+		t.Fatal("approval failed")
+	}
+	if broker.takeBack("runtime", "old", now) != nil {
+		t.Fatal("stale manager ended a new lease")
+	}
+	if broker.status("runtime", "owner", "", true, now).State != "other_controller" {
+		t.Fatal("active lease was lost")
+	}
+	ended := broker.takeBack("runtime", "current", now)
+	if ended == nil || ended.ID != "current" || broker.takeBack("runtime", "current", now) != nil {
+		t.Fatal("lease did not settle exactly once")
+	}
+}
+
+func TestControlReleaseRequiresObservedLeaseAndRequester(t *testing.T) {
+	broker := newMirrorControlBroker()
+	now := time.Now()
+	request := broker.request("runtime", "workspace", "user", "viewer", now).Request
+	if broker.withdraw("runtime", "user", "viewer", "old") || broker.withdraw("runtime", "other", "viewer", request.ID) {
+		t.Fatal("unrelated cancel removed a pending request")
+	}
+	if !broker.withdraw("runtime", "user", "viewer", request.ID) {
+		t.Fatal("request not withdrawn")
+	}
+	for _, id := range []string{"first", "second"} {
+		if _, ok := broker.activateDirect("workspace", "runtime", "daemon", "user", id, "viewer", now); !ok {
+			t.Fatal("failed to start lease")
+		}
+		if broker.release("runtime", "user", "other", id, now) != nil || broker.release("runtime", "other", "viewer", id, now) != nil ||
+			broker.release("runtime", "user", "viewer", "", now) != nil || broker.end("runtime", "", "") != nil {
+			t.Fatal("ended an unrelated lease")
+		}
+		if id == "second" && broker.release("runtime", "user", "viewer", "first", now) != nil {
+			t.Fatal("delayed release ended the new lease")
+		}
+		if broker.release("runtime", "user", "viewer", id, now) == nil || broker.release("runtime", "user", "viewer", id, now) != nil {
+			t.Fatal("lease not released exactly once")
+		}
 	}
 }

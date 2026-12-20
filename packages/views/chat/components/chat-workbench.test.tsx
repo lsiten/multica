@@ -28,6 +28,18 @@ beforeEach(() => {
 });
 
 describe("chat workbench", () => {
+  it("lets a wide conversation stay editable while browsing project files", () => {
+    setup({ documentKey: null });
+    const message = screen.getByRole("textbox", { name: "Message draft" });
+    fireEvent.click(screen.getByRole("button", { name: "Files" }));
+    expect(screen.getByRole("complementary", { name: "Files" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(message).toBeEnabled();
+    fireEvent.change(message, { target: { value: "Project request" } });
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(message).toHaveValue("Project request");
+  });
+
   it("keeps file operations visible when the selected file receives a new path", async () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, 1200, 800));
     function Surface({ path }: { readonly path: string }) {

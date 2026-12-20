@@ -330,7 +330,7 @@ export function useChatCommandGroup(context: ContextOf<"chat"> | null): PaletteC
     return {
       id: "context-chat",
       heading: <ContextHeading label={t(($) => $.context.current_chat)} detail={session.title} />,
-      commands,
+      commands: session.is_project_default ? commands.filter((item) => item.id !== "chat-archive") : commands,
     };
   }, [context, setPinned, t]);
 }

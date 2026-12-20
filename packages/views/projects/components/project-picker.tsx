@@ -29,6 +29,7 @@ export function ProjectPicker({
   open: controlledOpen,
   onOpenChange,
   disabled = false,
+  allowClear = true,
   projects: projectsProp,
 }: {
   /** `undefined` for a selection whose issues sit in different projects: no row is checked. */
@@ -51,6 +52,7 @@ export function ProjectPicker({
    *  the menu locks clearing too. Callers that must freeze the selection
    *  during a transient window (an in-flight chat send) pass this. */
   disabled?: boolean;
+  allowClear?: boolean;
   /** Optional scoped list supplied by chat/autopilot surfaces. */
   projects?: Project[];
 }) {
@@ -70,8 +72,8 @@ export function ProjectPicker({
   // leave the popup stuck open after selecting a project.
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   // A disabled picker can never be open, and no interaction may reopen it.
-  const open = disabled ? false : controlledOpen ?? internalOpen;
-  const setOpen = disabled ? () => {} : onOpenChange ?? setInternalOpen;
+  const open = disabled ? false : (controlledOpen ?? internalOpen);
+  const setOpen = disabled ? () => {} : (onOpenChange ?? setInternalOpen);
 
   // Client-side filter: substring match plus pinyin so Chinese project names
   // are reachable by latin input (e.g. "sjtmh" → "数据透明化").
@@ -99,7 +101,8 @@ export function ProjectPicker({
         triggerRender={resolvedTriggerRender}
         tooltip={tooltip}
         trigger={
-          customTrigger ?? (current ? (
+          customTrigger ??
+          (current ? (
             <>
               <ProjectIcon project={current} size="sm" />
               <span className="truncate">{current.title}</span>
@@ -115,17 +118,19 @@ export function ProjectPicker({
         {/* "No project" — always the first row, search active or not, and the
             only clear entry now that the pill carries no inline ×. Mirrors
             the unassigned row in the assignee picker. */}
-        <PickerItem
-          emptyValue
-          selected={projectId === null}
-          onClick={() => {
-            onUpdate({ project_id: null });
-            setOpen(false);
-          }}
-        >
-          <FolderKanban className="h-3.5 w-3.5 text-muted-foreground" />
-          <span className="text-muted-foreground">{t(($) => $.picker.no_project)}</span>
-        </PickerItem>
+        {allowClear && (
+          <PickerItem
+            emptyValue
+            selected={projectId === null}
+            onClick={() => {
+              onUpdate({ project_id: null });
+              setOpen(false);
+            }}
+          >
+            <FolderKanban className="h-3.5 w-3.5 text-muted-foreground" />
+            <span className="text-muted-foreground">{t(($) => $.picker.no_project)}</span>
+          </PickerItem>
+        )}
 
         {filtered.map((p) => (
           <PickerItem

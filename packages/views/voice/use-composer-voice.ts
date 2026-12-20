@@ -6,12 +6,15 @@ import {
   useVoiceState,
   type VoiceState,
 } from "@multica/core/voice";
+import { useVoiceRoute } from "./voice-routing";
 import { useVoiceModels } from "./engine";
 import { voiceInputSupported } from "./recorder";
 
 export interface ComposerVoiceOptions {
   /** Insert the transcript into the editor; false while it is not mounted. */
   insert: (text: string) => boolean;
+  beginDraft?: () => boolean;
+  cancelDraft?: () => void;
   /** Send the composer; omit where Enter-to-send does not apply. */
   submit?: () => void;
   /** Mount a lazily-created editor. */
@@ -29,6 +32,7 @@ export interface ComposerVoiceOptions {
 
 export interface ComposerVoice {
   id: string;
+  destinationLabel?: string;
   /** Show the mic: voice input is on, and this app has a speech engine and can record. */
   available: boolean;
   /** The session, when this composer owns it. */
@@ -60,6 +64,8 @@ function onScreen(element: HTMLElement | null): boolean {
 
 export function useComposerVoice({
   insert,
+  beginDraft,
+  cancelDraft,
   submit,
   activate,
   scope,
@@ -70,11 +76,14 @@ export function useComposerVoice({
   const enabled = useVoiceSettingsStore((s) => s.enabled);
   const engineAvailable = useVoiceModels()?.engineAvailable ?? false;
   const supported = useSyncExternalStore(noSubscribe, voiceInputSupported, () => false);
-  const available = enabled && engineAvailable && supported && !disabled;
+  const route = useVoiceRoute();
+  const state = useVoiceState();
+  const ready = route ? route.destination.kind !== "unavailable" : engineAvailable;
+  const available = enabled && (ready || state.targetId === id) && supported && !disabled;
   const listening = available && !hidden;
 
-  const callbacks = useRef({ insert, submit, activate });
-  callbacks.current = { insert, submit, activate };
+  const callbacks = useRef({ insert, submit, activate, beginDraft, cancelDraft, route });
+  callbacks.current = { insert, submit, activate, beginDraft, cancelDraft, route };
   const root = useRef<HTMLElement | null>(null);
   const rootRef = useCallback((element: HTMLElement | null) => {
     root.current = element;
@@ -85,14 +94,16 @@ export function useComposerVoice({
     if (!listening) return;
     return registerVoiceTarget(id, {
       insert: (text) => callbacks.current.insert(text),
+      destination: () => callbacks.current.route?.remote,
+      beginDraft: () => callbacks.current.beginDraft?.() ?? true,
+      cancelDraft: () => callbacks.current.cancelDraft?.(),
       // Read at delivery: whether the composer can send may change mid-dictation.
-      submit: () => callbacks.current.submit?.(),
+      submit: canSubmit ? () => callbacks.current.submit?.() : undefined,
       activate: () => callbacks.current.activate?.(),
       isShown: () => onScreen(root.current),
     });
-  }, [listening, id, scope]);
+  }, [listening, id, scope, route?.scope, canSubmit]);
 
-  const state = useVoiceState();
   const session = listening && state.targetId === id ? state : null;
   const live =
     session?.phase === "requesting" ||
@@ -100,6 +111,7 @@ export function useComposerVoice({
     session?.phase === "transcribing";
   return {
     id,
+    destinationLabel: session?.destinationLabel ?? route?.label,
     available,
     session,
     busyElsewhere:

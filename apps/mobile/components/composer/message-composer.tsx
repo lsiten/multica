@@ -14,6 +14,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { canSupplementChatMessage } from "@multica/core/chat/pending";
 import { Alert, Keyboard, Pressable, TextInput, View } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -30,6 +31,8 @@ import { stripMarkdown } from "@/lib/strip-markdown";
 import { THEME } from "@/lib/theme";
 import { continuousCorners } from "@/lib/radius";
 import { Text } from "@/components/ui/text";
+import { ComposerVoice, type DictationContext } from "@/components/voice/voice-controls";
+import { useVoicePreferences } from "@/data/queries/voice";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   ComposerAttachmentRow,
@@ -39,12 +42,24 @@ import {
 import { useT } from "@/lib/i18n";
 import { isStorageLimitReached } from "@/lib/upload-error";
 
+import {useChatRestores} from "@/data/stores/chat-drafts-store";
+import {splitChatDraft} from "@multica/core/chat/document-reference";
+import {restoreChatReferences} from "@/data/stores/chat-references";
+import {useHumanTextAnswer, type ReplyScope} from "./human-text-answer";
+
 export interface MessageComposerReplyTarget {
   actorName: string;
   preview: string;
 }
 
+
+
 interface Props {
+  replyScope?: ReplyScope;
+  quoteScope?: string;
+  canSupplement?: boolean;
+  hasReferences?: boolean;
+  voiceContext?: DictationContext;
   /** Submit callback. Composer awaits this; on rejection it restores text,
    *  attachments, and mentions so the user can retry without losing
    *  context. Resolved promise → text + chips cleared, composer collapses
@@ -137,7 +152,18 @@ function serializeMentions(chips: MentionChip[]): string {
     .join(" ");
 }
 
+function restoredFile(file: import("@multica/core/types").Attachment): ComposerAttachmentItem {
+  return {localId:"restored-"+file.id,localUri:file.download_url || file.url,
+    id:file.id,filename:file.filename,mimeType:file.content_type,status:"completed",
+    url:file.url,downloadUrl:file.download_url};
+}
+
 export function MessageComposer({
+  replyScope,
+  quoteScope,
+  canSupplement,
+  hasReferences,
+  voiceContext,
   onSubmit,
   mentionPickerPath,
   uploadContext,
@@ -166,8 +192,29 @@ export function MessageComposer({
   const inputRef = useRef<TextInput>(null);
   const [expanded, setExpanded] = useState(false);
   const [internalText, setInternalText] = useState("");
-  const [attachments, setAttachments] = useState<ComposerAttachmentItem[]>([]);
+  const restoreSession = replyScope?.channel === "chat" ? replyScope.scopeId : "";
+  const pendingRestore = useChatRestores((s) => s.pending[restoreSession]?.[0]);
+  const staged = useChatRestores((s) => s.staged[restoreSession]);
+  const [previousStage, setPreviousStage] = useState(staged);
+  const [attachments, setAttachments] = useState<ComposerAttachmentItem[]>(() =>
+    (staged ?? []).map(restoredFile),
+  );
+  if (staged !== previousStage) {
+    setPreviousStage(staged);
+    if (staged && !previousStage?.length && !attachments.length) {
+      setAttachments(staged.map(restoredFile));
+      setExpanded(true);
+    }
+  }
   const [submitting, setSubmitting] = useState(false);
+  const { prefs } = useVoicePreferences();
+  const [dictating, setDictating] = useState(false);
+  const recording = useRef(false);
+  const selection = useRef<{ start: number; end: number } | undefined>(undefined);
+  const onVoiceBusy = useCallback((value: boolean) => {
+    recording.current = value;
+    setDictating(value);
+  }, []);
 
   // Hybrid controlled / uncontrolled pattern (React-canonical). Chat
   // passes `value`/`onChangeText` for cross-session draft persistence;
@@ -215,16 +262,63 @@ export function MessageComposer({
     return () => cancelAnimationFrame(frame);
   }, [expanded, triggerSeen, disabled]);
 
+  useEffect(() => {
+    if (
+      !pendingRestore ||
+      disabled ||
+      submitting ||
+      text ||
+      mentions.length ||
+      attachments.length ||
+      hasReferences ||
+      dictating ||
+      !restoreSession
+    )
+      return;
+    const restored = quoteScope ? splitChatDraft(pendingRestore.content) : undefined;
+    if (useChatRestores.getState().accept(pendingRestore, restored?.content) && restored && quoteScope) {
+      restoreChatReferences(quoteScope, restored.references);
+    }
+  }, [
+    restoreSession,
+    quoteScope,
+    disabled,
+    submitting,
+    pendingRestore,
+    text,
+    mentions.length,
+    attachments.length,
+    hasReferences,
+    dictating,
+  ]);
+
+  const answer = useHumanTextAnswer(
+    replyScope ??
+      (uploadContext?.issueId ? { channel: "comment", scopeId: uploadContext.issueId } : undefined),
+    text,
+    setText,
+    !mentions.length && !attachments.length && !hasReferences,
+    submitting || dictating,
+  );
+  const willSupplement = canSupplementChatMessage(canSupplement, text, !!hasReferences);
   const { canSend, showStop, showQueue } = composerActions({
     isSending,
     allowSubmitWhileSending,
     hasStop: !!renderStop,
-    hasQueueAction: !!queueAction,
-    hasContent: text.trim().length > 0 || mentions.length > 0,
+    hasQueueAction: !!queueAction && willSupplement && !answer.active,
+    hasContent:
+      text.trim().length > 0 ||
+      mentions.length > 0 ||
+      !!hasReferences ||
+      attachments.some((item) => item.status === "completed"),
     hasInFlightUpload: attachments.some((a) => a.status === "uploading"),
-    submitting,
+    submitting: submitting || dictating,
     disabled,
   });
+
+  const runAction = isSending && allowSubmitWhileSending && queueAction && !answer.active
+    ? (willSupplement ? "composer.add_to_reply" : "composer.next_turn")
+    : undefined;
 
   const expand = useCallback(() => {
     if (disabled) return;
@@ -256,12 +350,26 @@ export function MessageComposer({
       .map((a) => a.id)
       .filter((id): id is string => !!id);
 
+    // A formal answer is itself the message. Do not clear the draft or
+    // enqueue a second chat/comment until the bound revision is confirmed.
+    setSubmitting(true);
+    const decision = await answer.submit();
+    if (decision !== "ordinary") {
+      setSubmitting(false);
+      if (decision === "answered") {
+        setText("");
+        onClearReplyTarget?.();
+        inputRef.current?.blur();
+        Keyboard.dismiss();
+        setExpanded(false);
+      }
+      return;
+    }
     // Optimistic clear: text + chips empty out immediately so the next
     // typing tick doesn't double-include them. Restored on rejection.
     setText("");
     setAttachments([]);
     clearMentions();
-    setSubmitting(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
 
     try {
@@ -269,8 +377,10 @@ export function MessageComposer({
         content,
         attachmentIds: activeIds,
         mentions: mentionsSnap,
-        queue,
+        queue: queue || (isSending && !!queueAction && !willSupplement) || (!queueAction && mentionsSnap.length > 0),
       });
+      if (restoreSession) useChatRestores.getState().removeFile(restoreSession);
+      answer.reset();
       // Success → fully exit composing mode. Explicit triple-step
       // because a missing blur leaves the keyboard up; missing
       // Keyboard.dismiss races on iOS when focus is in-flight; missing
@@ -289,6 +399,10 @@ export function MessageComposer({
     }
   }, [
     canSend,
+    answer,
+    isSending, queueAction, willSupplement,
+    restoreSession,
+    onClearReplyTarget,
     text,
     mentions,
     attachments,
@@ -410,8 +524,11 @@ export function MessageComposer({
   }, [startUpload, t]);
 
   const onRemoveAttachment = useCallback((localId: string) => {
+    if (restoreSession && localId.startsWith("restored-")) {
+      useChatRestores.getState().removeFile(restoreSession,localId.slice("restored-".length));
+    }
     setAttachments((prev) => prev.filter((it) => it.localId !== localId));
-  }, [setAttachments]);
+  }, [setAttachments,restoreSession]);
 
   const onRetryAttachment = useCallback(
     (localId: string) => {
@@ -448,7 +565,7 @@ export function MessageComposer({
         text.trim().length === 0 &&
         attachments.length === 0 &&
         mentions.length === 0;
-      if (empty && !inputRef.current?.isFocused()) {
+      if (empty && !recording.current && !inputRef.current?.isFocused()) {
         setExpanded(false);
         onClearReplyTarget?.();
       }
@@ -503,18 +620,16 @@ export function MessageComposer({
       className="bg-background px-3 pt-2 gap-2"
       style={{ paddingBottom: (manageKeyboard ? insets.bottom : 0) + 4 }}
     >
+      {pendingRestore && <Text className="text-xs text-muted-foreground">{t("queue.waiting")}</Text>}
+      {answer.controls}
+      {runAction && canSend && (
+        <Text className="text-xs text-muted-foreground">{t(runAction)}</Text>
+      )}
       {replyTarget && (
         <View className="px-3 py-1.5 rounded-md bg-secondary/60 gap-0.5">
           <View className="flex-row items-center gap-2">
-            <Ionicons
-              name="return-up-back"
-              size={14}
-              color={theme.mutedForeground}
-            />
-            <Text
-              className="flex-1 text-xs font-medium text-muted-foreground"
-              numberOfLines={1}
-            >
+            <Ionicons name="return-up-back" size={14} color={theme.mutedForeground} />
+            <Text className="flex-1 text-xs font-medium text-muted-foreground" numberOfLines={1}>
               {t("composer.replying_to", { name: replyTarget.actorName })}
             </Text>
             <Pressable
@@ -523,29 +638,19 @@ export function MessageComposer({
               accessibilityRole="button"
               accessibilityLabel={t("composer.cancel_reply")}
             >
-              <Ionicons
-                name="close-circle"
-                size={16}
-                color={theme.mutedForeground}
-              />
+              <Ionicons name="close-circle" size={16} color={theme.mutedForeground} />
             </Pressable>
           </View>
           {replyTarget.preview ? (
-            <Text
-              className="text-xs text-muted-foreground pl-5"
-              numberOfLines={2}
-            >
+            <Text className="text-xs text-muted-foreground pl-5" numberOfLines={2}>
               {stripMarkdown(replyTarget.preview)}
             </Text>
           ) : null}
         </View>
       )}
 
-      <View
-        className="rounded-2xl border border-border bg-secondary"
-        style={continuousCorners}
-      >
-        {(mentions.length > 0 || attachments.length > 0) ? (
+      <View className="rounded-2xl border border-border bg-secondary" style={continuousCorners}>
+        {mentions.length > 0 || attachments.length > 0 ? (
           <View className="px-2 pt-2 pb-1">
             <ComposerAttachmentRow
               mentions={mentions}
@@ -561,15 +666,37 @@ export function MessageComposer({
           ref={inputRef}
           value={text}
           onChangeText={setText}
+          onSelectionChange={(event) => {
+            selection.current = event.nativeEvent.selection;
+          }}
           onBlur={onBlur}
           placeholder={resolvedPlaceholder}
           placeholderTextColor={theme.mutedForeground}
           multiline
-          editable={!disabled}
+          editable={!disabled && !submitting}
           className="px-4 pt-3 pb-1 text-base text-foreground"
           style={{ minHeight: 28, maxHeight: 140, textAlignVertical: "top" }}
         />
 
+        {prefs.enabled && !disabled && (
+          <ComposerVoice
+            context={
+              voiceContext ?? {
+                scope: JSON.stringify([
+                  "comment",
+                  uploadContext?.issueId,
+                  replyTarget?.actorName,
+                  expandTrigger,
+                ]),
+              }
+            }
+            text={text}
+            change={setText}
+            selection={selection}
+            onBusy={onVoiceBusy}
+            disabled={submitting}
+          />
+        )}
         <View className="flex-row items-center px-2 pb-2 pt-1">
           {/* @ leads the toolbar — highest-signal attachment (only one
            *  that drives notifications) and cross-resource (people +
@@ -623,7 +750,7 @@ export function MessageComposer({
               disabled={!canSend}
               hitSlop={12}
               className="h-8 w-8 rounded-full"
-              accessibilityLabel={t("composer.send")}
+              accessibilityLabel={t(runAction ?? "composer.send")}
               accessibilityState={{ disabled: !canSend }}
             />
           )}

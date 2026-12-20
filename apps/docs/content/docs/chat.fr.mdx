@@ -1,6 +1,6 @@
 ---
 title: "Discuter avec des agents"
-description: "Conversation en tête-à-tête avec un agent, visible de vous seul. L'agent démarre sans contexte de tâche et ne crée pas de tâches de lui-même ; quand vous le lui demandez explicitement, il agit avec vos accès à l'espace de travail."
+description: "Choisissez un projet, discutez avec un ou plusieurs agents et retrouvez les décisions et les comptes rendus de réunion."
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -9,11 +9,31 @@ import { ChatDemo } from "@/components/demos/chat-demo";
 
 Discussion convient aux sujets qui n'ont pas encore pris la forme d'une tâche claire : clarifier des idées, faire le point sur l'espace de travail, discuter d'une approche, poser une question qui ne relève d'aucune tâche, ou confier d'abord un petit travail à un agent.
 
-Une discussion est une conversation en tête-à-tête entre vous et un [agent](/agents), en dehors du tableau des [tâches](/issues). Elle est **entièrement privée** : personne d'autre dans l'[espace de travail](/workspaces), pas même les administrateurs, ne peut la voir.
+Vous seul pouvez lire votre discussion individuelle avec un [agent](/agents). Les autres membres de l’[espace de travail](/workspaces), y compris les administrateurs, n’y ont pas accès. Les messages restent en dehors du tableau des [tâches](/issues). Pour faire participer plusieurs agents, créez une discussion de groupe.
 
 Une discussion n'est **liée à aucune tâche**. L'agent ne regarde pas votre tableau, ne reçoit pas automatiquement la description et les commentaires d'une tâche, et ne transforme pas la conversation en tâches de lui-même. Il peut toujours utiliser le CLI Multica pour consulter les espaces de travail, projets, tâches et skills dans la limite de ses autorisations, et quand vous le lui demandez explicitement, il agit avec vos accès à l'espace de travail, par exemple pour créer une tâche.
 
-Une discussion peut aussi porter un contexte. Cliquez sur **+** en bas à gauche de la zone de saisie et choisissez **Contexte de projet** pour rattacher un [projet](/projects) à la conversation ; lorsque l'agent s'exécute, il reçoit la description, les dépôts et les autres ressources de ce projet.
+À la création d’une conversation, sélectionnez l’agent, le [projet](/projects) et l’équipe dans la zone de saisie. Le serveur vérifie tous les membres des équipes. Si plusieurs équipes sont possibles, choisissez-en une avant l’envoi. L’agent peut utiliser la description, les dépôts et les autres ressources du projet. Consulter les fichiers d’un autre projet ne change pas le projet d’exécution. Démarrez une nouvelle conversation depuis cet autre projet pour y travailler.
+
+Sur le Web et dans Desktop, sélectionnez d’abord l’agent responsable du groupe, puis les autres agents. Confirmez l’équipe et le projet du responsable. Sur iPhone, créez le groupe depuis la liste ou le contexte des discussions. Les paramètres de la discussion permettent de gérer ses agents, de la renommer, de l’épingler, de l’archiver ou de la restaurer. L’archivage du groupe par défaut dépend de l’état du projet.
+
+Chaque agent invité doit avoir accès au projet sélectionné et appartenir à l’équipe indiquée, le cas échéant. Les appartenances et les autorisations sont revérifiées avant l’exécution.
+
+Les restrictions de projet s’appliquent aussi aux discussions existantes et aux invitations. L’historique reste lisible. Si le projet et l’équipe sont incompatibles, modifiez la sélection avant l’envoi. Le groupe par défaut suit l’état du projet. Annuler la planification empêche l’attribution de nouvelles tâches aux autres agents.
+
+La file du groupe contient uniquement vos messages suivants. Vider la file ou arrêter le travail d’un membre ou la synthèse conserve la consigne initiale et les pièces jointes. Chaque nouvelle tentative vérifie les droits de l’expéditeur et utilise le budget restant de l’étape. Le responsable signale les contributions manquantes.
+
+## Dictée et réunions [#dictation-meetings]
+
+Activez la **saisie vocale** dans les paramètres et autorisez le microphone. Sur le Web et l’iPhone, la conversation utilise par défaut l’environnement d’exécution de l’agent. Desktop commence par son modèle local. Vous pouvez classer les environnements autorisés par ordre de priorité. Vérifiez la destination avant d’enregistrer. La sélection automatique peut ignorer un appareil indisponible avant le début de l’enregistrement. Le choix manuel reste fixe et un envoi qui échoue n’est jamais redirigé vers un autre appareil.
+
+Pour dicter en dehors d’une discussion, ajoutez un environnement d’exécution à la liste. Chaque appareil enregistre les priorités par compte et par espace de travail. Pour une transcription distante, l’audio transite par le serveur jusqu’à l’environnement choisi.
+
+Dans **Réunions**, enregistrez et préparez le compte rendu. Une réunion ouverte depuis une conversation conserve son projet. Seule la personne qui a lancé l’enregistrement peut ajouter des segments, terminer ou annuler. Vous pouvez modifier le compte rendu, l’exporter en Markdown ou l’envoyer à un agent du même projet. Choisissez une équipe si plusieurs sont possibles. Si l’envoi reste incertain, consultez la conversation avant de réessayer.
+
+Les réunions utilisent leur propre appareil de transcription, même quand la dictée est désactivée. Vous pouvez choisir un autre appareil pour cet enregistrement. La prochaine réunion utilisera le réglage enregistré. L’enregistreur attend la fin du chargement de l’appareil prioritaire. Sur iPhone, quitter l’application suspend l’enregistrement. Revenez pour reprendre ou terminer. Une transcription partielle conserve la mention des passages manquants. Si le projet ou les notes ont changé, actualisez et vérifiez la nouvelle version avant l’envoi.
+
+La réunion conserve le projet choisi au début, même si aucun projet n’était sélectionné. Filtrer la liste laisse l’enregistrement en cours. Sur iPhone, une modification du chat source met l’enregistrement en pause et envoie le dernier segment à la réunion initiale. Si l’annulation reste à confirmer, le micro est coupé. Réessayez ou consultez la réunion.
 
 ## Démarrer une conversation
 
@@ -100,13 +120,19 @@ Si l'agent n'avait encore rien produit, le message que vous venez d'envoyer est 
 
 Vous pouvez écrire pendant que l’agent répond. Si le runtime le permet, **Envoyer** ajoute à la réponse en cours un message sans lien de skill — pièces jointes comprises — sans arrêter l’exécution. L’agent le lit au prochain moment approprié et poursuit la tâche initiale. Mettez votre daemon à jour pour activer cette fonction.
 
-Sur le web et sur ordinateur, **Ajouter à l'exécution en cours** au-dessus du brouillon indique que votre message rejoindra la réponse en cours. **Démarrer après cette exécution** indique que le message sera mis en file, par exemple s'il contient un lien de skill, ou si l'exécution ne prend pas en charge cette fonction.
+Sur le web et sur ordinateur, **Ajouter à l'exécution en cours** au-dessus du brouillon indique que votre message rejoindra la réponse en cours. **Démarrer après cette exécution** indique que le message sera mis en file, par exemple s'il contient un lien de skill, ou si l'exécution ne prend pas en charge cette fonction. Choisissez **Envoyer au tour suivant** pour traiter séparément un message qui pourrait compléter la réponse. Les citations et les changements de mode lancent aussi un tour distinct.
 
 Les messages avec liens de skill, envoyés avant le début de la réponse ou à un runtime incompatible sont automatiquement mis en file. Un message non transmis avant la fin de la réponse rejoint automatiquement la file ; inutile de le renvoyer. Si vous arrêtez pendant la transmission, Chat attend son résultat avant de mettre les messages non transmis en file. En cas de nouvelle tentative automatique, les instructions supplémentaires restent associées à la demande initiale pour être traitées ensemble. Lors de la reprise de la même session, les instructions déjà transmises ne sont pas renvoyées.
 
-La file apparaît au-dessus du champ de saisie et suit l’ordre des messages. Vous pouvez supprimer un message, le modifier via **⋯**, ou vider la file. **Envoyer maintenant (arrête la réponse)** place le message en tête et arrête la réponse en cours. Cette action nécessite une réponse démarrée et le droit d’exécuter l’agent.
+La file apparaît au-dessus du champ de saisie et suit l’ordre des messages. Vous pouvez supprimer un message, le modifier via **⋯**, ou vider la file. **Envoyer maintenant (arrête la réponse)** place le message en tête et arrête la réponse en cours. Cette action nécessite une réponse démarrée et le droit d’exécuter l’agent. Utilisez **Placer en tête sans interrompre la réponse** pour modifier l’ordre tout en laissant la réponse en cours se poursuivre.
 
-Cette fonction concerne les conversations Chat directes sur les clients web, de bureau et mobile à jour. Sur mobile, les messages en file apparaissent à la fin de la conversation ; supprimez-les ou modifiez-les depuis le web ou le bureau. Les anciens clients et les conversations Slack et Lark conservent leur file habituelle.
+Sur iPhone, touchez l’horloge pour mettre en file un message qui pourrait compléter la réponse en cours. Si le message exige déjà un nouveau tour, la flèche d’envoi le met en file. Les nouveaux messages respectent l’ordre choisi.
+
+Sur iPhone, ouvrez le menu sous un message en attente pour le modifier, le retirer ou le placer en tête. **Envoyer maintenant** arrête aussi la réponse en cours. **Réessayer** remet le texte original et une copie des pièces jointes dans le champ de saisie. Vérifiez le brouillon avant de l’envoyer. Les anciens clients et les conversations Slack et Lark conservent leur fonctionnement habituel.
+
+Sur les trois clients, réessayer restaure la consigne et les ajouts déjà transmis dans l’ordre. Les messages déplacés vers un autre tour y restent. Les pièces jointes sont copiées et les sources citées sont revérifiées avant l’envoi. Relisez le brouillon, en particulier les limites ajoutées en cours de route.
+
+Les limites d’exécution autonome valent pour un seul message. La planification, chaque agent invité et la synthèse reçoivent des parts égales. Si la limite est trop faible, seul le responsable répond. Pour une réponse écrite, vérifiez la demande et la réponse au-dessus du champ de saisie. Vous pouvez aussi envoyer un message ordinaire. Les autorisations et les validations manuelles exigent la carte.
 
 ## Recevoir un suivi plus tard [#follow-up-later]
 

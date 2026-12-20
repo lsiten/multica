@@ -2,6 +2,23 @@
   "tabs": {
     "title": "Chat"
   },
+  "queue": {
+    "title_one": "{{count}} queued message",
+    "title_other": "{{count}} queued messages",
+    "clear": "Clear all",
+    "steer": "Send now (stops current reply)",
+    "steer_unavailable": "Available after the current reply starts",
+    "steer_no_permission": "You no longer have permission to run this agent",
+    "steer_unavailable_toast": "Send now is unavailable. Refreshing the queue.",
+    "edit": "Edit queued message",
+    "remove": "Remove queued message",
+    "more": "More queue actions",
+    "fallback": "Queued message",
+    "action_failed_toast": "Couldn't update the queued message",
+    "next": "Move to front",
+    "restore_failed": "Couldn’t restore the original message and files.",
+    "waiting": "A message will be restored when this draft is empty."
+  },
   "composer": {
     "no_agent": "No agent selected",
     "revoked": "You can no longer run this agent",
@@ -14,6 +31,18 @@
     "upload_image": "Upload image",
     "upload_file": "Upload file",
     "send": "Send",
+    "autonomy_mode": "Autonomous execution",
+    "autonomy_off": "Standard mode",
+    "autonomy_configure": "Set limits",
+    "autonomy_duration": "Time limit (seconds)",
+    "autonomy_tokens": "Token limit",
+    "autonomy_cost": "Execution cost limit (USD ticks)",
+    "autonomy_enabled": "Autonomous mode enabled",
+    "autonomy_hint": "The limits apply to this message only.",
+    "autonomy_zero_unlimited": "0 means unlimited. These limits apply to this message only.",
+    "autonomy_invalid": "Enter 0 or a non-negative integer; time is capped at 86400 seconds.",
+    "add_to_reply": "Add to the current reply",
+    "next_turn": "Send in the next turn",
     "queue": "Queue message",
     "default_placeholder": "Type a message...",
     "unavailable": "Chat unavailable",
@@ -68,6 +97,7 @@
     "runtime_title": "Runtime required",
     "runtime_message": "Bind a runtime to this agent on web or desktop before sending a message.",
     "not_sent": "Message not sent",
+    "attachment_missing": "Message sent, but some files were not attached. Check the message before retrying.",
     "delete_title": "Delete this chat?",
     "delete_confirm": "Delete"
   },
@@ -87,6 +117,11 @@
     "projects": "Projects",
     "unavailable": "Could not load this chat’s files.",
     "directory_unavailable": "No runtime you own is linked to this directory.",
+    "start_chat": "Chat in this project",
+    "chat_dirs": "This chat’s working directories",
+    "other_dirs": "Other task directories",
+    "attachments": "Attachments",
+    "issues": "Project issues",
     "empty": "No registered project folder is available in this chat."
   },
   "a11y": {

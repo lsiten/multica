@@ -1,3 +1,4 @@
+import { refetchChatSessionsAfterCommit } from "../chat/session-list";
 import { onlineManager, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { projectKeys } from "./queries";
@@ -55,7 +56,7 @@ export function useUpdateProject() {
     onSettled: (_data, _err, vars) => {
       qc.invalidateQueries({ queryKey: projectKeys.detail(wsId, vars.id) });
       if ("lead_id" in vars || "lead_type" in vars) {
-        qc.invalidateQueries({ queryKey: ["project-execution-scope-bindings", wsId, vars.id] });
+        void refetchChatSessionsAfterCommit(qc, ["project-execution-scope-bindings", wsId, vars.id]);
         qc.invalidateQueries({ queryKey: ["chat-execution-scope", wsId] });
       }
       qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });

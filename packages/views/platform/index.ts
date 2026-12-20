@@ -33,7 +33,6 @@ export {
   type ThemeFolderWriteResult,
 } from "./theme-folder";
 export {
-  localVoiceAPI,
   type LocalVoiceAPI,
 } from "./local-voice";
 export {
@@ -57,5 +56,4 @@ export {
   type ScrollRestorationAdapter,
   type ScrollRestorationEntry,
 } from "./scroll-restoration";
-export { LocalVoiceContext, useLocalVoice } from "./local-voice-context";
 export { invalidateWorktreeInventory } from "./local-review-inventory";

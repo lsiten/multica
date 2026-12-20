@@ -38,21 +38,9 @@ func (q *Queries) AddGroupParticipant(ctx context.Context, arg AddGroupParticipa
 	return i, err
 }
 
-const archiveProjectDefaultGroup = `-- name: ArchiveProjectDefaultGroup :exec
-UPDATE chat_session SET status = 'archived', updated_at = now()
-WHERE project_id = $1 AND kind = 'group' AND is_project_default = true AND status = 'active'
-`
-
-// A project's default group archives only via project status (completed/cancelled);
-// it is never archived manually. Guarded on kind + is_project_default + active.
-func (q *Queries) ArchiveProjectDefaultGroup(ctx context.Context, projectID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, archiveProjectDefaultGroup, projectID)
-	return err
-}
-
 const createGroupChatSession = `-- name: CreateGroupChatSession :one
-INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, squad_id, kind, is_project_default, id)
-VALUES ($1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, $7, $8, 'group', $6, COALESCE($9::uuid, gen_random_uuid()))
+INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, squad_id, kind, is_project_default, id, explicitly_created_at)
+VALUES ($1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, $7, $8, 'group', $6, COALESCE($9::uuid, gen_random_uuid()), now())
 RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, squad_id, kind, is_project_default, selected_project_id
 `
 

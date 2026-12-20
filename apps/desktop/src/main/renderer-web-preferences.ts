@@ -1,5 +1,11 @@
 import type { WebPreferences } from "electron";
 
+let partition: string | undefined;
+
+export function setRendererPartition(value: string | undefined) {
+  partition = value;
+}
+
 /**
  * WebPreferences shared by every renderer window — the tabbed main window and
  * the dedicated issue windows.
@@ -20,6 +26,7 @@ export function createRendererWebPreferences(
 ): WebPreferences {
   return {
     preload: preloadPath,
+    partition,
     // Sandboxed preload. The preload script only uses sandbox-safe APIs: the
     // `electron` module (contextBridge, ipcRenderer — including sendSync) and
     // the polyfilled `process` (platform, argv). It therefore must remain a

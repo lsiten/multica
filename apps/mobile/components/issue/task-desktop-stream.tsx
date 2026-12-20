@@ -2,11 +2,11 @@ import type { MirrorSourceBinding } from "@multica/core/types/vscreen";
 import { Text } from "@/components/ui/text";
 import { useT } from "@/lib/i18n";
 
-export type TaskDesktopStreamProps = {
+export type TaskDesktopStreamProps = ({ readonly taskId: string; runtimeView?: never } | { readonly runtimeView: true; taskId?: never }) & {
   readonly binding: MirrorSourceBinding;
   readonly disconnect?: () => void;
   readonly chatId?: string; readonly agentName?: string; readonly runtimeName?: string;
-  readonly taskId: string;
+
   readonly accountId: string;
   readonly label: string;
 };

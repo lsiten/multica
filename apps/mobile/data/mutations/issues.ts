@@ -462,7 +462,7 @@ export function useUpdateIssue(issueId: string) {
 
   return useMutation({
     mutationKey: ["updateIssue", issueId] as const,
-    mutationFn: (patch: UpdateIssueRequest) => api.updateIssue(issueId, patch),
+    mutationFn: (patch: UpdateIssueRequest) => api.updateIssue(issueId, patch, wsId ?? undefined),
     onMutate: async (patch) => {
       const key = issueKeys.detail(wsId, issueId);
       await qc.cancelQueries({ queryKey: key });
@@ -471,6 +471,7 @@ export function useUpdateIssue(issueId: string) {
         const {
           description: _description,
           description_base: _descriptionBase,
+          description_base_revision: _descriptionBaseRevision,
           title_base: _titleBase,
           expected_revision: _expectedRevision,
           blocked_by: _blockedBy,
@@ -616,6 +617,9 @@ export function useCreateIssue() {
   return useMutation({
     mutationFn: (body: CreateIssueRequest) => api.createIssue(body),
     onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["requirements", wsId] });
+      void qc.invalidateQueries({ queryKey: ["issue-progress", wsId] });
+      void qc.invalidateQueries({ queryKey: ["project-delivery", wsId] });
       qc.invalidateQueries({ queryKey: issueKeys.pages(wsId) });
       qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });
       qc.invalidateQueries({ queryKey: inboxKeys.all(wsId) });

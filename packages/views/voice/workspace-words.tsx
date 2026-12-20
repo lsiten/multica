@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useWorkspaceId } from "@multica/core";
+import { useWorkspaceId } from "@multica/core/hooks";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { setVoiceContextWords } from "@multica/core/voice";
 import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";

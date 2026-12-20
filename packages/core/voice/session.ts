@@ -6,12 +6,11 @@
  * Composers (chat, issue comment, reply) register as targets; one recording
  * exists at a time and its text goes to the composer it was started from. A
  * tap starts the inline strip and a second tap inserts; holding (button or
- * shortcut) shows the floating HUD and releasing inserts. Speech is
- * transcribed on this device; with no model installed, a press opens the
- * setup dialog instead of recording.
+ * shortcut) shows the floating HUD and releasing inserts. A recording uses the destination selected
+ * at press time. Retrying the clip keeps that same destination.
  *
  * Recording and transcription are platform work behind `VoiceRuntime`. The
- * app connects one (Desktop's on-device engine); without it nothing records.
+ * app supplies the recorder, and each session pins its local or remote transcriber.
  */
 import { create } from "zustand";
 import { getShortcut } from "../shortcuts/store";
@@ -48,6 +47,7 @@ export interface VoiceRecorder {
   start: (deviceId: string | null) => Promise<void>;
   finish: () => Promise<VoiceClip>;
   discard: () => void;
+  pause?: (paused: boolean) => void;
 }
 
 export interface VoiceDecodeOptions {
@@ -59,7 +59,7 @@ export interface VoiceDecodeOptions {
 
 export interface VoiceRuntime {
   /** `onLimit` fires when the recording hits its length cap. */
-  record: (onMeter: (meter: VoiceMeter) => void, onLimit: () => void) => VoiceRecorder;
+  record: (onMeter: (meter: VoiceMeter) => void, onLimit: () => void, remote?: boolean) => VoiceRecorder;
   /** Load the model while the user is still talking. */
   prepare: (model: VoiceModel, options: VoiceDecodeOptions) => void;
   transcribe: (clip: Blob, model: VoiceModel, options: VoiceDecodeOptions) => Promise<VoiceTranscription>;
@@ -83,6 +83,8 @@ export type VoiceErrorKind = VoiceRecorderFailure | "no-speech" | "unavailable" 
 
 export interface VoiceState {
   targetId: string | null;
+  paused?: boolean;
+  destinationLabel?: string;
   phase: VoicePhase;
   mode: VoiceMode;
   error: VoiceErrorKind | null;
@@ -90,7 +92,16 @@ export interface VoiceState {
   canRetry: boolean;
 }
 
+export interface RemoteVoiceTarget {
+  readonly label: string;
+  readonly transcribe: (clip: Blob, signal: AbortSignal) => Promise<string>;
+}
+
 export interface VoiceTarget {
+  /** Undefined selects the local engine. Null means no permitted host is ready. */
+  destination?: () => RemoteVoiceTarget | null | undefined;
+  beginDraft?: () => boolean;
+  cancelDraft?: () => void;
   /** Insert the transcript; false while the editor is not mounted yet. */
   insert: (text: string) => boolean;
   /** Send the composer after inserting (Enter while dictating). */
@@ -133,6 +144,19 @@ let focusedId: string | null = null;
 
 let session = 0;
 let recording: VoiceRecorder | null = null;
+let pinnedRemote: RemoteVoiceTarget | undefined;
+let pinnedModel: VoiceModel | null = null;
+let transcription: AbortController | null = null;
+let cancelDraft: (() => void) | undefined;
+
+function releaseDestination() {
+  transcription?.abort();
+  transcription = null;
+  pinnedRemote = undefined;
+  pinnedModel = null;
+  cancelDraft?.();
+  cancelDraft = undefined;
+}
 let lastClip: Blob | null = null;
 /** The history entry for `lastClip`, and whether its outcome is still open. */
 let historyEntry: Promise<string | null> | null = null;
@@ -200,12 +224,20 @@ function cleanTranscript(text: string): string {
  * Transcribe a kept recording again, outside any composer (history). Null
  * when there is no model or engine, or nothing was heard.
  */
-export async function transcribeVoiceClip(clip: Blob): Promise<string | null> {
+export function localVoiceTranscriber() {
   const model = activeVoiceModel();
-  if (!runtime || !model) return null;
-  const result = await runtime.transcribe(clip, model, decodeOptions()).catch(() => null);
-  if (!result?.ok) return null;
-  return cleanTranscript(result.text) || null;
+  const engine = runtime;
+  if (!engine || !model) return null;
+  const options = decodeOptions();
+  return async (clip: Blob) => {
+    const result = await engine.transcribe(clip, model, options);
+    if (!result.ok) throw new Error(result.reason);
+    return cleanTranscript(result.text);
+  };
+}
+
+export async function transcribeVoiceClip(clip: Blob): Promise<string | null> {
+  return await localVoiceTranscriber()?.(clip).catch(() => null) || null;
 }
 
 function clearHold() {
@@ -218,13 +250,20 @@ function clearHold() {
 function begin(targetId: string, mode: VoiceMode) {
   const target = targets.get(targetId);
   if (!target || !runtime) return;
-  const model = activeVoiceModel();
-  if (!model) {
+  const remote = target.destination?.();
+  if (remote === null) return;
+  releaseDestination();
+  const model = remote ? null : activeVoiceModel();
+  if (!model && !remote) {
     openSetup(targetId);
     return;
   }
   target.activate?.();
-  runtime.prepare(model, decodeOptions());
+  if (target.beginDraft && !target.beginDraft()) return;
+  cancelDraft = target.cancelDraft;
+  pinnedRemote = remote;
+  pinnedModel = model;
+  if (model) runtime.prepare(model, decodeOptions());
   const token = ++session;
   recording?.discard();
   lastClip = null;
@@ -238,10 +277,11 @@ function begin(targetId: string, mode: VoiceMode) {
     () => {
       if (token === session) void finish(false);
     },
+    !!remote,
   );
   recording = current;
   setMeter(EMPTY_METER);
-  setState({ targetId, phase: "requesting", mode, error: null, canRetry: false });
+  setState({ targetId, phase: "requesting", mode, error: null, canRetry: false, paused: false, destinationLabel: remote?.label });
   current.start(useVoiceSettingsStore.getState().deviceId).then(
     () => {
       if (token === session) setState({ phase: "recording" });
@@ -269,7 +309,12 @@ async function finish(send: boolean) {
   sendAfterInsert = send;
   const token = session;
   setState({ phase: "transcribing", mode: state().mode === "pending" ? "strip" : state().mode });
-  const clip = await current.finish();
+  const clip = await current.finish().catch(() => null);
+  if (!clip) {
+    current.discard();
+    if (token === session) fail("failed", false);
+    return;
+  }
   if (token !== session) return;
   if (!clip.heardSpeech) {
     // An accidental tap of a hold-to-talk control is not worth an error.
@@ -278,21 +323,26 @@ async function finish(send: boolean) {
     return;
   }
   lastClip = clip.blob;
-  keepInHistory(clip);
+  if (!pinnedRemote) keepInHistory(clip);
   await transcribe(token);
 }
 
 async function transcribe(token: number) {
   const clip = lastClip;
-  const model = activeVoiceModel();
+  const model = pinnedModel;
   if (!clip || !runtime) return;
   const { targetId } = state();
-  if (!model) {
+  if (!model && !pinnedRemote) {
     settleHistory("failed");
     if (targetId) openSetup(targetId);
     return;
   }
-  const result = await runtime.transcribe(clip, model, decodeOptions()).catch(() => null);
+  const controller = new AbortController();
+  transcription = controller;
+  const result = pinnedRemote
+    ? await pinnedRemote.transcribe(clip, controller.signal).then((text): VoiceTranscription => ({ ok: true, text }), () => null)
+    : await runtime.transcribe(clip, model!, decodeOptions()).catch(() => null);
+  if (transcription === controller) transcription = null;
   if (token !== session) return;
   if (!result?.ok) {
     settleHistory("failed");
@@ -330,14 +380,17 @@ function deliver(token: number, text: string, attempt = 0) {
     }
     return;
   }
+  cancelDraft = undefined;
+  releaseDestination();
   const send = sendAfterInsert;
   lastClip = null;
   sendAfterInsert = false;
-  setState(IDLE);
+  useVoiceSessionStore.setState({ session: IDLE });
   if (send) target.submit?.();
 }
 
 function openSetup(targetId: string) {
+  releaseDestination();
   session++;
   recording?.discard();
   recording = null;
@@ -347,12 +400,14 @@ function openSetup(targetId: string) {
 }
 
 function fail(error: VoiceErrorKind, canRetry: boolean) {
+  if (!canRetry) releaseDestination();
   setMeter(EMPTY_METER);
   setState({ phase: "error", mode: "strip", error, canRetry: canRetry && lastClip !== null });
 }
 
 /** Abandon whatever is in flight, including a failed clip. */
 export function cancelVoice() {
+  releaseDestination();
   // Cancelled while transcribing: the recording stays in history to retry.
   if (historyOpen) settleHistory("interrupted");
   historyEntry = null;
@@ -364,7 +419,7 @@ export function cancelVoice() {
   sendAfterInsert = false;
   clearHold();
   setMeter(EMPTY_METER);
-  setState(IDLE);
+  useVoiceSessionStore.setState({ session: IDLE });
 }
 
 export function retryVoice() {
@@ -383,6 +438,13 @@ export function retryVoice() {
 /** Stop recording and insert (or insert and send). */
 export function stopVoice(send = false) {
   void finish(send);
+}
+
+export function pauseVoice() {
+  if (state().phase !== "recording" || !recording?.pause) return;
+  const paused = !state().paused;
+  recording.pause(paused);
+  setState({ paused });
 }
 
 /** Mic button or shortcut pressed for `targetId`. */

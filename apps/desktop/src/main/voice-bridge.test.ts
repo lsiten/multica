@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { VoiceTranscriptionError } from "./voice-error";
-import type { LocalVoiceStatus } from "@multica/core/platform";
+import type { RuntimeVoiceStatus as LocalVoiceStatus } from "@multica/core/voice";
 import { startVoiceBridge, type VoiceBridgeTranscribe } from "./voice-bridge";
 
 const cleanup: (() => Promise<void> | void)[] = [];

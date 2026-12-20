@@ -8,6 +8,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useCancelChatTask } from "@multica/core/chat";
 import { chatKeys } from "@multica/core/chat/queries";
 import {
+  confirmsChatQueueHead,
   prioritizePendingChatTask,
   removePendingChatTask,
 } from "@multica/core/chat/pending";
@@ -38,6 +39,7 @@ type CancelOptions = {
 export function useChatTaskActions(
   activeSessionId: string | null,
   enqueueLocalRestore: EnqueueLocalRestore,
+  visibleHead: string | null,
 ) {
   const { t } = useT("chat");
   const wsId = useWorkspaceId();
@@ -63,6 +65,7 @@ export function useChatTaskActions(
         (options.restoreDraftToInput &&
             pendingSnapshot?.task_id === taskId &&
             pendingSnapshot.status === "queued" &&
+            !pendingSnapshot.group_continuation &&
             pendingSnapshot.supports_queue === true);
       let queuedAction = options.queuedAction ??
         (derivedQueuedAction ? "edit" : undefined);
@@ -167,7 +170,7 @@ export function useChatTaskActions(
         (old?.queued_tasks ?? []).reduce<ChatPendingTask | undefined>(
           (current, task) => removePendingChatTask(current, task.task_id),
           old,
-        )
+        ),
       );
     } catch (err) {
       apiLogger.warn("clearQueuedTasks.error", {
@@ -183,8 +186,8 @@ export function useChatTaskActions(
     }
   }, [activeSessionId, qc, t, wsId]);
 
-  const handleSendQueuedTaskNow = useCallback(
-    async (taskId: string) => {
+  const prioritizeQueued = useCallback(
+    async (taskId: string, stopCurrent: boolean) => {
       if (!activeSessionId) return;
       const pendingKey = chatKeys.pendingTask(activeSessionId);
       await qc.cancelQueries({ queryKey: pendingKey });
@@ -192,15 +195,18 @@ export function useChatTaskActions(
         const result = await api.prioritizeQueuedChatTask(activeSessionId, taskId);
         if (result.task_id !== taskId) throw new Error("invalid prioritize response");
         qc.setQueryData<ChatPendingTask>(pendingKey, (old) => prioritizePendingChatTask(old, taskId));
-        if (result.active_task_id) {
-          const cancelled = await cancelChatTask(result.active_task_id, activeSessionId, {
-            restoreDraftToInput: true,
-            source: "queued-message-send-now",
-          });
-          if (!cancelled) throw new Error("current task could not be stopped");
+        if (!stopCurrent) return;
+        if (!confirmsChatQueueHead(visibleHead, taskId, result.active_task_id)) {
+          toast.error(t(($) => $.queue.steer_unavailable_toast));
+          return;
         }
+        const cancelled = await cancelChatTask(result.active_task_id, activeSessionId, {
+          restoreDraftToInput: true,
+          source: "queued-message-send-now",
+        });
+        if (!cancelled) throw new Error("current task could not be stopped");
       } catch (err) {
-        apiLogger.warn("sendQueuedTaskNow.error", {
+        apiLogger.warn("prioritizeQueuedTask.error", {
           taskId,
           sessionId: activeSessionId,
           err,
@@ -214,7 +220,7 @@ export function useChatTaskActions(
         qc.invalidateQueries({ queryKey: pendingKey });
       }
     },
-    [activeSessionId, cancelChatTask, qc, t],
+    [activeSessionId, cancelChatTask, qc, t, visibleHead],
   );
 
   return {
@@ -222,6 +228,7 @@ export function useChatTaskActions(
     handleEditQueuedTask,
     handleRemoveQueuedTask,
     handleClearQueuedTasks,
-    handleSendQueuedTaskNow,
+    handleSendQueuedTaskNow: (id: string) => prioritizeQueued(id, true),
+    handlePrioritizeQueuedTask: (id: string) => prioritizeQueued(id, false),
   };
 }

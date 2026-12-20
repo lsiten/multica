@@ -555,7 +555,15 @@ rewritten="$(bash -c 'source "$1"; database_url_with_name "$2" "$3"' _ \
 # parses — agents read it, so a stray log line in it is a broken contract.
 # ---------------------------------------------------------------------------
 write_manifest "probe-901" "$tmp_dir/checkout" 901
-mkdir -p "$tmp_dir/checkout"
+# Do not fall back to the current checkout's built CLI for a synthetic profile.
+mkdir -p "$tmp_dir/checkout/server/bin"
+cat > "$tmp_dir/checkout/server/bin/multica" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1 $2" = "daemon status" ]; then
+  printf '%s\n' '{"status":"stopped"}'
+fi
+EOF
+chmod +x "$tmp_dir/checkout/server/bin/multica"
 
 dev_env list > "$out" 2>&1 || fail "list must succeed with one environment"
 require_contains "$out" "probe-901"
@@ -1203,16 +1211,46 @@ if grep -Fq "probe-901 would be collected" "$out"; then
 fi
 [ -f "$MULTICA_DEV_HOME/envs/orphan-902/manifest.env" ] || fail "gc --dry-run deleted a manifest"
 
+# A failed process stop must block the database drop as well as file cleanup.
+write_manifest "stop-fails-903" "$root_dir" 903
+psql_log="$tmp_dir/stop-fails.log"
+status=0
+PSQL_LOG="$psql_log" bash -c '
+  source "$1"
+  stop_component() { [ "$1" != desktop ]; }
+  cmd_destroy stop-fails-903 --yes
+' _ "$root_dir/scripts/dev-env.sh" > "$out" 2>&1 || status=$?
+[ "$status" -ne 0 ] || fail "destroy succeeded with a running component"
+! grep -Fq "DROP DATABASE" "$psql_log" 2>/dev/null || fail "destroy dropped the database after a failed stop"
+[ -f "$MULTICA_DEV_HOME/envs/stop-fails-903/manifest.env" ] || fail "failed stop lost the manifest"
+dev_env destroy stop-fails-903 --yes > "$out" 2>&1 || fail "retrying destroy after stop failed"
+
 # A failed database drop keeps the manifest and slot so cleanup can be retried;
 # destroy must never print success and forget the only deletion recipe.
 write_manifest "drop-fails-904" "$root_dir" 904
+protected_dirs=(
+  "$MULTICA_DEV_PROFILES_HOME/dev-dev-env-test-904"
+  "$MULTICA_DEV_WORKSPACES_PARENT/multica_workspaces_dev-dev-env-test-904"
+  "$MULTICA_DEV_DESKTOP_APP_DATA/Multica Canary drop-fails-904"
+  "$MULTICA_DEV_PROFILES_HOME/desktop-localhost-18984"
+)
+for protected in "${protected_dirs[@]}"; do
+  mkdir -p "$protected"
+  printf '%s\n' "fixture" > "$protected/keep.txt"
+done
 status=0
 FAIL_DROP=1 dev_env destroy drop-fails-904 --yes > "$out" 2>&1 || status=$?
 [ "$status" -ne 0 ] || fail "destroy succeeded after DROP DATABASE failed"
 [ -f "$MULTICA_DEV_HOME/envs/drop-fails-904/manifest.env" ] \
   || fail "destroy discarded the manifest after DROP DATABASE failed"
 require_contains "$out" "manifest and slot were kept"
+for protected in "${protected_dirs[@]}"; do
+  [ -f "$protected/keep.txt" ] || fail "failed cleanup removed $protected"
+done
 dev_env destroy drop-fails-904 --yes > "$out" 2>&1 || fail "retrying destroy after database recovery failed"
+for protected in "${protected_dirs[@]}"; do
+  [ ! -e "$protected" ] || fail "successful retry kept $protected"
+done
 
 # ---------------------------------------------------------------------------
 # Without psql, `up` creates the database through the shared compose container,

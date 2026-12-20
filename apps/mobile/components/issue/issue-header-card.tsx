@@ -18,10 +18,13 @@ import { Text } from "@/components/ui/text";
 import { AttributeRow } from "./attribute-row";
 import { AgentActivityRow } from "./agent-activity-row";
 import { StandbyBanner } from "./standby-banner";
+import { useT } from "@/lib/i18n";
+import { RequirementOverview, IssueHandoff } from "./requirement-overview";
 import { useIsGuest } from "@/lib/use-is-guest";
 
 export function IssueHeaderCard({ issue }: { issue: Issue }) {
   const guest = useIsGuest();
+  const { t } = useT("issues");
   return (
     <View className="px-4 pt-4 pb-3 gap-3">
       <Text className="text-xs text-muted-foreground">{issue.identifier}</Text>
@@ -35,6 +38,9 @@ export function IssueHeaderCard({ issue }: { issue: Issue }) {
       {!guest && <AgentActivityRow issueId={issue.id} />}
       {!guest && <StandbyBanner issue={issue} />}
       <AttributeRow issue={issue} readOnly={guest} />
+      {issue.kind === "requirement" && (guest ? <Text>{t("requirement.marker")}</Text>
+        : <RequirementOverview key={JSON.stringify([issue.id, issue.description_revision ?? issue.revision])} issue={issue} />)}
+      {!guest && issue.has_workflow_handoff && <IssueHandoff key={issue.id} issue={issue} />}
     </View>
   );
 }

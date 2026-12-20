@@ -10,7 +10,7 @@ import { useChatTaskActions } from "./use-chat-task-actions";
 
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@multica/core/api")>(),
-  api: { cancelTaskById: vi.fn() },
+  api: { cancelTaskById: vi.fn(), prioritizeQueuedChatTask: vi.fn() },
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("../../i18n", () => ({ useT: () => ({ t: () => "Operation failed" }) }));
@@ -35,7 +35,7 @@ function setup() {
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   const restore = vi.fn();
   return { client, ...renderHook(() => ({
-    actions: useChatTaskActions("session-1", restore),
+    actions: useChatTaskActions("session-1", restore, "task-1"),
     stopping: useChatTaskStopping("ws-1", "session-1", "task-1"),
   }), { wrapper }) };
 }
@@ -70,4 +70,19 @@ describe("confirmed chat cancellation", () => {
     expect(client.getQueryData(chatKeys.pendingTask("session-1"))).toEqual(pending);
     expect(result.current.stopping).toBe(false);
   });
+});
+
+it("moves a follow-up first without cancelling the current agent", async () => {
+  vi.mocked(api.prioritizeQueuedChatTask).mockResolvedValue({ task_id: "task-2", active_task_id: "task-1" });
+  const { result } = setup();
+  await act(() => result.current.actions.handlePrioritizeQueuedTask("task-2"));
+  expect(api.prioritizeQueuedChatTask).toHaveBeenCalledWith("session-1", "task-2");
+  expect(api.cancelTaskById).not.toHaveBeenCalled();
+});
+
+it("does not stop a successor after a stale send-now receipt", async () => {
+  vi.mocked(api.prioritizeQueuedChatTask).mockResolvedValue({ task_id: "task-2", active_task_id: "replacement" });
+  const { result } = setup();
+  await act(() => result.current.actions.handleSendQueuedTaskNow("task-2"));
+  expect(api.cancelTaskById).not.toHaveBeenCalled();
 });

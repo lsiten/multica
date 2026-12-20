@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useChatSessionRealtime } from "./use-chat-session-realtime";
@@ -18,7 +19,7 @@ interface MockWS {
 }
 
 vi.mock("@tanstack/react-query", () => ({
-  useQueryClient: () => ({ invalidateQueries, cancelQueries }),
+  useQueryClient: () => ({ invalidateQueries, cancelQueries, setQueryData: vi.fn() }),
 }));
 
 vi.mock("@/lib/use-ws-subscriptions", () => ({
@@ -28,7 +29,6 @@ vi.mock("@/lib/use-ws-subscriptions", () => ({
 }));
 
 vi.mock("@/data/api", () => ({ api: {} }));
-
 
 describe("useChatSessionsRealtime", () => {
   beforeEach(() => {
@@ -62,6 +62,45 @@ describe("useChatSessionsRealtime", () => {
     }
     expect(invalidateQueries).toHaveBeenCalledTimes(1);
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: chatKeys.sessions("workspace-1") });
+  });
+
+  it("restarts pending group reads after a membership change and refreshes all member lists on reconnect", async () => {
+    useChatSessionsRealtime();
+    const handlers = new Map<string, EventHandler>();
+    const reconnect: (() => void)[] = [];
+    const ws: MockWS = {
+      on: vi.fn((event: string, handler: EventHandler) => {
+        handlers.set(event, handler);
+        return () => {};
+      }),
+      onReconnect: vi.fn((handler: () => void) => {
+        reconnect.push(handler);
+        return () => {};
+      }),
+    };
+    subscriptionSetups[0](ws, "ws");
+    handlers.get("chat:session_updated")?.({ chat_session_id: "group", status: "active" });
+    const group = { queryKey: ["chat-group-participants", "ws", "group"] };
+    expect(cancelQueries).toHaveBeenCalledWith(group);
+    await vi.waitFor(() => expect(invalidateQueries).toHaveBeenCalledWith(group));
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: chatKeys.sessions("ws") });
+    for (const notify of [() => handlers.get("project:updated")?.({}), ...reconnect.slice(0, 1)]) {
+      cancelQueries.mockClear();
+      invalidateQueries.mockClear();
+      notify();
+      await Promise.resolve();
+      for (const key of ["project-bindings", "chat-scope"]) {
+        const filter = { queryKey: [key, "ws"] };
+        expect(cancelQueries).toHaveBeenCalledWith(filter);
+        expect(invalidateQueries).toHaveBeenCalledWith(filter);
+      }
+    }
+    for (const restore of reconnect) restore();
+    await vi.waitFor(() =>
+      expect(invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["chat-group-participants", "ws"],
+      }),
+    );
   });
 
   it("invalidates the workspace session list for channel-created chats", async () => {

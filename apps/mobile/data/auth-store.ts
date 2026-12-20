@@ -13,12 +13,13 @@ import { create } from "zustand";
 import type { User } from "@multica/core/types";
 import { api, ApiError } from "./api";
 import { clearToken, getToken, setToken } from "./secure-storage";
-import { invalidateSessionEpoch } from "./session-epoch";
+import { currentSessionEpoch, invalidateSessionEpoch, sessionEpochChanged } from "./session-epoch";
 import { useWorkspaceStore } from "./workspace-store";
 
 interface AuthState {
   user: User | null;
   isLoading: boolean;
+  storageError: "read" | "clear" | null;
   initialize: () => Promise<void>;
   sendCode: (email: string) => Promise<void>;
   verifyCode: (email: string, code: string) => Promise<User>;
@@ -28,35 +29,39 @@ interface AuthState {
   setUser: (user: User) => void;
 }
 
-export const useAuthStore = create<AuthState>((set) => ({
+export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   isLoading: true,
+  storageError: null,
 
   initialize: async () => {
-    // Restore the persisted workspace slug alongside the auth token so the
-    // entry redirect (app/index.tsx) can route directly to the last-used
-    // workspace without flashing /select-workspace.
-    await useWorkspaceStore.getState().restoreSlug();
-
-    const token = await getToken();
-    if (!token) {
-      set({ isLoading: false });
+    const epoch = currentSessionEpoch();
+    set({ isLoading: true, storageError: null });
+    let token: string | null;
+    try {
+      await useWorkspaceStore.getState().restoreSlug();
+      token = await getToken();
+    } catch {
+      if (!sessionEpochChanged(epoch)) {
+        set({ user: null, isLoading: false, storageError: "read" });
+      }
       return;
     }
+    if (sessionEpochChanged(epoch)) return;
     api.setToken(token);
+    if (!token) {
+      set({ user: null, isLoading: false });
+      return;
+    }
     try {
       const user = await api.getMe();
-      set({ user, isLoading: false });
+      if (!sessionEpochChanged(epoch)) set({ user, isLoading: false });
     } catch (err) {
-      // Only clear token on a genuine 401. Network blips / 5xx keep the
-      // token so the next launch (or a manual refresh) can retry.
+      // The root 401 handler may already have started signing out.
+      if (sessionEpochChanged(epoch)) return;
       if (err instanceof ApiError && err.status === 401) {
-        // Synchronous first, before the awaited delete: anything already
-        // in flight has to learn the credential is dead now, not once the
-        // Keychain write lands.
-        invalidateSessionEpoch();
-        await clearToken();
-        api.setToken(null);
+        await get().logout();
+        return;
       }
       set({ user: null, isLoading: false });
     }
@@ -72,9 +77,12 @@ export const useAuthStore = create<AuthState>((set) => ({
     // a renewal still in flight for the previous account must not write its
     // result over this one.
     invalidateSessionEpoch();
+    const epoch = currentSessionEpoch();
     await setToken(token);
-    api.setToken(token);
-    set({ user });
+    if (!sessionEpochChanged(epoch)) {
+      api.setToken(token);
+      set({ user, storageError: null, isLoading: false });
+    }
     return user;
   },
 
@@ -83,9 +91,15 @@ export const useAuthStore = create<AuthState>((set) => ({
     // below is async, so until it lands a concurrent read still returns the
     // token being removed — the epoch is what makes this instant.
     invalidateSessionEpoch();
-    set({ user: null });
-    await clearToken();
+    const epoch = currentSessionEpoch();
     api.setToken(null);
+    set({ user: null, isLoading: true });
+    const results = await Promise.allSettled([clearToken(), useWorkspaceStore.getState().clear()]);
+    if (!sessionEpochChanged(epoch)) {
+      // A failed deletion must retry deletion, never restore the old session.
+      const failed = results.some((result) => result.status === "rejected");
+      set({ isLoading: false, storageError: failed ? "clear" : null });
+    }
   },
 
   setUser: (user) => set({ user }),

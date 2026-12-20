@@ -379,6 +379,24 @@ func (q *Queries) GetProjectIssueStats(ctx context.Context, arg GetProjectIssueS
 	return items, nil
 }
 
+const getProjectScopeBindings = `-- name: GetProjectScopeBindings :one
+SELECT ARRAY(SELECT b.agent_id FROM agent_project_binding b WHERE b.project_id = $1::uuid AND b.active ORDER BY b.agent_id)::uuid[] AS agent_ids,
+       ARRAY(SELECT b.squad_id FROM squad_project_binding b WHERE b.project_id = $1::uuid AND b.active ORDER BY b.squad_id)::uuid[] AS squad_ids
+`
+
+type GetProjectScopeBindingsRow struct {
+	AgentIds []pgtype.UUID `json:"agent_ids"`
+	SquadIds []pgtype.UUID `json:"squad_ids"`
+}
+
+// Both sets must come from the same statement snapshot.
+func (q *Queries) GetProjectScopeBindings(ctx context.Context, projectID pgtype.UUID) (GetProjectScopeBindingsRow, error) {
+	row := q.db.QueryRow(ctx, getProjectScopeBindings, projectID)
+	var i GetProjectScopeBindingsRow
+	err := row.Scan(&i.AgentIds, &i.SquadIds)
+	return i, err
+}
+
 const listIssueStatusChangesSince = `-- name: ListIssueStatusChangesSince :many
 SELECT issue_id, details, created_at
 FROM activity_log

@@ -32,6 +32,7 @@ export interface LocalVoiceAPI {
   onModelsChanged: (callback: (snapshot: VoiceModels) => void) => () => void;
   downloadModel: (id: string) => Promise<void>;
   cancelDownload: (id: string) => Promise<void>;
+  setRuntimeModel?: (id: string | null) => Promise<void>;
   deleteModel: (id: string) => Promise<void>;
   prepare: (request: LocalVoiceRequest) => void;
   /** `samples` is mono PCM at 16 kHz. */

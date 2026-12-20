@@ -274,6 +274,7 @@ func daemonCommonCapabilities() []string {
 	capabilities := []string{
 		protocol.DaemonCapabilityVoiceTranscriptionV1,
 		protocol.DaemonCapabilityVoiceLocaleV1,
+		protocol.DaemonCapabilityVoiceLocaleV2,
 		protocol.DaemonCapabilityVoiceStatusV1,
 		protocol.DaemonCapabilityForceRecheckV1,
 		protocol.DaemonCapabilitySkillBundlesV1,

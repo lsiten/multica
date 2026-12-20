@@ -1,6 +1,4 @@
 import type { DesktopNetworkAPI } from "../shared/network-preferences";
-import { LOCAL_VOICE_CHANNEL, type LocalVoiceAPI } from "../shared/local-voice";
-declare global { interface Window { localVoiceAPI?: LocalVoiceAPI } }
 import { exposeRuntimeMirrorAPI } from "./runtime-mirror";
 import { RUNTIME_MIRROR_ARGUMENT, RUNTIME_MIRROR_CHANNEL, RUNTIME_MIRROR_KEYBOARD_CHANNEL, type RuntimeMirrorWindowRequest } from "../shared/runtime-mirror-window";
 import { contextBridge, ipcRenderer } from "electron";
@@ -86,6 +84,7 @@ import {
   VOICE_HISTORY_UPDATE_CHANNEL,
   VOICE_MODEL_CANCEL_CHANNEL,
   VOICE_MODEL_DELETE_CHANNEL,
+  VOICE_RUNTIME_MODEL_CHANNEL,
   VOICE_MODEL_DOWNLOAD_CHANNEL,
   VOICE_MODELS_CHANGED_CHANNEL,
   VOICE_MODELS_LIST_CHANNEL,
@@ -204,6 +203,9 @@ function subscribeToMainRendererChannel<T>(
     });
   };
 }
+
+export type MainWindowPreloadAPI = typeof desktopAPI;
+export type DaemonPreloadAPI = typeof daemonAPI;
 
 const desktopAPI = {
   network: {
@@ -441,6 +443,7 @@ const desktopAPI = {
     },
     downloadModel: (id: string): Promise<void> => ipcRenderer.invoke(VOICE_MODEL_DOWNLOAD_CHANNEL, id),
     cancelDownload: (id: string): Promise<void> => ipcRenderer.invoke(VOICE_MODEL_CANCEL_CHANNEL, id),
+    setRuntimeModel: (id: string | null): Promise<void> => ipcRenderer.invoke(VOICE_RUNTIME_MODEL_CHANNEL, id),
     deleteModel: (id: string): Promise<void> => ipcRenderer.invoke(VOICE_MODEL_DELETE_CHANNEL, id),
     prepare: (request: VoiceModelRequest) => ipcRenderer.send(VOICE_PREPARE_CHANNEL, request),
     transcribe: (request: VoiceTranscribeRequest): Promise<VoiceTranscribeResult> =>
@@ -679,18 +682,6 @@ const daemonAPI = {
     ipcRenderer.invoke("daemon:reveal-storage-path", targetPath),
 };
 
-const localVoiceAPI: LocalVoiceAPI = {
-  getStatus: () => ipcRenderer.invoke(LOCAL_VOICE_CHANNEL.status),
-  retry: () => ipcRenderer.invoke(LOCAL_VOICE_CHANNEL.retry),
-  transcribe: (id, samples, language) => ipcRenderer.invoke(LOCAL_VOICE_CHANNEL.transcribe, id, samples, language),
-  cancel: (id) => ipcRenderer.send(LOCAL_VOICE_CHANNEL.cancel, id),
-  onStatus: (listener) => {
-    const handler = (_event: unknown, status: Awaited<ReturnType<LocalVoiceAPI["getStatus"]>>) => listener(status);
-    ipcRenderer.on(LOCAL_VOICE_CHANNEL.changed, handler);
-    return () => ipcRenderer.removeListener(LOCAL_VOICE_CHANNEL.changed, handler);
-  },
-};
-
 const updaterAPI = {
   getDownloadState: (): Promise<UpdaterDownloadState> => ipcRenderer.invoke("updater:get-download-state"),
   getPromptState: (): Promise<UpdatePromptState> => ipcRenderer.invoke("updater:get-prompt-state"),
@@ -744,7 +735,6 @@ if (process.argv.some((argument) => argument.startsWith(RUNTIME_MIRROR_ARGUMENT)
   contextBridge.exposeInMainWorld("desktopAPI", desktopAPI);
   contextBridge.exposeInMainWorld("daemonAPI", daemonAPI);
   contextBridge.exposeInMainWorld("updater", updaterAPI);
-  contextBridge.exposeInMainWorld("localVoiceAPI", localVoiceAPI);
 } else {
   // @ts-expect-error - fallback for non-isolated context
   window.electron = electronAPI;
@@ -754,5 +744,4 @@ if (process.argv.some((argument) => argument.startsWith(RUNTIME_MIRROR_ARGUMENT)
   window.daemonAPI = daemonAPI;
   // @ts-expect-error - fallback for non-isolated context
   window.updater = updaterAPI;
-  window.localVoiceAPI = localVoiceAPI;
 }

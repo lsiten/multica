@@ -1,5 +1,6 @@
 "use client";
 
+import { chatDraftScope, useChatTabId } from "./components/chat-view-scope";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Bot, MessageSquare, Plus, Users } from "@multica/ui/icons";
 import { toast } from "sonner";
@@ -75,12 +76,15 @@ export function ChatPage() {
   const reduceMotion = useReducedMotion();
   const urlSession = searchParams.get("session") || null;
   const urlAgent = searchParams.get("agent") || null;
+  const urlProject = urlAgent ? searchParams.get("project") || null : null;
+  const intentKey = JSON.stringify([urlAgent,urlProject]);
 
   // "Composing a brand-new chat" — the user hit ⊕ but hasn't sent yet, so no
   // session exists. At compact widths this decides list-vs-conversation; on desktop the
   // conversation pane is always mounted so it only needs to reset itself once a
   // real session takes over.
-  const [composingNew, setComposingNew] = useState(() => !urlSession && !!useChatReferenceDraftStore.getState().byScope[JSON.stringify([c.wsId, null])]?.length);
+  const tabId = useChatTabId();
+  const [composingNew, setComposingNew] = useState(() => !urlSession && !!useChatReferenceDraftStore.getState().byScope[chatDraftScope(c.wsId, null, tabId)]?.length);
   useEffect(() => {
     // Only an explicit URL session ends compose mode. An older stored
     // selection is reconciled below and must not hide a restored draft.
@@ -129,7 +133,7 @@ export function ChatPage() {
   // another chat) would clobber that choice.
   const consumedAgentIntent = useRef<string | null>(null);
   const supersedeAgentIntent = () => {
-    if (urlAgent) consumedAgentIntent.current = urlAgent;
+    if (urlAgent) consumedAgentIntent.current = intentKey;
   };
 
   // Directional hint for in-page session transitions: archiving the current
@@ -172,7 +176,8 @@ export function ChatPage() {
   // on desktop advance to the next chat (Inbox-style); when compact drop back to
   // the list, which reads more naturally than being thrown into an unrelated
   // conversation full-screen. Archiving any other chat leaves the view put.
-  const handleArchive = (session: ChatSession) => {
+  const handleArchive = async (session: ChatSession) => {
+    if (session.is_project_default || !(await c.archiveSession(session.id))) return;
     supersedeAgentIntent();
     if (session.id === c.activeSessionId) {
       if (isCompact) {
@@ -189,23 +194,23 @@ export function ChatPage() {
         }
       }
     }
-    c.archiveSession(session.id);
   };
 
-  const startNewChat = (agent: Agent | null) => {
+  const startNewChat = (agent: Agent | null, projectId?: string | null) => {
     // A manual ⊕ pick outranks a pending deep link; when called FROM the
     // intent effect the ref is already set to this param, so this is a no-op.
     supersedeAgentIntent();
     setSessionTransition(null);
-    if (agent) c.handleStartNewChat(agent);
+    if (agent && projectId) c.handleStartNewChat(agent, projectId);
+    else if (agent) c.handleStartNewChat(agent);
     else c.handleNewChat();
     setComposingNew(true);
   };
 
-  const startNewGroupChat = (agents: Agent[], title?: string) => {
+  const startNewGroupChat = async (agents: Agent[], title: string | undefined, context: {projectId:string|null;squadId:string|null}) => {
     supersedeAgentIntent();
     const [lead] = agents;
-    if (lead) c.handleStartNewGroupChat(lead, agents, title);
+    return lead ? c.handleStartNewGroupChat(lead, agents, title, context) : false;
   };
 
   const changeProjectContext = (projectId: string | null) => {
@@ -257,21 +262,21 @@ export function ChatPage() {
       consumedAgentIntent.current = null;
       return;
     }
-    if (consumedAgentIntent.current === urlAgent) return;
+    if (consumedAgentIntent.current === intentKey) return;
     const agent = c.availableAgents.find((a) => a.id === urlAgent);
     if (agent) {
-      consumedAgentIntent.current = urlAgent;
-      startNewChat(agent);
+      consumedAgentIntent.current = intentKey;
+      startNewChat(agent, urlProject);
       replace(wsPaths.chat());
       return;
     }
     if (c.agentsSettled) {
-      consumedAgentIntent.current = urlAgent;
+      consumedAgentIntent.current = intentKey;
       toast.error(t(($) => $.page.agent_link_no_access));
       replace(wsPaths.chat());
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- consume when the URL param or the resolving agent list changes
-  }, [isCurrentChatRoute, workspaceSlug, urlAgent, c.availableAgents, c.agentsSettled]);
+  }, [isCurrentChatRoute, workspaceSlug, urlAgent, urlProject, intentKey, c.availableAgents, c.agentsSettled]);
 
   const newChatButton = (
     <NewChatButton
@@ -288,6 +293,7 @@ export function ChatPage() {
       userId={c.user?.id}
       onSelect={() => undefined}
       onSelectMany={startNewGroupChat}
+      groupCatalog={c.groupCatalog}
       multiSelect
       side="bottom"
       align="start"
@@ -357,6 +363,7 @@ export function ChatPage() {
       sourceMessageId={urlSession === c.activeSessionId ? searchParams.get("message") ?? undefined : undefined}
       onArchive={handleArchive}
       onProjectChange={changeProjectContext}
+      onOpenMeeting={(id) => push(wsPaths.meetingDetail(id))}
       leading={
             compactConversation ? (
               <IconButton

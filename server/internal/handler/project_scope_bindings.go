@@ -5,16 +5,33 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-type executionScopeBindingsRequest struct {
+type explicitProjectBindings struct {
 	AgentIDs []string `json:"agent_ids"`
 	SquadIDs []string `json:"squad_ids"`
+}
+
+func (expected *explicitProjectBindings) matches(row db.GetProjectScopeBindingsRow) bool {
+	if expected == nil || expected.AgentIDs == nil || expected.SquadIDs == nil {
+		return false
+	}
+	slices.Sort(expected.AgentIDs)
+	slices.Sort(expected.SquadIDs)
+	return slices.Equal(expected.AgentIDs, uuidsToStrings(row.AgentIds)) && slices.Equal(expected.SquadIDs, uuidsToStrings(row.SquadIds))
+}
+
+type executionScopeBindingsRequest struct {
+	Expected *explicitProjectBindings `json:"expected"`
+	AgentIDs []string                 `json:"agent_ids"`
+	SquadIDs []string                 `json:"squad_ids"`
 }
 
 type executionScopeSource struct {
@@ -105,24 +122,12 @@ func (h *Handler) GetProjectExecutionScopeBindings(w http.ResponseWriter, r *htt
 	if !ok || member.Role == "" {
 		return
 	}
-	agents, err := h.Queries.ListProjectAgentBindings(r.Context(), project.ID)
+	row, err := h.Queries.GetProjectScopeBindings(r.Context(), project.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list project agent bindings")
+		writeError(w, http.StatusInternalServerError, "failed to list project bindings")
 		return
 	}
-	squads, err := h.Queries.ListProjectSquadBindings(r.Context(), project.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list project squad bindings")
-		return
-	}
-	resp := executionScopeBindingsResponse{}
-	for _, row := range agents {
-		resp.AgentIDs = append(resp.AgentIDs, uuidToString(row.AgentID))
-	}
-	for _, row := range squads {
-		resp.SquadIDs = append(resp.SquadIDs, uuidToString(row.SquadID))
-	}
-	resp, err = projectExecutionScopeResponse(r.Context(), h.Queries, project, member, resp.AgentIDs, resp.SquadIDs)
+	resp, err := projectExecutionScopeResponse(r.Context(), h.Queries, project, member, uuidsToStrings(row.AgentIds), uuidsToStrings(row.SquadIds))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to resolve project execution scope")
 		return
@@ -141,6 +146,10 @@ func (h *Handler) UpdateProjectExecutionScopeBindings(w http.ResponseWriter, r *
 	var req executionScopeBindingsRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if req.AgentIDs == nil || req.SquadIDs == nil {
+		writeError(w, http.StatusBadRequest, "incomplete project bindings")
 		return
 	}
 	workspaceID := project.WorkspaceID
@@ -188,6 +197,15 @@ func (h *Handler) UpdateProjectExecutionScopeBindings(w http.ResponseWriter, r *
 		writeError(w, http.StatusInternalServerError, "failed to reload project bindings")
 		return
 	}
+	row, err := qtx.GetProjectScopeBindings(r.Context(), project.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to check project bindings")
+		return
+	}
+	if !req.Expected.matches(row) {
+		writeError(w, http.StatusConflict, "project bindings changed; reload before saving")
+		return
+	}
 	if err := qtx.DeleteProjectAgentBindings(r.Context(), project.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to replace agent bindings")
 		return
@@ -209,7 +227,12 @@ func (h *Handler) UpdateProjectExecutionScopeBindings(w http.ResponseWriter, r *
 			return
 		}
 	}
-	response, err := projectExecutionScopeResponse(r.Context(), qtx, project, member, req.AgentIDs, req.SquadIDs)
+	saved, err := qtx.GetProjectScopeBindings(r.Context(), project.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read saved project bindings")
+		return
+	}
+	response, err := projectExecutionScopeResponse(r.Context(), qtx, project, member, uuidsToStrings(saved.AgentIds), uuidsToStrings(saved.SquadIds))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to resolve project execution scope")
 		return
@@ -218,6 +241,10 @@ func (h *Handler) UpdateProjectExecutionScopeBindings(w http.ResponseWriter, r *
 		writeError(w, http.StatusInternalServerError, "failed to commit project bindings")
 		return
 	}
+	resp := projectToResponse(project)
+	h.fillProjectIssueStats(r.Context(), &resp, project)
+	resp.ResourceCount = h.loadProjectResourceCount(r.Context(), project.ID)
+	h.publish(protocol.EventProjectUpdated, uuidToString(workspaceID), "member", uuidToString(member.UserID), map[string]any{"project": resp})
 	writeJSON(w, http.StatusOK, response)
 }
 

@@ -35,7 +35,7 @@ export const sandboxTestCommandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("device_install"), dependency: installableDeviceDependency }),
 ]);
 
-const sandboxTestEnvironmentSchema = z.object({
+export const sandboxTestEnvironmentSchema = z.object({
   os: z.string().min(1),
   architecture: z.string().min(1),
   docker: z.enum(["ready", "missing", "unavailable", "unknown"]).catch("unknown"),

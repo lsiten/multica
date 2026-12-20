@@ -1,3 +1,5 @@
+import { ChatParticipantSchema } from "../chat/group";
+export { ChatParticipantSchema, ChatParticipantsResponseSchema } from "../chat/group";
 import { MirrorViewerGrantSchema } from "./vscreen-schemas";
 import { z } from "zod";
 import { normalizeIssueStatusCategory } from "../issues/config/status";
@@ -132,14 +134,8 @@ import type {
   WebhookDelivery,
   WorkspaceMcpServer,
   MirrorSessionResponse,
-  MirrorNetworkSettings,
-  MirrorNetworkMode,
   PinnedItem,
-  ProjectCollaborationGraphResponse,
-  ProjectCollaborationEvidenceResponse,
   ProjectGraphEventsResponse,
-  WorkspaceJevConfigResponse,
-  SquadCollaborationGraphResponse,
   AccountDeletionBlocker,
   AccountDeletionPreflight,
 } from "../types";
@@ -175,104 +171,10 @@ export const EMPTY_MIRROR_ICE_CONFIG = {
   ice_transport_policy: "all" as const,
 };
 
-const MIRROR_NETWORK_URL_LIST_SCHEMA = z.array(z.unknown()).transform((urls) =>
-  urls.filter((value): value is string => typeof value === "string" && value.trim() !== ""),
-);
-
-export const MirrorNetworkServerSchema = z.object({
-  urls: z.union([
-    z.string().transform((value) => (value.trim() ? [value.trim()] : [])),
-    MIRROR_NETWORK_URL_LIST_SCHEMA,
-  ]),
-  username: z.string().optional(),
-  has_credential: z.boolean().default(false),
-}).loose();
-
-export const BuiltinMirrorNetworkSchema = z.object({
-  enabled: z.boolean().default(false),
-  available: z.boolean().default(false),
-  host: z.string().optional(),
-  port: z.number().int().positive().optional(),
-  tls_port: z.number().int().positive().optional(),
-  transports: z.array(z.string()).optional(),
-  credential_ttl_seconds: z.number().int().positive().optional(),
-}).loose();
-
-export const CloudflareMirrorNetworkSchema = z.object({
-  enabled: z.boolean().default(false),
-  available: z.boolean().default(false),
-  healthy: z.boolean().default(false),
-  key_id: z.string().optional(),
-  has_api_token: z.boolean().default(false),
-  credential_ttl_seconds: z.number().int().positive().optional(),
-}).loose();
-
-export const MirrorNetworkSettingsSchema = z.object({
-  source: z.string().default("builtin_unavailable"),
-  locked: z.boolean().default(false),
-  can_manage: z.boolean().default(false),
-  turn_configured: z.boolean().default(false),
-  mode: z.enum(["builtin", "custom", "disabled"]).default("builtin"),
-  transport_policy: z.enum(["all", "relay"]).default("all"),
-  viewer_notifications_enabled: z.boolean().default(false),
-  cloudflare: CloudflareMirrorNetworkSchema.default({
-    enabled: false,
-    available: false,
-    healthy: false,
-    has_api_token: false,
-  }),
-  builtin: BuiltinMirrorNetworkSchema.default({
-    enabled: false,
-    available: false,
-  }),
-  // Drop malformed server entries individually rather than white-screening.
-  custom: z.array(z.unknown()).transform((servers) =>
-    servers.flatMap((server) => {
-      const parsed = MirrorNetworkServerSchema.safeParse(server);
-      return parsed.success && parsed.data.urls.length > 0 ? [parsed.data] : [];
-    }),
-  ),
-}).loose();
-
-export const EMPTY_MIRROR_NETWORK_SETTINGS: MirrorNetworkSettings = {
-  source: "builtin_unavailable",
-  locked: false,
-  can_manage: false,
-  turn_configured: false,
-  mode: "builtin",
-  transport_policy: "all",
-  viewer_notifications_enabled: false,
-  cloudflare: {
-    enabled: false,
-    available: false,
-    healthy: false,
-    has_api_token: false,
-  },
-  builtin: { enabled: false, available: false },
-  custom: [],
-};
-
-export type { MirrorNetworkMode };
-
-export const MirrorEventSchema = z.object({
-  id: z.string(),
-  runtime_id: z.string().default(""),
-  runtime_name: z.string().default(""),
-  event: z.string(),
-  failure_reason: z.string().optional(),
-  viewer_id: z.string().optional(),
-  created_at: z.string(),
-}).loose();
-
-export const MirrorEventsResponseSchema = z.object({
-  events: z.array(z.unknown()).transform((rows) =>
-    rows.flatMap((row) => {
-      const parsed = MirrorEventSchema.safeParse(row);
-      return parsed.success ? [parsed.data] : [];
-    }),
-  ),
-}).loose();
-
+export {
+  MirrorNetworkServerSchema, BuiltinMirrorNetworkSchema, CloudflareMirrorNetworkSchema, MirrorNetworkSettingsSchema,
+  EMPTY_MIRROR_NETWORK_SETTINGS, MirrorEventSchema, MirrorEventsResponseSchema, type MirrorNetworkMode,
+} from "./workspace-settings";
 
 const MirrorAnswerSchema = z.object({
   type: z.literal("answer"),
@@ -1399,6 +1301,11 @@ export const ChatMessageSchema = z.object({
   wakeup_id: z.string().nullish().catch(undefined),
 }).loose();
 
+export const ChatRetryInputSchema = z.array(ChatMessageSchema.extend({
+  id: z.string().min(1), chat_session_id: z.string().min(1), task_id: z.string().min(1),
+  role: z.literal("user"), content: z.string(), created_at: z.string().min(1),
+})).min(1);
+
 export const ChatMessageListSchema = z.array(ChatMessageSchema).default([]);
 export const EMPTY_CHAT_MESSAGE_LIST: ChatMessage[] = [];
 
@@ -2351,58 +2258,7 @@ const SearchProjectResultSchema = ProjectSchema.extend({
   matched_snippet: z.string().optional(),
 }).loose();
 
-const CollaborationGraphNodeSchema = z.object({
-  id: z.string(),
-  type: z.string(),
-  label: z.string().default(""),
-  status: z.string().nullable().optional().default(null),
-  data: z.record(z.string(), z.unknown()).optional().default({}),
-}).loose();
-
-const CollaborationGraphEdgeSchema = z.object({
-  id: z.string(),
-  from: z.string(),
-  to: z.string(),
-  type: z.string(),
-  count: z.number().int().nonnegative().default(0),
-  active_count: z.number().int().nonnegative().default(0),
-  ended_count: z.number().int().nonnegative().default(0),
-  source_incomplete: z.boolean().default(false),
-  evidence_count: z.number().int().nonnegative().default(0),
-  last_event_at: z.string().nullable().optional().default(null),
-}).loose();
-
-export const ProjectCollaborationGraphResponseSchema = z.object({
-  project_id: z.string(),
-  nodes: z.array(CollaborationGraphNodeSchema).default([]),
-  edges: z.array(CollaborationGraphEdgeSchema).default([]),
-  summary: z.object({
-    run_count: z.number().int().nonnegative().optional(),
-    task_count: z.number().int().nonnegative().default(0),
-    agent_count: z.number().int().nonnegative().default(0),
-    active_count: z.number().int().nonnegative().default(0),
-    coverage: z.string().default("empty"),
-  }).default({ task_count: 0, agent_count: 0, active_count: 0, coverage: "empty" }),
-  as_of: z.string().default(""),
-  limit: z.number().int().nonnegative().default(100),
-  offset: z.number().int().nonnegative().default(0),
-  has_more: z.boolean().default(false),
-  truncated: z.boolean().default(false),
-  coverage_reasons: z.array(z.string()).default([]),
-}).loose().transform((value): ProjectCollaborationGraphResponse => value as ProjectCollaborationGraphResponse);
-
-export const EMPTY_PROJECT_COLLABORATION_GRAPH_RESPONSE: ProjectCollaborationGraphResponse = {
-  project_id: "",
-  nodes: [],
-  edges: [],
-  summary: { task_count: 0, agent_count: 0, active_count: 0, coverage: "empty" },
-  as_of: "",
-  limit: 100,
-  offset: 0,
-  has_more: false,
-  truncated: false,
-  coverage_reasons: [],
-};
+export * from "../collaboration/contracts";
 
 const ProjectGraphEventSchema = z.object({
   id: z.string(), project_id: z.string(), task_id: z.string(), event_type: z.string(),
@@ -2413,70 +2269,7 @@ export const ProjectGraphEventsResponseSchema = z.object({
 }).loose().transform((value): ProjectGraphEventsResponse => value as ProjectGraphEventsResponse);
 export const EMPTY_PROJECT_GRAPH_EVENTS_RESPONSE: ProjectGraphEventsResponse = { events: [], limit: 100, offset: 0 };
 
-const WorkspaceJevConfigSchema = z.object({
-  source: z.string(), model_id: z.string().optional(), model_revision: z.string().optional(),
-  device: z.string().optional(), endpoint: z.string().optional(), credential_env: z.string().optional(),
-  timeout_seconds: z.number().int().nonnegative().default(45), revision: z.number().int().nonnegative().default(0),
-}).loose();
-export const WorkspaceJevConfigResponseSchema = z.object({
-  workspace_id: z.string(), config: WorkspaceJevConfigSchema, revision: z.number().int().nonnegative().default(0),
-}).loose().transform((value): WorkspaceJevConfigResponse => value as unknown as WorkspaceJevConfigResponse);
-export const EMPTY_WORKSPACE_JEV_CONFIG_RESPONSE: WorkspaceJevConfigResponse = {
-  workspace_id: "", config: { source: "agent_context", timeout_seconds: 45, revision: 0 }, revision: 0,
-};
-
-const ProjectCollaborationEvidenceSchema = z.object({
-  source_issue_id: z.string().nullable().default(null),
-  agent_name: z.string().default(""), source_agent_name: z.string().default(""),
-  issue_title: z.string().default(""), issue_key: z.string().default(""), issue_status: z.string().default(""), task_active: z.boolean().default(false),
-  artifacts: z.array(z.object({id: z.string(), filename: z.string()})).default([]),
-  events: z.array(z.object({id:z.string(),event_type:z.string(),created_at:z.string()})).default([]),
-  task_id: z.string(), source_task_id: z.string().nullable().default(null), agent_id: z.string(), source_agent_id: z.string().nullable().default(null),
-  relation_type: z.string().default("root"), status: z.string().default("unknown"), issue_id: z.string().nullable().default(null), squad_id: z.string().nullable().default(null),
-  trigger_comment_id: z.string().nullable().default(null), created_at: z.string(), started_at: z.string().nullable().default(null), completed_at: z.string().nullable().default(null),
-  event_count: z.number().int().nonnegative().default(0), retry_of_task_id: z.string().nullable().optional().default(null), rerun_of_task_id: z.string().nullable().optional().default(null),
-}).loose();
-export const ProjectCollaborationEvidenceResponseSchema = z.object({
-  next_cursor: z.string().nullable().default(null),
-  issues: z.array(z.object({ id: z.string(), title: z.string(), key: z.string(), status: z.string(), parent_issue_id: z.string().nullable(), context_only: z.boolean() })).default([]),
-  project_id: z.string(), evidence: z.array(ProjectCollaborationEvidenceSchema).default([]), total: z.number().int().nonnegative().default(0), limit: z.number().int().nonnegative().default(100), offset: z.number().int().nonnegative().default(0), has_more: z.boolean().default(false), as_of: z.string().default(""), truncated: z.boolean().default(false),
-}).loose().transform((value): ProjectCollaborationEvidenceResponse => value as ProjectCollaborationEvidenceResponse);
-export const EMPTY_PROJECT_COLLABORATION_EVIDENCE_RESPONSE: ProjectCollaborationEvidenceResponse = { project_id: "", evidence: [], total: 0, limit: 100, offset: 0, has_more: false, as_of: "", truncated: false };
-
-const SquadCollaborationMemberSchema = z.object({
-  member_id: z.string(), member_type: z.string(), label: z.string().default(""), role: z.string().default(""),
-}).loose();
-// Older server responses and persisted snapshots can encode empty slices as null.
-const SquadCollaborationDeliverablesSchema = z.preprocess(
-  (value) => value ?? [],
-  z.array(z.string()).default([]),
-);
-const SquadCollaborationTextSchema = z.preprocess(
-  (value) => value ?? "",
-  z.string().default(""),
-);
-const SquadCollaborationRelationSchema = z.object({
-  id: z.string(), from_member_id: z.string(), to_member_id: z.string(),
-  from_member_type: z.string(), to_member_type: z.string(), type: z.string(),
-  label: SquadCollaborationTextSchema, trigger: SquadCollaborationTextSchema,
-  deliverables: SquadCollaborationDeliverablesSchema, acceptance: SquadCollaborationTextSchema,
-}).loose();
-export const SquadCollaborationGraphResponseSchema = z.object({
-  squad_id: z.string(), revision: z.number().int().nonnegative().default(0),
-  updated_at: z.string().nullable().optional().default(null),
-  members: z.array(SquadCollaborationMemberSchema).default([]),
-  relations: z.array(SquadCollaborationRelationSchema).nullish().transform((value) => value ?? []),
-  derived_relations: z.array(SquadCollaborationRelationSchema).nullish().transform((value) => value ?? []),
-}).loose().transform((value): SquadCollaborationGraphResponse => value as unknown as SquadCollaborationGraphResponse);
-export const SquadCollaborationGraphSaveResponseSchema = z.object({
-  squad_id: z.string().min(1), revision: z.number().int().positive(),
-  members: z.array(SquadCollaborationMemberSchema),
-  relations: z.array(SquadCollaborationRelationSchema),
-  derived_relations: z.array(SquadCollaborationRelationSchema).default([]),
-}).loose().transform((value): SquadCollaborationGraphResponse => value as unknown as SquadCollaborationGraphResponse);
-export const EMPTY_SQUAD_COLLABORATION_GRAPH_RESPONSE: SquadCollaborationGraphResponse = {
-  squad_id: "", revision: 0, updated_at: null, members: [], relations: [], derived_relations: [],
-};
+export { WorkspaceJevConfigResponseSchema, EMPTY_WORKSPACE_JEV_CONFIG_RESPONSE } from "./workspace-settings";
 
 export const SearchProjectsResponseSchema = z.object({
   projects: z.array(SearchProjectResultSchema).default([]),
@@ -3108,31 +2901,7 @@ export const AgentTaskPageSchema = z.object({
   nextCursor: z.string().min(1).nullable(),
 });
 
-export const ProjectExecutionScopeBindingsSchema = z.object({
-  sources: z.array(z.object({agent_id:z.string(),source:z.string(),squad_id:z.string().optional()})).default([]),
-  agent_ids: z.array(z.string()).nullable().transform(value => value ?? []),
-  squad_ids: z.array(z.string()).nullable().transform(value => value ?? []),
-  auto_agent_ids: z.preprocess((value) => value ?? [], z.array(z.string()).default([])),
-  inherited_agent_ids: z.preprocess((value) => value ?? [], z.array(z.string()).default([])),
-  effective_agent_ids: z.preprocess((value) => value ?? [], z.array(z.string()).default([])),
-}).loose();
-
-export const ProjectSupervisionConfigSchema = z.object({
-  auto_advance:z.boolean().default(false), max_in_flight:z.number().int().positive().default(3),batch_size:z.number().int().positive().default(3),
-  scan_interval_seconds:z.number().int().positive().default(300),stale_after_seconds:z.number().int().positive().default(900),no_progress_limit:z.number().int().positive().default(3),ready_statuses:z.array(z.string()).default(["todo"]),
-});
-export const ProjectSupervisionSchema = z.object({
-  project_id:z.string(),workspace_id:z.string(),enabled:z.boolean(),config:ProjectSupervisionConfigSchema,
-  revision:z.number().int().nonnegative(),dirty_version:z.number().int().nonnegative(),handled_version:z.number().int().nonnegative(),
-	checked_version:z.number().int().nonnegative().default(0),
-  last_reason:z.string().default(""),no_progress_count:z.number().int().nonnegative().default(0),last_task_id:z.string().nullable().default(null),last_task_status:z.string().default(""),next_check_at:z.string().nullable().default(null),last_checked_at:z.string().nullable().default(null),
-  last_result:z.object({decision:z.string().optional(),summary:z.string().optional(),wait_reason:z.string().optional(),verified_actions:z.number().optional()}).default({}),
-  snapshot:z.object({
-    counts:z.object({ready:z.number().nonnegative(),unassigned:z.number().nonnegative(),executing:z.number().nonnegative(),review:z.number().nonnegative(),blocked:z.number().nonnegative(),paused:z.number().nonnegative(),stalled:z.number().nonnegative()}),
-    issues:z.array(z.object({id:z.string(),identifier:z.string(),title:z.string(),status:z.string(),revision:z.number(),assignee_type:z.string(),assignee_id:z.string().nullable(),category:z.string(),reason:z.string(),active_runs:z.number(),age_seconds:z.number()})).default([]),
-    fingerprint:z.string(),oldest_ready_seconds:z.number().nonnegative(),actionable:z.number().nonnegative(),
-  }),
-});
+export * from "../projects/coordination";
 
 // One row of a run transcript. `output_truncated` gates a completeness claim
 // the UI makes about a tool's output, so it stays `.optional()` with no
@@ -3256,15 +3025,6 @@ const ChatChannelSourceSchema = z.object({
 }).loose();
 
 
-export const ChatParticipantSchema = z.object({
-  member_type: z.string().default("member"),
-  member_id: z.string().default(""),
-  joined_at: z.string().default(""),
-}).loose();
-export const ChatParticipantsResponseSchema = z.object({
-  participants: z.array(ChatParticipantSchema).default([]),
-}).loose();
-
 export const ChatSessionSchema: z.ZodType<ChatSession> = z.object({
   id: z.string(),
   workspace_id: z.string().default(""),
@@ -3351,6 +3111,8 @@ const ChatSessionDirectorySchema = z.object({
   label: z.string().optional().catch(undefined),
 });
 
+export { ChatExecutionScopeSchema } from "../chat/execution-scope";
+
 export const ChatSessionFilesResponseSchema = z.object({
   workspace_id: z.string().default(""),
   project_id: z.string().nullable().optional(),
@@ -3400,6 +3162,7 @@ export const ChatDraftRestoresResponseSchema = z.object({
 }).loose();
 
 const ChatQueuedTaskSchema = z.object({
+  priority: z.number().int().optional().catch(undefined),
   human_response: HumanResponseReceiptSchema,
   task_id: z.string(),
   status: z.string().default("queued"),
@@ -3424,6 +3187,7 @@ export const ChatPendingTaskSchema: z.ZodType<ChatPendingTask> = z.object({
   status: z.string().optional(),
   created_at: z.string().optional(),
   supports_queue: z.boolean().optional(),
+  group_continuation: z.boolean().optional().catch(undefined),
   can_supplement: z.boolean().optional().catch(undefined),
   queued_tasks: ChatQueuedTasksSchema.optional(),
 }).loose();
@@ -5939,12 +5703,8 @@ export const RuntimeProfileSchema = z
   }));
 export const RuntimeProfileListSchema = z.array(RuntimeProfileSchema);
 
-export const AgentIdentitySchema = z.object({
-  agent_id: z.string(),
-  email: z.string().optional().default(""),
-  phone: z.string().optional().default(""),
-  updated_at: z.string().optional(),
-});
+export { AgentIdentitySchema } from "./workspace-settings";
+
 // Receipt evidence is optional across mixed server/desktop versions. A malformed
 // timestamp must never render the binding as verified.
 export const LarkInstallationSchema = z.object({

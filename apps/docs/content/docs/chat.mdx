@@ -1,6 +1,6 @@
 ---
 title: Chat with agents
-description: A one-to-one conversation with an agent that only you can see. The agent starts with no issue context and doesn't create issues on its own; when you explicitly ask, it acts with your workspace access.
+description: "Choose a project, chat with one or more agents, and keep track of decisions and meeting notes."
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -9,11 +9,31 @@ import { ChatDemo } from "@/components/demos/chat-demo";
 
 Chat fits work that hasn't become a clear issue yet: sorting out ideas, checking on the workspace, discussing an approach, asking a question that doesn't belong to any issue, or having an agent finish a small task first.
 
-Chat is a one-to-one conversation between you and an [agent](/agents), off the [issue](/issues) board. The whole conversation is **fully private**: nobody else in the [workspace](/workspaces), admins included, can see it.
+A direct chat with an [agent](/agents) is private to you, including within the same [workspace](/workspaces). Chat messages stay off the [issue](/issues) board. A group chat can involve several agents.
 
 A chat is **not bound to any issue**. The agent isn't watching your board, doesn't automatically receive an issue's description and comments, and won't turn the conversation into issues on its own. It can still use the Multica CLI to query workspaces, projects, issues, and skills within its permissions, and when you explicitly ask, it acts with your workspace access, for example to create an issue.
 
-A chat can also carry background. Click **+** at the bottom left of the input and choose **Project context** to attach a [project](/projects) to the conversation; when the agent runs, it receives that project's description, repositories, and other resources.
+When you start a chat, choose the agent, [project](/projects), and squad in the composer. The server checks the full squad membership. If several squads qualify, pick one before sending. A project can supply its description, repositories, and other resources. Opening files from another project leaves the existing conversation bound to its original project. To run work in the other project, start a new chat there.
+
+To start a group chat on the web or Desktop, select the lead agent first, then select the other agents. Choose the lead’s squad and project before creating the group. On iPhone, use **New group chat** in the conversation list or chat context. Open **Chat settings** to rename, pin, archive or restore a chat and manage the group’s agents. A project’s default group is archived with the project.
+
+Every invited agent must have access to the selected project and belong to the selected squad, where specified. Membership and permissions are checked again before an agent starts work.
+
+A required project stays required in existing chats and when inviting an agent. Older messages remain readable. If the project no longer fits the squad, choose a compatible pair before sending. A project’s default group follows the project’s status. Cancelling a plan stops dispatch to other agents.
+
+Only your follow-up messages appear in the queue. Clearing it or stopping a group member’s work or the final summary leaves the original instruction and attachments in the conversation. Automatic retries use the original sender’s permissions and the remaining budget for that stage. The lead reports any missing contributions.
+
+## Dictation and meetings [#dictation-meetings]
+
+Enable **Voice input** in Settings and allow microphone access. On the web and iPhone, chat starts with the agent’s runtime. Desktop starts with its local model. You can order authorized runtimes in Settings. Check the destination shown before you record. Automatic selection can skip an unavailable device before recording. A manual choice stays fixed, and a failed upload is never forwarded to a different device.
+
+For dictation outside a chat, add a runtime to the list. Priorities are saved separately on each device for each account and workspace. Remote transcription sends audio through the server to the selected runtime.
+
+Use **Meetings** to record and organize notes. A meeting started from a chat keeps the chat’s project. Only the person who started the recording can add segments, finish, or cancel. You can edit saved notes, export Markdown, or send the export to an agent in the same project. Select a squad if the agent belongs to several. Review the conversation before retrying a send that was not confirmed.
+
+Meetings use their own saved transcription device even when dictation is off. You can override the saved device for one recording without changing the next meeting. The recorder waits for the preferred device to finish loading. On iPhone, leaving the app pauses recording. Return to resume or finish. Saving a partial transcript keeps the missing-audio notice. If the project or notes changed before sending, refresh and review the new version.
+
+The recording keeps the project it started with, including no project. Filtering the meeting list leaves the recording running. On iPhone, a change to the source chat pauses the microphone and saves the last segment to the original meeting. If cancellation is unconfirmed, the microphone is off. Retry cancellation for that meeting or check its details.
 
 ## Start a conversation
 
@@ -100,13 +120,19 @@ If the agent hadn't produced anything yet, the message you just sent is taken ba
 
 You can keep typing while the agent is replying. **Send** adds a message without a skill link — attachments included — to the current reply without stopping it, when the runtime supports steering. The agent reads it at its next safe boundary and continues the original task. Upgrade your daemon to enable this.
 
-On web and desktop, **Add to current run** above your draft means your message will join the running reply. **Start after this run** means the message will be queued, for example when it has a skill link, or the current run doesn't support steering.
+On web and desktop, **Add to current run** above your draft means your message will join the running reply. **Start after this run** means the message will be queued, for example when it has a skill link, or the current run doesn't support steering. Choose **Queue for next turn** to keep a message separate even when you could add it to the current reply. Quotes and changes to the execution mode start a separate turn.
 
 Messages with skill links, and messages sent before a reply starts or to a runtime without steering support, enter the queue. If guidance is not delivered before the reply ends, it automatically becomes a queued message; you do not need to resend it. If you stop while delivery is in progress, Chat waits for its result before queuing undelivered guidance. If the reply is retried automatically, guidance stays with the original request so both are processed together. When resuming the same session, guidance already delivered there is not sent again.
 
-Queued messages appear above the input and run in order. You can remove them, use **⋯ → Edit queued message** to restore them to the input, or **⋯ → Clear all** to withdraw them. **Send now (stops current reply)** moves a queued message to the front and stops the current reply. It requires an active reply and permission to run the agent.
+Queued messages appear above the input and run in order. You can remove them, use **⋯ → Edit queued message** to restore them to the input, or **⋯ → Clear all** to withdraw them. **Send now (stops current reply)** moves a queued message to the front and stops the current reply. It requires an active reply and permission to run the agent. Use **Move to front without stopping** to give the message priority while the current reply continues.
 
-Steering applies to direct Chat sessions on updated web, desktop, and mobile clients. On mobile, queued messages appear at the end of the conversation; remove or edit them on web or desktop. Older clients and Slack and Lark channel conversations keep their existing queue behavior.
+On iPhone, tap the clock to queue a message that could join the current reply. If the message already needs a new turn, the send arrow queues it. New messages keep your chosen queue order.
+
+In the iPhone app, open the menu below a queued message to edit, remove or move it to the front. **Send now** also stops the current reply. **Retry** restores the original input with separate copies of its attachments. Review it and send when ready. Older clients and Slack and Lark conversations keep their existing queue behavior.
+
+On all three clients, retry opens an editable draft containing the original instruction and delivered additions in order. Messages moved to another turn stay there. Attachments are copied and quoted sources are checked again before sending. Review the draft, especially any limits added during the run.
+
+Autonomous execution limits apply to one message. Group planning, each invited agent and the final summary receive equal shares. If a limit is too small to divide, the lead answers alone. For a request that allows a written response, check the request and answer shown above the input. You can also send an ordinary message. Authorization and manual completion still require the card.
 
 ## Follow up later [#follow-up-later]
 

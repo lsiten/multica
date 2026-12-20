@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Agent, Project, Squad } from "@multica/core/types";
-import { resolveChatExecutionScope } from "./execution-scope";
+import { resolveChatExecutionScope } from "@multica/core/chat/execution-scope";
 
 const agent = { id: "agent-1" } as Agent;
 const project = (id: string, leadId: string | null = null): Project => ({
@@ -39,89 +39,80 @@ const squad = (id: string, leaderId = "agent-2", memberIds: string[] = []): Squa
 });
 
 describe("resolveChatExecutionScope", () => {
-  it("derives lead and squad projects and selects the only squad by default", () => {
-    const projects = [project("p-squad"), project("p-lead", "agent-1"), project("p-other")];
-    const squads = [squad("squad-1", "agent-2", ["agent-1"]), squad("squad-2", "agent-3")];
+  it("includes a fourth member outside the squad preview and excludes unrelated projects", () => {
+    const group = { ...squad("s", "lead", ["lead", "second", "third"]), member_count: 4 };
     const scope = resolveChatExecutionScope({
-      projects,
-      squads: [squads[0]!],
-      bindingsByProject: new Map([
-        ["p-squad", { agent_ids: [], squad_ids: ["squad-1"] }],
-        ["p-lead", { agent_ids: [], squad_ids: [] }],
-        ["p-other", { agent_ids: [], squad_ids: [] }],
-      ]),
-      agent,
+      projects: [project("p"), project("else")],
+      squads: [group],
+      scope: { requires_project: true, project_ids: ["p"], squads: [{ id: "s", project_ids: ["p"] }] },
       selectedSquadId: null,
     });
-
-    expect(scope.availableSquads.map((item) => item.id)).toEqual(["squad-1"]);
-    expect(scope.availableProjects.map((item) => item.id)).toEqual(["p-squad"]);
-    expect(scope.defaultSquadId).toBe("squad-1");
-    expect(scope.defaultProjectId).toBe("p-squad");
+    expect(scope.availableSquads).toEqual([group]);
+    expect(scope.availableProjects.map((entry) => entry.id)).toEqual(["p"]);
+    expect(scope.defaultProjectId).toBe("p");
+    expect(scope.defaultSquadId).toBe("s");
+    expect(scope.workspaceScopeAllowed).toBe(false);
   });
 
-  it("keeps an agent with no narrower relation workspace-scoped", () => {
-    const projects = [project("p-1"), project("p-2")];
-    const scope = resolveChatExecutionScope({
-      projects,
-      squads: [],
-      bindingsByProject: new Map(projects.map((item) => [item.id, { agent_ids: [], squad_ids: [] }])),
-      agent,
-      selectedSquadId: null,
-    });
-
-    expect(scope.availableProjects).toEqual(projects);
-    expect(scope.defaultProjectId).toBeNull();
+  it("does not select an arbitrary squad when the agent belongs to two", () => {
+    const options = {
+      projects: [project("p"), project("q")],
+      squads: [squad("a", agent.id), squad("b", agent.id)],
+      scope: {
+        requires_project: true, project_ids: ["p", "q"],
+        squads: [{ id: "a", project_ids: ["p"] }, { id: "b", project_ids: ["q"] }],
+      },
+    };
+    const scope = resolveChatExecutionScope({ ...options, selectedSquadId: null });
     expect(scope.defaultSquadId).toBeNull();
-  });
-
-  it("applies the selected squad as an additional project scope", () => {
-    const projects = [project("p-1"), project("p-2")];
-    const scope = resolveChatExecutionScope({
-      projects,
-      squads: [squad("squad-1", "agent-2", ["agent-1"])],
-      bindingsByProject: new Map([
-        ["p-1", { agent_ids: ["agent-1"], squad_ids: [] }],
-        ["p-2", { agent_ids: [], squad_ids: ["squad-1"] }],
-      ]),
-      agent,
-      selectedSquadId: "squad-1",
-    });
-
-    expect(scope.availableProjects.map((item) => item.id)).toEqual(["p-2"]);
-  });
-
-  it("does not infer the first project when a binding leaves multiple choices", () => {
-    const projects = [project("p-1", "agent-1"), project("p-2")];
-    const scope = resolveChatExecutionScope({
-      projects,
-      squads: [],
-      bindingsByProject: new Map([
-        ["p-1", { agent_ids: [], squad_ids: [] }],
-        ["p-2", { agent_ids: ["agent-1"], squad_ids: [] }],
-      ]),
-      agent,
-      selectedSquadId: null,
-    });
-
-    expect(scope.availableProjects.map((item) => item.id)).toEqual(["p-1", "p-2"]);
     expect(scope.defaultProjectId).toBeNull();
+    expect(scope.needsSquad).toBe(true);
+    const selected = resolveChatExecutionScope({ ...options, selectedSquadId: "b" });
+    expect(selected.availableProjects).toEqual([options.projects[1]]);
+    expect(selected.defaultSquadId).toBe("b");
   });
 
-  it("does not narrow an agent because another agent has a project binding", () => {
-    const projects = [project("p-1"), project("p-2")];
+  it("keeps an agent without a narrower relation workspace-scoped", () => {
+    const projects = [project("p"), project("q")];
+    const options = { projects, squads: [], selectedSquadId: null };
     const scope = resolveChatExecutionScope({
-      projects,
-      squads: [],
-      bindingsByProject: new Map([
-        ["p-1", { agent_ids: ["agent-2"], squad_ids: [] }],
-        ["p-2", { agent_ids: [], squad_ids: [] }],
-      ]),
-      agent,
-      selectedSquadId: null,
+      ...options, scope: { project_ids: ["p", "q"], squads: [], requires_project: false },
     });
-
     expect(scope.availableProjects).toEqual(projects);
+    expect(scope.defaultProjectId).toBeNull();
     expect(scope.workspaceScopeAllowed).toBe(true);
+    const unknown = resolveChatExecutionScope({ ...options, scope: undefined });
+    expect(unknown.availableProjects).toEqual([]);
+    expect(unknown.workspaceScopeAllowed).toBe(false);
   });
+
+  it("keeps a lead's projects in the intersection but does not infer one of several", () => {
+    const projects = [project("p", agent.id), project("q"), project("other")];
+    const scope = resolveChatExecutionScope({
+      projects, squads: [squad("s")], selectedSquadId: "s",
+      scope: { project_ids: ["p", "q"], requires_project: true, squads: [{ id: "s", project_ids: null }] },
+    });
+    expect(scope.availableProjects).toEqual(projects.slice(0, 2));
+    expect(scope.defaultProjectId).toBeNull();
+    expect(scope.needsProject).toBe(true);
+  });
+
+  it("does not treat a hidden squad restriction as a wildcard", () => {
+    const scope = resolveChatExecutionScope({
+      projects: [project("p")], squads: [squad("s")], selectedSquadId: "s",
+      scope: { project_ids: ["p"], requires_project: false, squads: [{ id: "s", project_ids: [] }] },
+    });
+    expect(scope.availableProjects).toEqual([]);
+    expect(scope.needsProject).toBe(true);
+  });
+});
+
+it("does not rebind a direct session to a newly joined squad", () => {
+  const scope = resolveChatExecutionScope({
+    projects: [project("old"), project("new")], squads: [squad("s")], selectedSquadId: null, bound: true,
+    scope: { requires_project: false, project_ids: ["old", "new"], squads: [{ id: "s", project_ids: ["new"] }] },
+  });
+  expect(scope.availableProjects.map((entry) => entry.id)).toEqual(["old", "new"]);
+  expect(scope.defaultProjectId).toBeNull();
+  expect(scope.defaultSquadId).toBeNull();
 });

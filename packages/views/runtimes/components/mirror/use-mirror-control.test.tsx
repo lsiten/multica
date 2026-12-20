@@ -22,7 +22,8 @@ const apiMock = vi.hoisted(() => ({
   sendAgentDesktopControlInput: vi.fn<
     (input: AgentDesktopControlInput, viewerId?: string, signal?: AbortSignal, order?: { controlId: string; stream: string; sequence: number }) => Promise<{ clipboard: string | null; textTarget?: boolean }>
   >(),
-  stopAgentDesktopControl: vi.fn<() => Promise<void>>(),
+  stopAgentDesktopControl: vi.fn<(controlId: string) => Promise<void>>(),
+  cancelAgentDesktopControlRequest: vi.fn<(requestId: string) => Promise<void>>(),
 }));
 
 vi.mock("@multica/core/api", () => ({
@@ -49,8 +50,24 @@ function deferred<T>() {
 describe("useMirrorControl input queue", () => {
   beforeEach(() => {
     for (const mock of Object.values(apiMock)) mock.mockReset();
-    apiMock.getAgentDesktopControl.mockResolvedValue({ state: "controlling" });
+    apiMock.getAgentDesktopControl.mockResolvedValue({ state: "controlling", controlId: "lease" });
     apiMock.stopAgentDesktopControl.mockResolvedValue(undefined);
+  });
+
+  it("releases only the observed lease when the page hides", async () => {
+    const { result } = renderHook(() => useMirrorControl(scope, true), { wrapper: Wrapper });
+    await waitFor(() => expect(result.current.status?.controlId).toBe("lease"));
+    act(() => { window.dispatchEvent(new Event("pagehide")); });
+    expect(apiMock.stopAgentDesktopControl).toHaveBeenCalledWith("lease");
+  });
+
+  it("withdraws only the specific pending request", async () => {
+    apiMock.getAgentDesktopControl.mockResolvedValue({ state: "waiting_for_approval", requestId: "request" });
+    const { result } = renderHook(() => useMirrorControl(scope, true), { wrapper: Wrapper });
+    await waitFor(() => expect(result.current.status?.requestId).toBe("request"));
+    await act(() => result.current.stop());
+    expect(apiMock.cancelAgentDesktopControlRequest).toHaveBeenCalledWith("request");
+    expect(apiMock.stopAgentDesktopControl).not.toHaveBeenCalled();
   });
 
   it("serializes pointer moves, coalesces queued moves, and keeps click ordering", async () => {

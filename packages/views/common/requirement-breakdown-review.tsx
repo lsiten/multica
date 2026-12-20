@@ -1,6 +1,7 @@
 "use client";
 
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
+import { initialPlanDraft, reviewPlan } from "@multica/core/human-requests/requirements";
 import { useState } from "react";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { issueRouteRef } from "@multica/core/paths/paths";
@@ -21,21 +22,8 @@ export function RequirementBreakdownReview({ request, disabled, onSubmit }: {
   const paths = useWorkspacePaths();
   const { getActorName } = useActorName();
   const plan = request.payload.requirement_plan ?? [];
-  const [draft, setDraft] = useState(() => Object.fromEntries(plan
-    .filter(item => !item.existing_issue_id)
-    .map(item => [item.key, { include: true, title: item.title, deliverable: item.deliverable, acceptance: item.acceptance, start: false }])));
-  const included = plan.filter(item => draft[item.key]?.include);
-  const titles = new Map(plan.map(item => [item.key, draft[item.key]?.title ?? item.title]));
-  const missing = included.some(item => item.depends_on.some(key =>
-    !draft[key]?.include && !plan.find(candidate => candidate.key === key)?.existing_issue_id));
-  const answer = JSON.stringify(included.map(item => ({
-    key: item.key,
-    title: draft[item.key]?.title === item.title ? undefined : draft[item.key]?.title,
-    start: draft[item.key]?.start,
-    deliverable: draft[item.key]?.deliverable === item.deliverable ? undefined : draft[item.key]?.deliverable,
-    acceptance: draft[item.key]?.acceptance === item.acceptance ? undefined : draft[item.key]?.acceptance,
-  })));
-  const tooLarge = new TextEncoder().encode(answer).length > 8_000;
+  const [draft, setDraft] = useState(() => initialPlanDraft(plan));
+  const { titles, missing, answer, tooLarge, valid } = reviewPlan(plan, draft);
 
   return <div className="space-y-2">
     <ul className="space-y-2">
@@ -87,10 +75,7 @@ export function RequirementBreakdownReview({ request, disabled, onSubmit }: {
     </ul>
     {missing && <p role="status" className="text-caption text-destructive">{t(($) => $.requirement.plan_missing)}</p>}
     {tooLarge && <p role="alert" className="text-caption text-destructive">{t(($) => $.requirement.plan_too_large)}</p>}
-    <Button disabled={disabled || missing || !included.length || tooLarge || included.some(item => {
-      const edit = draft[item.key];
-      return !edit?.title.trim() || !edit.deliverable.trim() || !edit.acceptance.trim();
-    })}
+    <Button disabled={disabled || !valid}
       onClick={() => onSubmit(answer)}>{request.payload.action_label}</Button>
   </div>;
 }

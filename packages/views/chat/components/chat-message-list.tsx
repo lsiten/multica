@@ -878,7 +878,7 @@ function AssistantMessage({
         timeline={timeline}
         elapsedMs={message.elapsed_ms}
         message={message}
-        hasOriginalInput={!!failureInput}
+        hasOriginalInput={!!failureInput || !!message.input_task_id}
         onAction={onFailureAction}
         disabled={failureActionsDisabled}
         createdAt={message.created_at}

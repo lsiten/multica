@@ -1,3 +1,4 @@
+import {directoryTarget} from "@/data/project-directory";
 import { z } from "zod";
 import { onlineManager } from "@tanstack/react-query";
 import { WORKSPACE_REVIEW_PEER_CAPABILITY } from "@multica/core/api/workspace-item";
@@ -76,7 +77,7 @@ export class NativeReviewPeer {
   constructor(private readonly source: ProjectDirectorySource, private readonly key: string) {
     this.git = new WorkspacePeerGitReader({ cache: gitGrants, scope: key });
     this.target = {
-      runtime_id: source.runtimeId, project_resource_id: source.resourceId, path: source.rootPath, scope: "checkout",
+      runtime_id: source.runtimeId, ...directoryTarget(source), path: source.rootPath, scope: "checkout",
     };
   }
 
@@ -262,7 +263,7 @@ function findOrStartWorkspaceReviewPeer(
 ) {
   if (appBackgrounded || !canUseNativePeerConnection() || !api.getToken() ||
     !runtimeIdSchema.safeParse(source.runtimeId).success ||
-    !runtimeIdSchema.safeParse(source.resourceId).success ||
+    !runtimeIdSchema.safeParse(source.taskId ?? source.resourceId).success ||
     !runtimeIdSchema.safeParse(source.workspaceId).success) return undefined;
   if (runtime) {
     const capabilities = runtime.metadata.capabilities;
@@ -274,7 +275,7 @@ function findOrStartWorkspaceReviewPeer(
   for (const peer of peers.values()) if (peer.leaseExpired) peer.close(false);
   const key = JSON.stringify([
     currentSessionEpoch(), source.userId, source.workspaceId, source.projectId,
-    source.resourceId, source.runtimeId, source.rootPath,
+    source.taskId ?? source.resourceId, source.runtimeId, source.rootPath,
   ]);
   const existing = peers.get(key);
   if (existing) return existing;

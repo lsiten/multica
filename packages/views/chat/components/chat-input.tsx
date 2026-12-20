@@ -28,7 +28,8 @@ import { getCurrentSlug } from "@multica/core/platform";
 import { getCurrentWsId } from "@multica/core/platform";
 import { attachmentToDraftUpload, type DraftUpload } from "@multica/core/drafts";
 import { createLogger } from "@multica/core/logger";
-import { hasActiveSkillRef } from "@multica/core/markdown";
+import { canSupplementChatMessage } from "@multica/core/chat/pending";
+import { Button } from "@multica/ui/components/ui/button";
 import { formatShortcut, useShortcut, type ShortcutChord } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
@@ -43,7 +44,11 @@ import { ReplyAnnotations } from "../../issues/components/reply-annotations";
 import type { ChatAnnotations } from "./use-chat-annotations";
 import { useChatInputHistory } from "./use-chat-input-history";
 import { useHumanReplyBinding } from "../../common/human-reply-binding";
+import { splitChatDraft } from "@multica/core/chat/document-reference";
+import { attachmentMarkdown } from "../../editor/use-coordinated-uploads";
 import { composeChatReferences, type ChatReference } from "@multica/core/chat";
+import { toast } from "sonner";
+import { validateChatReference } from "./validate-chat-references";
 import { ChatReferenceChips } from "./chat-reference-chips";
 export type { ChatReference } from "@multica/core/chat";
 
@@ -75,12 +80,15 @@ function isAttachmentReferenced(content: string, attachment: Attachment): boolea
 interface ChatInputProps {
   historyMessages?: readonly ChatMessage[];
   historyWorkspaceId?: string;
+  groupMeeting?: boolean;
+  onOpenMeeting?: (id: string) => void;
   onSend: (
     content: string,
     attachmentIds: string[] | undefined,
     commitInput: (options?: { extraDraftKeys?: string[]; clearEditor?: boolean }) => void,
     draftAttachments: Attachment[],
     autonomyPolicy?: ChatAutonomyPolicyOverride | null,
+    options?: { queue?: boolean },
   ) => void | boolean | Promise<void | boolean>;
   restoreDraftRequest?: {
     id: string;
@@ -166,6 +174,7 @@ interface ChatInputProps {
   projectId?: string | null;
   onProjectChange?: (projectId: string | null) => void;
   isProjectUpdating?: boolean;
+  scopeBlocked?: boolean;
   /** True when the active agent's daemon is too old to inject the project
    *  description into the run brief. Soft signal: selection stays enabled,
    *  the composer only surfaces a warning next to the chip and in the
@@ -175,6 +184,7 @@ interface ChatInputProps {
   squadId?: string | null;
   onSquadChange?: (squadId: string | null) => void;
   workspaceScopeAllowed?: boolean;
+  allowProjectClear?: boolean;
   autonomyPolicy?: ChatAutonomyPolicyOverride | null;
   onAutonomyPolicyChange?: (policy: ChatAutonomyPolicyOverride | null) => void;
   /** Monotonic nonce bumped by the owner whenever the compose box should grab
@@ -195,9 +205,11 @@ interface ChatInputProps {
   references?: ChatReference[];
   onRemoveReference?: (id: string) => void;
   onOpenReference?: (reference: ChatReference) => void;
+  onRestoreReferences?: (references: ChatReference[]) => void;
   onReferencesConsumed?: (ids: readonly string[]) => void;
   /** Mounted but not shown (the closed floating window): voice input is off. */
   hidden?: boolean;
+  floating?: boolean;
   /** Saved quotes from this session's replies, sent ahead of the typed text. */
   annotations?: Pick<ChatAnnotations, "draftKey" | "composer" | "editAnnotation">;
 }
@@ -210,6 +222,8 @@ const PAGE_CONTEXT_SHORTCUT = {
 export function ChatInput({
   historyMessages = EMPTY_HISTORY,
   historyWorkspaceId,
+  groupMeeting,
+  onOpenMeeting,
   onSend,
   restoreDraftRequest,
   conversationStarterRequest,
@@ -238,11 +252,13 @@ export function ChatInput({
   projectId,
   onProjectChange,
   isProjectUpdating,
+  scopeBlocked,
   projectContextUnsupported,
   squads = [],
   squadId,
   onSquadChange,
   workspaceScopeAllowed = true,
+  allowProjectClear = true,
   autonomyPolicy,
   onAutonomyPolicyChange,
   focusRequest,
@@ -252,8 +268,10 @@ export function ChatInput({
   references = [],
   onRemoveReference,
   onOpenReference,
+  onRestoreReferences,
   onReferencesConsumed,
   hidden = false,
+  floating,
   annotations: annotationSlot,
 }: ChatInputProps) {
   const { t } = useT("chat");
@@ -482,7 +500,7 @@ export function ChatInput({
     },
   });
 
-  const voiceScope = JSON.stringify([historyWorkspaceId, draftKey, agentId, editorKey]);
+  const voiceScope = JSON.stringify([historyWorkspaceId, draftKey, agentId, projectId, squadId, editorKey]);
   useLayoutEffect(() => {
     const voice = voiceRef.current;
     return () => voice?.cancel();
@@ -601,7 +619,7 @@ export function ChatInput({
     // pending and this effect re-runs on every draft change, so the restore
     // lands as soon as the user sends or clears what they were typing. Marking
     // it done here would strand it for the rest of this composer's life.
-    if (inputDraft.trim() || draftUploads.length > 0) {
+    if (inputDraft.trim() || draftUploads.length > 0 || references.length > 0) {
       logger.debug("input.restore waiting: draft has content", {
         draftKey,
         restoreId: restoreDraftRequest.id,
@@ -609,19 +627,30 @@ export function ChatInput({
       return;
     }
     appliedRestoreIdRef.current = restoreDraftRequest.id;
-    setInputDraft(draftKey, restoreDraftRequest.content);
+    const recovered = onRestoreReferences ? splitChatDraft(restoreDraftRequest.content) : null;
+    let restoredContent = recovered?.content ?? restoreDraftRequest.content;
+    for (const file of restoreDraftRequest.attachments ?? []) {
+      if (!isAttachmentReferenced(restoredContent, file)) {
+        const link = attachmentMarkdown({ ...file, filename: escapeMarkdownLabel(file.filename) });
+        restoredContent = [restoredContent, link].filter(Boolean).join("\n\n");
+      }
+    }
+    if (recovered?.references.length) onRestoreReferences?.(recovered.references);
+    setInputDraft(draftKey, restoredContent);
     // Restores carry completed server rows — stage them as uploaded entries.
     setInputDraftAttachments(
       draftKey,
       (restoreDraftRequest.attachments ?? []).map(attachmentToDraftUpload),
     );
-    setIsEmpty(!restoreDraftRequest.content.trim());
+    setIsEmpty(!restoredContent.trim());
     onRestoreDraftApplied?.();
   }, [
     draftKey,
     inputDraft,
     draftUploads,
     onRestoreDraftApplied,
+    references.length,
+    onRestoreReferences,
     restoreDraftRequest,
     voiceActive,
     setInputDraft,
@@ -648,8 +677,9 @@ export function ChatInput({
   // stale `true` behind for the next one.
   const editorScrubbedRef = useRef(false);
   const canSendInRun = !!allowSubmitWhileRunning || humanReply.bound;
-  const canSubmitNow = !disabled && !noAgent && !stopping && (!isRunning || canSendInRun);
+  const canSubmitNow = !scopeBlocked && !isProjectUpdating && !disabled && !noAgent && !stopping && (!isRunning || canSendInRun);
 
+  const queueRequested = useRef(false);
   const { submitting, submit } = useComposerSubmit({
     editorRef,
     uploadGate: gate,
@@ -666,6 +696,8 @@ export function ChatInput({
       return hasReplyIntent(content, current) ? composeAnnotatedReply(content, current) : "";
     },
     onSubmit: async (content: string): Promise<boolean> => {
+      // Capture intent before any async reference or decision checks.
+      const queue = queueRequested.current || (isRunning && references.length > 0);
       editorScrubbedRef.current = false;
       // Same tick as `normalize`, so this is exactly what `content` quotes.
       const annotationKeyAtSend = annotationDraftKey;
@@ -778,6 +810,21 @@ export function ChatInput({
         draftKey: keyAtSend,
         attachmentCount: uniqueActiveIds.length,
       });
+      if (references.some((reference) => reference.source || reference.messageSource)) {
+        if (!workspaceIdAtSend) return false;
+        try {
+          const signal = AbortSignal.timeout(25_000);
+          const valid = await Promise.all(references.map((reference) => validateChatReference(workspaceIdAtSend, reference, signal)));
+          if (valid.includes(false)) {
+            toast.error(t(($) => $.workspace.reference_changed));
+            return false;
+          }
+        } catch {
+          toast.error(t(($) => $.workspace.reference_changed));
+          return false;
+        }
+        if (getCurrentWsId() !== workspaceIdAtSend || editorDraftKeyRef.current !== keyAtSend) return false;
+      }
       const sentAttachments = draftAttachments.filter((attachment) => uniqueActiveIds.includes(attachment.id));
       if (uniqueActiveIds.length === 0 && humanReply.requiresSubmission) {
         const formal = await humanReply.submit(content);
@@ -803,7 +850,7 @@ export function ChatInput({
         sentAttachments,
         effectiveAutonomyPolicy,
       ] as const;
-      const accepted = await onSend(...sendArgs);
+      const accepted = queue ? await onSend(...sendArgs, { queue: true }) : await onSend(...sendArgs);
       // Owner rejected the send (or threw, which useComposerSubmit also treats
       // as a rejection): the draft was never committed, so it stays put for
       // retry. Only a commit — here or by the owner — clears it.
@@ -813,6 +860,16 @@ export function ChatInput({
       return true;
     },
   });
+
+  const queueInput = async () => {
+    if (submitting || queueRequested.current || !canSubmitNow || gate.isBlocked() || voiceRef.current?.isActive()) return;
+    queueRequested.current = true;
+    try {
+      await submit();
+    } finally {
+      queueRequested.current = false;
+    }
+  };
 
   const submitInput = async () => {
     const voice = voiceRef.current;
@@ -882,7 +939,9 @@ export function ChatInput({
     !isProjectUpdating;
   const showRunHint = isRunning && allowSubmitWhileRunning && canSteerWhileRunning !== undefined
     && canSubmitNow && !hasNothingToSend && !humanReply.bound;
-  const willSteer = canSteerWhileRunning && !hasActiveSkillRef(inputDraft);
+  const willSteer = canSupplementChatMessage(
+    canSteerWhileRunning, inputDraft, !!effectiveAutonomyPolicy || !!groupMeeting || references.length > 0,
+  );
   const showStop = !!onStop && (isRunning || stopping);
   const showSend = !voiceActive && (!showStop || canSendInRun);
   const stopLabel = t(($) => stopping ? $.workspace.stopping : $.input.stop_tooltip);
@@ -995,7 +1054,7 @@ export function ChatInput({
             </span>
           </div>
         )}
-        <ChatInputContext projects={projects} projectId={projectId} squads={squads} squadId={squadId} workspaceScopeAllowed={workspaceScopeAllowed} enabled={projectSelectionEnabled} unsupported={projectContextUnsupported} onProjectChange={onProjectChange} onSquadChange={onSquadChange} />
+        <ChatInputContext allowProjectClear={allowProjectClear} projects={projects} projectId={projectId} squads={squads} squadId={squadId} workspaceScopeAllowed={workspaceScopeAllowed} enabled={projectSelectionEnabled} unsupported={projectContextUnsupported} onProjectChange={onProjectChange} onSquadChange={onSquadChange} />
         <ChatReferenceChips references={references} onRemove={onRemoveReference} onOpen={onOpenReference} />
         {draftUploads.some((upload) => upload.status === "failed" || upload.status === "uploading") && (
           <div
@@ -1114,6 +1173,7 @@ export function ChatInput({
                   : undefined}
                 projects={projects}
                 projectId={projectId}
+                allowProjectClear={allowProjectClear}
                 onSelectProject={projectSelectionEnabled ? onProjectChange : undefined}
                 projectContextUnsupported={projectContextUnsupported}
         autonomyPolicy={effectiveAutonomyPolicy}
@@ -1172,12 +1232,22 @@ export function ChatInput({
             };
           }}
         />}
-          {agentId && !voiceActive && <MeetingRecorder
+          {agentId && !voiceActive && !hidden && <MeetingRecorder
             workspaceId={historyWorkspaceId ?? ""}
+            floating={floating}
             agentId={agentId}
             chatSessionId={activeSessionId}
-            disabled={!!disabled || !!noAgent || submitting || loadedDraftKey !== draftKey}
+            groupMeeting={groupMeeting}
+            projectId={projectId ?? undefined}
+            onOpenMeeting={onOpenMeeting}
+            disabled={!!disabled || !!noAgent || !!scopeBlocked || submitting || loadedDraftKey !== draftKey}
           />}
+          {showRunHint && willSteer && !voiceActive && (
+            <Button type="button" variant="ghost" size="sm" disabled={submitting || gate.uploading}
+              onClick={() => void queueInput()}>
+              {t(($) => $.queue.enqueue)}
+            </Button>
+          )}
           {showStop && <SubmitButton
             onClick={submitInput}
             running

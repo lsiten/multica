@@ -39,7 +39,7 @@ func TestVoiceResultValidation(t *testing.T) {
 }
 
 func TestVoiceAudioLanguageAllowsUILocalesAndLegacyRequests(t *testing.T) {
-	for _, language := range []string{"", "en", "zh", "zh-Hans", "zh-Hant", "es", "fr", "ja", "ko", "ru"} {
+	for _, language := range []string{"", "en", "zh", "zh-Hans", "zh-Hant", "es", "fr", "ja", "ko", "ru", "pt-BR", "pt", "yue"} {
 		if _, err := (VoiceAudio{MimeType: "audio/mp4", AudioBase64: "YQ==", Language: language}).Decode(); err != nil {
 			t.Fatalf("language %q: %v", language, err)
 		}

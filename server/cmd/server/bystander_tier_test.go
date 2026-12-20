@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -101,10 +102,12 @@ func TestBystanderTier_OwnAgentIsOwnIssue(t *testing.T) {
 	queries := db.New(testPool)
 	bus := newNotificationBus(t, queries)
 
-	owner := createNotificationMember(t, "bystander-agent-owner@multica.ai")
-	t.Cleanup(func() { cleanupTestUser(t, "bystander-agent-owner@multica.ai") })
-	other := createNotificationMember(t, "bystander-agent-other@multica.ai")
-	t.Cleanup(func() { cleanupTestUser(t, "bystander-agent-other@multica.ai") })
+	suffix := uuid.NewString() + "@example.test"
+	ownerEmail, otherEmail := "bystander-agent-owner-"+suffix, "bystander-agent-other-"+suffix
+	owner := createNotificationMember(t, ownerEmail)
+	t.Cleanup(func() { cleanupTestUser(t, ownerEmail) })
+	other := createNotificationMember(t, otherEmail)
+	t.Cleanup(func() { cleanupTestUser(t, otherEmail) })
 	enableStatusChanges(t, owner, other)
 
 	f := workspaceFixture(t)

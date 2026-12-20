@@ -36,7 +36,27 @@ export function useIssuesRealtime() {
         qc.invalidateQueries({ queryKey: issueKeys.list(wsId) });
       const refreshPages = () => { void refreshIssuePages(qc, wsId); };
 
+      const refreshProgress = () => {
+        void qc.invalidateQueries({ queryKey: ["issue-progress", wsId] });
+        void qc.invalidateQueries({ queryKey: ["requirements", wsId] });
+        void qc.invalidateQueries({ queryKey: ["project-delivery", wsId] });
+        void qc.invalidateQueries({ queryKey: ["issue-handoff", wsId] });
+      };
       return [
+        ws.on("issue:created", refreshProgress),
+        ws.on("issue:updated", refreshProgress),
+        ws.on("issue:deleted", refreshProgress),
+        ws.on("project:updated", refreshProgress),
+        ws.on("project_supervision:updated", refreshProgress),
+        ws.on("human-request:changed", refreshProgress),
+        ws.on("task:queued", refreshProgress),
+        ws.on("task:dispatch", refreshProgress),
+        ws.on("task:running", refreshProgress),
+        ws.on("task:waiting_local_directory", refreshProgress),
+        ws.on("task:completed", refreshProgress),
+        ws.on("task:failed", refreshProgress),
+        ws.on("task:cancelled", refreshProgress),
+        ws.onReconnect(refreshProgress),
         ws.on("issue:created", refreshPages),
         ws.on("issue:updated", refreshPages),
         ws.on("issue:deleted", refreshPages),

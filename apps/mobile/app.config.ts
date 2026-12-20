@@ -81,12 +81,18 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         {
           // iOS NSPhotoLibraryUsageDescription. Without this string in
           // Info.plist, calling launchImageLibraryAsync hard-crashes on
-          // iOS 14+. Camera + microphone are disabled — we only ever read
-          // from the existing photo library.
+          // iOS 14+. The picker only reads the existing photo library.
           photosPermission:
             "Allow Multica to access your photos to attach images to issues and comments.",
           cameraPermission: false,
-          microphonePermission: false,
+        },
+      ],
+      [
+        "expo-audio",
+        {
+          microphonePermission: "Allow Multica to record your voice for dictation and meetings.",
+          enableBackgroundPlayback: false,
+          enableBackgroundRecording: false,
         },
       ],
       [

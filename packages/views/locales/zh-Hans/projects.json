@@ -47,7 +47,8 @@
     "request_details": "查看协调详情",
     "save_failed": "保存失败或配置已变化，草稿已保留。",
     "save": "保存",
-    "cancel": "取消"
+    "cancel": "取消",
+    "invalid": "请检查参数范围并选择就绪状态。批量大小不能超过并行上限。"
   },
   "page": {
     "title": "项目",
@@ -171,6 +172,8 @@
     "scope_effective": "有效范围：{{count}} 个智能体",
     "scope_effective_saved": "当前显示最近保存的有效范围。",
     "scope_save_preserved": "保存失败，草稿已保留。",
+    "scope_conflict": "其他设备已更改执行范围。草稿已保留，取消编辑即可查看最新范围。",
+    "start_chat": "在此项目对话",
     "scope_retry": "重试",
     "subscribe_action": "订阅全部任务",
     "unsubscribe_action": "取消订阅项目",

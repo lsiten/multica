@@ -10,6 +10,7 @@ import { useInboxRealtime } from "@/data/realtime/use-inbox-realtime";
 import { useIssuesRealtime } from "@/data/realtime/use-issues-realtime";
 import { useMyIssuesRealtime } from "@/data/realtime/use-my-issues-realtime";
 import { useChatSessionsRealtime } from "@/data/realtime/use-chat-sessions-realtime";
+import { useApplicationsRealtime } from "@/data/queries/applications";
 import { useProjectsRealtime } from "@/data/realtime/use-projects-realtime";
 import { usePinsRealtime } from "@/data/realtime/use-pins-realtime";
 import { usePresenceRealtime } from "@/data/realtime/use-presence-realtime";
@@ -84,6 +85,7 @@ function RealtimeSubscriptions() {
   useMyIssuesRealtime();
   useChatSessionsRealtime();
   useProjectsRealtime();
+  useApplicationsRealtime();
   usePinsRealtime();
   // Presence: warm the three queries up front so avatars don't flash a
   // dotless first render, and listen for daemon/agent/task events to keep
@@ -154,6 +156,15 @@ export default function WorkspaceLayout() {
             headerBackTitle: t("back"),
           }}
         />
+        <Stack.Screen name="project/[id]/delivery" options={{ title: t("projects:delivery.title") }} />
+        <Stack.Screen name="project/[id]/batch" options={{ ...SHEET_OPTIONS, headerShown: true, title: t("projects:delivery.title") }} />
+        <Stack.Screen name="project/[id]/attention" options={{ title: t("projects:work_progress.attention") }} />
+        <Stack.Screen name="issue/[id]/progress" options={{ title: t("projects:work_progress.remaining") }} />
+        <Stack.Screen name="project/[id]/supervision" options={{ title: t("projects:supervision.title") }} />
+        <Stack.Screen name="project/[id]/scope" options={{ ...SHEET_OPTIONS, headerShown: true, title: t("projects:detail.execution_scope") }} />
+        <Stack.Screen name="project/[id]/collaboration" options={{ title: t("projects:graph.project_title") }} />
+        <Stack.Screen name="more/squads" options={{ title: t("projects:graph.squad_title") }} />
+        <Stack.Screen name="more/squad/[id]" options={{ title: t("projects:graph.squad_title") }} />
         <Stack.Screen
           name="project/[id]/files/[resourceId]"
           options={{ headerBackTitle: t("back") }}
@@ -309,6 +320,30 @@ export default function WorkspaceLayout() {
         <Stack.Screen name="issues-filter" options={SHEET_OPTIONS} />
         {/* Chat session-switch sheet. */}
         <Stack.Screen name="chat-sessions" options={SHEET_OPTIONS} />
+        <Stack.Screen name="chat-context" options={SHEET_OPTIONS} />
+        <Stack.Screen name="chat-settings" options={{ title: t("collaboration:group.settings"), headerBackTitle: t("back") }} />
+        <Stack.Screen name="voice-target" options={SHEET_OPTIONS} />
+        <Stack.Screen name="more/meetings" options={{ title: t("collaboration:meeting.title"), headerBackTitle: t("back") }} />
+        <Stack.Screen name="more/meeting/[id]" options={{ title: t("collaboration:meeting.details"), headerBackTitle: t("collaboration:meeting.title") }} />
+        <Stack.Screen name="more/meeting-picker" options={SHEET_OPTIONS} />
+        <Stack.Screen name="more/application/[id]" options={{ title: t("applications:title"), headerBackTitle: t("navigation:more_menu.applications") }} />
+        <Stack.Screen name="more/application-filters" options={SHEET_OPTIONS} />
+        <Stack.Screen name="more/application-editor" options={SHEET_OPTIONS} />
+        <Stack.Screen name="more/application-operation" options={SHEET_OPTIONS} />
+        <Stack.Screen name="more/applications" options={{ title: t("navigation:more_menu.applications"), headerBackTitle: t("back") }} />
+        <Stack.Screen name="more/runtime/[id]" options={{ title: t("navigation:more_menu.runtimes"), headerBackTitle: t("back") }} />
+        <Stack.Screen name="more/runtime/devices" options={{ title: t("runtime:test_devices.title"), headerBackTitle: t("back") }} />
+        <Stack.Screen name="more/runtime/device" options={SHEET_OPTIONS} />
+        <Stack.Screen name="more/runtime/environment" options={{ title: t("runtime:environments.title"), headerBackTitle: t("back") }} />
+        <Stack.Screen name="more/runtime/sandbox" options={{ title: t("runtime:sandbox_testing.title"), headerBackTitle: t("back") }} />
+        <Stack.Screen name="more/runtime/screen" options={{ title: t("runtime:mirror_network.title"), headerBackTitle: t("back") }} />
+        <Stack.Screen name="more/runtimes" options={{ title: t("navigation:more_menu.runtimes"), headerBackTitle: t("back") }} />
+        <Stack.Screen name="more/agent/[id]" options={{ title: t("collaboration:chat.agent"), headerBackTitle: t("navigation:more_menu.agents") }} />
+        <Stack.Screen name="more/settings/jev" options={{ title: t("runtime:jev_title"), headerBackTitle: t("back") }} />
+        <Stack.Screen name="more/settings/decisions" options={{ title: t("runtime:jev_logs.title"), headerBackTitle: t("back") }} />
+        <Stack.Screen name="more/settings/decision/[id]" options={{ title: t("runtime:jev_logs.detail_title"), headerBackTitle: t("back") }} />
+        <Stack.Screen name="more/settings/mirror" options={{ title: t("runtime:mirror_network.title"), headerBackTitle: t("back") }} />
+        <Stack.Screen name="more/settings/voice" options={{ title: t("collaboration:voice.title"), headerBackTitle: t("back") }} />
         <Stack.Screen name="chat-files/[sessionId]" options={{ headerBackTitle: t("back") }} />
         {/* Workspace switcher — reached from the More popover's collapsed
             WorkspaceCard. Two-step (pick → iOS Alert confirm → switch). */}

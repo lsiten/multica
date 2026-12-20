@@ -1,5 +1,6 @@
 "use client";
 
+import { instancesOnOlderRevision } from "@multica/core/applications/filters";
 import { useMemo, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Loader2, RotateCcw } from "@multica/ui/icons";
@@ -37,7 +38,7 @@ export function ApplicationRevisionHistory({ workspaceId, application, board }: 
   const selected = revisions.find((revision) => revision.revision === selectedRevision);
   const current = useQuery(applicationRevisionOptions(scope, application.revision));
   const restore = useRestoreApplicationRevision(scope);
-  const affected = board.instances.filter((instance) => instance.revision !== application.revision);
+  const affected = restored ? instancesOnOlderRevision(restored, board.instances) : [];
   const restoreSelected = async () => {
     if (!selected || selected.revision === application.revision) return;
     try { const next = await restore.mutateAsync({ revision: application.revision, target_revision: selected.revision }); setRestored(next); setRestoreOpen(false); toast.success(t(($) => $.revision_restored, { revision: next.revision })); }

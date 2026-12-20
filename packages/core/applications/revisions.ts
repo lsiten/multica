@@ -29,3 +29,12 @@ export interface RestoreApplicationRevisionRequest {
   readonly revision: number;
   readonly target_revision: number;
 }
+
+export function validRevisionPage(page: ApplicationRevisionPage, scope: ApplicationRevisionScope, beforeRevision: number | undefined) {
+  let previous = beforeRevision ?? Infinity;
+  for (const revision of page.revisions) {
+    if (revision.workspace_id !== scope.workspaceId || revision.application_id !== scope.applicationId || revision.revision >= previous) return false;
+    previous = revision.revision;
+  }
+  return page.next_before_revision === null || page.next_before_revision === page.revisions.at(-1)?.revision;
+}

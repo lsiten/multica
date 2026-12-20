@@ -1480,6 +1480,12 @@ type GithubPullRequestCheckSuite struct {
 	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
 }
 
+type GroupChatTransition struct {
+	TaskID        pgtype.UUID        `json:"task_id"`
+	RetryPending  bool               `json:"retry_pending"`
+	NextAttemptAt pgtype.Timestamptz `json:"next_attempt_at"`
+}
+
 type HumanRequest struct {
 	ID               pgtype.UUID        `json:"id"`
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`

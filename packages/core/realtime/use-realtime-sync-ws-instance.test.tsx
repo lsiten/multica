@@ -793,6 +793,31 @@ describe("useRealtimeSync — ws instance change", () => {
     expect(invalidateSpy).not.toHaveBeenCalled();
   });
 
+  it("replaces a pending membership read and patches both squad and archive state across tabs", async () => {
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+    const updated = vi.mocked(ws.on).mock.calls.find(([event]) => event === "chat:session_updated")?.[1];
+    const key = ["chat-group-participants", "ws-1", "group"];
+    let release!: (data: string[]) => void;
+    const load = vi.fn(async (): Promise<string[]> => ["new"]);
+    load.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    const observer = new QueryObserver(qc, {queryKey:key,queryFn:load,staleTime:Infinity});
+    const unsubscribe = observer.subscribe(() => {});
+    qc.setQueryData(chatKeys.sessions("ws-1"), [{ id: "group", squad_id: "old", status: "active", unread_count: 3 }]);
+    try {
+      (updated as (p: unknown) => void)({ chat_session_id: "group", squad_id: null, status: "archived" });
+      await waitFor(() => expect(qc.getQueryData(key)).toEqual(["new"]));
+      release(["removed"]);
+      await Promise.resolve();
+      expect(qc.getQueryData(key)).toEqual(["new"]);
+      expect(qc.getQueryData(chatKeys.sessions("ws-1"))).toMatchObject([
+        { id: "group", squad_id: null, status: "archived", unread_count: 0 },
+      ]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("invalidates the current workspace chat list when a channel creates a session", async () => {
     const ws = createMockWs();
     renderHook(() => useRealtimeSync(ws, stores), {

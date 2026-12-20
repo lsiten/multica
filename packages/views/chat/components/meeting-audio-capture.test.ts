@@ -50,6 +50,23 @@ describe("meeting audio capture", () => {
     expect(closeSpy).toHaveBeenCalledOnce();
   });
 
+  it("times only recorded samples, including a short tail after a pause", async () => {
+    vi.stubGlobal("AudioContext", FakeAudioContext);
+    const ranges: number[][] = [];
+    const capture = createMeetingAudioCapture({
+      stream: {} as MediaStream, chunkDurationMs: 100,
+      onChunk: (_blob, start, end) => ranges.push([start, end]), onError: vi.fn(),
+    });
+    capture.start();
+    audio(Array(500).fill(0.1));
+    capture.pause();
+    audio(Array(8000).fill(0.9));
+    capture.resume();
+    audio(Array(1300).fill(0.4));
+    await capture.stop();
+    expect(ranges).toEqual([[0, 100], [100, 200], [200, 225]]);
+  });
+
   it("discards buffered audio when cancelled", async () => {
     closeSpy = vi.fn<() => void>();
     close = closeSpy;

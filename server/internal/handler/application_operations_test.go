@@ -370,3 +370,39 @@ func TestApplicationLocalDesiredStateConvergesAndConflictRollsBack(t *testing.T)
 		t.Fatalf("local report overwrote pending remote operation: %s/%s", desired, observed)
 	}
 }
+
+func TestApplicationBoardRetainsActiveReceiptAfterNewerOperations(t *testing.T) {
+	if testPool == nil {
+		t.Skip("test database unavailable")
+	}
+	projectID := dbfx.Project(t, "Operation history")
+	app := applicationTestCreate(t, projectID, "Receipt test", "service")
+	applicationTestOperationCleanup(t, app.ID)
+	runtime := applicationTestRuntime(t)
+	receipt := applicationTestEnqueue(t, app, runtime, "start", "watch-running-receipt")
+	_ = applicationTestClaim(t, runtime)
+	dbfx.Exec(t, `INSERT INTO application_operation
+ (workspace_id,application_id,action,actor_type,actor_id,user_id,idempotency_key,request_hash,plan,state,created_at,completed_at)
+ SELECT workspace_id,application_id,action,actor_type,actor_id,user_id,gen_random_uuid()::text,request_hash,plan,
+ 'completed',created_at+n*interval '1 millisecond',now()
+ FROM application_operation CROSS JOIN generate_series(1,100) n WHERE id=$1`, receipt.ID)
+	var direct application.OperationView
+	req := squadScopeReq("", http.MethodGet, "/applications/"+app.ID+"/operations/"+receipt.ID, nil, map[string]string{"id": app.ID, "operationId": receipt.ID})
+	testutil.Call(t, testHandler.GetApplicationOperation, req).Want(200).JSON(&direct)
+	t.Logf("Tracked operation status: %s", direct.State)
+	if direct.ID != receipt.ID || direct.State != "running" {
+		t.Fatal("unexpected direct receipt")
+	}
+	var board applicationBoardView
+	testutil.Call(t, testHandler.GetApplicationBoard, squadScopeReq("", http.MethodGet, "/applications/board", nil, nil)).Want(200).JSON(&board)
+	found := false
+	for _, op := range board.Operations {
+		if op.ID == receipt.ID && op.State == "running" {
+			found = true
+		}
+	}
+	t.Logf("Active receipt on board after newer history: %t", found)
+	if !found {
+		t.Fatal("active receipt disappeared from board")
+	}
+}

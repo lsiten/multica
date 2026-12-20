@@ -5,3 +5,4 @@ export { voiceInputSupported } from "./recorder";
 export { useVoiceModels } from "./engine";
 export { VoiceModelRows, VoiceSetupDialog } from "./voice-models";
 export { VoiceWorkspaceWords } from "./workspace-words";
+export { VoiceWorkspaceProvider } from "./voice-routing";

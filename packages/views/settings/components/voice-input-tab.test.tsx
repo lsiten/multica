@@ -25,6 +25,7 @@ beforeEach(() => {
   (window as unknown as { desktopAPI: unknown }).desktopAPI = {
     voice: {
       listModels: vi.fn(),
+      setRuntimeModel: vi.fn(),
       onModelsChanged: vi.fn(),
       transcribe: vi.fn(),
       history: {
@@ -41,11 +42,11 @@ afterEach(() => {
 });
 
 describe("VoiceInputTab", () => {
-  it("starts off with only the switch and history, and turning it on shows the rest", async () => {
+  it("keeps model management and history available while dictation is off", async () => {
     renderWithI18n(<VoiceInputTab />);
     const toggle = screen.getByRole("switch", { name: "Voice input" });
     expect(toggle).not.toBeChecked();
-    expect(screen.queryByText("Speech model")).not.toBeInTheDocument();
+    expect(screen.getByText("Speech model")).toBeInTheDocument();
     expect(screen.queryByText("Microphone")).not.toBeInTheDocument();
     expect(screen.getByText("History")).toBeInTheDocument();
 
@@ -53,5 +54,14 @@ describe("VoiceInputTab", () => {
     expect(useVoiceSettingsStore.getState().enabled).toBe(true);
     expect(screen.getByRole("switch", { name: "Voice input" })).toBeChecked();
     expect(screen.getByText("Speech model")).toBeInTheDocument();
+  });
+
+  it("does not offer desktop model installation or local history on the web", async () => {
+    delete (window as unknown as { desktopAPI?: unknown }).desktopAPI;
+    renderWithI18n(<VoiceInputTab />);
+    await userEvent.click(screen.getByRole("switch", { name: "Voice input" }));
+    expect(screen.queryByText("Speech model")).not.toBeInTheDocument();
+    expect(screen.queryByText("History")).not.toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Voice input" })).toBeChecked();
   });
 });

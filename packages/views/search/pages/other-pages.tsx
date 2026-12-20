@@ -12,6 +12,9 @@ import { useUpdateIssue } from "@multica/core/issues/mutations";
 import { useModalStore } from "@multica/core/modals";
 import { PROJECT_STATUS_CONFIG, PROJECT_STATUS_ORDER } from "@multica/core/projects/config";
 import { useUpdateProject } from "@multica/core/projects/mutations";
+import { useAuthStore } from "@multica/core/auth";
+import { chatExecutionScopeOptions } from "@multica/core/chat/queries";
+import { canJoinChatContext } from "@multica/core/chat/execution-scope";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { selectableProjects } from "@multica/core/projects";
 import type { Agent, ChatSession, Project } from "@multica/core/types";
@@ -230,9 +233,15 @@ export function ChatProjectPage({
   const wsId = useWorkspaceId();
   const palette = usePalette();
   const { data: projects = [] } = useQuery(projectListOptions(wsId));
+  const accountId = useAuthStore((s) => s.user?.id ?? "");
+  const scope = useQuery(chatExecutionScopeOptions(wsId, accountId, session.agent_id));
+  const allows = (projectId: string | null) =>
+    scope.isSuccess && (!!projectId || !session.is_project_default) &&
+    canJoinChatContext(scope.data, { projectId, squadId: session.squad_id });
   const current = session.project_id ?? null;
   const q = query.trim().toLowerCase();
   const visible = selectableProjects(projects, current)
+    .filter((project) => allows(project.id))
     .filter((project) => project.status !== "cancelled" || project.id === current)
     .filter((project) => !q || scoreText(project.title, q) > 0);
   const noProjectLabel = t(($) => $.pages.no_project);
@@ -242,7 +251,7 @@ export function ChatProjectPage({
   };
   return (
     <PaletteGroup heading={t(($) => $.pages.project)}>
-      {current && (!q || scoreText(noProjectLabel, q) > 0) && (
+      {current && allows(null) && (!q || scoreText(noProjectLabel, q) > 0) && (
         <CommandPrimitive.Item data-mc="palette-item" data-type="option" value="chat-project:none" onSelect={() => select(null)} className={ROW_CLASS}>
           <FolderMinus className={ROW_ICON_CLASS} />
           <span className="min-w-0 flex-1 truncate text-muted-foreground">{noProjectLabel}</span>

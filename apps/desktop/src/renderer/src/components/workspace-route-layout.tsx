@@ -11,7 +11,7 @@ import { isWorkspaceDeletePending } from "@multica/core/workspace/pending-delete
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceSeen } from "@multica/views/workspace/use-workspace-seen";
 import { WorkspacePresencePrefetch } from "@multica/views/layout";
-import { VoiceWorkspaceWords } from "@multica/views/voice";
+import { VoiceWorkspaceProvider, VoiceWorkspaceWords } from "@multica/views/voice";
 import { SourceBackfillModal } from "@multica/views/onboarding";
 import { useTabStore } from "@/stores/tab-store";
 import { useWindowOverlayStore } from "@/stores/window-overlay-store";
@@ -176,6 +176,7 @@ export function WorkspaceRouteLayout() {
 
   return (
     <WorkspaceSlugProvider slug={workspaceSlug}>
+      <VoiceWorkspaceProvider>
       <DocumentTitleSync />
       <WorkspacePresencePrefetch />
       <VoiceWorkspaceWords />
@@ -193,6 +194,7 @@ export function WorkspaceRouteLayout() {
        *  Dialog at z-50 would otherwise sit above an active pre-workspace
        *  overlay. */}
       {!overlayActive && <SourceBackfillModal />}
+      </VoiceWorkspaceProvider>
     </WorkspaceSlugProvider>
   );
 }

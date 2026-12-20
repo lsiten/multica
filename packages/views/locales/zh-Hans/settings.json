@@ -3863,7 +3863,8 @@
     "loading": "加载中...",
     "daemon_invalid": "daemon 返回了无效的状态数据。",
     "conflict": "其他管理员已修改此配置，请重新加载后重试。",
-    "retry": "重试"
+    "retry": "重试",
+    "self_assessment_hint": "智能体根据本次对话逐条记录判断和证据。自评不额外调用模型，也不能代替人工确认。"
   },
   "notification_bots": {
     "title": "通知机器人",
@@ -4047,7 +4048,9 @@
     "success": "成功",
     "error": "失败",
     "rejected": "已拒绝",
-    "native_protocol": "SystemOne 协议"
+    "native_protocol": "SystemOne 协议",
+    "self_assessment": "智能体自评",
+    "historical": "历史记录 · 评估方式未知"
   },
   "environments": {
     "host_summary": "Multica {{version}} · {{source}}",
@@ -4100,7 +4103,9 @@
       "failed": "失败",
       "interrupted": "已中断",
       "unknown": "未知状态"
-    }
+    },
+    "unconfirmed": "结果尚未确认，请先查询原操作。",
+    "retry_same": "使用原操作编号重试"
   },
   "appearance": {
     "reset": "恢复默认",
@@ -4715,7 +4720,7 @@
     "authorization_expired": "微信授权已过期，请重新扫码连接。"
   },
   "voice_input": {
-    "description": "在对话、评论和回复中口述输入。语音在这台电脑上转写，不会离开本机。",
+    "description": "在对话、评论和回复中口述输入。录音前可查看哪台设备会接收并转写音频。",
     "model_title": "语音模型",
     "model_hint": "模型在这台电脑上运行。下载一个，或在已下载的模型之间切换。",
     "engine_unavailable": "这台电脑暂不支持本地语音转写。",
@@ -4811,7 +4816,21 @@
       "copy_failed": "复制失败",
       "retry_failed": "这段录音转写失败",
       "show_more": "显示更多"
-    }
+    },
+    "priority": "转写优先级",
+    "priority_hint": "录音发送给列表中首个可用的设备。发送失败时不会自动换设备重发。",
+    "destination": "转写设备",
+    "agent_host": "当前智能体的运行时",
+    "automatic": "自动",
+    "add_host": "添加转写设备",
+    "raise_host": "上移 {{name}}",
+    "lower_host": "下移 {{name}}",
+    "remove_host": "移除 {{name}}",
+    "unsupported_language": "不支持所选语种",
+    "provide_voice": "为本运行时提供转写",
+    "provide_hint": "有权使用此运行时的成员可以将音频发送给选定的本机模型。",
+    "sharing_off": "关闭",
+    "sharing_failed": "未能更改共享设置，请重试。"
   },
   "private_projects": {
     "title": "私有项目",

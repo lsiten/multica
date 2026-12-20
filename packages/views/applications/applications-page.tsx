@@ -22,6 +22,7 @@ import { applicationViewFromParam } from "./application-view-state";
 import { ApplicationSelect } from "./controls";
 import { ApplicationResults } from "./application-results";
 import { ApplicationOperations } from "./application-operations";
+import { currentBulkSelection } from "@multica/core/applications/bulk";
 import { ApplicationBulkActions } from "./application-bulk-actions";
 
 export function ApplicationsPage({ projectId: presetProjectId, runtimeId: presetRuntimeId, runtimeIds: presetRuntimeIds, embedded = false }: { projectId?: string; runtimeId?: string; runtimeIds?: string[]; embedded?: boolean }) {
@@ -50,8 +51,11 @@ export function ApplicationsPage({ projectId: presetProjectId, runtimeId: preset
   const selected = board ? selectApplicationBoard(board, { projectId, runtimeIds, search, status, kind, publication }) : undefined;
   const hasFilters = projectParam !== "all" || runtimeParam !== "all" || status !== "all" || kind !== "all" || publication !== "all";
   const reset = () => { setSearch(""); setProject("all"); setRuntime("all"); setStatus("all"); setKind("all"); setPublication("all"); };
-  const selectedInstanceIds = new Set(Object.keys(selectedInstances));
-  const toggleInstance = (instanceId: string, item: ApplicationBulkOperationItem) => setSelectedInstances((current) => { const next = { ...current }; if (next[instanceId]) delete next[instanceId]; else next[instanceId] = item; return next; });
+  const selection = board && selected && view !== "projects"
+    ? currentBulkSelection(board, workspaceId, selected.instances, selectedInstances)
+    : new Map<string, ApplicationBulkOperationItem>();
+  const selectedInstanceIds = new Set(selection.keys());
+  const toggleInstance = (instanceId: string, item: ApplicationBulkOperationItem) => setSelectedInstances((current) => { const next = { ...current }; if (selectedInstanceIds.has(instanceId)) delete next[instanceId]; else next[instanceId] = item; return next; });
   const createProjectId = projectId !== "all" ? projectId : projects.data?.length === 1 ? projects.data[0]?.id : undefined;
   const createApplication = (trigger: React.ReactElement) => <ApplicationEditor workspaceId={workspaceId} projectId={createProjectId} trigger={trigger} onSaved={(application) => navigation.push(paths.applicationDetail(application.id))} />;
   const filterSummary = (nextKind: string, nextStatus: string, nextView: string) => { setKind(nextKind); setStatus(nextStatus); setPublication("all"); setView(nextView); };
@@ -95,7 +99,10 @@ export function ApplicationsPage({ projectId: presetProjectId, runtimeId: preset
       {dependencyError && <div role="alert" className={cn("flex flex-wrap items-center gap-3 py-3 text-body text-destructive", PAGE_RAIL)}><p>{dependencyError.message}</p><Button variant="outline" size="sm" onClick={refresh}>{t(($) => $.retry)}</Button></div>}
       {pending ? <div role="status" className="flex justify-center gap-2 py-20 text-body text-muted-foreground"><Loader2 className="size-5 animate-spin motion-reduce:animate-none" />{t(($) => $.status.checking)}</div> : boardQuery.isError ? <CollectionPageState icon={Server} title={t(($) => $.load_failed)} description={boardQuery.error.message} role="alert" actions={<Button variant="outline" onClick={refresh}>{t(($) => $.retry)}</Button>} /> : emptyWorkspace ? <CollectionPageState icon={Server} title={t(($) => $.empty)} description={noProjects ? t(($) => $.project_required) : t(($) => $.empty_help)} actions={noProjects ? <Button onClick={() => useModalStore.getState().open("create-project")}><Plus />{t(($) => $.create_project)}</Button> : createApplication(<Button><Plus />{t(($) => $.new)}</Button>)} /> : noResults ? <CollectionNoMatches title={view !== "projects" && selected?.applications.length ? t(($) => $.no_instances) : t(($) => $.no_matches)} hasFilters={hasFilters} hasSearch={!!search} onReset={reset}>
         {view !== "projects" && <Button variant="outline" size="sm" onClick={() => setView("projects")}>{t(($) => $.projects)}</Button>}
-      </CollectionNoMatches> : board && selected && <div className={cn("space-y-6 py-3", PAGE_RAIL)}><ApplicationResults view={view} board={board} applications={selected.applications} instances={selected.instances} scopedInstances={selected.scopedInstances} projects={projects.data ?? []} runtimes={runtimes.data ?? []} selectedRuntimeIds={runtimeIds} showAll={!!search || kind !== "all" || status !== "all" || publication !== "all"} selectedInstanceIds={selectedInstanceIds} onToggleInstance={toggleInstance} />{Object.keys(selectedInstances).length > 0 && <ApplicationBulkActions workspaceId={workspaceId} items={Object.values(selectedInstances)} onClear={() => setSelectedInstances({})} />}</div>}
+      </CollectionNoMatches> : board && selected && <div className={cn("space-y-6 py-3", PAGE_RAIL)}><ApplicationResults view={view} board={board} applications={selected.applications} instances={selected.instances} scopedInstances={selected.scopedInstances} projects={projects.data ?? []} runtimes={runtimes.data ?? []} selectedRuntimeIds={runtimeIds} showAll={!!search || kind !== "all" || status !== "all" || publication !== "all"} selectedInstanceIds={selectedInstanceIds} onToggleInstance={toggleInstance} />{selection.size > 0 && <ApplicationBulkActions workspaceId={workspaceId} items={[...selection.values()]} onClear={(failed) => {
+        const retry = new Set(failed);
+        setSelectedInstances(Object.fromEntries([...selection].filter(([, item]) => retry.has(item))));
+      }} />}</div>}
     </div>
   </div>;
 }

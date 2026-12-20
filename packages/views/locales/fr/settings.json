@@ -3939,7 +3939,8 @@
     "loading": "Chargement…",
     "daemon_invalid": "Le daemon a renvoyé un état invalide.",
     "conflict": "Un autre administrateur a modifié cette configuration. Rechargez puis réessayez.",
-    "retry": "Réessayer"
+    "retry": "Réessayer",
+    "self_assessment_hint": "L’agent consigne ses preuves pour chaque critère. L’autoévaluation ne fait aucun appel supplémentaire au modèle et ne vaut pas approbation humaine."
   },
   "notification_bots": {
     "title": "Robots de notification",
@@ -4123,7 +4124,9 @@
     "success": "Réussite",
     "error": "Échec",
     "rejected": "Refusé",
-    "native_protocol": "Protocole SystemOne"
+    "native_protocol": "Protocole SystemOne",
+    "self_assessment": "Autoévaluation de l’agent",
+    "historical": "Historique · méthode inconnue"
   },
   "environments": {
     "host_summary": "Multica {{version}} · {{source}}",
@@ -4176,7 +4179,9 @@
       "failed": "Échec",
       "interrupted": "Interrompu",
       "unknown": "Inconnu"
-    }
+    },
+    "unconfirmed": "Résultat non confirmé. Vérifiez l’opération initiale avant de réessayer.",
+    "retry_same": "Réessayer avec le même identifiant"
   },
   "appearance": {
     "reset": "Rétablir les valeurs par défaut",
@@ -4801,7 +4806,7 @@
     "authorization_expired": "L’autorisation WeChat a expiré. Scannez à nouveau pour vous reconnecter."
   },
   "voice_input": {
-    "description": "Dictez dans le chat, les commentaires et les réponses. La voix est transcrite sur cet ordinateur et ne le quitte jamais.",
+    "description": "Dictez vos messages, commentaires et réponses. Vérifiez l’appareil de transcription avant d’enregistrer.",
     "model_title": "Modèle vocal",
     "model_hint": "Les modèles s’exécutent sur cet ordinateur. Téléchargez-en un, ou passez de l’un à l’autre.",
     "engine_unavailable": "La transcription sur l’appareil n’est pas disponible sur cet ordinateur.",
@@ -4897,7 +4902,21 @@
       "copy_failed": "Impossible de copier",
       "retry_failed": "Impossible de transcrire cet enregistrement",
       "show_more": "Afficher plus"
-    }
+    },
+    "priority": "Priorité de transcription",
+    "priority_hint": "Le premier appareil disponible reçoit l’enregistrement. Aucun renvoi automatique vers un autre appareil.",
+    "destination": "Appareil de transcription",
+    "agent_host": "Environnement de l’agent actuel",
+    "automatic": "Automatique",
+    "add_host": "Ajouter un appareil de transcription",
+    "raise_host": "Monter {{name}}",
+    "lower_host": "Descendre {{name}}",
+    "remove_host": "Retirer {{name}}",
+    "unsupported_language": "Langue non prise en charge",
+    "provide_voice": "Transcrire pour cet environnement",
+    "provide_hint": "Les membres autorisés à utiliser cet environnement peuvent envoyer de l’audio au modèle local sélectionné.",
+    "sharing_off": "Désactivé",
+    "sharing_failed": "Impossible de modifier le partage. Réessayez."
   },
   "private_projects": {
     "title": "Projets privés",

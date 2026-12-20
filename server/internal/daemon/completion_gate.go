@@ -103,7 +103,11 @@ func (g *completionGate) recordForAttemptWithDetails(sequence uint64, taskID, go
 	if verdict != "satisfied" {
 		return
 	}
-	g.result = completionVerification{Verified: true, Reason: "semantic_evidence_accepted", Mode: mode, Calibrated: calibrated, Verdict: verdict, Confidence: confidence, Probabilities: probabilities}
+	reason := "semantic_evidence_accepted"
+	if mode == selfAssessmentMode {
+		reason = "self_assessment_recorded"
+	}
+	g.result = completionVerification{Verified: true, Reason: reason, Mode: mode, Calibrated: calibrated, Verdict: verdict, Confidence: confidence, Probabilities: probabilities}
 }
 
 func (g *completionGate) status() completionVerification {

@@ -10,7 +10,11 @@
     "pinned": "Pinned",
     "issues": "Issues",
     "projects": "Projects",
-    "account_settings": "Account settings"
+    "account_settings": "Account settings",
+    "agents": "Agents",
+    "meetings": "Meetings",
+    "applications": "Applications",
+    "runtimes": "Runtimes"
   },
   "routes": {
     "issues": "Issues",

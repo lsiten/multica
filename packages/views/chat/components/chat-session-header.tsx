@@ -271,8 +271,8 @@ export function ChatSessionHeader({
                   {t(($) => $.header.agent_settings)}
                 </DropdownMenuItem>
               )}
-              <DropdownMenuSeparator />
-              {isArchived ? (
+              {!session.is_project_default && <DropdownMenuSeparator />}
+              {!session.is_project_default && (isArchived ? (
                 <>
                   <DropdownMenuItem onClick={doUnarchive}>
                     <ArchiveRestore className="h-4 w-4" />
@@ -289,7 +289,7 @@ export function ChatSessionHeader({
                   <Archive className="h-4 w-4" />
                   {t(($) => $.header.archive)}
                 </DropdownMenuItem>
-              )}
+              ))}
             </DropdownMenuContent>
           </DropdownMenu>
           <ChatSidebarToggle />

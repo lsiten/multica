@@ -1,6 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
+  canPrioritizeChatQueue,
+  canSupplementChatMessage,
+  confirmsChatQueueHead,
   enqueuePendingChatTask,
   hideQueuedChatMessages,
   prioritizePendingChatTask,
@@ -339,6 +342,22 @@ describe("pending chat queue", () => {
     ).toEqual(["send-now", "next", "later"]);
   });
 
+  it("keeps priority across a new send, a delayed acknowledgement and a second promotion", () => {
+    const active = { ...task("active", "2026-01-01T00:00:00Z"), status: "running" };
+    const older = task("older", "2026-01-01T00:00:01Z");
+    const moved = task("moved", "2026-01-01T00:00:02Z");
+    const latest = task("latest", "2026-01-01T00:00:03Z");
+    const prioritized = prioritizePendingChatTask({ ...active, queued_tasks: [older, moved] }, moved.task_id);
+    const sent = enqueuePendingChatTask(prioritized, latest);
+    expect(sent.queued_tasks?.map((q) => q.task_id)).toEqual(["moved", "older", "latest"]);
+    const acknowledged = enqueuePendingChatTask(sent, { ...moved, message_id: "m" });
+    expect(acknowledged.queued_tasks?.[0]).toMatchObject({ task_id: "moved", message_id: "m", priority: 4 });
+    const next = prioritizePendingChatTask(acknowledged, latest.task_id);
+    const refreshed = enqueuePendingChatTask(next, { ...older, message_id: "older-message" });
+    expect(refreshed.queued_tasks?.map((q) => q.task_id)).toEqual(["latest", "moved", "older"]);
+    expect(refreshed.queued_tasks?.[1]?.priority).toBe(3);
+  });
+
   it("preserves send-now order when the active task is removed", () => {
     const current = prioritizePendingChatTask({
       ...task("active", "2026-01-01T00:00:00Z"),
@@ -407,4 +426,28 @@ describe("promotePendingChatTask wait_reason", () => {
     expect(promoted.task_id).toBe("t2");
     expect(promoted.wait_reason).toBeUndefined();
   });
+});
+
+it("only offers queue priority for a claimed head and cancels only the reply the user saw", () => {
+  for (const state of ["dispatched","running","waiting_local_directory"]) expect(canPrioritizeChatQueue(state)).toBe(true);
+  for (const state of ["queued","deferred","completed",undefined]) expect(canPrioritizeChatQueue(state)).toBe(false);
+  expect(confirmsChatQueueHead("active","queued","active")).toBe(true);
+  for (const actual of ["new","queued",undefined]) expect(confirmsChatQueueHead("active","queued",actual)).toBe(false);
+});
+
+it("shares the send decision for files, skills, overrides and unsupported runtimes", () => {
+  expect(canSupplementChatMessage(true, "Check ![screen](/api/attachments/1/download)")).toBe(true);
+  expect(canSupplementChatMessage(true, "[@Ada](mention://member/user) Check the plan")).toBe(true);
+  expect(canSupplementChatMessage(true, "[/review](slash://skill/123)")).toBe(false);
+  expect(canSupplementChatMessage(true, "`[/review](slash://skill/123)`")).toBe(true);
+  expect(canSupplementChatMessage(true, "Use another mode", true)).toBe(false);
+  expect(canSupplementChatMessage(false, "Wait")).toBe(false);
+  expect(canSupplementChatMessage(undefined, "Older runtime")).toBe(false);
+});
+
+it("never demotes an internal group stage into the editable follow-up queue", () => {
+  const next = task("next","2026-12-01");
+  expect(promotePendingChatTask({
+    task_id: "worker", status: "queued", group_continuation: true, queued_tasks: [next],
+  }, next.task_id, "running").queued_tasks).toEqual([]);
 });

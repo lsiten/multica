@@ -40,6 +40,7 @@ import type {
   Workspace,
 } from "@multica/core/types";
 import { IssueSchema } from "@multica/core/api/schemas";
+export { RequirementSchema, ChildIssuesResponseSchema } from "@multica/core/api/schemas";
 
 /** Upload response. Only fields mobile actually consumes — `url` to put
  *  into the markdown link, `filename` for the `[📎 name](url)` form, `id`
@@ -244,6 +245,12 @@ export const EMPTY_LIST_PROJECT_RESOURCES_RESPONSE: ListProjectResourcesResponse
 // fields mobile keys behaviour on — `id` and `chat_session_id` — are required.
 
 export const ChatSessionSchema: z.ZodType<ChatSession> = z.object({
+  is_project_default: z.boolean().optional().catch(undefined),
+  pinned: z.boolean().optional().catch(undefined),
+  project_id: z.string().nullish(),
+  selected_project_id: z.string().nullish(),
+  squad_id: z.string().nullish(),
+  kind: z.string().optional(),
   id: z.string(),
   workspace_id: z.string().default(""),
   agent_id: z.string().default(""),
@@ -267,6 +274,8 @@ export const EMPTY_CHAT_SESSION_LIST: ChatSession[] = [];
 // `attachments` carried for parity rendering only — v1 doesn't author them on
 // mobile. AttachmentSchema is reused as-is.
 export const ChatMessageSchema: z.ZodType<ChatMessage> = z.object({
+  author_type: z.string().nullish().catch(undefined),
+  author_id: z.string().nullish().catch(undefined),
   human_request_id: z.string().nullable().optional().catch(undefined),
   id: z.string(),
   chat_session_id: z.string(),
@@ -297,6 +306,7 @@ export const ChatMessageListSchema = z.array(ChatMessageSchema).default([]);
 export const EMPTY_CHAT_MESSAGE_LIST: ChatMessage[] = [];
 
 const ChatQueuedTaskSchema = z.object({
+  priority: z.number().int().optional().catch(undefined),
   task_id: z.string(),
   status: z.string().default("queued"),
   created_at: z.string().default(""),
@@ -319,6 +329,8 @@ export const ChatPendingTaskSchema: z.ZodType<ChatPendingTask> = z.object({
   status: z.string().optional(),
   created_at: z.string().optional(),
   supports_queue: z.boolean().optional(),
+  group_continuation: z.boolean().optional().catch(undefined),
+  can_supplement: z.boolean().optional().catch(undefined),
   queued_tasks: ChatQueuedTasksSchema.optional(),
 }).loose();
 
@@ -327,8 +339,9 @@ export const EMPTY_CHAT_PENDING_TASK: ChatPendingTask = {};
 // Steering fields are additive: servers before #10715 omit them and a
 // malformed value degrades to the legacy queued reading, never a failed send.
 export const SendChatMessageResponseSchema: z.ZodType<SendChatMessageResponse> = z.object({
-  message_id: z.string(),
-  task_id: z.string(),
+  message_id: z.string().min(1),
+  task_id: z.string().min(1),
+  attachment_ids: z.array(z.string().min(1)).nullish().catch(undefined).transform((ids) => ids ?? undefined),
   supports_queue: z.boolean().optional(),
   queued: z.boolean().optional().catch(undefined),
   steered: z.boolean().optional().catch(undefined),
@@ -731,6 +744,8 @@ export const EMPTY_AGENT_LIST: Agent[] = [];
 // fields default safely so a backend that adds optional new metadata
 // (timezone, visibility flags, etc.) doesn't break the parse.
 export const RuntimeSchema: z.ZodType<RuntimeDevice> = z.object({
+  shared_with: z.array(z.string()).catch([]),
+  custom_name: z.string().nullable().optional().catch(null),
   id: z.string(),
   workspace_id: z.string().default(""),
   daemon_id: z.string().nullable().default(null),

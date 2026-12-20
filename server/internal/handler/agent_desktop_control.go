@@ -17,6 +17,8 @@ import (
 var errMirrorControlDaemonUnavailable = errors.New("mirror control daemon unavailable")
 
 type mirrorControlStatusResponse struct {
+	CanManage         bool   `json:"can_manage,omitempty"`
+	RequestExpiresAt  string `json:"request_expires_at,omitempty"`
 	OrderedMoves      bool   `json:"ordered_moves,omitempty"`
 	State             string `json:"state"`
 	ControlID         string `json:"control_id,omitempty"`
@@ -96,7 +98,9 @@ func (h *Handler) GetAgentDesktopControl(w http.ResponseWriter, r *http.Request)
 			status.Lease.ID,
 		)
 	}
-	writeJSON(w, http.StatusOK, mirrorControlResponse(status))
+	response := mirrorControlResponse(status)
+	response.CanManage = h.canEditRuntime(r, member, rt)
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (h *Handler) ApproveAgentDesktopControl(w http.ResponseWriter, r *http.Request) {
@@ -120,7 +124,7 @@ func (h *Handler) ApproveAgentDesktopControl(w http.ResponseWriter, r *http.Requ
 	if request.SessionID != "" {
 		record, err := h.MirrorGrants.Lookup(request.SessionID, request.UserID, request.RuntimeID, time.Now())
 		if err != nil || !record.Active || record.TaskID == "" || record.DaemonID != rt.DaemonID.String {
-			h.mirrorControls.deny(request.RuntimeID, request.ID)
+			h.mirrorControls.deny(request.RuntimeID, request.ID, time.Now())
 			writeMirrorReason(w, http.StatusConflict, "viewer_not_active")
 			return
 		}
@@ -142,7 +146,7 @@ func (h *Handler) DenyAgentDesktopControl(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusForbidden, "only runtime owners and workspace admins can deny control")
 		return
 	}
-	if !h.mirrorControls.deny(uuidToString(rt.ID), chi.URLParam(r, "requestId")) {
+	if !h.mirrorControls.deny(uuidToString(rt.ID), chi.URLParam(r, "requestId"), time.Now()) {
 		writeError(w, http.StatusNotFound, "control request not found")
 		return
 	}
@@ -238,13 +242,43 @@ func (h *Handler) StopAgentDesktopControl(w http.ResponseWriter, r *http.Request
 		return
 	}
 	sessionID := chi.URLParam(r, "sessionId")
-	h.mirrorControls.cancelRequest(uuidToString(rt.ID), requestUserID(r), sessionID)
-	lease := h.mirrorControls.end(uuidToString(rt.ID), requestUserID(r), sessionID)
-	if lease == nil && sessionID == "" && h.canEditRuntime(r, member, rt) {
-		lease = h.mirrorControls.end(uuidToString(rt.ID), "", "")
+	expected := r.URL.Query().Get("expected_control_id")
+	requestID := r.URL.Query().Get("expected_request_id")
+	runtimeID, userID := uuidToString(rt.ID), requestUserID(r)
+	if expected == "" && requestID == "" {
+		// Old clients cannot identify the lease they saw. A stale viewer
+		// close must not stop the current lease or withdraw a new request.
+		if current := h.mirrorControls.status(runtimeID, userID, sessionID, false, time.Now()); current.State == "controlling" || current.State == "waiting_for_approval" {
+			writeError(w, http.StatusConflict, "control identity required")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if expected != "" && requestID != "" {
+		writeError(w, http.StatusBadRequest, "specify either a control lease or a pending request")
+		return
+	}
+	if !h.taskControlAllowed(r, rt, member, nil) {
+		writeMirrorReason(w, http.StatusForbidden, "viewer_not_active")
+		return
+	}
+	if requestID != "" {
+		if !h.mirrorControls.withdraw(runtimeID, userID, sessionID, requestID) {
+			writeError(w, http.StatusConflict, "the control request has changed")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	var lease *mirrorControlLease
+	if sessionID == "" && h.canEditRuntime(r, member, rt) {
+		lease = h.mirrorControls.takeBack(runtimeID, expected, time.Now())
+	} else {
+		lease = h.mirrorControls.release(runtimeID, userID, sessionID, expected, time.Now())
 	}
 	if lease == nil {
-		w.WriteHeader(http.StatusNoContent)
+		writeError(w, http.StatusConflict, "the control session has changed")
 		return
 	}
 	result, err := h.DaemonHub.StopAgentDesktopControl(
@@ -325,6 +359,7 @@ func mirrorControlResponse(status mirrorControlStatus) mirrorControlStatusRespon
 		response.LeaseMaxExpiresAt = status.Lease.StartedAt.Add(mirrorControlMaxLease).UTC().Format(time.RFC3339)
 	}
 	if status.Request != nil {
+		response.RequestExpiresAt = status.Request.CreatedAt.Add(mirrorControlRequestTTL).UTC().Format(time.RFC3339Nano)
 		response.RequestID = status.Request.ID
 		response.RequesterID = status.Request.UserID
 	}

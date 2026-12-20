@@ -976,6 +976,8 @@ func buildChatPromptWithOptions(task Task, opts promptOpts) string {
 		b.WriteString("- Read the room transcript before acting, state your role and assumptions, and @mention the lead when a decision or user approval is required.\n")
 		b.WriteString("- Keep progress, evidence, blockers, and deliverables in this room. Do not ask the user to collect updates from other agents.\n\n")
 		switch task.GroupCollaborationPhase {
+		case "solo":
+			b.WriteString("You are the only assigned agent for this turn. Complete the task directly and report the final result. No specialist runs will follow.\n\n")
 		case "lead_plan":
 			b.WriteString("Your role in this turn: lead. Publish a concrete plan with owners, dependencies, approval points, and a definition of done before doing implementation work.\n\n")
 		case "specialist":

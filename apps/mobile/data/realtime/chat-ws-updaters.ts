@@ -46,6 +46,11 @@ export function patchSessionListAfterRename(
   payload: {
     chat_session_id: string;
     title?: string;
+    status?: "active" | "archived";
+    project_id?: string | null;
+    squad_id?: string | null;
+    selected_project_id?: string | null;
+    is_project_default?: boolean;
     updated_at?: string;
   },
 ) {
@@ -55,6 +60,12 @@ export function patchSessionListAfterRename(
         ? {
             ...s,
             title: payload.title ?? s.title,
+            ...(payload.is_project_default !== undefined ? { is_project_default: payload.is_project_default } : {}),
+            ...("project_id" in payload ? { project_id: payload.project_id } : {}),
+            ...("squad_id" in payload ? { squad_id: payload.squad_id } : {}),
+            ...("selected_project_id" in payload ? { selected_project_id: payload.selected_project_id } : {}),
+            ...(payload.status ? { status: payload.status } : {}),
+            ...(payload.status === "archived" ? { unread_count: 0, has_unread: false } : {}),
             updated_at: payload.updated_at ?? s.updated_at,
           }
         : s,

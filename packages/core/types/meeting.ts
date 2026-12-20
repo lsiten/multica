@@ -5,7 +5,8 @@ export type MeetingStatus =
   | "organizing"
   | "ready"
   | "failed"
-  | "cancelled";
+  | "cancelled"
+  | "unknown";
 
 export type MeetingSourceType = "workspace" | "chat" | "group";
 
@@ -50,7 +51,9 @@ export type Meeting = {
 };
 
 export type CreateMeetingRequest = {
+  readonly project_id?: string;
   readonly source_type?: MeetingSourceType;
+  readonly transcription_source?: "device" | "runtime";
   readonly source_chat_session_id?: string;
   readonly source_agent_id?: string;
   readonly runtime_id?: string;
@@ -69,6 +72,7 @@ export type AppendMeetingSegmentRequest = {
 };
 
 export type UpdateMeetingRequest = {
+  readonly expected_updated_at?: string;
   readonly title?: string;
   readonly topic?: string;
   readonly project_id?: string | null;

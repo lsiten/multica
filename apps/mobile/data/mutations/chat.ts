@@ -20,8 +20,8 @@ export function useCreateChatSession() {
   const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
 
   return useMutation({
-    mutationFn: (data: { agent_id: string; title?: string }) =>
-      api.createChatSession(data),
+    mutationFn: (data: Parameters<typeof api.createChatSession>[0]) =>
+      api.createChatSession(data, wsId ?? undefined),
     onSettled: () => {
       // Optimistic prepend isn't done here — the chat screen seeds caches
       // synchronously around its send burst and uses the returned session
@@ -38,25 +38,14 @@ export function useDeleteChatSession() {
   const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
 
   return useMutation({
-    mutationFn: (id: string) => api.deleteChatSession(id),
-    onMutate: async (id) => {
-      const key = chatKeys.sessions(wsId);
-      await qc.cancelQueries({ queryKey: key });
-      const prev = qc.getQueryData<ChatSession[]>(key);
-      qc.setQueryData<ChatSession[]>(key, (old) =>
-        old ? old.filter((s) => s.id !== id) : old,
-      );
-      return { prev, key };
-    },
-    onError: (_err, _id, ctx) => {
-      if (ctx?.prev) qc.setQueryData(ctx.key, ctx.prev);
-    },
-    onSettled: (_data, _err, id) => {
-      qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+    mutationFn: (id: string) => api.deleteChatSession(id, wsId ?? undefined),
+    onSuccess: (_data, id) => {
+      qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) => old?.filter((s) => s.id !== id));
       // Detail-side caches the screen may still hold for this id.
       qc.removeQueries({ queryKey: chatKeys.messages(id) });
       qc.removeQueries({ queryKey: chatKeys.pendingTask(id) });
     },
+    onSettled: () => { void qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) }); },
   });
 }
 

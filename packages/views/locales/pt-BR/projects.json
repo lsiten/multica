@@ -172,6 +172,8 @@
     "scope_effective": "Effective scope: {{count}} agents",
     "scope_effective_saved": "Shows the last saved effective scope.",
     "scope_save_preserved": "Save failed. Your draft is preserved.",
+    "scope_conflict": "O escopo mudou em outro dispositivo. O rascunho foi mantido. Cancele para carregar o escopo atual.",
+    "start_chat": "Conversar neste projeto",
     "scope_retry": "Retry",
     "meetings": "Meetings"
   },
@@ -407,7 +409,8 @@
     "request_details": "View coordination details",
     "save_failed": "Save failed or settings changed. Your draft is retained.",
     "save": "Save",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "invalid": "Confira os limites e escolha um status de prontidão. O lote não pode ultrapassar o máximo de tarefas simultâneas."
   },
   "work_progress": {
     "attention": "Needs attention",

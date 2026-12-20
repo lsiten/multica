@@ -25,6 +25,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { workspaceListOptions } from "@/data/queries/workspaces";
 import { useAuthStore } from "@/data/auth-store";
+import { useWorkspaceAccess } from "@/data/queries/workspace-access";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import {
   useColorScheme,
@@ -59,7 +60,6 @@ export default function SettingsPage() {
   const logout = useAuthStore((s) => s.logout);
   const currentSlug = useWorkspaceStore((s) => s.currentWorkspaceSlug);
   const setCurrentWorkspace = useWorkspaceStore((s) => s.setCurrentWorkspace);
-  const clearWorkspace = useWorkspaceStore((s) => s.clear);
   const { data, isLoading, error } = useQuery(workspaceListOptions());
   const { preference, setPreference, colorScheme } = useColorScheme();
   const {
@@ -67,6 +67,7 @@ export default function SettingsPage() {
     setPreference: setLocalePreference,
   } = useLocalePreference();
   const { t } = useT("settings");
+  const access = useWorkspaceAccess();
   const { t: tCommon } = useT();
   const mutedFg = THEME[colorScheme].mutedForeground;
   const avatarUrl = resolveAttachmentUrl(user?.avatar_url);
@@ -93,7 +94,6 @@ export default function SettingsPage() {
           text: t("account.sign_out"),
           style: "destructive",
           onPress: async () => {
-            await clearWorkspace();
             await logout();
           },
         },
@@ -136,8 +136,26 @@ export default function SettingsPage() {
           title={t("notifications.title")}
           subtitle={t("account.notifications_subtitle")}
         />
+        <Separator />
+        <NavRow
+          onPress={() => currentSlug && router.push(`/${currentSlug}/more/settings/voice`)}
+          chevronColor={mutedFg}
+          title={t("collaboration:voice.title")}
+          subtitle={t("collaboration:voice.order")}
+        />
       </SectionGroup>
 
+      {access.member && currentSlug && <SectionGroup title={t("navigation:more_menu.runtimes")}>
+        <NavRow onPress={() => router.push(`/${currentSlug}/more/runtimes`)} chevronColor={mutedFg} title={t("runtime:environments.title")} />
+        <Separator />
+        <NavRow onPress={() => router.push(`/${currentSlug}/more/settings/mirror`)} chevronColor={mutedFg} title={t("runtime:mirror_network.title")} />
+        <Separator />
+        <NavRow onPress={() => router.push(`/${currentSlug}/more/settings/jev`)} chevronColor={mutedFg} title={t("runtime:jev_title")} />
+        {access.admin && <>
+          <Separator />
+          <NavRow onPress={() => router.push(`/${currentSlug}/more/settings/decisions`)} chevronColor={mutedFg} title={t("runtime:jev_logs.title")} />
+        </>}
+      </SectionGroup>}
       <SectionGroup title={t("account.workspaces")}>
         {isLoading ? (
           <View className="py-4 items-center">

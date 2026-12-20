@@ -2,7 +2,7 @@ import { z } from "zod";
 import { parseWithFallback } from "../api/schema";
 import { toWorktreeLifecycle, worktreeLifecycleSchema } from "./worktree-lifecycle";
 
-const managedWorktreeSchema = worktreeLifecycleSchema.extend({
+export const managedWorktreeSchema = worktreeLifecycleSchema.extend({
   workspace_id: z.string(),
   task_short: z.string(),
   task_id: z.string().optional().default(""),
@@ -80,7 +80,7 @@ const cleanupResultSchema = z.object({
 export type ManagedWorktree = z.infer<typeof managedWorktreeSchema>;
 export type ManagedWorktreeCleanupResult = z.infer<typeof cleanupResultSchema>;
 
-const cacheResultSchema = z.object({
+export const cacheResultSchema = z.object({
   environment_id: z.string().min(1),
   workspace_id: z.string(),
   task_id: z.string(),

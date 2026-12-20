@@ -46,7 +46,7 @@ func TestStartTaskConfiguredJevMCPSourceMatrix(t *testing.T) {
 		wantConfig bool
 		wantError  bool
 	}{
-		{name: "agent context without provider", config: &protocol.WorkspaceJevConfig{Source: "agent_context", TimeoutSeconds: 45}, customEnv: map[string]string{}, wantConfig: false},
+		{name: "agent context without provider", config: &protocol.WorkspaceJevConfig{Source: "agent_context", TimeoutSeconds: 45}, customEnv: map[string]string{}, wantConfig: true},
 		{name: "remote provider", config: &protocol.WorkspaceJevConfig{Source: "remote", Endpoint: remote.URL, ModelID: "fixture", CredentialEnv: "JEV_API_KEY", TimeoutSeconds: 45}, customEnv: map[string]string{"JEV_API_KEY": "secret"}, wantConfig: true},
 		{name: "remote credential missing", config: &protocol.WorkspaceJevConfig{Source: "remote", Endpoint: remote.URL, ModelID: "fixture", CredentialEnv: "JEV_API_KEY", TimeoutSeconds: 45}, customEnv: map[string]string{}, wantError: true},
 	}
@@ -211,9 +211,6 @@ func TestConfiguredJevUnsupportedProviderReadinessUsesResolvedConfig(t *testing.
 				}
 			}
 			want := 1
-			if source == "agent_context" {
-				want = 0
-			}
 			if count != want {
 				t.Fatalf("provider_unavailable readiness entries=%d want=%d for source %s", count, want, source)
 			}

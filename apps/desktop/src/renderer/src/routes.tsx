@@ -1,8 +1,8 @@
-import { RuntimeMirrorPage } from "./pages/runtime-detail-page";
 import { lazy, useLayoutEffect } from "react";
 import { createMemoryRouter, Outlet, useLocation, useParams } from "react-router-dom";
 import type { RouteObject } from "react-router-dom";
 import { ApplicationDetailPage } from "./pages/application-detail-page";
+import { RuntimeDetailPage, RuntimeMirrorPage, RuntimeSettingsPage } from "./pages/runtime-detail-page";
 import { ApplicationsPage } from "@multica/views/applications";
 import { MeetingDetailPage as MeetingDetailView, MeetingsPage } from "@multica/views/meetings";
 import { WorkspaceRouteLayout } from "./components/workspace-route-layout";
@@ -29,8 +29,6 @@ const AppDetailPage = lazy(() => import("./pages/app-detail-page").then((m) => (
 const AgentDetailPage = lazy(() => import("./pages/agent-detail-page").then((m) => ({ default: m.AgentDetailPage })));
 const AiBuilderSessionPage = lazy(() => import("./pages/ai-builder-session-page").then((m) => ({ default: m.AiBuilderSessionPage })));
 const MemberDetailPage = lazy(() => import("./pages/member-detail-page").then((m) => ({ default: m.MemberDetailPage })));
-const RuntimeDetailPage = lazy(() => import("./pages/runtime-detail-page").then((m) => ({ default: m.RuntimeDetailPage })));
-const RuntimeSettingsPage = lazy(() => import("./pages/runtime-detail-page").then((m) => ({ default: m.RuntimeSettingsPage })));
 const AttachmentPreviewRoute = lazy(() => import("./pages/attachment-preview-page").then((m) => ({ default: m.AttachmentPreviewRoute })));
 const ProjectsPage = lazy(() => import("@multica/views/projects/components").then((m) => ({ default: m.ProjectsPage })));
 const DashboardPage = lazy(() => import("@multica/views/dashboard").then((m) => ({ default: m.DashboardPage })));

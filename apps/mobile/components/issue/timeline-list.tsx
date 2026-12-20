@@ -356,6 +356,7 @@ export function TimelineList({
             ? () => useCommentSelectStore.getState().clear()
             : undefined
         }
+        accessible={false}
         disabled={!selectingId}
         style={{ flex: 1 }}
       >

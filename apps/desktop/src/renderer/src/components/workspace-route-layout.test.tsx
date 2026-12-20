@@ -99,6 +99,7 @@ vi.mock("./document-title-sync", () => ({
 
 vi.mock("@multica/views/voice", () => ({
   VoiceWorkspaceWords: () => null,
+  VoiceWorkspaceProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 
 // The point of this whole test: assert the desktop layout mounts the

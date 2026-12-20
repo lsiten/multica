@@ -2040,10 +2040,40 @@ cmd_destroy() {
     fi
   done
 
+  # Check every target and confirm the component stops before dropping the
+  # database. An automatic collection must be safe to retry after any failure.
   if ! slot_database_name_ok "$DB_NAME" "$OFFSET"; then
     warn "refusing to drop database $DB_NAME: it is not slot $OFFSET's database (multica_<slug>_$OFFSET)"
     failures=$((failures + 1))
-  elif command -v psql >/dev/null 2>&1; then
+  fi
+  # The profile holds the daemon's pid and config, which a retried destroy
+  # needs to stop it; keep it until Desktop and its daemon are confirmed gone.
+  desktop_profile_dir="$DEV_PROFILES_HOME/$(desktop_daemon_profile)"
+  if ! slot_backend_port_ok "$BACKEND_PORT" "$OFFSET"; then
+    if [ -d "$desktop_profile_dir" ]; then
+      warn "refusing to remove Desktop's CLI profile $(desktop_daemon_profile): :$BACKEND_PORT is not slot $OFFSET's backend port"
+      failures=$((failures + 1))
+    fi
+  elif [ "$desktop_stopped" != 1 ]; then
+    [ ! -d "$desktop_profile_dir" ] \
+      || warn "kept Desktop's CLI profile $(desktop_daemon_profile) for the retry"
+  fi
+
+  expected_workspaces="$DEV_WORKSPACES_PARENT/multica_workspaces_$PROFILE"
+  if [ "$WORKSPACES_ROOT" != "$expected_workspaces" ]; then
+    warn "refusing to remove unexpected workspaces root $WORKSPACES_ROOT (expected $expected_workspaces)"
+    failures=$((failures + 1))
+  fi
+  expected_desktop_data="$(desktop_user_data_dir "$DESKTOP_APP_SUFFIX")"
+  if [ "$DESKTOP_USER_DATA_DIR" != "$expected_desktop_data" ]; then
+    warn "refusing to remove unexpected Desktop userData $DESKTOP_USER_DATA_DIR"
+    failures=$((failures + 1))
+  fi
+  if [ "$failures" -ne 0 ]; then
+    die "$NAME was only partially destroyed ($failures cleanup failure(s)). Database, local files, manifest and slot were kept for a retry."
+  fi
+
+  if command -v psql >/dev/null 2>&1; then
     admin_url="$(admin_database_url "$DATABASE_URL")"
     if PGCONNECT_TIMEOUT=3 psql "$admin_url" -tAc 'SELECT 1' >/dev/null 2>&1; then
       if psql "$admin_url" -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"$DB_NAME\" WITH (FORCE)" >/dev/null; then
@@ -2071,6 +2101,12 @@ cmd_destroy() {
     fi
   fi
 
+  # An interrupted stop or database teardown must leave local files available
+  # to the next attempt. Automatic collection follows this path during up.
+  if [ "$failures" -ne 0 ]; then
+    die "$NAME was only partially destroyed ($failures cleanup failure(s)). Local files, manifest and slot were kept for a retry."
+  fi
+
   if rm -rf "$PROFILE_DIR"; then
     ok "removed CLI profile $PROFILE"
   else
@@ -2078,40 +2114,21 @@ cmd_destroy() {
     failures=$((failures + 1))
   fi
 
-  expected_workspaces="$DEV_WORKSPACES_PARENT/multica_workspaces_$PROFILE"
-  if [ "$WORKSPACES_ROOT" != "$expected_workspaces" ]; then
-    warn "refusing to remove unexpected workspaces root $WORKSPACES_ROOT (expected $expected_workspaces)"
-    failures=$((failures + 1))
-  elif rm -rf "$WORKSPACES_ROOT"; then
+  if rm -rf "$WORKSPACES_ROOT"; then
     ok "removed daemon workspaces $WORKSPACES_ROOT"
   else
     warn "failed to remove daemon workspaces $WORKSPACES_ROOT"
     failures=$((failures + 1))
   fi
 
-  expected_desktop_data="$(desktop_user_data_dir "$DESKTOP_APP_SUFFIX")"
-  if [ "$DESKTOP_USER_DATA_DIR" != "$expected_desktop_data" ]; then
-    warn "refusing to remove unexpected Desktop userData $DESKTOP_USER_DATA_DIR"
-    failures=$((failures + 1))
-  elif rm -rf "$DESKTOP_USER_DATA_DIR"; then
+  if rm -rf "$DESKTOP_USER_DATA_DIR"; then
     ok "removed Desktop userData $DESKTOP_USER_DATA_DIR"
   else
     warn "failed to remove Desktop userData $DESKTOP_USER_DATA_DIR"
     failures=$((failures + 1))
   fi
 
-  # The profile holds the daemon's pid and config, which a retried destroy
-  # needs to stop it; keep it until Desktop and its daemon are confirmed gone.
-  desktop_profile_dir="$DEV_PROFILES_HOME/$(desktop_daemon_profile)"
-  if ! slot_backend_port_ok "$BACKEND_PORT" "$OFFSET"; then
-    if [ -d "$desktop_profile_dir" ]; then
-      warn "refusing to remove Desktop's CLI profile $(desktop_daemon_profile): :$BACKEND_PORT is not slot $OFFSET's backend port"
-      failures=$((failures + 1))
-    fi
-  elif [ "$desktop_stopped" != 1 ]; then
-    [ ! -d "$desktop_profile_dir" ] \
-      || warn "kept Desktop's CLI profile $(desktop_daemon_profile) for the retry"
-  elif [ -d "$desktop_profile_dir" ]; then
+  if [ -d "$desktop_profile_dir" ]; then
     if rm -rf "$desktop_profile_dir"; then
       ok "removed Desktop's CLI profile $(desktop_daemon_profile)"
     else

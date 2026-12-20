@@ -1953,8 +1953,17 @@ func (q *Queries) ListApplicationOperationSteps(ctx context.Context, arg ListApp
 }
 
 const listApplicationOperations = `-- name: ListApplicationOperations :many
-SELECT id, workspace_id, application_id, action, actor_type, actor_id, user_id, task_id, idempotency_key, request_hash, plan, state, error, created_at, updated_at, completed_at, cancel_requested_at, cancel_actor_type, cancel_actor_id, cancel_user_id, cancel_task_id, deadline_at FROM application_operation WHERE workspace_id=$1 AND ($2::uuid IS NULL OR application_id=$2::uuid)
-ORDER BY created_at DESC,id DESC LIMIT 100
+WITH recent AS (
+    SELECT id FROM application_operation
+    WHERE workspace_id = $1
+      AND ($2::uuid IS NULL OR application_id = $2::uuid)
+    ORDER BY created_at DESC, id DESC LIMIT 100
+)
+SELECT op.id, op.workspace_id, op.application_id, op.action, op.actor_type, op.actor_id, op.user_id, op.task_id, op.idempotency_key, op.request_hash, op.plan, op.state, op.error, op.created_at, op.updated_at, op.completed_at, op.cancel_requested_at, op.cancel_actor_type, op.cancel_actor_id, op.cancel_user_id, op.cancel_task_id, op.deadline_at FROM application_operation op
+WHERE op.workspace_id = $1
+  AND ($2::uuid IS NULL OR op.application_id = $2::uuid)
+  AND (op.state NOT IN ('completed','partial','failed','cancelled') OR op.id IN (SELECT id FROM recent))
+ORDER BY op.created_at DESC, op.id DESC
 `
 
 type ListApplicationOperationsParams struct {
@@ -1962,6 +1971,8 @@ type ListApplicationOperationsParams struct {
 	ApplicationID pgtype.UUID `json:"application_id"`
 }
 
+// Only terminal history is bounded. A long-running operation must stay visible
+// when newer operations finish first.
 func (q *Queries) ListApplicationOperations(ctx context.Context, arg ListApplicationOperationsParams) ([]ApplicationOperation, error) {
 	rows, err := q.db.Query(ctx, listApplicationOperations, arg.WorkspaceID, arg.ApplicationID)
 	if err != nil {

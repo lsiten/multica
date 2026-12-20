@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   useInfiniteQuery,
-  useQueries,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -14,7 +13,7 @@ import { getCurrentWsId } from "@multica/core/platform";
 import { agentListOptions, memberListOptions, squadListOptions } from "@multica/core/workspace/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { canAssignAgent } from "../../issues/components/pickers/assignee-picker";
-import { api, dispatchReasonCode } from "@multica/core/api";
+import { api, ApiError, dispatchReasonCode } from "@multica/core/api";
 import {
   isAgentRuntimeBound as hasAgentRuntime,
   useAgentPresenceDetail,
@@ -22,6 +21,7 @@ import {
 } from "@multica/core/agents";
 import { isSlashPickableSkill } from "@multica/core/agents/slash-skills";
 import {
+  chatExecutionScopeOptions,
   chatSessionsOptions,
   chatMessagesPageOptions,
   pendingChatTaskOptions,
@@ -45,9 +45,10 @@ import {
   hideQueuedChatMessages,
 } from "@multica/core/chat/pending";
 import { useChatDraftRestore } from "./use-chat-draft-restore";
+import { canSupplementChatMessage } from "@multica/core/chat/pending";
 import { useChatTaskActions } from "./use-chat-task-actions";
 import { useChatProjectContextSupport } from "./use-chat-project-context-support";
-import { resolveChatExecutionScope } from "./execution-scope";
+import { resolveChatExecutionScope, selectChatExecutionContext } from "@multica/core/chat/execution-scope";
 import { createLogger } from "@multica/core/logger";
 import type {
   Agent,
@@ -221,20 +222,10 @@ export function useChatController(opts?: { isActive?: boolean }) {
   } = useQuery(
     chatSessionsOptions(wsId),
   );
-  const { data: projects = [], isSuccess: projectsLoaded } = useQuery(
-    projectListOptions(wsId),
-  );
-  const { data: squads = [], isSuccess: squadsLoaded } = useQuery(
-    squadListOptions(wsId),
-  );
-  const projectScopeQueries = useQueries({
-    queries: projects.map((project) => ({
-      queryKey: ["project-execution-scope-bindings", wsId, project.id],
-      queryFn: () => api.getProjectExecutionScopeBindings(project.id),
-      enabled: !!wsId,
-      staleTime: 30_000,
-    })),
-  });
+  const projectQuery = useQuery(projectListOptions(wsId));
+  const squadQuery = useQuery(squadListOptions(wsId));
+  const { data: projects = [], isSuccess: projectsLoaded } = projectQuery;
+  const { data: squads = [], isSuccess: squadsLoaded } = squadQuery;
   const {
     data: rawMessagePages,
     isLoading: messagesLoading,
@@ -293,7 +284,8 @@ export function useChatController(opts?: { isActive?: boolean }) {
     handleRemoveQueuedTask,
     handleClearQueuedTasks,
     handleSendQueuedTaskNow,
-  } = useChatTaskActions(activeSessionId, enqueueLocalRestore);
+    handlePrioritizeQueuedTask,
+  } = useChatTaskActions(activeSessionId, enqueueLocalRestore, pendingTaskId);
   // Nonce handed to ChatInput to pull focus into the compose box when a new
   // chat starts (new chat, agent switch, project change, conversation
   // starter), so selecting an existing chat or a deep link never steals focus.
@@ -344,23 +336,13 @@ export function useChatController(opts?: { isActive?: boolean }) {
     ? currentSession.squad_id ?? null
     : selectedSquadId;
 
-  // A project may be deleted on another client while this workspace's next
-  // chat preference is still persisted locally. Normalize it as soon as the
-  // authoritative project list settles so a future send cannot carry a stale
-  // selection. An outgoing route can retain its queries after the shared
-  // store has rehydrated another workspace; only clean up our own namespace.
-  useEffect(() => {
-    if (getCurrentWsId() !== wsId) return;
-    if (!projectsLoaded || !selectedProjectId) return;
-    if (projects.some((project) => project.id === selectedProjectId)) return;
+  // Losing a project or squad must not silently redirect an unsent draft.
+  // Keep the original IDs until the user explicitly chooses another scope.
+  const resetDraftScope = () => {
+    if (activeSessionId || getCurrentWsId() !== wsId) return;
     setSelectedProjectId(null);
     setSelectedSquadId(null);
-  }, [wsId, projectsLoaded, projects, selectedProjectId, setSelectedProjectId, setSelectedSquadId]);
-  useEffect(() => {
-    if (!squadsLoaded || !selectedSquadId) return;
-    if (squads.some((squad) => squad.id === selectedSquadId)) return;
-    setSelectedSquadId(null);
-  }, [squadsLoaded, squads, selectedSquadId, setSelectedSquadId]);
+  };
 
   const qc = useQueryClient();
   const createSession = useCreateChatSession();
@@ -395,59 +377,40 @@ export function useChatController(opts?: { isActive?: boolean }) {
     : null;
   const isAgentArchived = !!sessionAgent?.archived_at;
 
-  // Resolve selected agent: open session's agent → stored preference → first
-  // available. New chats have no session, so they fall through to the picker.
-  const activeAgent =
-    sessionAgent ??
-    availableAgents.find((a) => a.id === selectedAgentId) ??
-    availableAgents[0] ??
-    null;
+  // A session still loading, or one whose agent disappeared, must not expose
+  // a different agent's runtime as the destination for a voice recording.
+  const activeAgent = activeSessionId ? sessionAgent
+    : selectedAgentId ? availableAgents.find((a) => a.id === selectedAgentId) ?? null
+    : availableAgents[0] ?? null;
+  const accountId = user?.id ?? "";
+  const scopeOptions = chatExecutionScopeOptions(wsId, accountId, activeAgent?.id ?? "");
+  const scopeQuery = useQuery({
+    ...scopeOptions,
+    enabled: isActive && scopeOptions.enabled && !isAgentArchived &&
+      !!activeAgent && canAssignAgent(activeAgent, user?.id, memberRole),
+  });
+  const executionScopeLoaded = !!activeAgent && projectsLoaded && squadsLoaded && scopeQuery.isSuccess;
+  const scopeFailed = projectQuery.isError || squadQuery.isError || scopeQuery.isError;
   const executionScope = resolveChatExecutionScope({
     projects,
     squads,
-    bindingsByProject: new Map(
-      projects.map((project, index) => [project.id, projectScopeQueries[index]?.data]),
-    ),
-    agent: activeAgent,
+    scope: executionScopeLoaded ? scopeQuery.data : undefined,
+    bound: !!currentSession,
     selectedSquadId: candidateSquadId,
   });
-  const executionScopeLoaded =
-    projectsLoaded && squadsLoaded && projectScopeQueries.every((query) => query.isSuccess || query.isError);
-  const availableProjects = executionScopeLoaded
-    ? executionScope.availableProjects
-    : projects;
-  const availableSquads = executionScopeLoaded
-    ? executionScope.availableSquads
-    : squads;
-  const workspaceScopeAllowed = executionScopeLoaded
-    ? executionScope.workspaceScopeAllowed
-    : true;
-  const activeSquadId = currentSession
-    ? candidateSquadId
-    : (executionScopeLoaded
-      ? (availableSquads.some((squad) => squad.id === selectedSquadId)
-        ? selectedSquadId
-        : executionScope.defaultSquadId)
-      : selectedSquadId);
-  const activeProjectId = currentSession
-    ? (candidateProjectId && projects.some((project) => project.id === candidateProjectId)
-      ? candidateProjectId
-      : null)
-    : (executionScopeLoaded
-      ? (selectedProjectId && availableProjects.some((project) => project.id === selectedProjectId)
-        ? selectedProjectId
-        : executionScope.defaultProjectId)
-      : candidateProjectId);
-  useEffect(() => {
-    if (currentSession || !executionScopeLoaded || !activeAgent) return;
-    if (selectedSquadId === activeSquadId) return;
-    setSelectedSquadId(activeSquadId);
-  }, [activeAgent, activeSquadId, currentSession, executionScopeLoaded, selectedSquadId, setSelectedSquadId]);
-  useEffect(() => {
-    if (currentSession || !executionScopeLoaded || !activeAgent) return;
-    if (selectedProjectId === activeProjectId) return;
-    setSelectedProjectId(activeProjectId);
-  }, [activeAgent, activeProjectId, currentSession, executionScopeLoaded, selectedProjectId, setSelectedProjectId]);
+  const { availableProjects, availableSquads, workspaceScopeAllowed } = executionScope;
+  const {
+    projectId: activeProjectId, squadId: activeSquadId, invalid: invalidScope,
+    missing: needsScopeChoice, blocked: scopeBlocked,
+  } = selectChatExecutionContext(executionScope, {
+    projectId: candidateProjectId, squadId: candidateSquadId,
+    bound: !!currentSession, loaded: executionScopeLoaded,
+  });
+  const retryScope = () => {
+    void scopeQuery.refetch();
+    if (projectQuery.isError) void projectQuery.refetch();
+    if (squadQuery.isError) void squadQuery.refetch();
+  };
   const isAgentRuntimeBound = !!activeAgent && hasAgentRuntime(activeAgent);
 
   // A session outlives the permission that created it. The agent can be flipped
@@ -458,12 +421,13 @@ export function useChatController(opts?: { isActive?: boolean }) {
   // composer goes read-only up front instead of after the user types
   // (MUL-6380). Same rule the server enforces, via the shared predicate.
   const isAgentAccessRevoked =
-    !!activeAgent && !canAssignAgent(activeAgent, user?.id, memberRole);
+    (!!currentSession && agentsLoaded && !sessionAgent) ||
+    (!!activeAgent && !canAssignAgent(activeAgent, user?.id, memberRole));
 
   // Skills the `/` picker lists. An open chat only offers its own agent's: while
   // the session row or agent list is still loading, or once that agent is
   // archived or no longer invocable, the picker stays empty rather than falling
-  // back to the stored preference like `activeAgent` does. A new chat offers
+  // back to a stored preference. A new chat offers
   // the skills of the agent its first send goes to.
   const slashSkillAgent = activeSessionId
     ? sessionAgent &&
@@ -517,7 +481,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- markRead ref stable
   }, [isActive, appForeground, activeSessionId, currentHasUnread]);
 
-  const sessionPromiseRef = useRef<{ wsId: string; promise: Promise<string> } | null>(null);
+  const sessionPromiseRef = useRef<{ key: string; promise: Promise<string> } | null>(null);
   const ensureSession = useCallback(
     async (): Promise<string | null> => {
       // Trust the current session id only when it's real: present in the
@@ -534,7 +498,8 @@ export function useChatController(opts?: { isActive?: boolean }) {
         return activeSessionId;
       }
       if (!activeAgent) return null;
-      if (sessionPromiseRef.current?.wsId === wsId) return sessionPromiseRef.current.promise;
+      const key = JSON.stringify([wsId, activeAgent.id, activeProjectId, activeSquadId]);
+      if (sessionPromiseRef.current?.key === key) return sessionPromiseRef.current.promise;
 
       // Untitled on purpose: the server derives the title from the first
       // message it accepts, the same rule for every client and channel.
@@ -544,7 +509,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
         project_id: activeProjectId,
         squad_id: activeSquadId,
       }).then((session) => session.id);
-      sessionPromiseRef.current = { wsId, promise };
+      sessionPromiseRef.current = { key, promise };
       try {
         return await promise;
       } finally {
@@ -631,6 +596,10 @@ export function useChatController(opts?: { isActive?: boolean }) {
         return false;
       }
 
+      if (scopeBlocked || setSessionProject.isPending || (activeSessionId && !currentSession && !sessionsLoaded)) {
+        toast.error(t(($) => $.input.scope_unavailable));
+        return false;
+      }
       const finalContent = content;
       const isNewSession = !activeSessionId;
 
@@ -681,12 +650,42 @@ export function useChatController(opts?: { isActive?: boolean }) {
       // redirect it to the newly active one.
       let result;
       try {
-        result = await api.sendChatMessage(sessionId, finalContent, attachmentIds, {
-          queue: options?.queue,
-          workspace: { workspaceId: wsId },
-        }, autonomyOverride);
+        result = await api.sendChatMessage(
+          sessionId,
+          finalContent,
+          attachmentIds,
+          {
+            queue: options?.queue ?? (sessionId === activeSessionId && pendingTaskId && !canSupplementChatMessage(
+              pendingTask?.can_supplement, finalContent, !!autonomyOverride || currentSession?.kind === "group",
+            ) ? true : undefined),
+            expectedContext: {
+              agent_id: activeAgent.id,
+              project_id: activeProjectId,
+              squad_id: activeSquadId,
+              runtime_id: activeAgent.runtime_id,
+            },
+            workspace: { workspaceId: wsId },
+          },
+          autonomyOverride,
+        );
       } catch (err) {
         apiLogger.error("sendChatMessage.error", { sessionId, err });
+        if (err instanceof ApiError && [403, 404, 409].includes(err.status)) {
+          void refetchChatSessionsAfterCommit(qc, chatKeys.executionScopes(wsId));
+          void qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+          if (
+            err.body &&
+            typeof err.body === "object" &&
+            "code" in err.body &&
+            typeof err.body.code === "string" &&
+            /^(chat_context|agent_project_scope|squad_project_scope|agent_squad_scope)_conflict$/.test(
+              err.body.code,
+            )
+          ) {
+            toast.error(t(($) => $.input.scope_changed));
+            return false;
+          }
+        }
         // Invoke permission can be revoked mid-session; the send is refused with
         // a structured 403 before anything persists (MUL-4525). Surface the
         // specific cause so the user knows it is a permission change, not a
@@ -792,6 +791,12 @@ export function useChatController(opts?: { isActive?: boolean }) {
       pendingTask,
       pendingTaskId,
       isAgentRuntimeBound,
+      scopeBlocked,
+      setSessionProject.isPending,
+      currentSession,
+      sessionsLoaded,
+      activeProjectId,
+      activeSquadId,
       ensureSession,
       cancelChatTask,
       qc,
@@ -835,12 +840,14 @@ export function useChatController(opts?: { isActive?: boolean }) {
     // The open session's project is server-owned history, not a default for
     // the next session.
     setSelectedProjectId(null);
+    setSelectedSquadId(null);
     setActiveSession(null);
     requestInputFocus();
   }, [
     activeSessionId,
     pendingTaskId,
     setSelectedProjectId,
+    setSelectedSquadId,
     setActiveSession,
     markRead,
     requestInputFocus,
@@ -851,14 +858,14 @@ export function useChatController(opts?: { isActive?: boolean }) {
   // active session so the user lands on an empty compose for that agent. The
   // session row is created lazily on the first send (see ensureSession).
   const handleStartNewChat = useCallback(
-    (agent: Agent) => {
+    (agent: Agent, projectId: string | null = null) => {
       uiLogger.info("startNewChat", {
         agentId: agent.id,
         previousSessionId: activeSessionId,
       });
       if (activeSessionId) markRead.mutate(activeSessionId);
       setSelectedAgentId(agent.id);
-      setSelectedProjectId(null);
+      setSelectedProjectId(projectId);
       setSelectedSquadId(null);
       setActiveSession(null);
       requestInputFocus();
@@ -892,6 +899,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       // but never inherit project context from the historical session being
       // left behind.
       setSelectedProjectId(currentSession ? null : activeProjectId);
+      setSelectedSquadId(null);
       setActiveSession(null);
       requestInputFocus();
     },
@@ -903,6 +911,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       currentSession,
       setSelectedAgentId,
       setSelectedProjectId,
+      setSelectedSquadId,
       setActiveSession,
       requestInputFocus,
     ],
@@ -941,63 +950,53 @@ export function useChatController(opts?: { isActive?: boolean }) {
   // group may be standalone; requested participants (if any) are added alongside
   // the creator by the server.
   const handleStartNewGroupChat = useCallback(
-    (agent: Agent, selectedAgents: Agent[] = [agent], title?: string) => {
-      uiLogger.info("startNewGroupChat", {
-        agentId: agent.id,
-        previousSessionId: activeSessionId,
-      });
-      if (activeSessionId) markRead.mutate(activeSessionId);
-      setSelectedAgentId(agent.id);
-      const targetScope = resolveChatExecutionScope({
-        projects,
-        squads,
-        bindingsByProject: new Map(projects.map((project, index) => [project.id, projectScopeQueries[index]?.data])),
-        agent,
-        selectedSquadId: activeSquadId,
-      });
-      const projectId = targetScope.availableProjects.some((project) => project.id === activeProjectId)
-        ? activeProjectId
-        : targetScope.defaultProjectId;
-      const squadId = targetScope.availableSquads.some((squad) => squad.id === activeSquadId)
-        ? activeSquadId
-        : targetScope.defaultSquadId;
-      const agentParticipants = selectedAgents
-        .filter((candidate) => candidate.id !== agent.id)
-        .map((candidate) => ({ member_type: "agent" as const, member_id: candidate.id }));
-      createGroupSession.mutate(
-        {
-          agent_id: agent.id,
-          title,
-          project_id: projectId,
-          squad_id: squadId,
-          participants: agentParticipants,
-        },
-        {
-          onSuccess: (session) => {
-            setActiveSession(session.id);
-            requestInputFocus();
-          },
-        },
-      );
+    async (agent: Agent, selectedAgents: Agent[], title: string | undefined,
+           context: {projectId:string|null; squadId:string|null}) => {
+      const current = () => getCurrentWsId() === wsId && useAuthStore.getState().user?.id === accountId;
+      if (!current()) return false;
+      let scope;
+      try {
+        scope = await qc.fetchQuery(chatExecutionScopeOptions(wsId, accountId, agent.id));
+      } catch {
+        toast.error(t(($) => $.input.scope_unavailable));
+        return false;
+      }
+      if (!current()) return false;
+      const choices = resolveChatExecutionScope({ projects, squads, scope, selectedSquadId: context.squadId });
+      const target = selectChatExecutionContext(choices, { ...context, bound:false, loaded: projectsLoaded && squadsLoaded });
+      if (target.blocked || target.projectId !== context.projectId || target.squadId !== context.squadId) {
+        toast.error(t(($) => $.input.scope_changed));
+        return false;
+      }
+      const participants = selectedAgents.filter((candidate) => candidate.id !== agent.id)
+        .map((candidate) => ({ member_type:"agent" as const, member_id:candidate.id }));
+      try {
+        const session = await createGroupSession.mutateAsync({
+          agent_id:agent.id, title, project_id:context.projectId, squad_id:context.squadId, participants,
+        });
+        if (!current()) return false;
+        if (activeSessionId) markRead.mutate(activeSessionId);
+        setSelectedAgentId(agent.id);
+        setActiveSession(session.id);
+        requestInputFocus();
+        return true;
+      } catch {
+        toast.error(t(($) => $.input.send_failed_toast));
+        return false;
+      }
     },
-    [
-      activeSessionId,
-      activeProjectId,
-      activeSquadId,
-      createGroupSession,
-      markRead,
-      projectScopeQueries,
-      projects,
-      requestInputFocus,
-      squads,
-      setSelectedAgentId,
-      setActiveSession,
-    ],
+    [activeSessionId, createGroupSession, markRead, qc,wsId,accountId,t,projects,squads,projectsLoaded,squadsLoaded,
+      requestInputFocus,setSelectedAgentId,setActiveSession],
   );
 
+  const allowProjectClear = executionScopeLoaded && !executionScope.needsProject && !currentSession?.is_project_default;
   const handleProjectChange = useCallback(
     (projectId: string | null) => {
-      if (projectId === activeProjectId) return;
+      if (projectId === activeProjectId || !executionScopeLoaded) return;
+      if (projectId === null ? !allowProjectClear : !availableProjects.some((item) => item.id === projectId)) {
+        toast.error(t(($) => $.input.scope_unavailable));
+        return;
+      }
       uiLogger.info("selectProjectContext", {
         from: activeProjectId,
         to: projectId,
@@ -1016,6 +1015,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
           break;
         case "startFreshChat":
           setSelectedAgentId(plan.agentId);
+          setSelectedSquadId(activeSquadId);
           setSelectedProjectId(plan.projectId);
           setActiveSession(null);
           break;
@@ -1028,20 +1028,28 @@ export function useChatController(opts?: { isActive?: boolean }) {
       activeProjectId,
       activeSessionId,
       currentSession,
+      executionScopeLoaded, allowProjectClear, availableProjects, t,
       setSessionProject,
       setSelectedAgentId,
       setSelectedProjectId,
+      setSelectedSquadId,
+      activeSquadId,
       setActiveSession,
       requestInputFocus,
     ],
   );
 
   const handleSquadChange = useCallback((squadId: string | null) => {
-    if (squadId === activeSquadId) return;
+    if (squadId === activeSquadId || !activeAgent || !executionScopeLoaded) return;
+    // Keep the origin visible. An incompatible choice blocks sending until
+    // the user selects a compatible project or switches back.
+    setSelectedAgentId(activeAgent.id);
+    setSelectedProjectId(activeProjectId);
     setSelectedSquadId(squadId);
     if (activeSessionId) setActiveSession(null);
     requestInputFocus();
-  }, [activeSquadId, activeSessionId, requestInputFocus, setActiveSession, setSelectedSquadId]);
+  }, [activeSquadId, activeSessionId, activeAgent, executionScopeLoaded,
+    activeProjectId, requestInputFocus, setActiveSession, setSelectedAgentId, setSelectedProjectId, setSelectedSquadId]);
 
   // Archiving the chat currently in view would otherwise strand the
   // conversation pane on a now read-only, "dangling" session. Mirror the Inbox
@@ -1075,8 +1083,19 @@ export function useChatController(opts?: { isActive?: boolean }) {
   );
 
   const archiveSession = useCallback(
-    (sessionId: string) => setArchived.mutate({ sessionId, archived: true }),
-    [setArchived],
+    async (sessionId: string) => {
+      if (sessions.find((s) => s.id === sessionId)?.is_project_default) return false;
+      const active = activeSessionId;
+      try {
+        await setArchived.mutateAsync({ sessionId, archived: true });
+        return getCurrentWsId() === wsId && useAuthStore.getState().user?.id === accountId &&
+          useChatStore.getState().activeSessionId === active;
+      } catch {
+        toast.error(t(($) => $.list.archive_failed));
+        return false;
+      }
+    },
+    [sessions, activeSessionId, setArchived, wsId, accountId, t],
   );
 
   const hasMessages = messages.length > 0 || !!pendingTaskId;
@@ -1084,6 +1103,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
   return {
     // identity / lists
     wsId,
+    accountId,
     user,
     agents,
     availableAgents,
@@ -1095,15 +1115,32 @@ export function useChatController(opts?: { isActive?: boolean }) {
       void refetchSessions();
     },
     projects: availableProjects,
+    groupCatalog: {
+      workspaceId: wsId, projects, squads, loaded: projectsLoaded && squadsLoaded,
+      failed: projectQuery.isError || squadQuery.isError,
+      retry: () => {
+        if (projectQuery.isError) void projectQuery.refetch();
+        if (squadQuery.isError) void squadQuery.refetch();
+      },
+      currentAgentId: activeAgent?.id,
+      current: { projectId: activeProjectId, squadId: activeSquadId },
+    },
+    scopeBlocked,
+    scopeFailed,
+    invalidScope,
+    needsScopeChoice,
+    retryScope,
+    resetDraftScope,
     activeSessionId,
     selectedAgentId,
     activeProjectId,
     activeSquadId,
     squads: availableSquads,
     workspaceScopeAllowed,
+    allowProjectClear,
     projectContextUnsupported: projectContextSupport === false,
     isProjectUpdating:
-      setSessionProject.isPending || (!!activeSessionId && !currentSession),
+      setSessionProject.isPending || !executionScopeLoaded || (!!activeSessionId && !currentSession),
     currentSession,
     isSessionArchived,
     isAgentArchived,
@@ -1130,6 +1167,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
     fetchOlderMessages,
     // draft restore
     restoreDraftRequest,
+    enqueueLocalRestore,
     handleRestoreDraftApplied,
     // compose-box focus nonce (bumped on new chat)
     focusInputRequest,
@@ -1144,6 +1182,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
     handleSend,
     handleStop,
     handleSendQueuedTaskNow,
+    handlePrioritizeQueuedTask,
     handleEditQueuedTask,
     handleRemoveQueuedTask,
     handleClearQueuedTasks,

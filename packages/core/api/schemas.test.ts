@@ -977,6 +977,18 @@ describe("ChatDraftRestoresResponseSchema", () => {
 });
 
 describe("ChatPendingTaskSchema", () => {
+  it("keeps queue priority and drops malformed priority and continuation hints", () => {
+    const parsed = ChatPendingTaskSchema.parse({
+      task_id: "lead",
+      group_continuation: "false",
+      queued_tasks: [{ task_id: "first", priority: 4 }, { task_id: "second", priority: "urgent" }],
+    });
+    expect(parsed.task_id).toBe("lead");
+    expect(parsed.group_continuation).toBeUndefined();
+    expect(parsed.queued_tasks?.map((row) => row.priority)).toEqual([4, undefined]);
+    expect(ChatPendingTaskSchema.parse({ group_continuation: true }).group_continuation).toBe(true);
+  });
+
   const ENDPOINT = { endpoint: "GET /api/chat/sessions/:id/pending-task" };
 
   it("keeps legacy responses compatible when queued_tasks is absent", () => {

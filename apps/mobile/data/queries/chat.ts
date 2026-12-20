@@ -19,11 +19,10 @@ import { api } from "@/data/api";
 
 export const chatKeys = {
   all: (wsId: string | null) => ["chat", wsId] as const,
-  sessions: (wsId: string | null) =>
-    [...chatKeys.all(wsId), "sessions"] as const,
+  sessions: (wsId: string | null) => [...chatKeys.all(wsId), "sessions"] as const,
+  restores: (ws: string, session: string) => ["chat-restores", ws, session] as const,
   messages: (sessionId: string) => ["chat", "messages", sessionId] as const,
-  pendingTask: (sessionId: string) =>
-    ["chat", "pending-task", sessionId] as const,
+  pendingTask: (sessionId: string) => ["chat", "pending-task", sessionId] as const,
   /** Per-task live execution timeline (thinking / tool_use / tool_result /
    *  text / error rows). Cache is workspace-agnostic — keyed only on
    *  `taskId` — matching web's `chatKeys.taskMessages` shape so future
@@ -38,19 +37,16 @@ export const chatKeys = {
 // (`optimistic-…`) are not real backend rows, so the query must be
 // disabled until we have a server-issued UUID. Returning the cache for
 // an optimistic id would 404 the API.
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function isTaskMessageTaskId(
-  taskId: string | null | undefined,
-): taskId is string {
+export function isTaskMessageTaskId(taskId: string | null | undefined): taskId is string {
   return typeof taskId === "string" && UUID_PATTERN.test(taskId);
 }
 
 export const chatSessionsOptions = (wsId: string | null) =>
   queryOptions({
     queryKey: chatKeys.sessions(wsId),
-    queryFn: ({ signal }) => api.listChatSessions({ signal }),
+    queryFn: ({ signal }) => api.listChatSessions({ signal, workspaceId: wsId ?? undefined }),
     enabled: !!wsId,
     staleTime: Infinity,
   });
@@ -81,9 +77,7 @@ export const taskMessagesOptions = (taskId: string | null | undefined) =>
     // sets of seqs so its later response cannot erase the realtime tail.
     structuralSharing: (previous, incoming) => {
       const existing = previous as TaskMessagePayload[] | undefined;
-      const bySeq = new Map(
-        (existing ?? []).map((m) => [m.seq, m]),
-      );
+      const bySeq = new Map((existing ?? []).map((m) => [m.seq, m]));
       let changed = !existing;
       for (const message of incoming as TaskMessagePayload[]) {
         if (bySeq.get(message.seq) !== message) changed = true;

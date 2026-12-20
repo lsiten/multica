@@ -22,6 +22,7 @@ type JevDecisionRequestLog struct {
 // JevDecisionLog is a redacted decision snapshot. Task and workspace identity
 // are resolved by the server from the authenticated reporting task.
 type JevDecisionLog struct {
+	EvaluationMode string                  `json:"evaluation_mode,omitempty"`
 	ID             string                  `json:"id"`
 	Tool           string                  `json:"tool"`
 	Source         string                  `json:"source"`
@@ -43,6 +44,9 @@ type JevDecisionLog struct {
 func (r JevDecisionLog) Validate() error {
 	invalid := errors.New("invalid Jev decision log")
 	if _, err := uuid.Parse(r.ID); err != nil || r.StartedAt.IsZero() || len(r.Model) > 512 || len(r.ModelRevision) > 256 || r.ConfigRevision < 0 || len(r.Device) > 64 || len(r.ErrorCode) > 256 || r.DurationMS < 0 || len(r.Input) > 8<<20 || len(r.Output) > 16<<20 || len(r.Requests) > 4 {
+		return invalid
+	}
+	if r.EvaluationMode != "" && (r.EvaluationMode != "self_assessment" || r.Source != "agent_context" || len(r.Requests) != 0 || r.Tool == "multica_jev_systemone") {
 		return invalid
 	}
 	switch r.Tool {

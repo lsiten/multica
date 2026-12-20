@@ -3939,7 +3939,8 @@
     "loading": "Loading…",
     "daemon_invalid": "The daemon returned an invalid status payload.",
     "conflict": "Another administrator changed this configuration. Reload and retry.",
-    "retry": "Retry"
+    "retry": "Retry",
+    "self_assessment_hint": "The agent records its own evidence for each criterion. This makes no extra model request and cannot grant human approval."
   },
   "notification_bots": {
     "title": "Notification bots",
@@ -4123,7 +4124,9 @@
     "success": "Success",
     "error": "Failed",
     "rejected": "Rejected",
-    "native_protocol": "SystemOne protocol"
+    "native_protocol": "SystemOne protocol",
+    "self_assessment": "Agent self-assessment",
+    "historical": "Legacy record · evaluation method unknown"
   },
   "environments": {
     "host_summary": "Multica {{version}} · {{source}}",
@@ -4176,7 +4179,9 @@
       "failed": "Failed",
       "interrupted": "Interrupted",
       "unknown": "Unknown"
-    }
+    },
+    "unconfirmed": "The outcome is unknown. Check the original operation before retrying.",
+    "retry_same": "Retry with the same ID"
   },
   "appearance": {
     "reset": "Reset to defaults",
@@ -4801,7 +4806,7 @@
     "authorization_expired": "WeChat authorization expired. Scan again to reconnect."
   },
   "voice_input": {
-    "description": "Dictate into chat, comments and replies. Speech is transcribed on this computer and never leaves it.",
+    "description": "Dictate in chats, comments, and replies. Check which device will transcribe your audio before you record.",
     "model_title": "Speech model",
     "model_hint": "Models run on this computer. Download one, or switch between the ones you have.",
     "engine_unavailable": "On-device transcription isn't available for this computer.",
@@ -4897,7 +4902,21 @@
       "copy_failed": "Couldn't copy",
       "retry_failed": "Couldn't transcribe this recording",
       "show_more": "Show more"
-    }
+    },
+    "priority": "Transcription priority",
+    "priority_hint": "The first available option receives the recording. Audio is never retried on another device automatically.",
+    "destination": "Transcribe on",
+    "agent_host": "Current agent’s runtime",
+    "automatic": "Automatic",
+    "add_host": "Add a transcription device",
+    "raise_host": "Move {{name}} up",
+    "lower_host": "Move {{name}} down",
+    "remove_host": "Remove {{name}}",
+    "unsupported_language": "Speech language unavailable",
+    "provide_voice": "Transcribe for this runtime",
+    "provide_hint": "Members allowed to use this runtime can send audio to the selected local model.",
+    "sharing_off": "Off",
+    "sharing_failed": "Could not change sharing. Try again."
   },
   "private_projects": {
     "title": "Private projects",

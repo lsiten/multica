@@ -24,6 +24,7 @@ import {
 } from "@multica/ui/components/ui/dialog";
 import { cn } from "@multica/ui/lib/utils";
 import { SkillsTab } from "./tabs/skills-tab";
+import { IdentityTab } from "./tabs/identity-tab";
 import { EnvTab } from "./tabs/env-tab";
 import { CustomArgsTab } from "./tabs/custom-args-tab";
 import { McpConfigTab } from "./tabs/mcp-config-tab";
@@ -38,6 +39,7 @@ import { useT } from "../../i18n";
 export type AdvancedSection =
   | "general"
   | "access"
+  | "identity"
   | "env"
   | "custom_args"
   | "runtime_config"
@@ -48,6 +50,7 @@ export type AdvancedSection =
 type SectionLabelKey =
   | "general"
   | "access"
+  | "identity"
   | "environment"
   | "custom_args"
   | "runtime_config"
@@ -61,6 +64,7 @@ type SectionDef = { id: AdvancedSection; labelKey: SectionLabelKey };
 const SETTINGS_SECTIONS: SectionDef[] = [
   { id: "general", labelKey: "general" },
   { id: "access", labelKey: "access" },
+  { id: "identity", labelKey: "identity" },
   { id: "env", labelKey: "environment" },
   { id: "custom_args", labelKey: "custom_args" },
   { id: "runtime_config", labelKey: "runtime_config" },
@@ -128,6 +132,7 @@ export function AgentAdvancedSettings({
   const settingsSections = useMemo(
     () =>
       SETTINGS_SECTIONS.filter((item) => {
+        if (item.id === "identity") return canEdit;
         if (qoderRuntime) return item.id !== "env" && item.id !== "custom_args";
         // Env is the only section backed by a secret-bearing endpoint.
         // GET/PUT /api/agents/{id}/env admits the agent owner or a workspace
@@ -292,6 +297,9 @@ export function AgentAdvancedSettings({
                       onDirtyChange={setDirty}
                       onUpdate={onUpdate}
                     />
+                  )}
+                  {active.id === "identity" && canEdit && (
+                    <IdentityTab agent={agent} canEdit={canEdit} onDirtyChange={setDirty} />
                   )}
                   {active.id === "env" && (
                     <EnvTab agent={agent} onDirtyChange={setDirty} />

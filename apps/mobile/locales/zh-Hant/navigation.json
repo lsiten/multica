@@ -10,7 +10,11 @@
     "pinned": "已固定",
     "issues": "任務",
     "projects": "專案",
-    "account_settings": "帳號設定"
+    "account_settings": "帳號設定",
+    "agents": "代理程式",
+    "meetings": "會議",
+    "applications": "應用程式",
+    "runtimes": "執行階段"
   },
   "routes": {
     "issues": "任務",

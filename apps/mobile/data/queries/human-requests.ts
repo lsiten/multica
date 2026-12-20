@@ -11,7 +11,7 @@ export const humanRequestKeys = {
 };
 
 export function humanRequestOptions(workspaceId: string | null, id: string) {
-  return queryOptions({ queryKey: humanRequestKeys.detail(workspaceId, id), queryFn: ({ signal }) => api.getHumanRequest(id, { signal }), enabled: !!workspaceId && !!id });
+  return queryOptions({ queryKey: humanRequestKeys.detail(workspaceId, id), queryFn: ({ signal }) => api.getHumanRequest(id, { signal, workspaceId: workspaceId ?? undefined }), enabled: !!workspaceId && !!id });
 }
 
 export function useHumanRequestSync(request?: HumanRequest) {
@@ -31,5 +31,15 @@ export function useHumanRequestSync(request?: HumanRequest) {
 export function useRespondHumanRequest(id: string) {
   const client = useQueryClient();
   const workspaceId = useWorkspaceStore(s => s.currentWorkspaceId);
-  return useMutation({ mutationFn: (answer: HumanRequestAnswer) => api.respondHumanRequest(id, answer), onSuccess: request => client.setQueryData(humanRequestKeys.detail(workspaceId, id), request), onSettled: () => client.invalidateQueries({ queryKey: humanRequestKeys.all(workspaceId) }) });
+  return useMutation({
+    mutationFn: (answer: HumanRequestAnswer) => api.respondHumanRequest(id, answer, workspaceId ?? undefined),
+    onSuccess: (request) => client.setQueryData(humanRequestKeys.detail(workspaceId, id), request),
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: humanRequestKeys.all(workspaceId) }),
+      client.invalidateQueries({ queryKey: ["requirements", workspaceId] }),
+      client.invalidateQueries({ queryKey: ["issue-progress", workspaceId] }),
+      client.invalidateQueries({ queryKey: ["project-delivery", workspaceId] }),
+      client.invalidateQueries({ queryKey: ["issues", workspaceId] }),
+    ]),
+  });
 }

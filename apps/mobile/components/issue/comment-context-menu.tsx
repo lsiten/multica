@@ -1,4 +1,3 @@
-import { issueRouteRef } from "@multica/core/paths/paths";
 /**
  * Native long-press actions for a comment bubble, with a pressed highlight
  * while the sheet is visible. Reply targets the inline composer.
@@ -7,7 +6,7 @@ import { issueRouteRef } from "@multica/core/paths/paths";
  * iOS cannot present the next ActionSheet while the first is dismissing.
  */
 import { useCallback, useState } from "react";
-import { paths } from "@multica/core/paths/paths";
+import { issueRouteRef, paths } from "@multica/core/paths/paths";
 import { ActionSheetIOS, Alert } from "react-native";
 import { router } from "expo-router";
 import * as Clipboard from "expo-clipboard";

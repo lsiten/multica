@@ -4537,7 +4537,8 @@
     "loading": "Loading…",
     "daemon_invalid": "The daemon returned an invalid status payload.",
     "conflict": "Another administrator changed this configuration. Reload and retry.",
-    "retry": "Retry"
+    "retry": "Retry",
+    "self_assessment_hint": "El agente registra las pruebas de cada criterio. La autoevaluación no hace llamadas adicionales al modelo ni sustituye la aprobación humana."
   },
   "notification_bots": {
     "title": "Notification bots",
@@ -4721,7 +4722,9 @@
     "success": "Success",
     "error": "Failed",
     "rejected": "Rejected",
-    "native_protocol": "SystemOne protocol"
+    "native_protocol": "SystemOne protocol",
+    "self_assessment": "Autoevaluación del agente",
+    "historical": "Registro anterior · método desconocido"
   },
   "environments": {
     "host_summary": "Multica {{version}} · {{source}}",
@@ -4774,7 +4777,9 @@
       "failed": "Failed",
       "interrupted": "Interrupted",
       "unknown": "Unknown"
-    }
+    },
+    "unconfirmed": "Resultado sin confirmar. Comprueba la operación original antes de reintentar.",
+    "retry_same": "Reintentar con el mismo ID"
   },
   "weixin": {
     "section_title": "WeChat",
@@ -4801,7 +4806,7 @@
     "authorization_expired": "La autorización de WeChat ha caducado. Escanea de nuevo para reconectar."
   },
   "voice_input": {
-    "description": "Dicta en el chat, los comentarios y las respuestas. La voz se transcribe en este ordenador y nunca sale de él.",
+    "description": "Dicta mensajes, comentarios y respuestas. Comprueba qué dispositivo recibirá el audio antes de grabar.",
     "model_title": "Modelo de voz",
     "model_hint": "Los modelos se ejecutan en este ordenador. Descarga uno o cambia entre los que tienes.",
     "engine_unavailable": "La transcripción en el dispositivo no está disponible en este ordenador.",
@@ -4897,7 +4902,21 @@
       "copy_failed": "No se pudo copiar",
       "retry_failed": "No se pudo transcribir esta grabación",
       "show_more": "Mostrar más"
-    }
+    },
+    "priority": "Prioridad de transcripción",
+    "priority_hint": "El primer dispositivo disponible recibe la grabación. Nunca se reenvía automáticamente a otro.",
+    "destination": "Dispositivo de transcripción",
+    "agent_host": "Entorno del agente actual",
+    "automatic": "Automático",
+    "add_host": "Añadir dispositivo de transcripción",
+    "raise_host": "Subir {{name}}",
+    "lower_host": "Bajar {{name}}",
+    "remove_host": "Quitar {{name}}",
+    "unsupported_language": "Idioma no compatible",
+    "provide_voice": "Transcribir para este entorno",
+    "provide_hint": "Los miembros con acceso a este entorno pueden enviar audio al modelo local seleccionado.",
+    "sharing_off": "Desactivado",
+    "sharing_failed": "No se pudo cambiar el uso compartido. Inténtalo de nuevo."
   },
   "private_projects": {
     "title": "Proyectos privados",

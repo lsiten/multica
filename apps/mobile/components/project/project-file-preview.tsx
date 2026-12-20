@@ -1,4 +1,5 @@
-import { ActivityIndicator, Modal, ScrollView, View } from "react-native";
+import { useRef, useState } from "react";
+import { ActivityIndicator, Alert, Modal, ScrollView, TextInput, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -7,9 +8,13 @@ import { ProjectDirectoryStatus } from "./project-directory-status";
 import { ProjectFileDownloadAction } from "./project-file-download-action";
 import type { ProjectDirectorySource, WorkspacePreviewSelection } from "@/data/project-directory";
 import { directoryPreviewOptions } from "@/data/queries/project-directory";
-import { nextWorkspacePreviewOffset, projectFilePreviewRangesOptions } from "@/data/queries/project-file-preview-ranges";
+import {
+  nextWorkspacePreviewOffset,
+  projectFilePreviewRangesOptions,
+} from "@/data/queries/project-file-preview-ranges";
 import { runtimeListOptions } from "@/data/queries/runtimes";
 import { supportsWorkspacePreviewRanges } from "@/data/workspace-review-metadata";
+import { quoteFile } from "@/data/stores/chat-references";
 import { useT } from "@/lib/i18n";
 
 type Props = {
@@ -25,12 +30,44 @@ export function ProjectFilePreview({ source, path, selection, onClose }: Props) 
   const { data: runtimes } = useQuery({ ...runtimeListOptions(source.workspaceId), enabled: false });
   const runtime = runtimes?.find(({ id }) => id === source.runtimeId);
   const first = preview.data;
-  const offset = first?.downloadPin && supportsWorkspacePreviewRanges(runtime) ? nextWorkspacePreviewOffset(first) : undefined;
-  const ranges = useInfiniteQuery(projectFilePreviewRangesOptions(source, { pin: first?.downloadPin, offset }));
+  const offset =
+    first?.downloadPin && supportsWorkspacePreviewRanges(runtime)
+      ? nextWorkspacePreviewOffset(first)
+      : undefined;
+  const ranges = useInfiniteQuery(
+    projectFilePreviewRangesOptions(source, { pin: first?.downloadPin, offset }),
+  );
   const pages = ranges.data?.pages;
   const last = pages?.at(-1) ?? first;
   const canContinue = offset !== undefined && (!pages || ranges.hasNextPage);
   const loadMore = () => void ranges.fetchNextPage({ cancelRefetch: false });
+  const { t: labels } = useT("collaboration");
+  const pin = first?.downloadPin;
+  const text = (first?.text ?? "") + (pages ?? []).map((page) => page.text).join("");
+  const previewKey = JSON.stringify([
+    pin?.scope,
+    pin?.path,
+    pin?.fileId,
+    pin?.contentRevision,
+    text.length,
+  ]);
+  const highlighted = useRef<{ key: string; start: number; end: number } | null>(null);
+  const [range, setRange] = useState<{ key: string; start: number; end: number } | null>(null);
+  const quote = () => {
+    if (!pin || !first) return;
+    const selected = highlighted.current;
+    if (selected && selected.key !== previewKey) {
+      Alert.alert(labels("chat.stale"));
+      return;
+    }
+    const content = selected ? text.slice(selected.start, selected.end) : text;
+    if (!quoteFile(source, pin, content, !!selected || !!last?.has_more)) {
+      Alert.alert(labels("chat.stale"));
+      return;
+    }
+    onClose();
+    Alert.alert(labels("chat.quoted"));
+  };
   const name = path.split("/").pop();
 
   return (
@@ -38,13 +75,41 @@ export function ProjectFilePreview({ source, path, selection, onClose }: Props) 
       <SafeAreaProvider>
         <SafeAreaView className="flex-1 bg-background">
           <View className="flex-row items-center gap-3 border-b border-border px-4 py-2">
-            <Text accessibilityRole="header" className="flex-1 font-semibold" numberOfLines={2}>{name}</Text>
+            <Text accessibilityRole="header" className="flex-1 font-semibold" numberOfLines={2}>
+              {name}
+            </Text>
             <Button variant="ghost" onPress={onClose}>
               <Text>{t("common:actions.close")}</Text>
             </Button>
           </View>
-          <ProjectFileDownloadAction key={JSON.stringify([source.userId, source.workspaceId, source.runtimeId, source.resourceId, source.rootPath, path])}
-            source={source} path={path} selection={selection} pin={preview.data?.downloadPin} />
+          <ProjectFileDownloadAction
+            key={JSON.stringify([
+              source.userId,
+              source.workspaceId,
+              source.runtimeId,
+              source.resourceId,
+              source.taskId,
+              source.rootPath,
+              path,
+            ])}
+            source={source}
+            path={path}
+            selection={selection}
+            pin={preview.data?.downloadPin}
+          />
+          {source.chatSessionId && pin && !!first?.text && (
+            <Button variant="secondary" className="mx-4 my-1" disabled={ranges.isFetching} onPress={quote}>
+              <Text>
+                {labels(
+                  range?.key === previewKey
+                    ? "chat.quoteSelection"
+                    : last?.has_more
+                      ? "chat.quotePart"
+                      : "chat.reference",
+                )}
+              </Text>
+            </Button>
+          )}
           {preview.isPaused ? (
             <ProjectDirectoryStatus message={t("common:states.offline")} />
           ) : preview.isPending ? (
@@ -65,14 +130,44 @@ export function ProjectFilePreview({ source, path, selection, onClose }: Props) 
                   {t("resources.files.preview_partial")}
                 </Text>
               )}
-              <Text selectable className="font-mono text-sm">{preview.data.text}{pages?.map((page) => page.text).join("")}</Text>
+              {source.chatSessionId && pin ? (
+                <TextInput
+                  key={previewKey}
+                  accessibilityLabel={name}
+                  readOnly
+                  multiline
+                  scrollEnabled={false}
+                  showSoftInputOnFocus={false}
+                  className="font-mono text-sm text-foreground"
+                  value={text}
+                  onSelectionChange={({
+                    nativeEvent: {
+                      selection: { start, end },
+                    },
+                  }) => {
+                    if (start < 0 || end > text.length || start > end) return;
+                    const next = start === end ? null : { key: previewKey, start, end };
+                    highlighted.current = next;
+                    setRange(next);
+                  }}
+                />
+              ) : (
+                <Text selectable className="font-mono text-sm">
+                  {text}
+                </Text>
+              )}
               {ranges.isPaused ? (
                 <ProjectDirectoryStatus message={t("common:states.offline")} />
               ) : ranges.isError && !ranges.isFetching ? (
                 <ProjectDirectoryStatus message={t("resources.files.preview_failed")} onRetry={loadMore} />
               ) : canContinue ? (
-                <Button variant="outline" size="lg" onPress={loadMore} disabled={ranges.isFetching}
-                  accessibilityState={{ busy: ranges.isFetching }}>
+                <Button
+                  variant="outline"
+                  size="lg"
+                  onPress={loadMore}
+                  disabled={ranges.isFetching}
+                  accessibilityState={{ busy: ranges.isFetching }}
+                >
                   {ranges.isFetching && <ActivityIndicator size="small" />}
                   <Text>{t("resources.files.load_more")}</Text>
                 </Button>

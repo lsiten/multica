@@ -259,6 +259,9 @@ deleted_channel_task_deliveries AS (
 deleted_draft_restores AS (
     DELETE FROM chat_draft_restore WHERE task_id IN (SELECT id FROM batch)
 ),
+deleted_group_transitions AS (
+    DELETE FROM group_chat_transition WHERE task_id IN (SELECT id FROM batch)
+),
 deleted_task_context_receipts AS (
     DELETE FROM task_context_receipt WHERE task_id IN (SELECT id FROM batch)
 )

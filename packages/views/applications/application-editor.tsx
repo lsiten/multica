@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useState, type FormEvent, type ReactNode
 import { useQuery } from "@tanstack/react-query";
 import { Loader2, Plus, Trash2 } from "@multica/ui/icons";
 import { toast } from "sonner";
-import { applicationEnvironmentText, applicationListOptions, defaultApplicationConfig, parseApplicationArguments, parseApplicationEnvironment, parseApplicationImport, useCreateApplication, useUpdateApplication, type Application, type ApplicationConfig, type ApplicationImportFormat } from "@multica/core/applications";
+import { applicationEnvironmentText, applicationListOptions, defaultApplicationConfig, parseApplicationImport, useCreateApplication, useUpdateApplication, type Application, type ApplicationConfig, type ApplicationImportFormat } from "@multica/core/applications";
 import { projectListOptions, projectResourcesOptions } from "@multica/core/projects";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -17,13 +17,13 @@ import { AppLink, useNavigationGuard } from "../navigation";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { runGuardedNavigation } from "@multica/core/platform";
 import { confirmNavigation } from "../platform/navigation-confirmation";
+import { applicationTemplates, buildApplicationConfig, type PreparationDraft } from "@multica/core/applications/config";
 import { ApplicationSelect } from "./controls";
 
 function FormField({ label, children, help }: { label: string; children: ReactNode; help?: string }) {
   return <div className="space-y-1.5"><label className="block text-caption font-medium">{label}{children}</label>{help && <p className="text-caption text-muted-foreground">{help}</p>}</div>;
 }
 
-interface PreparationDraft { program: string; arguments: string; timeout: number }
 interface EditorState { readonly dirty: boolean; readonly pending: boolean }
 
 function EditorForm({ workspaceId, initial, projectId: presetProjectId, onSaved, onStateChange }: { workspaceId: string; initial?: Application; projectId?: string; onSaved: (application: Application) => void; onStateChange: (state: EditorState) => void }) {
@@ -62,12 +62,7 @@ function EditorForm({ workspaceId, initial, projectId: presetProjectId, onSaved,
   const applyTemplate = (value: string) => {
     setTemplate(value);
     if (value === "custom") return;
-    const templates = {
-      node: { program: "npm", args: ["run", "dev", "--", "--host", "0.0.0.0"], port: 3000, path: "/" },
-      python: { program: "python", args: ["-m", "http.server", "8000"], port: 8000, path: "/" },
-      go: { program: "go", args: ["run", "."], port: 8080, path: "/health" },
-    } as const;
-    const selectedTemplate = templates[value as keyof typeof templates];
+    const selectedTemplate = applicationTemplates[value as keyof typeof applicationTemplates];
     if (!selectedTemplate) return;
     setProgram(selectedTemplate.program);
     setArgumentItems([...selectedTemplate.args]);
@@ -95,14 +90,7 @@ function EditorForm({ workspaceId, initial, projectId: presetProjectId, onSaved,
     if (!name.trim() || !projectId) { setError(t(($) => $.invalid_config)); return; }
     let next: ApplicationConfig;
     try {
-      next = kind === "composition" ? defaultApplicationConfig() : {
-        ...config, command: config.mode === "managed" ? [program.trim(), ...parseApplicationArguments(argumentsText)] : [],
-        prepare: config.mode === "managed" ? prepare.map((step) => ({ args: [step.program.trim(), ...parseApplicationArguments(step.arguments)], timeout_seconds: step.timeout })) : [],
-        environment: config.mode === "managed" ? parseApplicationEnvironment(environmentText) : {}, local_env: config.mode === "managed" ? parseApplicationEnvironment(localEnvText) : {},
-        restart: config.mode === "managed" ? config.restart : { ...config.restart, enabled: false, restore: false },
-        connections: config.mode === "managed" ? config.connections : [],
-      };
-      if (kind === "service" && (next.mode === "unknown" || next.mode === "managed" && (!program.trim() || !next.resource_id) || next.port < 0 || next.port > 65535 || next.mode === "external" && next.port === 0)) throw new Error();
+      next = buildApplicationConfig({ kind, config, program, argumentsText, prepare, environmentText, localEnvText });
     } catch { setError(t(($) => $.invalid_config)); return; }
     setError("");
     try {

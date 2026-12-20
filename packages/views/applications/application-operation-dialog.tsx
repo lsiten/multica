@@ -14,7 +14,7 @@ import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogT
 import { RuntimePicker } from "../agents/components/runtime-picker";
 import { useT } from "../i18n";
 import { useLocale } from "../i18n";
-import { applicationRequestKey, type ApplicationRequestKey } from "./application-request-key";
+import { applicationRequestKey, type ApplicationRequestKey } from "@multica/core/applications/request-key";
 import { useApplicationActionLabels } from "./application-action-labels";
 import { ApplicationStatusBadge } from "./controls";
 

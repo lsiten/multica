@@ -18,13 +18,24 @@ import { useT } from "@/lib/i18n";
 
 export default function IssueAssigneePickerRoute() {
   const { t } = useT("issues");
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, revision } = useLocalSearchParams<{ id: string; revision?: string }>();
+  const expected = revision && /^[1-9][0-9]*$/.test(revision) ? Number(revision) : undefined;
   const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const { data: issue } = useQuery(issueDetailOptions(wsId, id));
   const { isParked, labelOf } = useIssueStatuses();
   const { getName } = useActorLookup();
   const updateIssue = useUpdateIssue(id);
   const query = useNativeSearchBar(t("picker.search_people"), { autoFocus: true });
+
+  const commit = (patch: Parameters<typeof updateIssue.mutate>[0]) => {
+    if (updateIssue.isPending) return;
+    if (revision && (!expected || !issue || issue.revision !== expected)) {
+      Alert.alert(t("projects:work_progress.action_changed"));
+      return;
+    }
+    void updateIssue.mutateAsync({ ...patch, ...(expected ? { expected_revision: expected } : {}) })
+      .then(() => router.back(), () => Alert.alert(t("projects:work_progress.action_failed")));
+  };
 
   const value =
     issue?.assignee_type && issue?.assignee_id
@@ -37,8 +48,7 @@ export default function IssueAssigneePickerRoute() {
       query={query}
       onChange={(next) => {
         if (next === null) {
-          updateIssue.mutate({ assignee_type: null, assignee_id: null });
-          router.back();
+          commit({ assignee_type: null, assignee_id: null });
           return;
         }
         const isAgentLike = next.type === "agent" || next.type === "squad";
@@ -52,23 +62,21 @@ export default function IssueAssigneePickerRoute() {
               {
                 text: t("parked.assign_move_and_start"),
                 onPress: () => {
-                  updateIssue.mutate({
+                  commit({
                     assignee_type: next.type,
                     assignee_id: next.id,
                     status: "todo",
                   });
-                  router.back();
                 },
               },
               {
                 text: t("parked.assign_keep_parked", { status: statusName }),
                 onPress: () => {
-                  updateIssue.mutate({
+                  commit({
                     assignee_type: next.type,
                     assignee_id: next.id,
                     suppress_run: true,
                   });
-                  router.back();
                 },
               },
               { text: t("common:actions.cancel"), style: "cancel" },
@@ -76,11 +84,10 @@ export default function IssueAssigneePickerRoute() {
           );
           return;
         }
-        updateIssue.mutate({
+        commit({
           assignee_type: next.type,
           assignee_id: next.id,
         });
-        router.back();
       }}
     />
   );

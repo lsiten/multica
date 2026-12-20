@@ -1,5 +1,4 @@
 import type { DesktopNetworkAPI } from "../shared/network-preferences";
-import type { LocalVoiceAPI } from "../shared/local-voice";
 import type { RuntimeMirrorWindowRequest } from "../shared/runtime-mirror-window";
 import type { RuntimeMirrorPreloadAPI } from "./runtime-mirror";
 import { ElectronAPI } from "@electron-toolkit/preload";
@@ -208,6 +207,7 @@ interface DesktopAPI {
     /** Start a download; progress arrives through onModelsChanged. */
     downloadModel: (id: string) => Promise<void>;
     cancelDownload: (id: string) => Promise<void>;
+    setRuntimeModel?: (id: string | null) => Promise<void>;
     deleteModel: (id: string) => Promise<void>;
     /** Load the model while the user is still speaking. */
     prepare: (request: VoiceModelRequest) => void;
@@ -366,7 +366,6 @@ interface UpdaterAPI {
 
 declare global {
   interface Window {
-    localVoiceAPI?: LocalVoiceAPI;
     runtimeMirrorAPI?: RuntimeMirrorPreloadAPI;
     electron: ElectronAPI;
     desktopAPI: DesktopAPI;

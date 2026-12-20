@@ -2,18 +2,21 @@ package handler
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 type CreateMeetingRequest struct {
-	SourceType        string  `json:"source_type"`
-	SourceChatSession *string `json:"source_chat_session_id"`
-	SourceAgent       *string `json:"source_agent_id"`
-	RuntimeID         *string `json:"runtime_id"`
-	Language          string  `json:"language"`
-	Timezone          string  `json:"timezone"`
+	ProjectID           *string `json:"project_id"`
+	TranscriptionSource string  `json:"transcription_source,omitempty"`
+	SourceType          string  `json:"source_type"`
+	SourceChatSession   *string `json:"source_chat_session_id"`
+	SourceAgent         *string `json:"source_agent_id"`
+	RuntimeID           *string `json:"runtime_id"`
+	Language            string  `json:"language"`
+	Timezone            string  `json:"timezone"`
 }
 
 type AppendMeetingSegmentRequest struct {
@@ -27,13 +30,14 @@ type AppendMeetingSegmentRequest struct {
 }
 
 type UpdateMeetingRequest struct {
-	Title       *string   `json:"title"`
-	Topic       *string   `json:"topic"`
-	ProjectID   *string   `json:"project_id"`
-	Summary     *string   `json:"summary"`
-	Transcript  *string   `json:"transcript"`
-	Decisions   *[]string `json:"decisions"`
-	ActionItems *[]string `json:"action_items"`
+	ExpectedUpdatedAt string    `json:"expected_updated_at,omitempty"`
+	Title             *string   `json:"title"`
+	Topic             *string   `json:"topic"`
+	ProjectID         *string   `json:"project_id"`
+	Summary           *string   `json:"summary"`
+	Transcript        *string   `json:"transcript"`
+	Decisions         *[]string `json:"decisions"`
+	ActionItems       *[]string `json:"action_items"`
 }
 
 type ArchiveMeetingRequest struct {
@@ -102,7 +106,7 @@ func meetingResponse(meeting db.MeetingSession, segments []db.MeetingSegment, in
 		StartedAt: timestampToString(meeting.StartedAt), EndedAt: optionalTimestampToString(meeting.EndedAt), AudioRetention: meeting.AudioRetention,
 		ProjectID: uuidToOptionalString(meeting.ProjectID), Topic: meeting.Topic, Transcript: meeting.Transcript, Summary: meeting.Summary,
 		Decisions: json.RawMessage(meeting.Decisions), ActionItems: json.RawMessage(meeting.ActionItems), Classification: json.RawMessage(meeting.Classification),
-		FailureReason: meeting.FailureReason, CreatedAt: timestampToString(meeting.CreatedAt), UpdatedAt: timestampToString(meeting.UpdatedAt),
+		FailureReason: meeting.FailureReason, CreatedAt: timestampToString(meeting.CreatedAt), UpdatedAt: meeting.UpdatedAt.Time.UTC().Format(time.RFC3339Nano),
 	}
 	response.ArchivedAt = optionalTimestampToString(meeting.ArchivedAt)
 	if includeSegments {

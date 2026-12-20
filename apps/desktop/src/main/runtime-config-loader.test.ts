@@ -8,9 +8,21 @@ vi.mock("electron", () => ({
   app: { getPath: () => tmpdir() },
 }));
 
-import { loadRuntimeConfig } from "./runtime-config-loader";
+import { DEFAULT_RUNTIME_CONFIG } from "../shared/runtime-config";
+import { loadRuntimeConfig, rendererPartition } from "./runtime-config-loader";
 
 describe("loadRuntimeConfig", () => {
+  it("retains existing drafts on the original backend and isolates subsequent hosts", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "multica-renderer-profile-"));
+    const initial = { ok: true, config: DEFAULT_RUNTIME_CONFIG } as const;
+    const next = { ok: true, config: { ...initial.config, apiUrl: "https://other.example" } } as const;
+    expect(await rendererPartition(dir, initial)).toBeUndefined();
+    const isolated = await rendererPartition(dir, next);
+    expect(isolated).toMatch(/^persist:backend-/);
+    expect(await rendererPartition(dir, initial)).toBeUndefined();
+    expect(await rendererPartition(dir, next)).toEqual(isolated);
+    expect(await rendererPartition(dir, { ...next, config: { ...next.config, wsUrl: "wss://new.example/ws" } })).not.toEqual(isolated);
+  });
   it("uses dev env and ignores desktop.json during electron-vite dev", async () => {
     const dir = await mkdtemp(join(tmpdir(), "multica-desktop-config-"));
     const configPath = join(dir, "desktop.json");

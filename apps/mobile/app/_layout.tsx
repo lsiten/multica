@@ -1,7 +1,7 @@
 import "../global.css";
 
 import { useEffect, useRef } from "react";
-import { AppState, Platform, type AppStateStatus } from "react-native";
+import { AppState, Platform, View, type AppStateStatus } from "react-native";
 import { Stack, ThemeProvider, router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -13,12 +13,13 @@ import { api } from "@/data/api";
 import { maybeRenewSession } from "@/data/session-renewal";
 import { queryClient } from "@/data/query-client";
 import { useAuthStore } from "@/data/auth-store";
-import { useWorkspaceStore } from "@/data/workspace-store";
 import { SessionActivityBoundary } from "@/components/auth/session-activity-boundary";
 import { LightboxProvider, prewarmHighlighter } from "@/lib/markdown";
 import { NAV_THEME } from "@/lib/theme";
 import { useColorScheme } from "@/lib/use-color-scheme";
-import { MobileI18nProvider } from "@/lib/i18n";
+import { Button } from "@/components/ui/button";
+import { Text } from "@/components/ui/text";
+import { MobileI18nProvider, useT } from "@/lib/i18n";
 import { MobilePushProvider } from "@/data/mobile-push-provider";
 
 // Expo Router shows this instead of the app when any screen throws while
@@ -31,8 +32,15 @@ export { RootErrorBoundary as ErrorBoundary } from "@/components/root-error-boun
 // text; nothing here is allowed to throw.
 prewarmHighlighter();
 
+function renewIfSignedIn() {
+  if (useAuthStore.getState().user) maybeRenewSession();
+}
+
 function AuthInitializer({ children }: { children: React.ReactNode }) {
+  const { t } = useT("auth");
   const initialize = useAuthStore((s) => s.initialize);
+  const storageError = useAuthStore((s) => s.storageError);
+  const loading = useAuthStore((s) => s.isLoading);
   const qc = useQueryClient();
   // Idempotent guard: 401 on multiple in-flight requests would otherwise
   // logout/navigate repeatedly during the same session-expire moment.
@@ -48,9 +56,8 @@ function AuthInitializer({ children }: { children: React.ReactNode }) {
         signingOutRef.current = true;
         void (async () => {
           await useAuthStore.getState().logout();
-          await useWorkspaceStore.getState().clear();
-          qc.clear();
-          router.replace("/login");
+          const { storageError, user } = useAuthStore.getState();
+          if (!storageError && !user) router.replace("/login");
           // Reset on next tick so a fresh session can hit 401 again later
           // without being silently swallowed.
           setTimeout(() => {
@@ -62,7 +69,11 @@ function AuthInitializer({ children }: { children: React.ReactNode }) {
     // Launch check for the sliding session (MUL-7436). Runs after the token
     // is restored and the identity probe has settled, so it never races the
     // first getMe(); a no-op when there is no session to extend.
-    void initialize().then(() => maybeRenewSession());
+    const unsubscribe = useAuthStore.subscribe((next, previous) => {
+      if (previous.user && previous.user.id !== next.user?.id) qc.clear();
+    });
+    void initialize().then(renewIfSignedIn);
+    return unsubscribe;
   }, [initialize, qc]);
 
   // Foreground transitions are one of the two "someone is using this" signals;
@@ -72,11 +83,29 @@ function AuthInitializer({ children }: { children: React.ReactNode }) {
   // someone who stopped using it alive.
   useEffect(() => {
     const sub = AppState.addEventListener("change", (status: AppStateStatus) => {
-      if (status === "active") maybeRenewSession();
+      if (status === "active") renewIfSignedIn();
     });
     return () => sub.remove();
   }, []);
 
+  if (storageError) {
+    return (
+      <View className="flex-1 items-center justify-center gap-4 bg-background px-6">
+        <Text accessibilityRole="alert" className="text-center text-foreground">
+          {t(storageError === "read" ? "storage.read_failed" : "storage.clear_failed")}
+        </Text>
+        <Button
+          disabled={loading}
+          onPress={() => {
+            if (storageError === "clear") void useAuthStore.getState().logout();
+            else void initialize().then(renewIfSignedIn);
+          }}
+        >
+          <Text>{t("common:actions.retry")}</Text>
+        </Button>
+      </View>
+    );
+  }
   return <>{children}</>;
 }
 

@@ -1,4 +1,133 @@
-import { HumanRequestSchema } from "@multica/core/human-requests/schema";
+import { ChatRetryInputSchema } from "@multica/core/api/schemas";
+import { ChatMessageSourceSchema, matchesChatMessageSource, type ChatReference } from "@multica/core/chat/document-reference";
+import { copyChatAttachmentPath } from "@multica/core/chat/retry-draft";
+import {
+  confirmsGroup, sameChatParticipant, ChatParticipantSchema, ChatParticipantsResponseSchema, type ChatGroupInput,
+} from "@multica/core/chat/group";
+import type { ChatParticipant } from "@multica/core/types/chat";
+import {
+  ProjectExecutionScopeBindingsSchema,
+  ProjectSupervisionSchema,
+  sameScopeBindings,
+  type ScopeDraft,
+  scopeBindingsUpdate,
+  validSupervision,
+  type SupervisionDraft,
+} from "@multica/core/projects/coordination";
+import type { ProjectExecutionScopeBindings, ProjectSupervision } from "@multica/core/types/project";
+import {
+  ProjectCollaborationGraphResponseSchema,
+  ProjectCollaborationEvidenceResponseSchema,
+  SquadCollaborationGraphResponseSchema,
+  SquadCollaborationGraphSaveResponseSchema,
+} from "@multica/core/collaboration/contracts";
+import type { ProjectCollaborationFilters } from "@multica/core/collaboration/filters";
+import type {
+  ProjectCollaborationGraphResponse,
+  ProjectCollaborationEvidenceResponse,
+  SquadCollaborationGraphResponse,
+  UpdateSquadCollaborationGraphRequest,
+} from "@multica/core/types/collaboration-graph";
+import {
+  confirmsDeliverySave,
+  confirmsDeliveryMove,
+  projectDeliverySchema,
+  deliveryHistorySchema,
+  deliveryRevisionSchema,
+  issueWorkflowHandoffSchema,
+  type DeliveryHistory,
+  type DeliveryRevision,
+  type SaveDelivery,
+  type MoveDelivery,
+  type IssueWorkflowHandoff,
+  type ProjectDelivery,
+} from "@multica/core/api/project-delivery";
+import { IssueProgressViewSchema, ProgressActionResultSchema } from "@multica/core/api/issue-progress";
+import type { ProgressFilters, ProgressScope, IssueProgressView } from "@multica/core/types/issue-progress";
+import { todayDateOnly } from "@multica/core/issues/date";
+import { parseVscreenSources } from "@multica/core/api/vscreen-state";
+import {
+  assertEnvironmentOperation,
+  environmentCommandSchema,
+  environmentPolicyStatusSchema,
+  operationStatusSchema,
+  type EnvironmentCommand,
+  type EnvironmentPolicy,
+  type EnvironmentOperationRequest,
+} from "@multica/core/types/environment-operations";
+import {
+  sandboxTestCommandSchema,
+  sandboxTestEnvironmentSchema,
+  type SandboxTestCommand,
+} from "@multica/core/types/sandbox-test-environment";
+import { deviceSchema, testDeviceUpdateSchema, type TestDeviceUpdate } from "@multica/core/types/test-device";
+import { managedWorktreeSchema, cacheResultSchema } from "@multica/core/types/managed-worktree";
+import { cleanupPreviewSchema } from "@multica/core/types/worktree-cleanup";
+import { archiveSummarySchema, archiveResultSchema } from "@multica/core/types/worktree-archives";
+import {
+  AgentIdentitySchema,
+  WorkspaceJevConfigResponseSchema,
+  MirrorNetworkSettingsSchema,
+  MirrorEventsResponseSchema,
+} from "@multica/core/api/workspace-settings";
+import {
+  JevDecisionLogListResponseSchema,
+  JevDecisionLogDetailSchema,
+} from "@multica/core/api/jev-decision-logs";
+import type { AgentIdentity, UpdateAgentIdentityRequest } from "@multica/core/types/agent";
+import type { WorkspaceJevConfigResponse, UpdateWorkspaceJevConfigRequest } from "@multica/core/types/jev";
+import type {
+  JevDecisionLogListResponse,
+  JevDecisionLogFilters,
+  JevDecisionLogDetail,
+} from "@multica/core/types/jev-decision-logs";
+import type {
+  MirrorNetworkSettings,
+  MirrorEventsResponse,
+  UpdateMirrorNetworkRequest,
+} from "@multica/core/types/mirror";
+import {
+  applicationBoardSchema,
+  applicationSchema,
+  applicationOperationSchema,
+  applicationServiceAccessSchema,
+  applicationLaunchSchema,
+  applicationPlanSchema,
+  applicationLogSchema,
+  type ApplicationOperationRequest,
+  type CreateApplicationRequest,
+  type UpdateApplicationRequest,
+} from "@multica/core/applications/schema";
+import { applicationRevisionPageSchema, validRevisionPage } from "@multica/core/applications/revisions";
+import { validatedApplicationLaunch } from "@multica/core/applications/launch";
+import {
+  RuntimeVoiceStatusSchema,
+  VoiceTranscriptSchema,
+  MAX_REMOTE_AUDIO_BYTES,
+  type RuntimeVoiceStatus,
+  type VoiceLanguage,
+} from "@multica/core/voice/contracts";
+import { confirmsMeetingSegment, meetingExportPath, MeetingExportSchema, type MeetingExport, MeetingSchema, MeetingSegmentSchema, MeetingListSchema } from "@multica/core/api/meetings";
+import type {
+  Meeting,
+  MeetingSegment,
+  AppendMeetingSegmentRequest,
+  CreateMeetingRequest,
+  UpdateMeetingRequest,
+} from "@multica/core/types/meeting";
+import {
+  ChatExecutionScopeSchema,
+  type ChatExecutionScope,
+  type ChatSendContext,
+} from "@multica/core/chat/execution-scope";
+import type { Requirement } from "@multica/core/types";
+import {
+  DocumentContentVersionSchema,
+  type DocumentContentVersion,
+} from "@multica/core/api/document-content-version";
+import { HumanRequestSchema, HumanRequestListSchema, HumanTextReplyResultSchema } from "@multica/core/human-requests/schema";
+import type { HumanTextReplyResult } from "@multica/core/types/human-request";
+import type { HumanTextTarget } from "@/lib/human-text-reply";
 import { parseRetryAfter } from "@multica/core/api/retry-after";
 import { matchesWorkspaceDownloadResume, workspaceDownloadOfferSchema, type WorkspaceDownloadOffer, type WorkspaceDownloadSignal } from "@multica/core/api/workspace-download";
 import { WorkspaceItemContractError, workspaceItemRequestSchema, workspaceItemSchema, type WorkspaceItem, type WorkspaceItemRequest } from "@multica/core/api/workspace-item";
@@ -104,7 +233,7 @@ import {
   EMPTY_LIST_ISSUE_STATUSES_RESPONSE,
   EMPTY_LIST_ISSUES_RESPONSE,
   EMPTY_TIMELINE_ENTRIES,
-  IssueSchema,
+  IssueSchema, RequirementSchema, ChildIssuesResponseSchema,
   ListIssuesResponseSchema,
   ListIssueStatusesResponseSchema,
   TimelineEntriesSchema,
@@ -147,7 +276,6 @@ import {
   EMPTY_ATTACHMENT_LIST,
   EMPTY_CHAT_MESSAGE_LIST,
   EMPTY_CHAT_PENDING_TASK,
-  EMPTY_CHAT_SESSION_LIST,
   EMPTY_COMMENT,
   EMPTY_INBOX_LIST,
   EMPTY_INBOX_UNREAD_SUMMARY,
@@ -271,16 +399,772 @@ export interface ApiClientOptions {
   onUnauthorized?: () => void;
 }
 
+const workspaceHeaders = (wsId: string) => ({ "X-Workspace-ID": wsId, "X-Workspace-Slug": "" });
+
 class ApiClient {
-  async getHumanRequest(id: string, opts?: { signal?: AbortSignal }): Promise<HumanRequest> {
-    const request = await this.fetchValidated<HumanRequest | null>(`/api/human-requests/${encodeURIComponent(id)}`, HumanRequestSchema, null, opts);
-    if (!request) throw new Error("Could not read the request");
+  private async environment<T>(
+    ws: string,
+    runtime: string,
+    input: EnvironmentCommand | SandboxTestCommand,
+    schema: ZodType<T>,
+    signal?: AbortSignal,
+  ) {
+    const path = `/api/runtimes/${encodeURIComponent(runtime)}/environments/execute`;
+    const command =
+      input.action.startsWith("sandbox_") || input.action.startsWith("device_")
+        ? sandboxTestCommandSchema.parse(input)
+        : environmentCommandSchema.parse(input);
+    const value = await this.fetchValidatedWith<T | null>(
+      path,
+      schema,
+      null,
+      { method: "POST", body: JSON.stringify(command), signal, headers: workspaceHeaders(ws) },
+      { redactPayload: true },
+    );
+    if (value == null) throw new ApiError("Invalid environment response", 0, null);
+    return value;
+  }
+
+  async inventory(ws: string, runtime: string, signal: AbortSignal) {
+    const rows = await this.environment(
+      ws,
+      runtime,
+      { action: "inventory" },
+      z.array(managedWorktreeSchema),
+      signal,
+    );
+    return rows.filter((item) => item.workspaceId === ws && (!item.runtimeId || item.runtimeId === runtime));
+  }
+
+  async archives(ws: string, runtime: string, signal: AbortSignal) {
+    const rows = await this.environment(
+      ws,
+      runtime,
+      { action: "archives" },
+      z.array(archiveSummarySchema),
+      signal,
+    );
+    return rows.filter((item) => item.workspaceId === ws && (!item.runtimeId || item.runtimeId === runtime));
+  }
+
+  async previewEnvironment(
+    ws: string,
+    runtime: string,
+    action: "cleanup" | "archive" | "clean_cache",
+    signal?: AbortSignal,
+  ) {
+    const rows =
+      action === "archive"
+        ? await this.environment(
+            ws,
+            runtime,
+            { action: "archive_preview" },
+            z.array(archiveResultSchema),
+            signal,
+          )
+        : action === "clean_cache"
+          ? await this.environment(
+              ws,
+              runtime,
+              { action: "cache_preview" },
+              z.array(cacheResultSchema),
+              signal,
+            )
+          : await this.environment(
+              ws,
+              runtime,
+              { action: "cleanup_preview" },
+              z.array(cleanupPreviewSchema),
+              signal,
+            );
+    return rows.filter((item) => item.workspaceId === ws).map((item) => ({ ...item, runtimeId: runtime }));
+  }
+
+  async environmentOperations(ws: string, runtime: string, signal: AbortSignal) {
+    const history = await this.environment(
+      ws,
+      runtime,
+      { action: "operations" },
+      z.array(operationStatusSchema),
+      signal,
+    );
+    return history.map((entry) => assertEnvironmentOperation(entry, ws, runtime));
+  }
+
+  async environmentOperation(
+    ws: string,
+    runtime: string,
+    action: EnvironmentOperationRequest | { status: string } | { cancel: string },
+    signal?: AbortSignal,
+  ) {
+    const result = await this.environment(
+      ws,
+      runtime,
+      "status" in action
+        ? { action: "operation_status", operation_id: action.status }
+        : "cancel" in action
+          ? { action: "operation_cancel", operation_id: action.cancel }
+          : { action: "operation_start", operation: action },
+      operationStatusSchema,
+      signal,
+    );
+    return assertEnvironmentOperation(
+      result,
+      ws,
+      runtime,
+      "status" in action ? action.status : "cancel" in action ? action.cancel : action.id,
+      "action" in action ? action.action : undefined,
+    );
+  }
+
+  async environmentPolicy(ws: string, runtime: string, signal?: AbortSignal, policy?: EnvironmentPolicy) {
+    const status = await this.environment(
+      ws,
+      runtime,
+      policy ? { action: "policy_update", policy } : { action: "policy" },
+      environmentPolicyStatusSchema,
+      signal,
+    );
+    if (status.runtime_id !== runtime || status.workspace_id !== ws)
+      throw new ApiError("Invalid environment scope", 0, null);
+    return status;
+  }
+
+  sandboxStatus(ws: string, runtime: string, command: SandboxTestCommand, signal?: AbortSignal) {
+    return this.environment(ws, runtime, command, sandboxTestEnvironmentSchema, signal);
+  }
+
+  async testDevices(
+    ws: string,
+    signal?: AbortSignal,
+    request?: { discover: string } | { id: string; update: TestDeviceUpdate },
+  ) {
+    const headers = workspaceHeaders(ws);
+    const schema = z.array(deviceSchema);
+    const root = "/api/test-devices/";
+    const rows = request
+      ? await this.fetchValidatedWith<z.infer<typeof schema> | null>(
+          root +
+            ("discover" in request
+              ? "discover/" + encodeURIComponent(request.discover)
+              : encodeURIComponent(request.id)),
+          schema,
+          null,
+          "discover" in request
+            ? { method: "POST", headers, signal }
+            : {
+                method: "PUT",
+                headers,
+                signal,
+                body: JSON.stringify(testDeviceUpdateSchema.parse(request.update)),
+              },
+          { redactPayload: true },
+        )
+      : await this.fetchValidated<z.infer<typeof schema> | null>(root, schema, null, {
+          headers,
+          signal,
+          redactPayload: true,
+        });
+    if (!rows) throw new ApiError("Invalid test device list", 0, null);
+    return rows;
+  }
+
+  private async workspaceSetting<T>(
+    ws: string,
+    path: string,
+    schema: ZodType,
+    signal?: AbortSignal,
+    update?: { method: "PATCH" | "PUT" | "DELETE"; data?: unknown },
+  ) {
+    const endpoint = "/api/workspaces/" + encodeURIComponent(ws) + "/" + path;
+    const opts = { endpoint: endpoint.split("?")[0], signal, redactPayload: true };
+    const value = update
+      ? await this.fetchValidatedWith<T | null>(
+          endpoint,
+          schema,
+          null,
+          {
+            method: update.method,
+            body: JSON.stringify(update.data),
+            headers: workspaceHeaders(ws),
+          },
+          opts,
+        )
+      : await this.fetchValidated<T | null>(endpoint, schema, null, {
+          ...opts,
+          headers: workspaceHeaders(ws),
+        });
+    if (!value) throw new ApiError("Invalid workspace response", 0, null);
+    return value;
+  }
+
+  async agentIdentity(ws: string, id: string, signal?: AbortSignal, update?: UpdateAgentIdentityRequest) {
+    const endpoint = `/api/agents/${encodeURIComponent(id)}/identity`;
+    const headers = workspaceHeaders(ws);
+    const result = update
+      ? await this.fetchValidatedWith<AgentIdentity | null>(
+          endpoint,
+          AgentIdentitySchema,
+          null,
+          {
+            method: "PUT",
+            body: JSON.stringify(update),
+            headers,
+            signal,
+          },
+          { redactPayload: true },
+        )
+      : await this.fetchValidated<AgentIdentity | null>(endpoint, AgentIdentitySchema, null, {
+          headers,
+          signal,
+          redactPayload: true,
+        });
+    if (!result || result.agent_id !== id) throw new ApiError("Invalid agent identity", 0, null);
+    return result;
+  }
+
+  async jevConfig(ws: string, signal?: AbortSignal, update?: UpdateWorkspaceJevConfigRequest) {
+    const result = await this.workspaceSetting<WorkspaceJevConfigResponse>(
+      ws,
+      "jev-config",
+      WorkspaceJevConfigResponseSchema,
+      signal,
+      update && { method: "PUT", data: update },
+    );
+    if (result.workspace_id !== ws) throw new ApiError("Invalid Jev settings", 0, null);
+    return result;
+  }
+
+  async jevDecisions(ws: string, filters: JevDecisionLogFilters, signal: AbortSignal) {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) {
+      if (value !== undefined && value !== "") query.set(key, String(value));
+    }
+    const result = await this.workspaceSetting<JevDecisionLogListResponse>(
+      ws,
+      "jev-decision-logs?" + query,
+      JevDecisionLogListResponseSchema,
+      signal,
+    );
+    if (result.items.some((item) => item.workspace_id !== ws))
+      throw new ApiError("Invalid decision scope", 0, null);
+    return result;
+  }
+
+  async jevDecision(ws: string, id: string, signal: AbortSignal) {
+    const result = await this.workspaceSetting<JevDecisionLogDetail>(
+      ws,
+      "jev-decision-logs/" + encodeURIComponent(id),
+      JevDecisionLogDetailSchema,
+      signal,
+    );
+    if (result.workspace_id !== ws || result.id !== id) throw new ApiError("Invalid decision", 0, null);
+    return result;
+  }
+
+  mirrorNetwork(ws: string, signal?: AbortSignal, update?: UpdateMirrorNetworkRequest) {
+    return this.workspaceSetting<MirrorNetworkSettings>(
+      ws,
+      "mirror/network",
+      MirrorNetworkSettingsSchema,
+      signal,
+      update && { method: "PATCH", data: update },
+    );
+  }
+
+  mirrorEvents(ws: string, signal?: AbortSignal, clear = false) {
+    return this.workspaceSetting<MirrorEventsResponse>(
+      ws,
+      clear ? "mirror/events" : "mirror/events?limit=500",
+      MirrorEventsResponseSchema,
+      signal,
+      clear ? { method: "DELETE" } : undefined,
+    );
+  }
+
+  private async applicationRequest<T>(
+    ws: string,
+    path: string,
+    schema: ZodType<T>,
+    options: { method?: "POST" | "PATCH"; data?: unknown; signal?: AbortSignal } = {},
+  ) {
+    const endpoint = "/api/applications" + path;
+    const headers = workspaceHeaders(ws);
+    const result = options.method
+      ? await this.fetchValidatedWith<T | null>(
+          endpoint,
+          schema,
+          null,
+          {
+            method: options.method,
+            body: JSON.stringify(options.data),
+            headers,
+            signal: options.signal,
+          },
+          { redactPayload: true },
+        )
+      : await this.fetchValidated<T | null>(endpoint, schema, null, {
+          signal: options.signal,
+          headers,
+          redactPayload: true,
+        });
+    if (result == null) throw new ApiError("Invalid application response", 0, null);
+    return result;
+  }
+
+  async applicationBoard(ws: string, signal: AbortSignal) {
+    const board = await this.applicationRequest(ws, "/board", applicationBoardSchema, { signal });
+    if (
+      board.applications.some((a) => a.workspace_id !== ws) ||
+      board.instances.some((i) => i.workspace_id !== ws) ||
+      board.operations.some((o) => o.workspace_id !== ws)
+    )
+      throw new ApiError("Application scope mismatch", 0, null);
+    return board;
+  }
+
+  async applicationPlan(ws: string, id: string, signal: AbortSignal) {
+    const plan = await this.applicationRequest(ws, `/${encodeURIComponent(id)}/plan`, applicationPlanSchema, {
+      signal,
+    });
+    if (plan.root_id !== id) throw new ApiError("Application plan mismatch", 0, null);
+    return plan;
+  }
+
+  async getApplicationOperation(ws: string, application: string, id: string, signal?: AbortSignal) {
+    const result = await this.applicationRequest(
+      ws,
+      "/" + encodeURIComponent(application) + "/operations/" + encodeURIComponent(id),
+      applicationOperationSchema,
+      { signal },
+    );
+    if (result.workspace_id !== ws || result.application_id !== application || result.id !== id) {
+      throw new ApiError("Mismatched operation receipt", 0, null);
+    }
+    return result;
+  }
+
+  async applicationOperation(
+    ws: string,
+    id: string,
+    operation: ApplicationOperationRequest | { cancel: string },
+  ) {
+    const path =
+      `/${encodeURIComponent(id)}/operations` +
+      ("cancel" in operation ? `/${encodeURIComponent(operation.cancel)}/cancel` : "");
+    const result = await this.applicationRequest(ws, path, applicationOperationSchema, {
+      method: "POST",
+      data: "cancel" in operation ? undefined : operation,
+    });
+    if (
+      result.workspace_id !== ws ||
+      result.application_id !== id ||
+      ("cancel" in operation ? result.id !== operation.cancel : result.action !== operation.action ||
+        result.snapshot.root_runtime_id !== operation.runtime_id || result.snapshot.root_revision !== operation.revision)
+    ) {
+      throw new ApiError("Invalid application receipt", 0, null);
+    }
+    return result;
+  }
+
+  async applicationLaunch(ws: string, id: string, endpoint: string) {
+    const receipt = await this.applicationRequest(
+      ws,
+      `/${encodeURIComponent(id)}/endpoints/${encodeURIComponent(endpoint)}/launch`,
+      applicationLaunchSchema,
+      { method: "POST" },
+    );
+    return validatedApplicationLaunch(receipt.url, endpoint);
+  }
+
+  applicationAccess(ws: string, id: string, endpoint: string) {
+    return this.applicationRequest(
+      ws,
+      `/${encodeURIComponent(id)}/endpoints/${encodeURIComponent(endpoint)}/service-access`,
+      applicationServiceAccessSchema,
+      { method: "POST" },
+    );
+  }
+
+  applicationLogs(ws: string, id: string, instance: string, cursor: string, signal: AbortSignal) {
+    return this.applicationRequest(
+      ws,
+      `/${encodeURIComponent(id)}/instances/${encodeURIComponent(instance)}/logs?cursor=${encodeURIComponent(cursor)}&limit=65536`,
+      applicationLogSchema,
+      { signal },
+    );
+  }
+
+  async saveApplication(
+    ws: string,
+    request:
+      | { kind: "create"; input: CreateApplicationRequest }
+      | { kind: "update"; id: string; input: UpdateApplicationRequest }
+      | { kind: "restore"; id: string; input: { revision: number; target_revision: number } },
+  ) {
+    const path =
+      request.kind === "create"
+        ? "/"
+        : "/" + encodeURIComponent(request.id) + (request.kind === "restore" ? "/restore" : "");
+    const result = await this.applicationRequest(ws, path, applicationSchema, {
+      method: request.kind === "update" ? "PATCH" : "POST",
+      data: request.input,
+    });
+    if (
+      result.workspace_id !== ws ||
+      (request.kind === "create"
+        ? result.project_id !== request.input.project_id
+        : result.id !== request.id || result.revision !== request.input.revision + 1)
+    ) {
+      throw new ApiError("Invalid application revision", 0, null);
+    }
+    return result;
+  }
+
+  async applicationHistory(ws: string, id: string, before: number | undefined, signal: AbortSignal) {
+    const page = await this.applicationRequest(
+      ws,
+      `/${encodeURIComponent(id)}/revisions` + (before ? "?before_revision=" + before : ""),
+      applicationRevisionPageSchema,
+      { signal },
+    );
+    if (!validRevisionPage(page, { workspaceId: ws, applicationId: id }, before))
+      throw new ApiError("Invalid application history", 0, null);
+    return page;
+  }
+
+  deleteApplication(ws: string, id: string, revision: number) {
+    return this.fetch<void>(`/api/applications/${encodeURIComponent(id)}?revision=${revision}`, {
+      method: "DELETE",
+      headers: workspaceHeaders(ws),
+    });
+  }
+
+  async getRuntimeVoiceStatus(wsId: string, runtimeId: string, signal: AbortSignal) {
+    return this.fetchValidated<RuntimeVoiceStatus>(
+      `/api/runtimes/${encodeURIComponent(runtimeId)}/voice/status`,
+      RuntimeVoiceStatusSchema,
+      { phase: "unknown" },
+      { headers: workspaceHeaders(wsId), signal },
+    );
+  }
+
+  async transcribeVoice(
+    target: {
+      workspaceId: string;
+      runtimeId: string;
+      agentId?: string;
+      followAgent: boolean;
+      language: VoiceLanguage;
+    },
+    audio: string,
+    signal: AbortSignal,
+  ) {
+    if (!audio || audio.length > Math.ceil(MAX_REMOTE_AUDIO_BYTES / 3) * 4 || signal.aborted) {
+      throw new ApiError("invalid_audio", 0, null);
+    }
+    const query = new URLSearchParams();
+    if (target.agentId) query.set("agent_id", target.agentId);
+    if (target.followAgent) query.set("follow_agent", "true");
+    const suffix = query.toString();
+    const result = await this.fetchValidatedWith<{ text: string } | null>(
+      `/api/runtimes/${encodeURIComponent(target.runtimeId)}/voice/transcribe${suffix ? "?" + suffix : ""}`,
+      VoiceTranscriptSchema,
+      null,
+      {
+        method: "POST",
+        headers: workspaceHeaders(target.workspaceId),
+        signal,
+        body: JSON.stringify({
+          mime_type: "audio/mp4",
+          audio_base64: audio,
+          ...(target.language === "auto" ? {} : { language: target.language }),
+        }),
+      },
+      { redactPayload: true },
+    );
+    if (!result) throw new ApiError("invalid_voice_transcript", 0, null);
+    return result.text;
+  }
+
+  async listMeetings(
+    wsId: string,
+    filters: { search?: string; archived?: boolean; projectId?: string; agentId?: string },
+    signal: AbortSignal,
+  ) {
+    const query = new URLSearchParams();
+    if (filters.search) query.set("q", filters.search);
+    if (filters.archived) query.set("include_archived", "true");
+    if (filters.projectId) query.set("project_id", filters.projectId);
+    if (filters.agentId) query.set("agent_id", filters.agentId);
+    const items = await this.fetchValidated<Meeting[] | null>(
+      `/api/meetings?${query}`,
+      MeetingListSchema,
+      null,
+      { signal, headers: workspaceHeaders(wsId), redactPayload: true },
+    );
+    if (!items) throw new ApiError("Invalid meetings", 0, null);
+    return items.filter((item) => item.workspace_id === wsId);
+  }
+
+  async getMeeting(wsId: string, id: string, signal: AbortSignal) {
+    const item = await this.fetchValidated<Meeting | null>(
+      `/api/meetings/${encodeURIComponent(id)}`,
+      MeetingSchema,
+      null,
+      { signal, headers: workspaceHeaders(wsId), redactPayload: true },
+    );
+    if (item?.id !== id || item.workspace_id !== wsId) throw new ApiError("Invalid meeting", 0, null);
+    return item;
+  }
+
+  async mutateMeeting(
+    wsId: string,
+    action:
+      | { kind: "create"; data: CreateMeetingRequest }
+      | { kind: "update"; id: string; data: UpdateMeetingRequest }
+      | { kind: "archive"; id: string; data: { archived: boolean } }
+      | { kind: "finish" | "cancel"; id: string },
+    signal?: AbortSignal,
+  ) {
+    const id = action.kind === "create" ? undefined : action.id;
+    const suffix = action.kind === "create" || action.kind === "update" ? "" : "/" + action.kind;
+    const meeting = await this.fetchValidatedWith<Meeting | null>(
+      `/api/meetings${id ? "/" + encodeURIComponent(id) : ""}${suffix}`,
+      MeetingSchema,
+      null,
+      {
+        method: action.kind === "update" ? "PATCH" : "POST",
+        headers: workspaceHeaders(wsId),
+        body: "data" in action ? JSON.stringify(action.data) : undefined,
+        signal,
+      },
+      { redactPayload: true },
+    );
+    if (
+      !meeting ||
+      (id && meeting.id !== id) ||
+      meeting.workspace_id !== wsId ||
+      (action.kind === "create" &&
+        (meeting.status !== "recording" ||
+          (action.data.project_id && meeting.project_id !== action.data.project_id) ||
+          (action.data.runtime_id && meeting.runtime_id !== action.data.runtime_id) ||
+          (action.data.source_chat_session_id &&
+            meeting.source_chat_session_id !== action.data.source_chat_session_id))) ||
+      (action.kind === "finish" && meeting.status !== "ready") ||
+      (action.kind === "cancel" && !["cancelled", "ready"].includes(meeting.status)) ||
+      (action.kind === "archive" && !!meeting.archived_at !== action.data.archived)
+    )
+      throw new ApiError("Invalid meeting", 0, null);
+    return meeting;
+  }
+
+  async appendMeetingSegment(
+    wsId: string,
+    id: string,
+    data: AppendMeetingSegmentRequest,
+    signal: AbortSignal,
+  ) {
+    const segment = await this.fetchValidatedWith<MeetingSegment | null>(
+      `/api/meetings/${encodeURIComponent(id)}/segments`,
+      MeetingSegmentSchema,
+      null,
+      { method: "POST", headers: workspaceHeaders(wsId), signal, body: JSON.stringify(data) },
+      { redactPayload: true },
+    );
+    if (!confirmsMeetingSegment(segment, data)) throw new ApiError("Invalid segment", 0, null);
+    return segment;
+  }
+
+  async deleteMeeting(wsId: string, id: string) {
+    await this.fetch<void>(`/api/meetings/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: workspaceHeaders(wsId),
+    });
+  }
+
+  async exportMeetingForDelivery(meeting: Meeting) {
+    const result = await this.fetchValidated<MeetingExport | null>(
+      meetingExportPath(meeting),
+      MeetingExportSchema,
+      null,
+      { headers: workspaceHeaders(meeting.workspace_id), endpoint: "meeting export", redactPayload: true },
+    );
+    if (!result) throw new ApiError("meeting_export_unavailable", 0, null);
+    return result;
+  }
+
+  async meetingFile(wsId: string, id: string, signal?: AbortSignal) {
+    const raw = await this.fetch<unknown>(`/api/meetings/${encodeURIComponent(id)}/file`, {
+      signal,
+      headers: workspaceHeaders(wsId),
+      responseType: "text",
+    });
+    if (typeof raw !== "string" || !raw.trim()) throw new ApiError("Invalid meeting file", 0, null);
+    return raw;
+  }
+
+  async chatExecutionScope(wsId: string, agentId: string, signal: AbortSignal) {
+    const scope = await this.fetchValidated<ChatExecutionScope | null>(
+      `/api/agents/${encodeURIComponent(agentId)}/chat-execution-scope`,
+      ChatExecutionScopeSchema,
+      null,
+      { signal, headers: workspaceHeaders(wsId) },
+    );
+    if (!scope) throw new ApiError("Invalid chat scope", 0, null);
+    return scope;
+  }
+
+  async setBrowsingProject(wsId: string, sessionId: string, projectId: string | null) {
+    const session = await this.fetchValidatedWith<ChatSession | null>(
+      `/api/chat/sessions/${encodeURIComponent(sessionId)}`,
+      ChatSessionSchema,
+      null,
+      {
+        method: "PATCH",
+        headers: workspaceHeaders(wsId),
+        body: JSON.stringify({ selected_project_id: projectId }),
+      },
+    );
+    if (session?.id !== sessionId || session.workspace_id !== wsId)
+      throw new ApiError("Invalid session", 0, null);
+    return session;
+  }
+
+  async requirement(ws: string, id: string, signal: AbortSignal) {
+    const result = await this.fetchValidated<Requirement | null>(
+      `/api/issues/${encodeURIComponent(id)}/requirement`,
+      RequirementSchema,
+      null,
+      { headers: workspaceHeaders(ws), signal, endpoint: "requirement", redactPayload: true },
+    );
+    if (!result || result.issue_id !== id) throw new ApiError("Invalid requirement", 0, null);
+    return result;
+  }
+
+  async requirementChildren(ws: string, id: string, signal: AbortSignal) {
+    const result = await this.fetchValidated<{ issues: Issue[] } | null>(
+      `/api/issues/${encodeURIComponent(id)}/children`,
+      ChildIssuesResponseSchema,
+      null,
+      { headers: workspaceHeaders(ws), signal, endpoint: "requirementChildren", redactPayload: true },
+    );
+    if (!result || result.issues.some((row) => row.workspace_id !== ws || row.parent_issue_id !== id)) {
+      throw new ApiError("Invalid child issues", 0, null);
+    }
+    return result.issues;
+  }
+
+  async issueContentVersion(ws: string, issue: string, revision: number, signal: AbortSignal) {
+    const result = await this.fetchValidated<DocumentContentVersion | null>(
+      `/api/issues/${encodeURIComponent(issue)}/content-versions/${revision}`,
+      DocumentContentVersionSchema,
+      null,
+      { headers: workspaceHeaders(ws), signal, endpoint: "issueContentVersion", redactPayload: true },
+    );
+    if (
+      !result ||
+      result.owner_type !== "issue" ||
+      result.owner_id !== issue ||
+      result.revision !== revision ||
+      result.content == null
+    ) {
+      throw new ApiError("Invalid review version", 0, null);
+    }
+    return result;
+  }
+
+  async listHumanRequests(target: HumanTextTarget, signal?: AbortSignal): Promise<HumanRequest[]> {
+    const { workspaceId, channel, scopeId } = target;
+    const field = channel === "chat" ? "chat_session_id" : "issue_id";
+    const requests = await this.fetchValidated<HumanRequest[] | null>(
+      "/api/human-requests/?" + field + "=" + encodeURIComponent(scopeId),
+      HumanRequestListSchema,
+      null,
+      { headers: workspaceHeaders(workspaceId), signal, redactPayload: true },
+    );
+    if (!requests || requests.some((row) => row.workspace_id !== workspaceId || row[field] !== scopeId)) {
+      throw new ApiError("Unconfirmed request list", 0, null);
+    }
+    return requests;
+  }
+
+  async replyHumanRequest(target: HumanTextTarget, id: string, revision: number, text: string) {
+    const { workspaceId, channel, scopeId } = target;
+    const result = await this.fetchValidatedWith<HumanTextReplyResult | null>(
+      "/api/human-requests/" + encodeURIComponent(id) + "/reply",
+      HumanTextReplyResultSchema,
+      null,
+      {
+        method: "POST",
+        headers: workspaceHeaders(workspaceId),
+        body: JSON.stringify({ revision, text, channel, scope_id: scopeId }),
+      },
+      { redactPayload: true },
+    );
+    const request = result?.request;
+    if (
+      !request ||
+      request.id !== id ||
+      request.workspace_id !== workspaceId ||
+      request[channel === "chat" ? "chat_session_id" : "issue_id"] !== scopeId ||
+      request.status !== "answered" ||
+      request.revision !== revision ||
+      request.response?.revision !== revision ||
+      !result.task_id ||
+      request.response_task_id !== result.task_id ||
+      result.reply?.channel !== channel ||
+      result.reply.text !== text ||
+      !result.reply.reply_id
+    ) {
+      throw new ApiError("Unconfirmed text reply", 0, null);
+    }
     return request;
   }
 
-  async respondHumanRequest(id: string, answer: HumanRequestAnswer): Promise<HumanRequest> {
-    const request = await this.fetchValidatedWith<HumanRequest | null>(`/api/human-requests/${encodeURIComponent(id)}/respond`, HumanRequestSchema, null, { method: "POST", body: JSON.stringify(answer) });
-    if (!request) throw new Error("Could not verify the response; refresh the request");
+  async getHumanRequest(
+    id: string,
+    opts?: { signal?: AbortSignal; workspaceId?: string },
+  ): Promise<HumanRequest> {
+    const request = await this.fetchValidated<HumanRequest | null>(
+      `/api/human-requests/${encodeURIComponent(id)}`,
+      HumanRequestSchema,
+      null,
+      {
+        signal: opts?.signal,
+        headers: opts?.workspaceId ? workspaceHeaders(opts.workspaceId) : undefined,
+        redactPayload: true,
+      },
+    );
+    if (!request || request.id !== id || (opts?.workspaceId && request.workspace_id !== opts.workspaceId))
+      throw new Error("Could not read the request");
+    return request;
+  }
+
+  async respondHumanRequest(
+    id: string,
+    answer: HumanRequestAnswer,
+    workspaceId?: string,
+  ): Promise<HumanRequest> {
+    const request = await this.fetchValidatedWith<HumanRequest | null>(
+      `/api/human-requests/${encodeURIComponent(id)}/respond`,
+      HumanRequestSchema,
+      null,
+      {
+        method: "POST",
+        headers: workspaceId ? workspaceHeaders(workspaceId) : undefined,
+        body: JSON.stringify(answer),
+      },
+      { redactPayload: true },
+    );
+    if (
+      !request ||
+      request.id !== id ||
+      (workspaceId && request.workspace_id !== workspaceId) ||
+      request.status !== (answer.decision === "reject" ? "declined" : "answered")
+    ) {
+      throw new Error("Human request response was not confirmed");
+    }
     return request;
   }
 
@@ -309,8 +1193,12 @@ class ApiClient {
 
   private async fetch<T>(
     path: string,
-    { passiveAuth, ...init }: RequestInit & { signal?: AbortSignal; passiveAuth?: boolean } = {},
+    { passiveAuth, responseType, ...init }: RequestInit & { signal?: AbortSignal; passiveAuth?: boolean; responseType?: "text" | "bytes" } = {},
   ): Promise<T> {
+    const safePath = path.split("?")[0] ?? path;
+    const privateCall = /\/(?:voice|meetings|applications|environments|identity|mirror|jev-config|jev-decision-logs|test-devices|supervision|execution-scope-bindings|collaboration-graph|collaboration-evidence|attachments|progress|attention|delivery|workflow-handoff|human-requests|requirement|content-versions)(?:\/|$)/.test(safePath);
+    const loggedPath = privateCall ? safePath : path;
+    const timeoutMs = safePath.endsWith("/environments/execute") ? 55_000 : FETCH_TIMEOUT_MS;
     const rid = createRequestId();
     const start = Date.now();
     const method = init.method ?? "GET";
@@ -352,8 +1240,8 @@ class ApiClient {
     //       spinner stuck on the screen indefinitely.
     const controller = new AbortController();
     const timeoutId = setTimeout(() => {
-      controller.abort(new Error(`request timed out after ${FETCH_TIMEOUT_MS}ms`));
-    }, FETCH_TIMEOUT_MS);
+      controller.abort(new Error(`request timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
     const callerSignal = init.signal;
     const onCallerAbort = () => controller.abort(callerSignal?.reason);
     if (callerSignal) {
@@ -361,7 +1249,7 @@ class ApiClient {
       else callerSignal.addEventListener("abort", onCallerAbort);
     }
 
-    console.log(`[api] → ${method} ${path}`, { rid });
+    console.log(`[api] → ${method} ${loggedPath}`, { rid });
 
     try {
       const res = await fetch(`${API_URL}${path}`, {
@@ -390,33 +1278,41 @@ class ApiClient {
             : null) ?? `${res.status} ${res.statusText}`;
 
         const level = res.status === 404 ? "warn" : "error";
-        console[level](`[api] ← ${res.status} ${path}`, {
+        console[level](`[api] ← ${res.status} ${loggedPath}`, {
           rid,
           duration: `${duration}ms`,
-          error: message,
+          error: privateCall ? "Request failed" : message,
         });
 
         throw new ApiError(message, res.status, body, parseRetryAfter(res.headers.get("Retry-After")));
       }
 
-      console.log(`[api] ← ${res.status} ${path}`, {
+      console.log(`[api] ← ${res.status} ${loggedPath}`, {
         rid,
         duration: `${duration}ms`,
       });
 
       if (res.status === 204) return undefined as T;
       // Expo fetch resolves on headers. Keep cancellation wired through the body.
+      if (responseType === "bytes") {
+        const length = Number(res.headers.get("Content-Length"));
+        if (length > MAX_FILE_SIZE) throw new ApiError("Attachment too large", 0, null);
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes.byteLength > MAX_FILE_SIZE) throw new ApiError("Attachment too large", 0, null);
+        return bytes as T;
+      }
+      if (responseType === "text") return (await res.text()) as T;
       return (await res.json()) as T;
     } catch (err) {
       // Re-throw with a clearer message if this was our own timeout abort.
       if (controller.signal.aborted && !callerSignal?.aborted) {
         const duration = Date.now() - start;
-        console.warn(`[api] ← TIMEOUT ${path}`, {
+        console.warn(`[api] ← TIMEOUT ${loggedPath}`, {
           rid,
           duration: `${duration}ms`,
         });
         throw new ApiError(
-          `Request timed out after ${FETCH_TIMEOUT_MS}ms`,
+          `Request timed out after ${timeoutMs}ms`,
           0,
           undefined,
         );
@@ -832,10 +1728,14 @@ class ApiClient {
   // CreateIssue). Mobile sends only the fields the form fills in; backend
   // applies its own defaults for anything omitted.
   async createIssue(body: CreateIssueRequest): Promise<Issue> {
-    return this.fetch<Issue>("/api/issues", {
+    const issue = await this.fetchValidatedWith<Issue | null>("/api/issues", IssueSchema, null, {
       method: "POST",
       body: JSON.stringify(body),
-    });
+    }, { endpoint: "createIssue", redactPayload: true });
+    if (!issue?.id || (body.kind === "requirement" && issue.kind !== "requirement")) {
+      throw new ApiError("Issue creation not confirmed", 0, null);
+    }
+    return issue;
   }
 
   // Timeline returns the full ASC entry list in one shot — server-side
@@ -907,7 +1807,7 @@ class ApiClient {
   async createComment(
     issueId: string,
     content: string,
-    opts?: { parentId?: string; type?: string; attachmentIds?: string[] },
+    opts?: { parentId?: string; type?: string; attachmentIds?: string[]; workspaceId?: string },
   ): Promise<Comment> {
     // Body shape mirrors backend `CreateCommentRequest`
     // (server/internal/handler/comment.go:165). `parent_id` is sent only
@@ -918,6 +1818,7 @@ class ApiClient {
       CommentSchema,
       EMPTY_COMMENT,
       {
+        headers: opts?.workspaceId ? workspaceHeaders(opts.workspaceId) : undefined,
         method: "POST",
         body: JSON.stringify({
           content,
@@ -1026,15 +1927,15 @@ class ApiClient {
   }
 
   // --- Issue update ---
-  // Write endpoint — the mutation surface handles errors via rollback, so
-  // we let bad responses surface naturally (no parseWithFallback).
-  // Method is PUT to match backend router (server/cmd/server/router.go:327)
-  // and web client (packages/core/api/client.ts:465).
-  async updateIssue(id: string, body: UpdateIssueRequest): Promise<Issue> {
-    return this.fetch<Issue>(`/api/issues/${id}`, {
-      method: "PUT",
-      body: JSON.stringify(body),
-    });
+  // Require a matching receipt before the mutation commits its optimistic patch.
+  async updateIssue(id: string, body: UpdateIssueRequest, ws?: string): Promise<Issue> {
+    const issue = await this.fetchValidatedWith<Issue | null>("/api/issues/" + encodeURIComponent(id), IssueSchema, null, {
+      method: "PUT", headers:ws ? workspaceHeaders(ws) : undefined, body: JSON.stringify(body),
+    }, { endpoint:"updateIssue", redactPayload:true });
+    if (!issue || (ws && issue.workspace_id !== ws) || (issue.id !== id && issue.identifier !== id)) {
+      throw new ApiError("Unconfirmed issue update", 0, null);
+    }
+    return issue;
   }
 
   // Backend returns 204 No Content on success
@@ -1178,6 +2079,293 @@ class ApiClient {
     );
   }
 
+  async projectDelivery(ws: string, project: string, signal: AbortSignal) {
+    const result = await this.fetchValidated<ProjectDelivery | null>(
+      `/api/projects/${encodeURIComponent(project)}/delivery`,
+      projectDeliverySchema,
+      null,
+      { headers: workspaceHeaders(ws), signal, redactPayload: true },
+    );
+    if (!result) throw new ApiError("Invalid delivery", 0, null);
+    return result;
+  }
+
+  async deliveryHistory(
+    ws: string,
+    project: string,
+    batch: string,
+    before: number | undefined,
+    signal: AbortSignal,
+  ) {
+    const prefix = `/api/projects/${encodeURIComponent(project)}/delivery/${encodeURIComponent(batch)}/history`;
+    const result = await this.fetchValidated<DeliveryHistory | null>(
+      before ? prefix + "?before=" + before : prefix,
+      deliveryHistorySchema,
+      null,
+      { headers: workspaceHeaders(ws), signal, redactPayload: true },
+    );
+    if (
+      !result ||
+      (result.has_more && !result.revisions.length) ||
+      result.revisions.some(
+        (item, index, all) =>
+          item.id !== batch || item.revision >= (all[index - 1]?.revision ?? before ?? Infinity),
+      )
+    ) {
+      throw new ApiError("Invalid delivery history", 0, null);
+    }
+    return result;
+  }
+
+  async changeDelivery(
+    ws: string,
+    project: string,
+    input: SaveDelivery | MoveDelivery,
+  ): Promise<DeliveryRevision> {
+    const path = `/api/projects/${encodeURIComponent(project)}/delivery`;
+    const headers = workspaceHeaders(ws);
+    const body = JSON.stringify(input);
+    if ("from_id" in input) {
+      const saved = await this.fetchValidatedWith<DeliveryRevision[] | null>(
+        path + "/move",
+        deliveryRevisionSchema.array(),
+        null,
+        { headers, body, method: "POST" },
+        { redactPayload: true },
+      );
+      if (!saved || !confirmsDeliveryMove(saved, input)) throw new ApiError("Move not confirmed", 0, null);
+      return saved.find((entry) => entry.id === input.to_id)!;
+    }
+    const saved = await this.fetchValidatedWith<DeliveryRevision | null>(
+      path,
+      deliveryRevisionSchema,
+      null,
+      { headers, body, method: "PUT" },
+      { redactPayload: true },
+    );
+    if (!saved || !confirmsDeliverySave(saved, input)) throw new ApiError("Delivery not confirmed", 0, null);
+    return saved;
+  }
+
+  async workflowHandoff(ws: string, issue: string, signal?: AbortSignal, acceptId?: string) {
+    const path = `/api/issues/${encodeURIComponent(issue)}/workflow-handoff/receipt`;
+    const headers = workspaceHeaders(ws);
+    const options = { signal, headers, redactPayload: true };
+    const result = acceptId
+      ? await this.fetchValidatedWith<IssueWorkflowHandoff | undefined>(
+          path,
+          issueWorkflowHandoffSchema,
+          undefined,
+          { method: "POST", headers, body: JSON.stringify({ id: acceptId }) },
+          options,
+        )
+      : await this.fetchValidated<IssueWorkflowHandoff | null | undefined>(
+          path,
+          issueWorkflowHandoffSchema.nullable(),
+          undefined,
+          options,
+        );
+    if (
+      result === undefined ||
+      (result && result.issue_id !== issue) ||
+      (acceptId && (!result || result.id !== acceptId || result.state !== "accepted"))
+    ) {
+      throw new ApiError("Invalid workflow handoff", 0, null);
+    }
+    return result;
+  }
+
+  async workProgress(
+    ws: string,
+    scope: ProgressScope,
+    filters: ProgressFilters,
+    cursor: string | undefined,
+    signal: AbortSignal,
+  ) {
+    const id = encodeURIComponent(scope.id);
+    const path = scope.type === "issue" ? `/api/issues/${id}/progress` : `/api/projects/${id}/attention`;
+    const search = new URLSearchParams({ today: todayDateOnly() });
+    for (const [key, value] of Object.entries(filters)) if (value) search.set(key, String(value));
+    if (cursor) search.set("cursor", cursor);
+    const view = await this.fetchValidated<IssueProgressView | null>(
+      path + "?" + search,
+      IssueProgressViewSchema,
+      null,
+      { signal, headers: workspaceHeaders(ws), redactPayload: true },
+    );
+    if (
+      !view ||
+      view.workspace_id !== ws ||
+      view.scope.id !== scope.id ||
+      view.scope.type !== scope.type ||
+      (view.has_more && view.next_cursor === cursor)
+    )
+      throw new ApiError("Invalid progress", 0, null);
+    return view;
+  }
+
+  async progressAction(
+    ws: string,
+    issue: string,
+    input: {
+      kind: string;
+      issue_revision: number;
+      run_id: string;
+      key: string;
+      text?: string;
+      verdict?: string;
+    },
+  ) {
+    const result = await this.fetchValidatedWith<{
+      task_id: string | null;
+      status: string;
+      issue_id: string;
+    } | null>(
+      `/api/issues/${encodeURIComponent(issue)}/progress/actions`,
+      ProgressActionResultSchema,
+      null,
+      { method: "POST", headers: workspaceHeaders(ws), body: JSON.stringify(input) },
+      { redactPayload: true },
+    );
+    if (result?.issue_id !== issue) throw new ApiError("Unconfirmed progress action", 0, null);
+    return result;
+  }
+
+  async projectBindings(wsId: string, id: string, signal?: AbortSignal, draft?: ScopeDraft) {
+    const path = `/api/projects/${encodeURIComponent(id)}/execution-scope-bindings`;
+    const headers = workspaceHeaders(wsId);
+    const opts = { signal, headers, redactPayload: true };
+    const result = draft
+      ? await this.fetchValidatedWith<ProjectExecutionScopeBindings | null>(
+          path,
+          ProjectExecutionScopeBindingsSchema,
+          null,
+          {
+            headers,
+            method: "PUT",
+            body: JSON.stringify(scopeBindingsUpdate(draft)),
+          },
+          opts,
+        )
+      : await this.fetchValidated<ProjectExecutionScopeBindings | null>(
+          path,
+          ProjectExecutionScopeBindingsSchema,
+          null,
+          opts,
+        );
+    if (!result || (draft && !sameScopeBindings(result, draft.value))) {
+      throw new ApiError("Project execution scope not confirmed", 0, null);
+    }
+    return result;
+  }
+
+  async projectSupervision(
+    wsId: string,
+    id: string,
+    signal?: AbortSignal,
+    action?: SupervisionDraft | "check",
+  ) {
+    const path = `/api/projects/${encodeURIComponent(id)}/supervision`;
+    const headers = workspaceHeaders(wsId);
+    const opts = { signal, headers, redactPayload: true };
+    const saving = action && action !== "check";
+    if (saving && !validSupervision(action.config)) throw new ApiError("Invalid supervision policy", 0, null);
+    const view = action
+      ? await this.fetchValidatedWith<ProjectSupervision | null>(
+          saving ? path : path + "/check",
+          ProjectSupervisionSchema,
+          null,
+          { headers, method: saving ? "PUT" : "POST", body: saving ? JSON.stringify(action) : "{}" },
+          opts,
+        )
+      : await this.fetchValidated<ProjectSupervision | null>(path, ProjectSupervisionSchema, null, opts);
+    if (
+      !view ||
+      view.project_id !== id ||
+      view.workspace_id !== wsId ||
+      (saving && (view.revision <= action.revision || view.enabled !== action.enabled))
+    ) {
+      throw new ApiError("Project supervision not confirmed", 0, null);
+    }
+    return view;
+  }
+
+  async downloadArtifact(wsId: string, id: string, signal: AbortSignal) {
+    const bytes = await this.fetch<Uint8Array>(`/api/attachments/${encodeURIComponent(id)}/download`, {
+      headers: workspaceHeaders(wsId),
+      responseType: "bytes",
+      signal,
+    });
+    if (!(bytes instanceof Uint8Array)) throw new ApiError("Missing attachment", 0, null);
+    return bytes;
+  }
+
+  async projectGraph(wsId: string, id: string, filters: ProjectCollaborationFilters, signal: AbortSignal) {
+    const params = new URLSearchParams({ complete: "true" });
+    for (const [key, value] of Object.entries(filters)) if (value) params.set(key, String(value));
+    const graph = await this.fetchValidated<ProjectCollaborationGraphResponse | null>(
+      `/api/projects/${encodeURIComponent(id)}/collaboration-graph?${params}`,
+      ProjectCollaborationGraphResponseSchema,
+      null,
+      { signal, headers: workspaceHeaders(wsId), endpoint: "projectGraph", redactPayload: true },
+    );
+    if (!graph || graph.project_id !== id) throw new ApiError("Invalid collaboration graph", 0, null);
+    return graph;
+  }
+
+  async projectEvidence(
+    wsId: string,
+    id: string,
+    filters: ProjectCollaborationFilters & { edge_id?: string; cursor?: string; snapshot_at?: string },
+    signal: AbortSignal,
+  ) {
+    const params = new URLSearchParams({ cursor_mode: "true" });
+    for (const [key, value] of Object.entries(filters)) if (value) params.set(key, String(value));
+    const result = await this.fetchValidated<ProjectCollaborationEvidenceResponse | null>(
+      `/api/projects/${encodeURIComponent(id)}/collaboration-evidence?${params}`,
+      ProjectCollaborationEvidenceResponseSchema,
+      null,
+      { signal, headers: workspaceHeaders(wsId), endpoint: "projectEvidence", redactPayload: true },
+    );
+    if (!result || result.project_id !== id) throw new ApiError("Invalid collaboration evidence", 0, null);
+    return result;
+  }
+
+  async squadGraph(
+    wsId: string,
+    id: string,
+    signal?: AbortSignal,
+    action?: number | UpdateSquadCollaborationGraphRequest,
+  ) {
+    const path = `/api/squads/${encodeURIComponent(id)}/collaboration-graph`;
+    const headers = workspaceHeaders(wsId);
+    const opts = { headers, signal, redactPayload: true };
+    const graph =
+      typeof action === "object"
+        ? await this.fetchValidatedWith<SquadCollaborationGraphResponse | null>(
+            path,
+            SquadCollaborationGraphSaveResponseSchema,
+            null,
+            { headers, method: "PUT", body: JSON.stringify(action) },
+            opts,
+          )
+        : await this.fetchValidated<SquadCollaborationGraphResponse | null>(
+            action === undefined ? path : path + "?revision=" + action,
+            SquadCollaborationGraphResponseSchema,
+            null,
+            opts,
+          );
+    if (
+      !graph ||
+      graph.squad_id !== id ||
+      (action !== undefined &&
+        graph.revision !== (typeof action === "number" ? action : action.expected_revision + 1))
+    ) {
+      throw new ApiError("Squad collaboration graph not confirmed", 0, null);
+    }
+    return graph;
+  }
+
   async getProject(
     id: string,
     opts?: { signal?: AbortSignal },
@@ -1229,25 +2417,94 @@ class ApiClient {
   }
 
   taskDesktopControl(scope: VscreenScope, sessionId: string) {
-    const path = "/api/runtimes/" + encodeURIComponent(scope.runtimeId) + "/mirror/sessions/" + encodeURIComponent(sessionId) + "/control";
+    const manage = "/api/runtimes/" + encodeURIComponent(scope.runtimeId) + "/agent-desktop/control";
+    const path =
+      "/api/runtimes/" +
+      encodeURIComponent(scope.runtimeId) +
+      "/mirror/sessions/" +
+      encodeURIComponent(sessionId) +
+      "/control";
     const headers = { "X-Workspace-ID": scope.workspaceId, "X-Workspace-Slug": "" };
     const options = { passiveAuth: true, redactPayload: true };
     return {
-      readiness: (signal: AbortSignal) => this.fetchValidated<AgentDesktopReadiness | null>(
-        "/api/runtimes/" + encodeURIComponent(scope.runtimeId) + "/agent-desktop/readiness",
-        AgentDesktopReadinessSchema, null, { ...options, headers, signal }),
-      status: (signal: AbortSignal) => this.fetchValidated<AgentDesktopControlStatus | null>(
-        path, AgentDesktopControlStatusSchema, null, { ...options, headers, signal }),
-      request: () => this.fetchValidatedWith<AgentDesktopControlStatus | null>(
-        path + "/request", AgentDesktopControlStatusSchema, null, { method: "POST", headers }, options),
-      stop: () => this.fetch<void>(path, { method: "DELETE", headers, passiveAuth: true }),
+      readiness: (signal: AbortSignal) =>
+        this.fetchValidated<AgentDesktopReadiness | null>(
+          "/api/runtimes/" + encodeURIComponent(scope.runtimeId) + "/agent-desktop/readiness",
+          AgentDesktopReadinessSchema,
+          null,
+          { ...options, headers, signal },
+        ),
+      status: (signal: AbortSignal) =>
+        this.fetchValidated<AgentDesktopControlStatus | null>(path, AgentDesktopControlStatusSchema, null, {
+          ...options,
+          headers,
+          signal,
+        }),
+      request: () =>
+        this.fetchValidatedWith<AgentDesktopControlStatus | null>(
+          path + "/request",
+          AgentDesktopControlStatusSchema,
+          null,
+          { method: "POST", headers },
+          options,
+        ),
+      approve: async (id: string, member: string) => {
+        const result = await this.fetchValidatedWith<AgentDesktopControlStatus | null>(
+          manage + "/requests/" + encodeURIComponent(id) + "/approve",
+          AgentDesktopControlStatusSchema,
+          null,
+          { method: "POST", headers },
+          options,
+        );
+        if (result?.state !== "controlling" || result.controllerId !== member || !result.controlId) {
+          throw new ApiError("Control approval not confirmed", 0, null);
+        }
+      },
+      deny: async (id: string) =>
+        this.fetch<void>(manage + "/requests/" + encodeURIComponent(id) + "/deny", {
+          method: "POST",
+          headers,
+          passiveAuth: true,
+        }),
+      takeBack: async (id: string) =>
+        this.fetch<void>(manage + "?expected_control_id=" + encodeURIComponent(id), {
+          method: "DELETE",
+          headers,
+          passiveAuth: true,
+        }),
+      stop: (target: import("@multica/core/runtimes/desktop-control").ControlStopTarget) => {
+        const expected = "controlId" in target
+          ? "expected_control_id=" + encodeURIComponent(target.controlId)
+          : "expected_request_id=" + encodeURIComponent(target.requestId);
+        return this.fetch<void>(path + "?" + expected, { method: "DELETE", headers, passiveAuth: true });
+      },
       send: (controlId: string, input: AgentDesktopControlInput, signal: AbortSignal) =>
         this.fetchValidatedWith<{ clipboard: string | null; textTarget?: boolean } | null>(
-          path + "/input", AgentDesktopControlInputResultSchema, null, {
-            method: "POST", headers: { ...headers, "X-Mirror-Control-ID": controlId },
-            body: JSON.stringify({ ...input, source: { kind: input.source.kind, source_id: input.source.sourceId } }),
-          }, { ...options, signal }),
+          path + "/input",
+          AgentDesktopControlInputResultSchema,
+          null,
+          {
+            method: "POST",
+            headers: { ...headers, "X-Mirror-Control-ID": controlId },
+            body: JSON.stringify({
+              ...input,
+              source: { kind: input.source.kind, source_id: input.source.sourceId },
+            }),
+          },
+          { ...options, signal },
+        ),
     };
+  }
+
+  async runtimeMirrorSources(accountId: string, workspaceId: string, runtimeId: string, signal: AbortSignal) {
+    const scope = { accountId, workspaceId, runtimeId, backendIdentity: API_URL!.replace(/\/$/, "") };
+    const schema = z.unknown().transform((raw) => parseVscreenSources(raw, scope));
+    const result = await this.fetchValidated<z.infer<typeof schema>>(
+      `/api/runtimes/${encodeURIComponent(runtimeId)}/mirror/sources`, schema, null,
+      { signal, headers: workspaceHeaders(workspaceId), redactPayload: true },
+    );
+    if (!result) throw new ApiError("Invalid mirror source catalog", 0, null);
+    return result;
   }
 
   taskPreviewMirror(scope: VscreenScope) {
@@ -1256,13 +2513,17 @@ class ApiClient {
     const request = (path: string, method: "GET" | "POST" | "DELETE", signal?: AbortSignal, body?: string) =>
       this.fetch<unknown>(`${root}${path}`, { method, headers, signal, body, passiveAuth: true });
     return {
-      open: async (input: VscreenMirrorRequest & { readonly taskId: string }, signal: AbortSignal) => {
+      open: async (input: VscreenMirrorRequest & ({ readonly taskId: string } | { readonly runtimeView: true; taskId?: never }), signal: AbortSignal) => {
+        const resource = input.binding.resource;
+        if (scope.workspaceId !== resource.workspaceId || scope.runtimeId !== resource.runtimeId ||
+            scope.backendIdentity !== resource.backendIdentity || (!("runtimeView" in input) && !input.taskId)) return null;
         const raw = await request("", "POST", signal, JSON.stringify({
           task_id: input.taskId, viewer_id: input.viewerId, offer: input.offer,
           protocol_version: 2, transport: "video", source_generation: input.binding.generation, video_profile: input.videoProfile ?? "saver",
           source: { kind: input.binding.source.kind, source_id: input.binding.source.sourceId },
         }));
-        if (!z.object({ task_id: z.literal(input.taskId) }).safeParse(raw).success) return null;
+        const task = input.taskId ? z.literal(input.taskId) : z.undefined();
+        if (!z.object({ task_id: task }).safeParse(raw).success) return null;
         return parseVscreenMirrorSession(raw, scope, input);
       },
       read: async (viewer: VscreenViewerSession, signal: AbortSignal) => parseVscreenMirrorSession(
@@ -1507,56 +2768,157 @@ class ApiClient {
     scope: ChatFilesScope,
     signal: AbortSignal,
   ): Promise<ChatSessionFilesResponse | null> {
-    const query = new URLSearchParams({ include_attachments: "false" });
+    const query = new URLSearchParams({ include_attachments: "true" });
     if (scope.projectId) query.set("selected_project_id", scope.projectId);
     return this.fetchValidated<ChatSessionFilesResponse | null>(
       `/api/chat/sessions/${encodeURIComponent(scope.sessionId)}/files?${query}`,
       ChatSessionFilesResponseSchema.nullable().catch(null),
       null,
-      { signal, headers: { "X-Workspace-Slug": scope.workspaceSlug }, endpoint: "GET /api/chat/sessions/:id/files" },
+      { signal, headers: { "X-Workspace-Slug": scope.workspaceSlug,"X-Workspace-ID":scope.workspaceId }, endpoint: "GET /api/chat/sessions/:id/files" },
     );
   }
 
-  // Mirrors the surface area of packages/core/api/client.ts chat methods.
-  // v1 omits getChatSession + updateChatSession (rename) — see the v1 cut
-  // list in /Users/qingnaiyuan/.claude/plans/plan-velvety-puddle.md.
-
-  async listChatSessions(
-    opts?: { signal?: AbortSignal },
-  ): Promise<ChatSession[]> {
-    const raw = await this.fetch<unknown>("/api/chat/sessions", {
-      signal: opts?.signal,
-    });
-    return parseWithFallback(
-      raw,
+  async listChatSessions(opts?: { signal?: AbortSignal; workspaceId?: string }): Promise<ChatSession[]> {
+    const ws = opts?.workspaceId;
+    const sessions = await this.fetchValidated<ChatSession[] | null>(
+      "/api/chat/sessions?status=all",
       ChatSessionListSchema,
-      EMPTY_CHAT_SESSION_LIST,
-      { endpoint: "GET /api/chat/sessions" },
+      null,
+      {
+        signal: opts?.signal,
+        headers: ws ? workspaceHeaders(ws) : undefined,
+        redactPayload: true,
+      },
     );
+    if (!sessions) throw new ApiError("Invalid chat list", 0, null);
+    return ws ? sessions.filter((session) => session.workspace_id === ws) : sessions;
   }
 
   async createChatSession(
-    data: { agent_id: string; title?: string },
+    data: { agent_id: string; title?: string; squad_id?: string | null; project_id?: string | null },
+    workspaceId?: string,
   ): Promise<ChatSession> {
-    // Strict parse — a malformed create response derails the optimistic
-    // burst (we need the new session id to seed caches). Fallback would
-    // be worse than the throw.
-    const raw = await this.fetch<unknown>("/api/chat/sessions", {
-      method: "POST",
-      body: JSON.stringify(data),
-    });
-    const parsed = ChatSessionSchema.safeParse(raw);
-    if (!parsed.success) {
-      console.error("[api] ← shape mismatch POST /api/chat/sessions", {
-        issues: parsed.error.issues,
-      });
-      throw new ApiError("Create chat session response invalid", 0, raw);
+    const session = await this.fetchValidatedWith<ChatSession | null>(
+      "/api/chat/sessions",
+      ChatSessionSchema,
+      null,
+      {
+        method: "POST",
+        headers: workspaceId ? workspaceHeaders(workspaceId) : undefined,
+        body: JSON.stringify(data),
+      },
+      { redactPayload: true },
+    );
+    if (
+      !session?.id ||
+      (workspaceId && session.workspace_id !== workspaceId) ||
+      session.agent_id !== data.agent_id ||
+      (session.project_id ?? null) !== (data.project_id ?? null) ||
+      (session.squad_id ?? null) !== (data.squad_id ?? null) ||
+      session.kind === "group"
+    ) {
+      throw new ApiError("Unconfirmed chat creation", 0, null);
     }
-    return parsed.data;
+    return session;
   }
 
-  async deleteChatSession(id: string): Promise<void> {
-    await this.fetch<void>(`/api/chat/sessions/${id}`, { method: "DELETE" });
+  async createGroupChat(ws: string, data: ChatGroupInput) {
+    const session = await this.fetchValidatedWith<ChatSession | null>(
+      "/api/chat/sessions/groups",
+      ChatSessionSchema,
+      null,
+      {
+        method: "POST",
+        headers: workspaceHeaders(ws),
+        body: JSON.stringify(data),
+      },
+      { redactPayload: true },
+    );
+    if (!confirmsGroup(session, data, ws)) throw new ApiError("Unconfirmed group creation", 0, null);
+    return session;
+  }
+
+  async updateChatSession(
+    ws: string,
+    id: string,
+    data: { title: string } | { pinned: boolean } | { archived: boolean },
+  ) {
+    const command = "archived" in data ? "/archive" : "pinned" in data ? "/pin" : "";
+    const result = await this.fetchValidatedWith<ChatSession | null>(
+      "/api/chat/sessions/" + encodeURIComponent(id) + command,
+      ChatSessionSchema,
+      null,
+      { method: "PATCH", headers: workspaceHeaders(ws), body: JSON.stringify(data) },
+      { redactPayload: true },
+    );
+    if (
+      !result ||
+      result.workspace_id !== ws ||
+      result.id !== id ||
+      ("title" in data && result.title !== data.title.trim()) ||
+      ("pinned" in data && !!result.pinned !== data.pinned) ||
+      ("archived" in data && result.status !== (data.archived ? "archived" : "active"))
+    ) {
+      throw new ApiError("Unconfirmed chat update", 0, null);
+    }
+    return result;
+  }
+
+  async listChatGroupParticipants(ws: string, id: string, signal: AbortSignal) {
+    const response = await this.fetchValidated<{ participants: ChatParticipant[] } | null>(
+      "/api/chat/sessions/" + encodeURIComponent(id) + "/participants",
+      ChatParticipantsResponseSchema,
+      null,
+      { headers: workspaceHeaders(ws), signal, redactPayload: true },
+    );
+    if (!response) throw new ApiError("Invalid group participants", 0, null);
+    return response.participants;
+  }
+
+  async updateChatGroupAgent(ws: string, id: string, agentId: string, action: "add" | "remove") {
+    const path = "/api/chat/sessions/" + encodeURIComponent(id) + "/participants";
+    const headers = workspaceHeaders(ws);
+    if (action === "remove") {
+      await this.fetch<void>(path + "/agent/" + encodeURIComponent(agentId), { method: "DELETE", headers });
+      return;
+    }
+    const input = { member_type: "agent", member_id: agentId };
+    const result = await this.fetchValidatedWith<ChatParticipant | null>(
+      path,
+      ChatParticipantSchema,
+      null,
+      { method: "POST", headers, body: JSON.stringify(input) },
+      { redactPayload: true },
+    );
+    if (!result || !sameChatParticipant(result, input))
+      throw new ApiError("Unconfirmed group agent", 0, null);
+  }
+
+  async deleteChatSession(id: string, ws?: string): Promise<void> {
+    await this.fetch<void>("/api/chat/sessions/" + encodeURIComponent(id), {
+      method: "DELETE",
+      headers: ws ? workspaceHeaders(ws) : undefined,
+    });
+  }
+
+  async getChatRetryInput(ws: string, session: string, task: string): Promise<ChatMessage[]> {
+    const endpoint = `/api/chat/sessions/${encodeURIComponent(session)}/tasks/${encodeURIComponent(task)}/input`;
+    const raw = await this.fetch<unknown>(endpoint, { headers: workspaceHeaders(ws) });
+    const rows = parseWithFallback<ChatMessage[] | null>(raw, ChatRetryInputSchema, null, {
+      endpoint: "GET /api/chat/sessions/:session/tasks/:task/input", redactPayload: true,
+    });
+    if (!rows?.length) throw new Error("Invalid chat retry input");
+    return rows;
+  }
+
+  async validateMessageSource(ws: string, source: NonNullable<ChatReference["messageSource"]>, signal: AbortSignal) {
+    if (source.workspaceId !== ws || !source.sessionId || !source.messageId) return false;
+    const endpoint = `/api/chat/sessions/${encodeURIComponent(source.sessionId)}/messages/${encodeURIComponent(source.messageId)}/source`;
+    const raw = await this.fetch<unknown>(endpoint, { headers: workspaceHeaders(ws), signal });
+    const result = parseWithFallback(raw, ChatMessageSourceSchema.nullable(), null, {
+      endpoint: "GET /api/chat/sessions/:session/messages/:message/source", redactPayload: true,
+    });
+    return matchesChatMessageSource(source, result);
   }
 
   async listChatMessages(
@@ -1575,10 +2937,111 @@ class ApiClient {
     );
   }
 
+  async validateRecoveredQuote(ws: string, reference: ChatReference, signal: AbortSignal) {
+    const source = reference.source;
+    if (reference.messageSource) {
+      return !source && this.validateMessageSource(ws, reference.messageSource, signal);
+    }
+    if (!source) return false;
+    if (source.workspaceId !== ws) return false;
+    const resource = source.resource;
+    if (resource.kind === "workspace_file") {
+      if (
+        !resource.runtimeId ||
+        !resource.workDir ||
+        !resource.relativePath ||
+        (!resource.fileId && !source.contentRevision)
+      )
+        return false;
+      const row = await this.resolveWorkspaceItem(
+        ws,
+        {
+          runtime_id: resource.runtimeId,
+          task_id: resource.taskId,
+          project_resource_id: resource.projectResourceId,
+          path: resource.workDir,
+          relative_path: resource.relativePath,
+        },
+        signal,
+      );
+      return (
+        !row.directory &&
+        row.path === resource.relativePath &&
+        (!resource.fileId || row.file_id === resource.fileId) &&
+        (!resource.directoryId || row.directory_id === resource.directoryId) &&
+        (!source.contentRevision || row.content_revision === source.contentRevision)
+      );
+    }
+    const path =
+      "/api/" +
+      (resource.kind === "issue" ? "issues" : "attachments") +
+      "/" +
+      encodeURIComponent(resource.id);
+    const opts = { headers: workspaceHeaders(ws), signal, redactPayload: true };
+    if (source.revision) {
+      const version = await this.fetchValidated<DocumentContentVersion | null>(
+        path + "/content-versions/" + source.revision,
+        DocumentContentVersionSchema,
+        null,
+        opts,
+      );
+      return (
+        !!version &&
+        version.owner_type === resource.kind &&
+        version.owner_id === resource.id &&
+        version.revision === source.revision
+      );
+    }
+    const row = await this.fetchValidated<{ id: string; workspace_id: string } | null>(
+      path,
+      z.object({ id: z.string(), workspace_id: z.string() }),
+      null,
+      opts,
+    );
+    return row?.id === resource.id && row.workspace_id === ws;
+  }
+
+  async copyChatDraftAttachment(
+    ws: string,
+    session: string,
+    message: string,
+    attachment: string,
+  ): Promise<Attachment> {
+    const path = copyChatAttachmentPath(session, message, attachment);
+    const draft = await this.fetchValidatedWith<Attachment | null>(
+      path,
+      AttachmentSchema,
+      null,
+      { method: "POST", headers: workspaceHeaders(ws) },
+      { redactPayload: true },
+    );
+    if (
+      !draft?.id ||
+      draft.id === attachment ||
+      draft.workspace_id !== ws ||
+      draft.chat_session_id !== session ||
+      draft.chat_message_id
+    ) {
+      throw new Error("Invalid chat attachment draft");
+    }
+    return draft;
+  }
+
   async sendChatMessage(
     sessionId: string,
     content: string,
-    opts?: { attachmentIds?: string[]; queue?: boolean; desktop?: { binding: import("@multica/core/types/vscreen").MirrorSourceBinding; submissionId: string; signal: AbortSignal } },
+    opts?: {
+      attachmentIds?: string[];
+      autonomyPolicy?: import("@multica/core/types").ChatAutonomyPolicyOverride | null;
+      queue?: boolean;
+      workspaceId?: string;
+      expectedContext?: ChatSendContext;
+      desktop?: {
+        binding: import("@multica/core/types/vscreen").MirrorSourceBinding;
+        submissionId: string;
+        signal: AbortSignal;
+      };
+    },
   ): Promise<SendChatMessageResponse> {
     // Strict parse — we need task_id + created_at to anchor the optimistic
     // StatusPill. Fallback would silently break the elapsed-time timer.
@@ -1593,29 +3056,48 @@ class ApiClient {
     // a capable daemon) and queues otherwise; older servers ignore the field
     // and queue. `queue: true` is the explicit next-turn send. Same contract
     // as web's `packages/core/api/client.ts`.
-    const body: { content: string; steer: boolean; attachment_ids?: string[] } = {
+    const body: {
+      content: string;
+      steer: boolean;
+      attachment_ids?: string[];
+      autonomy_policy?: import("@multica/core/types").ChatAutonomyPolicyOverride | null;
+    } = {
       content,
-      steer: opts?.queue !== true,
+      steer: opts?.queue !== true && !opts?.autonomyPolicy && !opts?.desktop,
+      autonomy_policy: opts?.autonomyPolicy,
     };
     if (opts?.attachmentIds && opts.attachmentIds.length > 0) {
       body.attachment_ids = opts.attachmentIds;
     }
     const source = opts?.desktop?.binding;
     const mirror = source && {
-      resource: { backend_identity: source.resource.backendIdentity, workspace_id: source.resource.workspaceId,
-        runtime_id: source.resource.runtimeId, uid: source.resource.uid, display_id: source.resource.displayId ?? 0 },
-      source: { kind: source.source.kind, source_id: source.source.sourceId },
-      generation: source.generation, native_epoch: source.nativeEpoch, primary: source.primary,
-    };
-    const raw = await this.fetch<unknown>(
-      `/api/chat/sessions/${sessionId}/messages`,
-      {
-        method: "POST",
-        signal: opts?.desktop?.signal,
-        headers: source ? { "X-Workspace-ID": source.resource.workspaceId, "X-Workspace-Slug": "" } : undefined,
-        body: JSON.stringify({ ...body, mirror_source: mirror, submission_id: opts?.desktop?.submissionId }),
+      resource: {
+        backend_identity: source.resource.backendIdentity,
+        workspace_id: source.resource.workspaceId,
+        runtime_id: source.resource.runtimeId,
+        uid: source.resource.uid,
+        display_id: source.resource.displayId ?? 0,
       },
-    );
+      source: { kind: source.source.kind, source_id: source.source.sourceId },
+      generation: source.generation,
+      native_epoch: source.nativeEpoch,
+      primary: source.primary,
+    };
+    const raw = await this.fetch<unknown>(`/api/chat/sessions/${sessionId}/messages`, {
+      method: "POST",
+      signal: opts?.desktop?.signal,
+      headers: source
+        ? workspaceHeaders(source.resource.workspaceId)
+        : opts?.workspaceId
+          ? workspaceHeaders(opts.workspaceId)
+          : undefined,
+      body: JSON.stringify({
+        ...body,
+        expected_context: opts?.expectedContext,
+        mirror_source: mirror,
+        submission_id: opts?.desktop?.submissionId,
+      }),
+    });
     const parsed = SendChatMessageResponseSchema.safeParse(raw);
     if (!parsed.success) {
       console.error("[api] ← shape mismatch POST /api/chat/sessions/:id/messages", {
@@ -1664,6 +3146,124 @@ class ApiClient {
     await this.fetch<void>(
       `/api/chat/sessions/${sessionId}/read`,
       { method: "POST" },
+    );
+  }
+
+  async prioritizeChatMessage(ws: string, session: string, task: string) {
+    const schema = z.object({ task_id: z.string().min(1), active_task_id: z.string().min(1).optional() });
+    const result = await this.fetchValidatedWith<z.infer<typeof schema> | null>(
+      "/api/chat/sessions/" +
+        encodeURIComponent(session) +
+        "/queued-tasks/" +
+        encodeURIComponent(task) +
+        "/prioritize",
+      schema,
+      null,
+      { method: "POST", headers: workspaceHeaders(ws) },
+      { redactPayload: true },
+    );
+    if (!result || result.task_id !== task || result.active_task_id === task)
+      throw new ApiError("Unconfirmed queue change", 0, null);
+    return result;
+  }
+
+  async clearChatQueue(ws: string, session: string) {
+    await this.fetch<void>("/api/chat/sessions/" + encodeURIComponent(session) + "/queued-tasks", {
+      method: "DELETE",
+      headers: workspaceHeaders(ws),
+    });
+  }
+
+  async cancelChatTask(ws: string, session: string, task: string, action?: "edit" | "remove") {
+    const query = action
+      ? "?" +
+        new URLSearchParams({
+          expected_status: "queued",
+          chat_session_id: session,
+          queue_action: action,
+        }).toString()
+      : "";
+    const schema = z.object({
+      id: z.string(),
+      chat_session_id: z.string().optional(),
+      status: z.string(),
+      cancelled_chat_message: z
+        .object({
+          chat_session_id: z.string(),
+          message_id: z.string(),
+          content: z.string(),
+          restore_to_input: z.boolean().default(false),
+          attachments: z.array(AttachmentSchema).optional(),
+        })
+        .nullish(),
+    });
+    const result = await this.fetchValidatedWith<z.infer<typeof schema> | null>(
+      "/api/tasks/" + encodeURIComponent(task) + "/cancel" + query,
+      schema,
+      null,
+      {
+        method: "POST",
+        headers: { ...workspaceHeaders(ws), "X-Client-Capabilities": "chat-draft-restore-v1" },
+      },
+      { redactPayload: true },
+    );
+    if (
+      !result ||
+      result.id !== task ||
+      result.status !== "cancelled" ||
+      (result.chat_session_id && result.chat_session_id !== session) ||
+      (result.cancelled_chat_message && result.cancelled_chat_message.chat_session_id !== session)
+    ) {
+      throw new ApiError("Unconfirmed cancellation", 0, null);
+    }
+    return result.cancelled_chat_message;
+  }
+
+  async listChatDraftRestores(ws: string, session: string, signal?: AbortSignal) {
+    const schema = z.object({
+      restores: z.array(
+        z.object({
+          id: z.string().min(1),
+          chat_session_id: z.string(),
+          content: z.string(),
+          task_id: z.string().optional(),
+          attachments: z.array(AttachmentSchema).optional(),
+        }),
+      ),
+    });
+    try {
+      const result = await this.fetchValidated<z.infer<typeof schema> | null>(
+        "/api/chat/sessions/" + encodeURIComponent(session) + "/draft-restores",
+        schema,
+        null,
+        { headers: workspaceHeaders(ws), signal, redactPayload: true },
+      );
+      if (
+        !result ||
+        result.restores.some(
+          (row) =>
+            row.chat_session_id !== session ||
+            row.attachments?.some(
+              (file) =>
+                file.workspace_id !== ws ||
+                file.chat_message_id ||
+                (file.chat_session_id && file.chat_session_id !== session),
+            ),
+        )
+      ) {
+        throw new ApiError("Invalid draft restore", 0, null);
+      }
+      return result.restores;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return [];
+      throw err;
+    }
+  }
+
+  async consumeChatDraftRestore(ws: string, session: string, id: string) {
+    await this.fetch<void>(
+      "/api/chat/sessions/" + encodeURIComponent(session) + "/draft-restores/" + encodeURIComponent(id),
+      { method: "DELETE", headers: workspaceHeaders(ws) },
     );
   }
 
@@ -1761,7 +3361,7 @@ class ApiClient {
    */
   async uploadFile(
     asset: FileAsset,
-    opts?: { issueId?: string; commentId?: string; signal?: AbortSignal; workspaceId?: string },
+    opts?: { issueId?: string; commentId?: string; chatSessionId?: string; signal?: AbortSignal; workspaceId?: string },
   ): Promise<Attachment> {
     const rid = createRequestId();
     const start = Date.now();
@@ -1793,6 +3393,7 @@ class ApiClient {
     );
     if (opts?.issueId) formData.append("issue_id", opts.issueId);
     if (opts?.commentId) formData.append("comment_id", opts.commentId);
+    if (opts?.chatSessionId) formData.append("chat_session_id", opts.chatSessionId);
 
     if (opts?.workspaceId) {
       headers["X-Workspace-ID"] = opts.workspaceId;

@@ -79,6 +79,13 @@
     "frame_error": "無法取得影格，請移動遠端指標後重試。"
   },
   "desktop_control": {
+    "approval_pending": "控制要求",
+    "other_controller": "其他成員正在控制",
+    "approve_control": "核准控制",
+    "deny_control": "拒絕",
+    "take_back_control": "收回控制權",
+    "take_back_control_hint": "立即結束目前控制者的租約，並把輸入交還 Agent。",
+    "changed": "控制狀態已變更或申請已逾期，請核對最新請求。",
     "open": "全螢幕查看桌面",
     "back": "返回",
     "view": "僅檢視",
@@ -149,7 +156,18 @@
     "decline": "暫不執行",
     "submitting": "正在提交回覆...",
     "submit_failed": "無法確認回覆是否提交成功。請重新整理此請求後重試。",
-    "refresh": "重新整理請求"
+    "refresh": "重新整理請求",
+    "reply_confirmed": "已確認：{{answer}}",
+    "reply_target": "答覆請求",
+    "reply_auto": "比對答覆",
+    "reply_preview": "將向「{{title}}」提交「{{answer}}」",
+    "reply_plain": "改發普通訊息",
+    "reply_submit": "提交答覆",
+    "reply_choose_target": "請先選擇這條答覆對應的請求。",
+    "reply_stale": "請求已變化或結束，請核對最新版本。",
+    "reply_unsupported": "當前服務端不支援文字提交，請使用原確認卡，草稿已保留。",
+    "reply_no_match": "這條訊息與請求不匹配，無法作為答覆提交。請修改訊息，或作為普通訊息傳送。",
+    "reply_options": "選項"
   },
   "actions": {
     "add": "新增",

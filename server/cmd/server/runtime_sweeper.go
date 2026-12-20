@@ -165,6 +165,9 @@ func runRuntimeSweeper(ctx context.Context, queries *db.Queries, liveness handle
 		sweepStaleTasks(ctx, queries, taskSvc, bus, reconnectGrace)
 		sweepExpiredQueuedTasks(ctx, queries, taskSvc, reconnectGrace)
 		sweepDeferredChatFinalizations(ctx, queries, taskSvc)
+		if err := taskSvc.RecoverGroupChatTransitions(ctx, 64); err != nil {
+			slog.Warn("group chat: recover transitions", "error", err)
+		}
 		sweepExpiredApplicationTickets(ctx, queries)
 	})
 }

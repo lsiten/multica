@@ -1438,50 +1438,8 @@ func (s *TaskService) ResolveIssueReviewSHAParam(ctx context.Context, issueID pg
 	return headShaText(s.ResolveIssueReviewSHA(ctx, issueID))
 }
 
-// validateTaskExecutionScope is the enqueue-side counterpart to the chat
-// session scope gate. It covers issue, mention, rerun, and quick-create paths
-// so a project binding cannot be bypassed by choosing another task entrypoint.
 func (s *TaskService) validateTaskExecutionScope(ctx context.Context, workspaceID, agentID, projectID, squadID pgtype.UUID) error {
-	if projectID.Valid {
-		allowed, err := s.Queries.AgentMayUseProject(ctx, db.AgentMayUseProjectParams{LeadID: agentID, ID: projectID})
-		if err != nil {
-			return fmt.Errorf("check agent project scope: %w", err)
-		}
-		if !allowed.Valid || !allowed.Bool {
-			return fmt.Errorf("agent is not available for this project")
-		}
-	}
-	if !squadID.Valid {
-		return nil
-	}
-	squad, err := s.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{ID: squadID, WorkspaceID: workspaceID})
-	if err != nil {
-		return fmt.Errorf("squad is not available in this workspace: %w", err)
-	}
-	members, err := s.Queries.ListSquadMembers(ctx, squad.ID)
-	if err != nil {
-		return fmt.Errorf("load squad members: %w", err)
-	}
-	inSquad := squad.LeaderID == agentID
-	for _, member := range members {
-		if member.MemberType == "agent" && member.MemberID == agentID {
-			inSquad = true
-			break
-		}
-	}
-	if !inSquad {
-		return fmt.Errorf("agent is not a member of this squad")
-	}
-	if projectID.Valid {
-		allowed, err := s.Queries.SquadMayUseProject(ctx, db.SquadMayUseProjectParams{SquadID: squadID, ProjectID: projectID})
-		if err != nil {
-			return fmt.Errorf("check squad project scope: %w", err)
-		}
-		if !allowed.Valid || !allowed.Bool {
-			return fmt.Errorf("squad is not available for this project")
-		}
-	}
-	return nil
+	return ValidateExecutionScope(ctx, s.Queries, workspaceID, agentID, projectID, squadID)
 }
 
 func (s *TaskService) enqueueIssueTask(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin) (db.AgentTaskQueue, error) {
@@ -2766,42 +2724,7 @@ func (s *TaskService) sendDirectChatMessage(
 			return nil, fmt.Errorf("marshal mirror source context: %w", err)
 		}
 	}
-	if policy := chatAutonomyPolicyFromContext(ctx); policy != nil {
-		var contextEnvelope map[string]any
-		if len(taskContext) > 0 {
-			if err := json.Unmarshal(taskContext, &contextEnvelope); err != nil {
-				return nil, fmt.Errorf("decode chat task context: %w", err)
-			}
-		} else {
-			contextEnvelope = make(map[string]any)
-		}
-		contextEnvelope["autonomy_policy"] = policy
-		var err error
-		taskContext, err = json.Marshal(contextEnvelope)
-		if err != nil {
-			return nil, fmt.Errorf("marshal chat autonomy policy: %w", err)
-		}
-	}
-	if session.Kind == "group" {
-		var contextEnvelope map[string]any
-		if len(taskContext) > 0 {
-			if err := json.Unmarshal(taskContext, &contextEnvelope); err != nil {
-				return nil, fmt.Errorf("decode group chat task context: %w", err)
-			}
-		} else {
-			contextEnvelope = make(map[string]any)
-		}
-		contextEnvelope["group_collaboration"] = map[string]string{
-			"phase":           "lead_plan",
-			"lead_agent_id":   util.UUIDToString(session.AgentID),
-			"chat_session_id": util.UUIDToString(session.ID),
-		}
-		var err error
-		taskContext, err = json.Marshal(contextEnvelope)
-		if err != nil {
-			return nil, fmt.Errorf("marshal group chat task context: %w", err)
-		}
-	}
+	policy := chatAutonomyPolicyFromContext(ctx)
 	// Build the per-task Composio overlay before the transaction — it can do
 	// network I/O and must not run with a DB transaction open.
 	overlay, err := s.buildRuntimeMCPOverlay(ctx, initiatorUserID, agent)
@@ -2858,6 +2781,12 @@ func (s *TaskService) sendDirectChatMessage(
 		if currentSession.Status != "active" {
 			return ErrChatSessionArchived
 		}
+		if currentSession.AgentID != session.AgentID || currentSession.ProjectID != session.ProjectID || currentSession.SquadID != session.SquadID {
+			return ErrChatTaskScopeChanged
+		}
+		if err := ValidateChatExecutionScope(ctx, qtx, currentSession.WorkspaceID, currentSession.AgentID, currentSession.ProjectID, currentSession.SquadID); err != nil {
+			return err
+		}
 		carrier, err := qtx.GetAgentForClaimUpdate(ctx, session.AgentID)
 		if err != nil {
 			return fmt.Errorf("reload chat agent: %w", err)
@@ -2867,6 +2796,9 @@ func (s *TaskService) sendDirectChatMessage(
 		}
 		if !carrier.RuntimeID.Valid {
 			return ErrChatTaskAgentNoRuntime
+		}
+		if expected, ok := ctx.Value(expectedChatRuntimeKey{}).(pgtype.UUID); ok && carrier.RuntimeID != expected {
+			return ErrChatTaskScopeChanged
 		}
 		if boundSource != nil && (boundSource.Resource.RuntimeID != util.UUIDToString(carrier.RuntimeID) || boundSource.Resource.WorkspaceID != util.UUIDToString(currentSession.WorkspaceID)) {
 			return ErrMirrorChatSourceChanged
@@ -2892,12 +2824,12 @@ func (s *TaskService) sendDirectChatMessage(
 		// like any channel-ingested message. Locking the turn serializes the
 		// binding with every terminal transition.
 		var task db.AgentTaskQueue
-		if steer && mirrorSource == nil && chatAutonomyPolicyFromContext(ctx) == nil && session.Kind != "group" && uploaderType == "member" && !util.HasActiveSkillRef(content) {
+		if steer && mirrorSource == nil && (policy == nil || policy.Mode == "normal") && session.Kind != "group" && uploaderType == "member" && !util.HasActiveSkillRef(content) {
 			task, err = qtx.LockRunningChatTaskForSupplement(ctx, session.ID)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("find running chat turn: %w", err)
 			}
-			out.Steered = err == nil
+			out.Steered = err == nil && (policy == nil || ChatTaskUsesNormalPolicy(task, carrier))
 		}
 		if out.Steered {
 			out.Queued = false
@@ -2914,6 +2846,16 @@ func (s *TaskService) sendDirectChatMessage(
 				chatContextFields = make(map[string]any)
 			}
 			chatContextFields["chat_input_actor_type"] = uploaderType
+			if policy != nil {
+				chatContextFields["autonomy_policy"] = policy
+			}
+			if currentSession.Kind == "group" {
+				participants, err := qtx.ListGroupParticipants(ctx, currentSession.ID)
+				if err != nil {
+					return fmt.Errorf("snapshot chat members: %w", err)
+				}
+				prepareGroupPlan(chatContextFields, currentSession, participants, policy)
+			}
 			chatContext, err := json.Marshal(chatContextFields)
 			if err != nil {
 				return err
@@ -3078,210 +3020,6 @@ func (s *TaskService) sendDirectChatMessage(
 	return &out, nil
 }
 
-// enqueueGroupParticipantTasks fans a group turn out to every agent participant
-// except the session's lead. It is deliberately best-effort: an unavailable
-// specialist must not make the human's lead turn fail, and the lead can still
-// report the missing specialist in the shared room.
-func (s *TaskService) enqueueGroupParticipantTasks(ctx context.Context, session db.ChatSession, initiatorUserID, inputTaskID pgtype.UUID, leadPlan string) {
-	participants, err := s.Queries.ListGroupParticipants(ctx, session.ID)
-	if err != nil {
-		slog.Warn("group chat: list participants failed", "chat_session_id", util.UUIDToString(session.ID), "error", err)
-		return
-	}
-	type prepared struct {
-		agent db.Agent
-		prep  PreparedChatTaskEnqueue
-	}
-	preparedAgents := make([]prepared, 0, len(participants))
-	for _, participant := range participants {
-		if participant.MemberType != "agent" || participant.MemberID == session.AgentID {
-			continue
-		}
-		agent, loadErr := s.Queries.GetAgent(ctx, participant.MemberID)
-		if loadErr != nil || agent.ArchivedAt.Valid || !agent.RuntimeID.Valid {
-			continue
-		}
-		preparedTask, prepareErr := s.PrepareChatTaskEnqueue(ctx, agent.ID, initiatorUserID)
-		if prepareErr != nil {
-			continue
-		}
-		preparedAgents = append(preparedAgents, prepared{agent: agent, prep: preparedTask})
-	}
-	if len(preparedAgents) == 0 {
-		return
-	}
-
-	tasks := make([]db.AgentTaskQueue, 0, len(preparedAgents))
-	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
-		for _, item := range preparedAgents {
-			contextPayload, marshalErr := json.Marshal(map[string]any{
-				"group_collaboration": map[string]string{
-					"phase":           "specialist",
-					"lead_agent_id":   util.UUIDToString(session.AgentID),
-					"chat_session_id": util.UUIDToString(session.ID),
-					"lead_plan":       truncateGroupCollaborationText(leadPlan),
-				},
-			})
-			if marshalErr != nil {
-				return marshalErr
-			}
-			task, createErr := qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
-				ID:                   dbid.NewV7(),
-				AgentID:              item.agent.ID,
-				RuntimeID:            item.agent.RuntimeID,
-				Priority:             2,
-				ChatSessionID:        session.ID,
-				InitiatorUserID:      initiatorUserID,
-				OriginatorUserID:     initiatorUserID,
-				AccountableUserID:    item.prep.accountableUser,
-				Context:              contextPayload,
-				RuntimeMcpOverlay:    item.prep.runtimeOverlay.Overlay,
-				RuntimeConnectedApps: item.prep.runtimeOverlay.ConnectedApps,
-				OriginatorSource:     item.prep.attrSource,
-				TriggerEvidenceKind:  item.prep.attrEvidenceKind,
-			})
-			if createErr != nil {
-				return createErr
-			}
-			task, createErr = qtx.SetChatTaskInputOwner(ctx, db.SetChatTaskInputOwnerParams{ID: task.ID, ChatInputTaskID: inputTaskID})
-			if createErr != nil {
-				return createErr
-			}
-			tasks = append(tasks, task)
-		}
-		return nil
-	}); err != nil {
-		slog.Warn("group chat: enqueue specialists failed", "chat_session_id", util.UUIDToString(session.ID), "error", err)
-		return
-	}
-	for _, task := range tasks {
-		s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
-		s.NotifyTaskEnqueued(ctx, task)
-	}
-}
-
-// maybeAdvanceGroupCollaboration is the durable group coordinator. The lead
-// gets the first turn to publish a plan, then specialists run against the same
-// immutable user-input batch. Once every specialist is terminal, exactly one
-// synthesis task is queued for the lead so the final answer is delivered by
-// the manager in the shared room.
-func (s *TaskService) maybeAdvanceGroupCollaboration(ctx context.Context, task db.AgentTaskQueue) {
-	if !task.ChatSessionID.Valid || !task.ChatInputTaskID.Valid || len(task.Context) == 0 {
-		return
-	}
-	var envelope map[string]any
-	if err := json.Unmarshal(task.Context, &envelope); err != nil {
-		return
-	}
-	group, ok := envelope["group_collaboration"].(map[string]any)
-	if !ok {
-		return
-	}
-	phase, _ := group["phase"].(string)
-	switch phase {
-	case "lead_plan":
-		session, err := s.Queries.GetChatSession(ctx, task.ChatSessionID)
-		if err != nil || session.Kind != "group" {
-			return
-		}
-		leadPlan := ""
-		if message, messageErr := s.Queries.GetChatMessageByTaskAssistant(ctx, task.ID); messageErr == nil {
-			leadPlan = message.Content
-		}
-		s.enqueueGroupParticipantTasks(ctx, session, task.InitiatorUserID, task.ChatInputTaskID, leadPlan)
-	case "specialist":
-		leadAgentID, _ := group["lead_agent_id"].(string)
-		leadUUID, parseErr := util.ParseUUID(leadAgentID)
-		if parseErr == nil {
-			s.enqueueGroupLeadSynthesis(ctx, task, leadUUID)
-		}
-	}
-}
-
-func (s *TaskService) enqueueGroupLeadSynthesis(ctx context.Context, specialist db.AgentTaskQueue, leadAgentID pgtype.UUID) {
-	prepared, err := s.PrepareChatTaskEnqueue(ctx, leadAgentID, specialist.InitiatorUserID)
-	if err != nil || s.TxStarter == nil {
-		return
-	}
-	var synthesis db.AgentTaskQueue
-	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
-		if _, err := qtx.LockChatSessionForEnqueue(ctx, specialist.ChatSessionID); err != nil {
-			return err
-		}
-		counts, err := qtx.GetGroupCollaborationTaskCounts(ctx, db.GetGroupCollaborationTaskCountsParams{
-			ChatSessionID:   specialist.ChatSessionID,
-			ChatInputTaskID: specialist.ChatInputTaskID,
-		})
-		if err != nil || counts.SpecialistTotal == 0 || counts.SpecialistActive > 0 || counts.SynthesisTotal > 0 {
-			return err
-		}
-		lead, err := qtx.GetAgentForClaimUpdate(ctx, leadAgentID)
-		if err != nil || !lead.RuntimeID.Valid {
-			return err
-		}
-		reports, err := qtx.ListGroupCollaborationSpecialistMessages(ctx, db.ListGroupCollaborationSpecialistMessagesParams{
-			ChatSessionID:   specialist.ChatSessionID,
-			ChatInputTaskID: specialist.ChatInputTaskID,
-		})
-		if err != nil {
-			return err
-		}
-		var reportText strings.Builder
-		for _, report := range reports {
-			if strings.TrimSpace(report.Content) == "" {
-				continue
-			}
-			if reportText.Len() > 0 {
-				reportText.WriteString("\n\n")
-			}
-			reportText.WriteString("Specialist report:\n")
-			reportText.WriteString(truncateGroupCollaborationText(report.Content))
-		}
-		payload, err := json.Marshal(map[string]any{
-			"group_collaboration": map[string]string{
-				"phase":           "synthesis",
-				"lead_agent_id":   util.UUIDToString(lead.ID),
-				"chat_session_id": util.UUIDToString(specialist.ChatSessionID),
-				"reports":         reportText.String(),
-			},
-		})
-		if err != nil {
-			return err
-		}
-		synthesis, err = qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
-			ID: dbid.NewV7(), AgentID: lead.ID, RuntimeID: lead.RuntimeID, Priority: 2,
-			ChatSessionID: specialist.ChatSessionID, InitiatorUserID: specialist.InitiatorUserID,
-			OriginatorUserID: specialist.OriginatorUserID, AccountableUserID: prepared.accountableUser,
-			Context: payload, RuntimeMcpOverlay: prepared.runtimeOverlay.Overlay,
-			RuntimeConnectedApps: prepared.runtimeOverlay.ConnectedApps, OriginatorSource: prepared.attrSource,
-			TriggerEvidenceKind: prepared.attrEvidenceKind, TriggerEvidenceRefID: specialist.ChatSessionID,
-		})
-		if err != nil {
-			return err
-		}
-		synthesis, err = qtx.SetChatTaskInputOwner(ctx, db.SetChatTaskInputOwnerParams{ID: synthesis.ID, ChatInputTaskID: specialist.ChatInputTaskID})
-		return err
-	}); err != nil || !synthesis.ID.Valid {
-		return
-	}
-	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, synthesis)
-	s.NotifyTaskEnqueued(ctx, synthesis)
-}
-
-const maxGroupCollaborationTextBytes = 24 * 1024
-
-func truncateGroupCollaborationText(value string) string {
-	value = strings.TrimSpace(value)
-	if len(value) <= maxGroupCollaborationTextBytes {
-		return value
-	}
-	runes := []rune(value)
-	for len(runes) > 0 && len(string(runes)) > maxGroupCollaborationTextBytes {
-		runes = runes[:len(runes)-1]
-	}
-	return string(runes) + "\n[truncated]"
-}
-
 // MikaOnboardingOpenResult carries the two rows that open a Mika conversation.
 type MikaOnboardingOpenResult struct {
 	// Kickoff is the hidden product context. It is written WITHOUT a task —
@@ -3399,6 +3137,7 @@ func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, issueI
 	}
 	s.ReconcileAgentStatus(ctx, agentID)
 	s.notifyTasksFinished(cancelled)
+	s.advanceGroupBatch(ctx, cancelled)
 	return cancelled, nil
 }
 
@@ -3466,6 +3205,7 @@ func (s *TaskService) publishIssueTaskCancellations(ctx context.Context, cancell
 		s.ReconcileAgentStatus(ctx, agentID)
 	}
 	s.notifyTasksFinished(cancelled)
+	s.advanceGroupBatch(ctx, cancelled)
 }
 
 // distinctAgentIDs returns each agent id appearing in the cancelled rows once,
@@ -3519,6 +3259,7 @@ func (s *TaskService) CancelTasksForAgent(ctx context.Context, agentID pgtype.UU
 	// per row (the rows we just cancelled all belong to the same agent).
 	s.ReconcileAgentStatus(ctx, agentID)
 	s.notifyTasksFinished(cancelled)
+	s.advanceGroupBatch(ctx, cancelled)
 	return cancelled, nil
 }
 
@@ -3555,6 +3296,7 @@ func (s *TaskService) BroadcastCancelledTasks(ctx context.Context, workspaceID s
 		}
 	}
 	s.notifyTasksFinished(cancelled)
+	s.advanceGroupBatch(ctx, cancelled)
 }
 
 // BroadcastTaskQueued emits a post-commit queue invalidation for clients.
@@ -3807,6 +3549,12 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 		})
 	}
 	if errors.Is(err, ErrTaskNoLongerQueued) {
+		// A stale queue item from an older client may point at a worker.
+		// Treat it as already absent from the editable queue.
+		if existing, loadErr := s.Queries.GetAgentTask(ctx, taskID); loadErr == nil &&
+			existing.ChatSessionID == opts.ExpectedChatSession && IsGroupContinuation(existing) {
+			return &CancelTaskResult{Task: existing}, nil
+		}
 		return nil, err
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -3835,7 +3583,7 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 	s.NotifyTaskFinished(task)
 	// Cancellation is terminal for the specialist barrier too. The lead can
 	// synthesize available reports and surface the missing specialist.
-	s.maybeAdvanceGroupCollaboration(ctx, task)
+	s.advanceGroupBatch(ctx, []db.AgentTaskQueue{task})
 
 	return &CancelTaskResult{
 		Task:                 task,
@@ -3959,7 +3707,7 @@ func (s *TaskService) settleQueuedChatInput(
 	task db.AgentTaskQueue,
 	action string,
 ) (*CancelledChatMessageResult, error) {
-	if !task.ChatSessionID.Valid {
+	if !task.ChatSessionID.Valid || IsGroupContinuation(task) {
 		return nil, nil
 	}
 	inputOwnerID := chatInputOwnerID(task)
@@ -4061,7 +3809,7 @@ func (s *TaskService) finalizeCancelledChatMessage(ctx context.Context, task db.
 		if err != nil {
 			return fmt.Errorf("list cancelled chat task messages: %w", err)
 		}
-		restorable := !hasMessages
+		restorable := !hasMessages && !IsGroupContinuation(task)
 		if restorable {
 			// Channel-ingested user messages are the durable record of what
 			// the platform sender wrote — the sender has no Multica composer
@@ -4299,7 +4047,7 @@ func (s *TaskService) FinalizeDeferredCancelledChat(ctx context.Context, taskID 
 		if err != nil {
 			return fmt.Errorf("list cancelled chat task messages: %w", err)
 		}
-		restorable := !hasMessages
+		restorable := !hasMessages && !IsGroupContinuation(claimed)
 		if restorable {
 			// Same immutable-provenance guard as finalizeCancelledChatMessage:
 			// channel tasks never restore-delete their sealed input. The sync
@@ -5403,7 +5151,7 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 			s.GenerateChatQuickActionsAsync(task, ChatQuickActionsAutomatic)
 		}
 		if chatAssistantMsg != nil {
-			s.maybeAdvanceGroupCollaboration(ctx, task)
+			s.advanceGroupBatch(ctx, []db.AgentTaskQueue{task})
 		}
 	}
 
@@ -5955,7 +5703,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			var child db.AgentTaskQueue
 			_, cerr := qtx.LockAgentForTaskEnqueue(ctx, t.AgentID)
 			if cerr == nil {
-				child, cerr = qtx.CreateRetryTask(ctx, db.CreateRetryTaskParams{
+				child, cerr = createRetryWithGroupBudget(ctx, qtx, t, db.CreateRetryTaskParams{
 					NewTaskID:            dbid.NewV7(),
 					ID:                   taskID,
 					FireAt:               retryFireAt,
@@ -6167,7 +5915,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	if retried == nil {
 		// A terminal specialist failure still counts toward the group barrier;
 		// let the lead synthesize a partial result instead of waiting forever.
-		s.maybeAdvanceGroupCollaboration(ctx, task)
+		s.advanceGroupBatch(ctx, []db.AgentTaskQueue{task})
 	}
 
 	return &task, true, nil
@@ -6298,7 +6046,7 @@ func (s *TaskService) ContinueChatTask(
 	if maxAttempts <= locked.Attempt {
 		maxAttempts = locked.Attempt + 1
 	}
-	child, err := qtx.CreateRetryTask(ctx, db.CreateRetryTaskParams{
+	child, err := createRetryWithGroupBudget(ctx, qtx, locked, db.CreateRetryTaskParams{
 		ID:                   locked.ID,
 		NewTaskID:            dbid.NewV7(),
 		MaxAttempts:          pgtype.Int4{Int32: maxAttempts, Valid: true},
@@ -6585,6 +6333,32 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 	}
 	defer tx.Rollback(ctx)
 	qtx := s.Queries.WithTx(tx)
+	if stage := groupTaskPhase(parent); stage != "" {
+		chat, err := qtx.LockChatSessionForEnqueue(ctx, parent.ChatSessionID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !activeGroupTurn(chat, parent, chat.AgentID) {
+			return nil, nil
+		}
+		// Do not hold the barrier open for a retry that is no longer
+		// authorized. Start rechecks this after any dispatch delay too.
+		if err := checkGroupChatStart(ctx, qtx, chat, parent); err != nil {
+			if errors.Is(err, ErrChatTaskScopeChanged) {
+				return nil, nil
+			}
+			return nil, err
+		}
+		exists, err := qtx.HasGroupRetrySuccessor(ctx, db.HasGroupRetrySuccessorParams{
+			ChatSessionID: parent.ChatSessionID, ChatInputTaskID: parent.ChatInputTaskID, SourceID: parent.ID, Stage: stage,
+		})
+		if err != nil || exists {
+			return nil, err
+		}
+	}
 	if err := guardIssueNotInTriage(ctx, qtx, parent.IssueID, OriginDerived); err != nil {
 		if errors.Is(err, ErrIssueInTriage) {
 			slog.Info("task auto-retry skipped: issue is in triage",
@@ -6597,7 +6371,7 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 	var child db.AgentTaskQueue
 	_, err = qtx.LockAgentForTaskEnqueue(ctx, parent.AgentID)
 	if err == nil {
-		child, err = qtx.CreateRetryTask(ctx, db.CreateRetryTaskParams{
+		child, err = createRetryWithGroupBudget(ctx, qtx, parent, db.CreateRetryTaskParams{
 			NewTaskID:            dbid.NewV7(),
 			ID:                   parent.ID,
 			FireAt:               retryFireAt,
@@ -7097,6 +6871,7 @@ func (s *TaskService) CancelTasksForArchivedAgent(ctx context.Context, agentID p
 		return nil, err
 	}
 	s.CaptureCancelledTasks(ctx, cancelled)
+	s.advanceGroupBatch(ctx, cancelled)
 	for _, task := range cancelled {
 		if task.ChatSessionID.Valid {
 			s.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, task)
@@ -7144,7 +6919,7 @@ func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Quer
 				}
 			}
 		}
-		queuedChat, err = settleTerminalTaskState(ctx, qtx, failed...)
+		queuedChat, err = settleTerminalTaskBatch(ctx, qtx, true, failed...)
 		return err
 	}); err != nil {
 		return nil, err
@@ -7171,12 +6946,17 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 	processedIssues := make(map[string]bool)
 	retriedIssues := make(map[string]bool)
 	retried := 0
+	var settledGroups []db.AgentTaskQueue
 
 	for _, t := range tasks {
 		// Auto-retry first so the issue stays in_progress rather than
 		// flapping todo → in_progress within a tick.
 		retryPending := false
-		if child, _ := s.MaybeRetryFailedTask(ctx, t); child != nil {
+		child, retryErr := s.MaybeRetryFailedTask(ctx, t)
+		if groupTaskPhase(t) != "" && s.finishGroupRetry(ctx, t, retryErr) {
+			settledGroups = append(settledGroups, t)
+		}
+		if child != nil {
 			retryPending = true
 			retried++
 			if t.IssueID.Valid {
@@ -7267,6 +7047,7 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 		s.ReconcileAgentStatus(ctx, agentID)
 	}
 	s.notifyTasksFinished(tasks)
+	s.advanceGroupBatch(ctx, settledGroups)
 	return retried
 }
 
@@ -7286,13 +7067,17 @@ const (
 // task-row -> dependent-row lock order without making task status writes depend
 // on database trigger behavior.
 func SettleTerminalTaskState(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) error {
-	_, err := settleTerminalTaskState(ctx, q, tasks...)
+	_, err := settleTerminalTaskBatch(ctx, q, true, tasks...)
 	return err
 }
 
 // Callers that can requeue Chat guidance publish the returned tasks only after
 // their terminal transaction commits.
 func settleTerminalTaskState(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) ([]db.AgentTaskQueue, error) {
+	return settleTerminalTaskBatch(ctx, q, false, tasks...)
+}
+
+func settleTerminalTaskBatch(ctx context.Context, q *db.Queries, batch bool, tasks ...db.AgentTaskQueue) ([]db.AgentTaskQueue, error) {
 	if len(tasks) == 0 {
 		return nil, nil
 	}
@@ -7307,6 +7092,9 @@ func settleTerminalTaskState(ctx context.Context, q *db.Queries, tasks ...db.Age
 	var queued []db.AgentTaskQueue
 	for _, task := range tasks {
 		if task.ChatSessionID.Valid && (task.Status == "completed" || task.Status == "failed" || task.Status == "cancelled") {
+			if err := recordGroupTransition(ctx, q, task, batch); err != nil {
+				return nil, fmt.Errorf("record group transition: %w", err)
+			}
 			next, err := RequeueChatTaskSupplements(ctx, q, task, pgtype.UUID{})
 			if err != nil {
 				return nil, err

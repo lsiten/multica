@@ -4715,7 +4715,8 @@
     "loading": "Loading…",
     "daemon_invalid": "The daemon returned an invalid status payload.",
     "conflict": "Another administrator changed this configuration. Reload and retry.",
-    "retry": "Retry"
+    "retry": "Retry",
+    "self_assessment_hint": "Агент записывает обоснования по каждому критерию. Самооценка не вызывает модель повторно и не заменяет подтверждение человека."
   },
   "notification_bots": {
     "title": "Notification bots",
@@ -4899,7 +4900,9 @@
     "success": "Success",
     "error": "Failed",
     "rejected": "Rejected",
-    "native_protocol": "SystemOne protocol"
+    "native_protocol": "SystemOne protocol",
+    "self_assessment": "Самооценка агента",
+    "historical": "Старая запись · метод оценки неизвестен"
   },
   "environments": {
     "host_summary": "Multica {{version}} · {{source}}",
@@ -4952,7 +4955,9 @@
       "failed": "Failed",
       "interrupted": "Interrupted",
       "unknown": "Unknown"
-    }
+    },
+    "unconfirmed": "Результат не подтверждён. Проверьте исходную операцию перед повтором.",
+    "retry_same": "Повторить с тем же ID"
   },
   "weixin": {
     "section_title": "WeChat",
@@ -4979,7 +4984,7 @@
     "authorization_expired": "Авторизация WeChat истекла. Отсканируйте код повторно для подключения."
   },
   "voice_input": {
-    "description": "Диктуйте в чат, комментарии и ответы. Речь расшифровывается на этом компьютере и никуда не отправляется.",
+    "description": "Диктуйте сообщения, комментарии и ответы. Перед записью проверьте, какое устройство получит аудио.",
     "model_title": "Речевая модель",
     "model_hint": "Модели работают на этом компьютере. Скачайте модель или переключайтесь между скачанными.",
     "engine_unavailable": "Расшифровка на устройстве недоступна на этом компьютере.",
@@ -5075,7 +5080,21 @@
       "copy_failed": "Не удалось скопировать",
       "retry_failed": "Не удалось расшифровать эту запись",
       "show_more": "Показать ещё"
-    }
+    },
+    "priority": "Порядок расшифровки",
+    "priority_hint": "Запись получает первое доступное устройство. Автоматической повторной отправки на другое устройство нет.",
+    "destination": "Устройство расшифровки",
+    "agent_host": "Среда текущего агента",
+    "automatic": "Автоматически",
+    "add_host": "Добавить устройство расшифровки",
+    "raise_host": "Выше — {{name}}",
+    "lower_host": "Ниже — {{name}}",
+    "remove_host": "Удалить {{name}}",
+    "unsupported_language": "Выбранный язык не поддерживается",
+    "provide_voice": "Расшифровка для этой среды",
+    "provide_hint": "Участники с доступом к этой среде могут отправлять аудио выбранной локальной модели.",
+    "sharing_off": "Выкл.",
+    "sharing_failed": "Не удалось изменить общий доступ. Повторите попытку."
   },
   "private_projects": {
     "title": "Закрытые проекты",

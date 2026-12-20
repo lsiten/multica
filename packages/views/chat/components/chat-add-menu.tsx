@@ -1,11 +1,28 @@
 "use client";
 
+import { chatPolicyFromDraft } from "@multica/core/chat/autonomy";
 import { useRef, useState } from "react";
-import { Check, Clock3, DollarSign, FolderKanban, Image as ImageIcon, Plus, Settings2, X } from "@multica/ui/icons";
+import {
+  Check,
+  Clock3,
+  DollarSign,
+  FolderKanban,
+  Image as ImageIcon,
+  Plus,
+  Settings2,
+  X,
+} from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@multica/ui/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@multica/ui/components/ui/dialog";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   DropdownMenu,
@@ -27,6 +44,7 @@ interface ChatAddMenuProps {
   onSelectFile?: (file: File) => void;
   projects?: Project[];
   projectId?: string | null;
+  allowProjectClear?: boolean;
   onSelectProject?: (projectId: string | null) => void;
   /** Soft warning: the active agent's daemon is too old to receive the
    *  project description. Selection stays enabled; the submenu only appends
@@ -48,6 +66,7 @@ export function ChatAddMenu({
   projects = [],
   projectId,
   onSelectProject,
+  allowProjectClear = true,
   projectContextUnsupported,
   disabled,
   autonomyPolicy,
@@ -58,7 +77,11 @@ export function ChatAddMenu({
   const inputRef = useRef<HTMLInputElement>(null);
   const [autonomyOpen, setAutonomyOpen] = useState(false);
   const [autonomyError, setAutonomyError] = useState(false);
-  const [draft, setDraft] = useState({ duration: String(autonomyPolicy?.max_duration_seconds ?? 0), tokens: String(autonomyPolicy?.max_token_count ?? 0), cost: String(autonomyPolicy?.max_cost_usd_ticks ?? 0) });
+  const [draft, setDraft] = useState({
+    duration: String(autonomyPolicy?.max_duration_seconds ?? 0),
+    tokens: String(autonomyPolicy?.max_token_count ?? 0),
+    cost: String(autonomyPolicy?.max_cost_usd_ticks ?? 0),
+  });
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
@@ -99,10 +122,7 @@ export function ChatAddMenu({
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="max-h-72 min-w-52 overflow-y-auto">
                 {projects.map((project) => (
-                  <DropdownMenuItem
-                    key={project.id}
-                    onClick={() => onSelectProject(project.id)}
-                  >
+                  <DropdownMenuItem key={project.id} onClick={() => onSelectProject(project.id)}>
                     <ProjectIcon project={project} size="md" />
                     <span className="min-w-0 flex-1 truncate">{project.title}</span>
                     {project.id === projectId && <Check className="ml-auto" />}
@@ -113,8 +133,8 @@ export function ChatAddMenu({
                     {t(($) => $.input.no_projects)}
                   </div>
                 )}
-                {projectId && <DropdownMenuSeparator />}
-                {projectId && (
+                {projectId && allowProjectClear && <DropdownMenuSeparator />}
+                {projectId && allowProjectClear && (
                   <DropdownMenuItem onClick={() => onSelectProject(null)}>
                     <X />
                     {t(($) => $.input.remove_project_context)}
@@ -133,39 +153,113 @@ export function ChatAddMenu({
           )}
           {onAutonomyPolicyChange && (
             <DropdownMenuSub>
-              <DropdownMenuSubTrigger><Settings2 />{t(($) => $.input.autonomy_mode)}</DropdownMenuSubTrigger>
+              <DropdownMenuSubTrigger>
+                <Settings2 />
+                {t(($) => $.input.autonomy_mode)}
+              </DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
                 <DropdownMenuItem onClick={() => onAutonomyPolicyChange(null)}>
-                  {t(($) => $.input.autonomy_off)}{!autonomyPolicy && <Check className="ml-auto" />}
+                  {t(($) => $.input.autonomy_off)}
+                  {!autonomyPolicy && <Check className="ml-auto" />}
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => { setDraft({ duration: String(autonomyPolicy?.max_duration_seconds ?? 0), tokens: String(autonomyPolicy?.max_token_count ?? 0), cost: String(autonomyPolicy?.max_cost_usd_ticks ?? 0) }); setAutonomyError(false); setAutonomyOpen(true); }}>
-                  <Settings2 />{t(($) => $.input.autonomy_configure)}{autonomyPolicy && <Check className="ml-auto" />}
+                <DropdownMenuItem
+                  onClick={() => {
+                    setDraft({
+                      duration: String(autonomyPolicy?.max_duration_seconds ?? 0),
+                      tokens: String(autonomyPolicy?.max_token_count ?? 0),
+                      cost: String(autonomyPolicy?.max_cost_usd_ticks ?? 0),
+                    });
+                    setAutonomyError(false);
+                    setAutonomyOpen(true);
+                  }}
+                >
+                  <Settings2 />
+                  {t(($) => $.input.autonomy_configure)}
+                  {autonomyPolicy && <Check className="ml-auto" />}
                 </DropdownMenuItem>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      {onSelectFile && (
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          className="hidden"
-          onChange={handleChange}
-        />
-      )}
+      {onSelectFile && <input ref={inputRef} type="file" multiple className="hidden" onChange={handleChange} />}
       <Dialog open={autonomyOpen} onOpenChange={setAutonomyOpen}>
         <DialogContent className="max-w-md gap-4">
-          <DialogHeader><DialogTitle>{t(($) => $.input.autonomy_mode)}</DialogTitle><DialogDescription>{t(($) => $.input.autonomy_hint)}</DialogDescription></DialogHeader>
+          <DialogHeader>
+            <DialogTitle>{t(($) => $.input.autonomy_mode)}</DialogTitle>
+            <DialogDescription>{t(($) => $.input.autonomy_hint)}</DialogDescription>
+          </DialogHeader>
           <div className="space-y-3">
-            <div className="space-y-1.5"><Label htmlFor="chat-autonomy-duration"><Clock3 className="mr-1 inline h-3.5 w-3.5" />{t(($) => $.input.autonomy_duration)}</Label><Input id="chat-autonomy-duration" inputMode="numeric" aria-invalid={autonomyError || undefined} value={draft.duration} onChange={(event) => { setAutonomyError(false); setDraft({ ...draft, duration: event.target.value }); }} /></div>
-            <div className="space-y-1.5"><Label htmlFor="chat-autonomy-tokens">{t(($) => $.input.autonomy_tokens)}</Label><Input id="chat-autonomy-tokens" inputMode="numeric" aria-invalid={autonomyError || undefined} value={draft.tokens} onChange={(event) => { setAutonomyError(false); setDraft({ ...draft, tokens: event.target.value }); }} /></div>
-            <div className="space-y-1.5"><Label htmlFor="chat-autonomy-cost"><DollarSign className="mr-1 inline h-3.5 w-3.5" />{t(($) => $.input.autonomy_cost)}</Label><Input id="chat-autonomy-cost" inputMode="numeric" aria-invalid={autonomyError || undefined} value={draft.cost} onChange={(event) => { setAutonomyError(false); setDraft({ ...draft, cost: event.target.value }); }} /></div>
-            {autonomyError && <p role="alert" className="text-caption text-destructive">{t(($) => $.input.autonomy_invalid)}</p>}
+            <div className="space-y-1.5">
+              <Label htmlFor="chat-autonomy-duration">
+                <Clock3 className="mr-1 inline h-3.5 w-3.5" />
+                {t(($) => $.input.autonomy_duration)}
+              </Label>
+              <Input
+                id="chat-autonomy-duration"
+                inputMode="numeric"
+                aria-invalid={autonomyError || undefined}
+                value={draft.duration}
+                onChange={(event) => {
+                  setAutonomyError(false);
+                  setDraft({ ...draft, duration: event.target.value });
+                }}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="chat-autonomy-tokens">{t(($) => $.input.autonomy_tokens)}</Label>
+              <Input
+                id="chat-autonomy-tokens"
+                inputMode="numeric"
+                aria-invalid={autonomyError || undefined}
+                value={draft.tokens}
+                onChange={(event) => {
+                  setAutonomyError(false);
+                  setDraft({ ...draft, tokens: event.target.value });
+                }}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="chat-autonomy-cost">
+                <DollarSign className="mr-1 inline h-3.5 w-3.5" />
+                {t(($) => $.input.autonomy_cost)}
+              </Label>
+              <Input
+                id="chat-autonomy-cost"
+                inputMode="numeric"
+                aria-invalid={autonomyError || undefined}
+                value={draft.cost}
+                onChange={(event) => {
+                  setAutonomyError(false);
+                  setDraft({ ...draft, cost: event.target.value });
+                }}
+              />
+            </div>
+            {autonomyError && (
+              <p role="alert" className="text-caption text-destructive">
+                {t(($) => $.input.autonomy_invalid)}
+              </p>
+            )}
             <p className="text-caption text-muted-foreground">{t(($) => $.input.autonomy_zero_unlimited)}</p>
           </div>
-          <DialogFooter><Button variant="outline" onClick={() => setAutonomyOpen(false)}>{tCommon(($) => $.cancel)}</Button><Button onClick={() => { const duration = Number(draft.duration), tokens = Number(draft.tokens), cost = Number(draft.cost); if (!Number.isSafeInteger(duration) || !Number.isSafeInteger(tokens) || !Number.isSafeInteger(cost) || duration < 0 || duration > 86400 || tokens < 0 || cost < 0) { setAutonomyError(true); return; } onAutonomyPolicyChange?.({ mode: "autonomous", max_duration_seconds: duration, max_token_count: tokens, max_cost_usd_ticks: cost }); setAutonomyOpen(false); }}>{t(($) => $.input.autonomy_configure)}</Button></DialogFooter>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAutonomyOpen(false)}>
+              {tCommon(($) => $.cancel)}
+            </Button>
+            <Button
+              onClick={() => {
+                const policy = chatPolicyFromDraft(draft);
+                if (!policy) {
+                  setAutonomyError(true);
+                  return;
+                }
+                onAutonomyPolicyChange?.(policy);
+                setAutonomyOpen(false);
+              }}
+            >
+              {t(($) => $.input.autonomy_configure)}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </>

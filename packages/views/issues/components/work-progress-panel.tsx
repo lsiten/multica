@@ -8,7 +8,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useAuthStore } from "@multica/core/auth";
 import { errorCode } from "@multica/core/api";
 import { workProgressInfiniteOptions } from "@multica/core/issue-progress";
-import type { ProgressEntry, ProgressFilter, ProgressScope } from "@multica/core/types/issue-progress";
+import type { ProgressFilter, ProgressScope } from "@multica/core/types/issue-progress";
 import { memberListOptions, agentListOptions, squadListOptions } from "@multica/core/workspace/queries";
 import { Button } from "@multica/ui/components/ui/button";
 import { AppLink, useNavigation } from "../../navigation";
@@ -20,7 +20,7 @@ import { WorkProgressEntry, WorkProgressSummary } from "./work-progress-entry";
 import { useWorkProgressLabels } from "./work-progress-labels";
 import { useLocale } from "../../i18n";
 
-const FILTERS: ProgressFilter[] = ["all", "blocked", "review", "follow_up", "ready", "awaiting_agent", "other_member", "prerequisites", "requirements"];
+import { progressFilters as FILTERS, progressGroups } from "@multica/core/issue-progress/projection";
 
 export function WorkProgressPanel({ scope, currentProjectId, showSummary = true, header }: { scope: ProgressScope; currentProjectId?: string | null; showSummary?: boolean; header?: ReactNode }) {
   const { t } = useWorkProgressLabels();
@@ -71,19 +71,7 @@ export function WorkProgressPanel({ scope, currentProjectId, showSummary = true,
     navigation.replace(`${navigation.pathname}${encoded ? `?${encoded}` : ""}${navigation.hash}`);
   };
   const view = query.data?.pages[0];
-  const entries = useMemo(() => {
-    const unique = new Map<string, ProgressEntry>();
-    for (const page of query.data?.pages ?? []) {
-      if (page.version !== query.data?.pages[0]?.version) continue;
-      for (const entry of page.items) unique.set(entry.issue.id, entry);
-    }
-    return [...unique.values()];
-  }, [query.data]);
-  const groups = useMemo(() => {
-    const grouped = new Map<string, ProgressEntry[]>();
-    for (const entry of entries) { const key = entry.group?.id ?? entry.issue.id; const group = grouped.get(key); if (group) group.push(entry); else grouped.set(key, [entry]); }
-    return [...grouped.values()];
-  }, [entries]);
+  const { entries, groups } = useMemo(() => progressGroups(query.data?.pages ?? []), [query.data]);
   const filterLabels: Record<ProgressFilter, string> = { all: t($ => $.work_progress.filters.all), blocked: t($ => $.work_progress.filters.blocked), review: t($ => $.work_progress.filters.review), follow_up: t($ => $.work_progress.filters.follow_up), ready: t($ => $.work_progress.filters.ready), awaiting_agent: t($ => $.work_progress.filters.awaiting_agent), other_member: t($ => $.work_progress.filters.other_member), prerequisites: t($ => $.work_progress.filters.prerequisites), requirements: t($ => $.work_progress.filters.requirements) };
   const projectRequests = filter === "requirements" ? [] : (view?.project_requests ?? []).filter(request => !mine || request.needs_me);
   return <section ref={setScrollContainer} data-tab-scroll-root={scope.type === "project" ? scrollKey : undefined} className={`min-h-0 space-y-4 ${scope.type === "project" ? "flex-1 overflow-y-auto" : ""}`} aria-label={scope.type === "project" ? t($ => $.work_progress.attention) : t($ => $.work_progress.remaining)}>

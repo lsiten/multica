@@ -1,4 +1,4 @@
-import { applicationRevisionPageSchema, applicationRevisionSchema, type ApplicationRevision, type ApplicationRevisionPage, type ApplicationRevisionScope, type RestoreApplicationRevisionRequest } from "../applications/revisions";
+import { validRevisionPage, applicationRevisionPageSchema, applicationRevisionSchema, type ApplicationRevision, type ApplicationRevisionPage, type ApplicationRevisionScope, type RestoreApplicationRevisionRequest } from "../applications/revisions";
 import { applicationSchema, type Application } from "../applications/schema";
 import { parseWithFallback } from "./schema";
 
@@ -11,15 +11,6 @@ export class ApplicationRevisionResponseError extends Error {
   }
 }
 
-function validPage(page: ApplicationRevisionPage, scope: ApplicationRevisionScope, beforeRevision: number | undefined) {
-  let previous = beforeRevision ?? Infinity;
-  for (const revision of page.revisions) {
-    if (revision.workspace_id !== scope.workspaceId || revision.application_id !== scope.applicationId || revision.revision >= previous) return false;
-    previous = revision.revision;
-  }
-  return page.next_before_revision === null || page.next_before_revision === page.revisions.at(-1)?.revision;
-}
-
 export function createApplicationRevisionApi(fetch: RevisionFetch) {
   const headers = (scope: ApplicationRevisionScope) => ({ "X-Workspace-ID": scope.workspaceId, "X-Workspace-Slug": "" });
   const base = (scope: ApplicationRevisionScope) => `/api/applications/${encodeURIComponent(scope.applicationId)}`;
@@ -29,7 +20,7 @@ export function createApplicationRevisionApi(fetch: RevisionFetch) {
       if (options.beforeRevision !== undefined) query.set("before_revision", String(options.beforeRevision));
       const raw = await fetch(`${base(scope)}/revisions?${query}`, { signal: options.signal, headers: headers(scope) });
       const page = parseWithFallback<ApplicationRevisionPage | null>(raw, applicationRevisionPageSchema, null, { endpoint: "GET /api/applications/:id/revisions", redactPayload: true });
-      if (!page || !validPage(page, scope, options.beforeRevision)) throw new ApplicationRevisionResponseError("history");
+      if (!page || !validRevisionPage(page, scope, options.beforeRevision)) throw new ApplicationRevisionResponseError("history");
       return page;
     },
     async read(scope: ApplicationRevisionScope, revision: number, signal?: AbortSignal) {

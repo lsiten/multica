@@ -190,8 +190,16 @@ export function createVscreenApi(
       });
       return AgentDesktopControlInputResultSchema.parse(raw);
     },
-    async stopAgentDesktopControl() {
-      await request("/agent-desktop/control", { method: "DELETE", keepalive: true });
+    async cancelAgentDesktopControlRequest(requestId: string) {
+      if (!requestId) throw new Error("Control request unavailable");
+      await request("/agent-desktop/control?expected_request_id=" + encodeURIComponent(requestId), {
+        method: "DELETE", keepalive: true,
+      });
+    },
+    async stopAgentDesktopControl(expectedControlId: string) {
+      if (!expectedControlId) throw new Error("Control lease unavailable");
+      const query = "?expected_control_id=" + encodeURIComponent(expectedControlId);
+      await request("/agent-desktop/control" + query, { method: "DELETE", keepalive: true });
     },
     async createMirrorSession(input: VscreenMirrorRequest) {
       requireBinding(input.binding);

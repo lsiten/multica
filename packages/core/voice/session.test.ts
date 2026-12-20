@@ -392,3 +392,39 @@ describe("voice history", () => {
     await expect(transcribeVoiceClip(new Blob(["audio"]))).resolves.toBeNull();
   });
 });
+
+describe("pinned runtime voice", () => {
+  it("pins one permitted host through a failure and retry and keeps audio out of desktop history", async () => {
+    const first = { label: "Alpha", transcribe: vi.fn().mockRejectedValueOnce(new Error("timeout")).mockResolvedValue("first host") };
+    const second = { label: "Beta", transcribe: vi.fn() };
+    let current = first;
+    const { insert } = target("remote", { destination: () => current });
+    useVoiceModelsStore.getState().setModels({ engineAvailable: false, models: [] });
+    toggleVoice("remote");
+    await untilPhase("recording");
+    current = second;
+    toggleVoice("remote");
+    await untilPhase("error");
+    expect(getVoiceState().destinationLabel).toEqual("Alpha");
+    retryVoice();
+    await untilPhase("idle");
+    expect(insert).toHaveBeenCalledWith("first host");
+    expect(first.transcribe).toHaveBeenCalledTimes(2);
+    expect(second.transcribe).not.toHaveBeenCalled();
+    expect(history.save).not.toHaveBeenCalled();
+  });
+  it("cancels the request and ignores a late response", async () => {
+    const request = Promise.withResolvers<string>();
+    const transcribe = vi.fn((_clip: Blob, _signal: AbortSignal) => request.promise);
+    const { insert } = target("remote", { destination: () => ({ label: "Alpha", transcribe }) });
+    toggleVoice("remote");
+    await untilPhase("recording");
+    toggleVoice("remote");
+    await vi.waitFor(() => expect(transcribe).toHaveBeenCalledOnce());
+    cancelVoice();
+    expect(transcribe.mock.calls[0]?.[1].aborted).toBe(true);
+    request.resolve("late");
+    await request.promise;
+    expect(insert).not.toHaveBeenCalled();
+  });
+});

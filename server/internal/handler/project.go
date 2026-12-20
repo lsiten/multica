@@ -609,8 +609,8 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		WorkflowID:  workflowID,
 	}
 
-	// Without resources, keep the simple non-tx path.
-	if len(req.Resources) == 0 && !private {
+	// Creating an agent-led project also creates a default chat and its members.
+	if len(req.Resources) == 0 && !private && leadType.String != "agent" {
 		project, err := h.Queries.CreateProject(r.Context(), createParams)
 		if err != nil {
 			h.writeProjectWriteError(w, r, err, "create")
@@ -691,6 +691,11 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		resourceRows = append(resourceRows, row)
 	}
+	group, err := syncProjectGroup(r.Context(), qtx, project, creator)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to initialize project group")
+		return
+	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to commit project create")
 		return
@@ -698,10 +703,7 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 	admission.admitted(r.Context())
 	guestAdmission.admitted(r.Context())
 
-	// Ensure the project's default group chat exists (idempotent; created
-	// when the project has an agent lead). Best-effort: a failure must not
-	// fail the project create.
-	_, _ = h.ensureProjectGroupChat(r.Context(), project, parseUUID(userID))
+	h.publishProjectGroup(r.Context(), group)
 
 	resourceResp := make([]ProjectResourceResponse, len(resourceRows))
 	for i, row := range resourceRows {
@@ -880,12 +882,6 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.archiveProjectGroupOnTerminalStatus(r.Context(), project)
-
-	// Ensure the project's default group chat exists (idempotent; created
-	// when the project gets an agent lead). Best-effort: a failure must not
-	// fail the project update.
-	_, _ = h.ensureProjectGroupChat(r.Context(), project, parseUUID(userID))
 	admission.admitted(r.Context())
 	guestAdmission.admitted(r.Context())
 	resp := projectToResponse(project)
@@ -961,10 +957,8 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 		h.applicationError(w, err)
 		return
 	}
-	if err := qtx.ClearChatSessionProjectByProject(r.Context(), db.ClearChatSessionProjectByProjectParams{
-		ProjectID:   project.ID,
-		WorkspaceID: project.WorkspaceID,
-	}); err != nil {
+	detachedChats, retiredGroups, err := detachDeletedProjectChats(r.Context(), qtx, project)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to clear project chat context")
 		return
 	}
@@ -1030,6 +1024,7 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to commit project delete")
 		return
 	}
+	h.publishDetachedProjectChats(r.Context(), detachedChats, retiredGroups)
 	h.publish(protocol.EventProjectDeleted, workspaceID, "member", userID, map[string]any{"project_id": uuidToString(project.ID)})
 	for _, id := range endpointIDs {
 		h.ApplicationGateway.Revoke(uuidToString(id))

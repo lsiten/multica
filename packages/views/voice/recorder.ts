@@ -1,3 +1,4 @@
+import { prepareDictationVolume, type DictationVolumeMeter } from "./dictation-volume";
 /**
  * One microphone recording: open the device, record, meter the level, and
  * hand back the clip. Knows nothing about composers or transcription.
@@ -38,7 +39,7 @@ function failureOf(err: unknown): VoiceRecorderFailure {
   return "failed";
 }
 
-async function openMicrophone(deviceId: string | null): Promise<MediaStream> {
+export async function openMicrophone(deviceId: string | null): Promise<MediaStream> {
   // Noise suppression and gain control are tuned for calls; they smear
   // consonants and pump the level, which costs recognition accuracy.
   const base = { echoCancellation: true, noiseSuppression: false, autoGainControl: false };
@@ -57,25 +58,35 @@ async function openMicrophone(deviceId: string | null): Promise<MediaStream> {
 export class Recording implements VoiceRecorder {
   private stream: MediaStream | null = null;
   private recorder: MediaRecorder | null = null;
-  private audio: AudioContext | null = null;
+  private meter: DictationVolumeMeter | null = null;
   private chunks: Blob[] = [];
   private startedAt = 0;
   private peak = 0;
   private timer: number | null = null;
   private closed = false;
+  private pausedAt: number | null = null;
+  private limitTimer: number | null = null;
   private levels: number[] = [];
 
   constructor(
     private readonly onMeter: (meter: VoiceMeter) => void,
     private readonly onLimit: () => void,
+    private readonly remote = false,
   ) {}
 
   /** Resolves once audio is flowing; rejects with a VoiceRecorderError. */
   async start(deviceId: string | null): Promise<void> {
     let stream: MediaStream;
+    this.meter = prepareDictationVolume((level) => {
+      if (this.closed || this.pausedAt !== null || !this.stream) return;
+      if (level === null) { this.peak = 1; return; }
+      this.peak = Math.max(this.peak, level);
+      this.levels = [...this.levels.slice(-(LEVEL_HISTORY - 1)), level];
+    });
     try {
       stream = await openMicrophone(deviceId);
     } catch (err) {
+      this.release();
       throw new VoiceRecorderError(failureOf(err));
     }
     if (this.closed) {
@@ -85,52 +96,65 @@ export class Recording implements VoiceRecorder {
     this.stream = stream;
     const mimeType = MIME_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
     try {
-      this.recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      this.recorder = new MediaRecorder(stream, {
+        ...(mimeType ? { mimeType } : {}),
+        ...(this.remote ? { audioBitsPerSecond: 48_000 } : {}),
+      });
     } catch {
       this.release();
       throw new VoiceRecorderError("failed");
     }
     this.recorder.ondataavailable = (event) => {
+      if (this.closed) return;
       if (event.data.size > 0) this.chunks.push(event.data);
+      if (this.remote && this.chunks.reduce((size, chunk) => size + chunk.size, 0) >= 480 * 1024) this.onLimit();
     };
-    this.recorder.start(250);
+    try {
+      this.recorder.start(250);
+    } catch {
+      this.release();
+      throw new VoiceRecorderError("failed");
+    }
     this.startedAt = performance.now();
+    this.scheduleLimit();
     this.startMeter(stream);
   }
 
-  private startMeter(stream: MediaStream) {
-    try {
-      this.audio = new AudioContext();
-      const analyser = this.audio.createAnalyser();
-      analyser.fftSize = 512;
-      this.audio.createMediaStreamSource(stream).connect(analyser);
-      const samples = new Uint8Array(analyser.fftSize);
-      this.timer = window.setInterval(() => {
-        analyser.getByteTimeDomainData(samples);
-        let sum = 0;
-        for (const sample of samples) {
-          const v = (sample - 128) / 128;
-          sum += v * v;
-        }
-        const level = Math.min(1, Math.sqrt(sum / samples.length) * 5);
-        this.peak = Math.max(this.peak, level);
-        this.levels = [...this.levels.slice(-(LEVEL_HISTORY - 1)), level];
-        const elapsedMs = performance.now() - this.startedAt;
-        this.onMeter({ levels: this.levels, elapsedMs });
-        if (elapsedMs >= MAX_RECORDING_MS) this.onLimit();
-      }, METER_INTERVAL_MS);
-    } catch {
-      // Metering is cosmetic; record without it. Without a meter there is no
-      // level to judge silence by, so treat the clip as speech.
-      this.peak = 1;
+  private scheduleLimit() {
+    const remaining = (this.remote ? 60_000 : MAX_RECORDING_MS) - (performance.now() - this.startedAt);
+    this.limitTimer = window.setTimeout(this.onLimit, Math.max(0, remaining));
+  }
+
+  pause(paused: boolean) {
+    const recorder = this.recorder;
+    if (!recorder || recorder.state === "inactive") return;
+    if (paused && this.pausedAt === null) {
+      recorder.pause();
+      this.pausedAt = performance.now();
+      if (this.limitTimer !== null) window.clearTimeout(this.limitTimer);
+      this.onMeter({ levels: [], elapsedMs: this.pausedAt - this.startedAt });
+    } else if (!paused && this.pausedAt !== null) {
+      recorder.resume();
+      this.startedAt += performance.now() - this.pausedAt;
+      this.pausedAt = null;
+      this.scheduleLimit();
     }
+    this.stream?.getAudioTracks().forEach((track) => { track.enabled = !paused; });
+  }
+
+  private startMeter(stream: MediaStream) {
+    this.meter?.connect(stream);
+    this.timer = window.setInterval(() => {
+      if (this.pausedAt !== null) return;
+      this.onMeter({ levels: this.levels, elapsedMs: performance.now() - this.startedAt });
+    }, METER_INTERVAL_MS);
   }
 
   /** Stop and return the clip. */
   finish(): Promise<VoiceClip> {
     const recorder = this.recorder;
-    const durationMs = performance.now() - this.startedAt;
-    const heardSpeech = durationMs >= MIN_RECORDING_MS && this.peak >= SPEECH_LEVEL;
+    const durationMs = (this.pausedAt ?? performance.now()) - this.startedAt;
+    const heardSpeech = durationMs >= MIN_RECORDING_MS && (!this.levels.length || this.peak >= SPEECH_LEVEL);
     return new Promise((resolve) => {
       const done = () => {
         const type = recorder?.mimeType || this.chunks[0]?.type || "audio/webm";
@@ -160,11 +184,12 @@ export class Recording implements VoiceRecorder {
 
   private release() {
     this.closed = true;
+    if (this.limitTimer !== null) window.clearTimeout(this.limitTimer);
     if (this.timer !== null) window.clearInterval(this.timer);
     this.timer = null;
     this.stream?.getTracks().forEach((track) => track.stop());
     this.stream = null;
-    void this.audio?.close().catch(() => {});
-    this.audio = null;
+    this.meter?.close();
+    this.meter = null;
   }
 }

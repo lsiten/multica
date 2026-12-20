@@ -1,7 +1,20 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { ChatPendingTaskSchema, SendChatMessageResponseSchema } from "./schemas";
 
 describe("ChatPendingTaskSchema", () => {
+  it("keeps queue priority and drops malformed priority and continuation hints", () => {
+    const parsed = ChatPendingTaskSchema.parse({
+      task_id: "lead",
+      group_continuation: "false",
+      queued_tasks: [{ task_id: "first", priority: 4 }, { task_id: "second", priority: "urgent" }],
+    });
+    expect(parsed.task_id).toBe("lead");
+    expect(parsed.group_continuation).toBeUndefined();
+    expect(parsed.queued_tasks?.map((row) => row.priority)).toEqual([4, undefined]);
+    expect(ChatPendingTaskSchema.parse({ group_continuation: true }).group_continuation).toBe(true);
+  });
+
   it("keeps the pending head and valid queue rows when one row is malformed", () => {
     const parsed = ChatPendingTaskSchema.parse({
       task_id: "task-active",

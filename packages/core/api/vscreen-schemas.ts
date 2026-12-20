@@ -197,6 +197,8 @@ export const AgentDesktopControlStatusSchema = z
       "ended",
     ]),
     control_id: id.optional(),
+    can_manage:z.boolean().optional().catch(undefined),
+    request_expires_at:z.iso.datetime({offset:true}).optional(),
     ordered_moves: z.boolean().optional().catch(undefined),
     request_id: id.optional(),
     controller_id: id.optional(),
@@ -207,6 +209,8 @@ export const AgentDesktopControlStatusSchema = z
   .transform((wire) => ({
     state: wire.state,
     controlId: wire.control_id,
+    ...(wire.can_manage===true && {canManage:true}),
+    ...(wire.request_expires_at && {requestExpiresAt:wire.request_expires_at}),
     ...(wire.ordered_moves === true && { orderedMoves: true }),
     requestId: wire.request_id,
     controllerId: wire.controller_id,

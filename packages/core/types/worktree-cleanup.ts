@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { parseWithFallback } from "../api/schema";
 
-const cleanupPreviewSchema = z.object({
+export const cleanupPreviewSchema = z.object({
   environment_id: z.string(), workspace_id: z.string(), task_id: z.string(), revision: z.string(), reason: z.string(),
   original_bytes: z.number().finite().nonnegative(), removed_bytes: z.number().finite().nonnegative(), reclaimed: z.boolean(),
 }).transform((row) => ({ environmentId: row.environment_id, workspaceId: row.workspace_id, taskId: row.task_id, revision: row.revision, reason: row.reason, originalBytes: row.original_bytes, removedBytes: row.removed_bytes, reclaimed: row.reclaimed }));

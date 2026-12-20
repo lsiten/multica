@@ -47,7 +47,8 @@
     "request_details": "View coordination details",
     "save_failed": "Save failed or settings changed. Your draft is retained.",
     "save": "Save",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "invalid": "Check the limits and select a ready status. The batch size cannot exceed the maximum in flight."
   },
   "page": {
     "title": "Projects",
@@ -172,6 +173,8 @@
     "scope_effective": "Effective scope: {{count}} agents",
     "scope_effective_saved": "Shows the last saved effective scope.",
     "scope_save_preserved": "Save failed. Your draft is preserved.",
+    "scope_conflict": "Scope changed on another device. Your draft is preserved. Cancel to load the latest scope.",
+    "start_chat": "Chat in this project",
     "scope_retry": "Retry",
     "subscribe_action": "Subscribe to all issues",
     "unsubscribe_action": "Unsubscribe from project",

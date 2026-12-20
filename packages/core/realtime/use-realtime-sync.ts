@@ -1,4 +1,5 @@
 "use client";
+import { groupParticipantKey, groupParticipantPrefix } from "../chat/group";
 import { docKeys } from "../docs/queries";
 import { applyDocFolderUpdated, applyDocUpdated } from "../docs/realtime";
 
@@ -422,6 +423,8 @@ type ChatSessionUpdatedPayload = {
   title?: string;
   project_id?: string | null;
   selected_project_id?: string | null;
+  is_project_default?: boolean;
+  squad_id?: string | null;
   pinned?: boolean;
   status?: "active" | "archived";
   updated_at?: string;
@@ -456,8 +459,10 @@ export function applyChatSessionUpdatedToCache(
         ? {
             ...s,
             title: payload.title ?? s.title,
+            ...(payload.is_project_default !== undefined ? { is_project_default: payload.is_project_default } : {}),
             ...("project_id" in payload ? { project_id: payload.project_id } : {}),
             ...("selected_project_id" in payload ? { selected_project_id: payload.selected_project_id } : {}),
+            ...("squad_id" in payload ? { squad_id: payload.squad_id } : {}),
             pinned: payload.pinned ?? s.pinned,
             status: payload.status ?? s.status,
             updated_at: payload.updated_at || s.updated_at,
@@ -735,6 +740,11 @@ export function createChatReplyNotifier(
   };
 }
 
+function refreshExecutionScopes(qc: QueryClient, wsId: string) {
+  void refetchChatSessionsAfterCommit(qc, chatKeys.executionScopes(wsId));
+  void refetchChatSessionsAfterCommit(qc, ["project-execution-scope-bindings", wsId]);
+}
+
 /**
  * Invalidates workspace and account caches. Used after reconnect and when a
  * new WSClient instance is detected (workspace switch) to recover events
@@ -780,6 +790,8 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
     qc.invalidateQueries({ queryKey: agentActivityKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: agentRunCountsKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: chatKeys.all(wsId) });
+    refreshExecutionScopes(qc, wsId);
+    void refetchChatSessionsAfterCommit(qc, groupParticipantPrefix(wsId));
     qc.invalidateQueries({ queryKey: documentContentVersionKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: ["chat-workspace-file-content", wsId] });
     qc.invalidateQueries({ queryKey: ["attachment-text-content", wsId] });
@@ -1066,6 +1078,9 @@ export function useRealtimeSync(
       agent: () => {
         const wsId = getCurrentWsId();
         if (wsId) {
+          refreshExecutionScopes(qc, wsId);
+        }
+        if (wsId) {
           // Squad members status is derived per agent, so any agent
           // change (status flip, archive, runtime swap) needs to refresh the
           // per-squad members-status cache without refetching the static squad
@@ -1075,6 +1090,9 @@ export function useRealtimeSync(
       },
       member: () => {
         const wsId = getCurrentWsId();
+        if (wsId) {
+          refreshExecutionScopes(qc, wsId);
+        }
         if (wsId) qc.invalidateQueries({ queryKey: workspaceKeys.members(wsId) });
       },
       // workspace:updated is handled by the specific handler below
@@ -1107,6 +1125,9 @@ export function useRealtimeSync(
       project: () => {
         const wsId = getCurrentWsId();
         if (wsId) {
+          refreshExecutionScopes(qc, wsId);
+        }
+        if (wsId) {
           qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
           // Workflow responses include the projects using them. Creating,
           // deleting or changing a project also changes that usage list.
@@ -1123,6 +1144,9 @@ export function useRealtimeSync(
       },
       squad: () => {
         const wsId = getCurrentWsId();
+        if (wsId) {
+          refreshExecutionScopes(qc, wsId);
+        }
         if (wsId) {
           qc.invalidateQueries({ queryKey: workspaceKeys.squads(wsId) });
           // squad:deleted triggers assignee transfer — refresh issues too.
@@ -2679,6 +2703,12 @@ export function useRealtimeSync(
       const id = getCurrentWsId();
       if (!id) return;
       applyChatSessionUpdatedToCache(qc, id, payload);
+      if (payload.status) {
+        void refetchChatSessionsAfterCommit(qc, groupParticipantKey(id, payload.chat_session_id));
+        void refetchChatSessionsAfterCommit(qc, chatKeys.sessions(id));
+      } else if ("project_id" in payload || "squad_id" in payload) {
+        void refetchChatSessionsAfterCommit(qc, chatKeys.sessions(id));
+      }
     });
 
     // chat:session_deleted fires after a hard delete. The originating tab has

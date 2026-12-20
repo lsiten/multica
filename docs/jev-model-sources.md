@@ -1,6 +1,16 @@
 # 工作区 Jev 三来源配置增量方案
 
-状态：新增需求设计已明确；本文件不是已实现声明。日期：2026-10-01。
+本文保留 2026-10-01 的设计背景。下节说明当前自评合同，其余模型部署和性能目标需分别验收。
+
+## 当前上下文的执行合同
+
+Web、Desktop 和 iPhone 都可从工作区设置进入决策来源和日志。默认 `agent_context` 的实际评估方式为 `self_assessment`。执行中的智能体从能力信息读取 `task_id`、`run_id` 和当前工具的下一次 `attempt`。每次提交携带目标、证据清单，以及逐条列出标准、判断和证据序号的 `assessments`。
+
+`satisfied` 需要完整证据，`incomplete` 需要缺口，`uncertain` 需要说明不确定性。证据序号从零开始，必须有效且不能重复。只有所有标准都满足时才通过本轮完成校验。重复或过期的尝试不能替换最新结果。
+
+自评不使用额外模型客户端，不读取端点发起第二次推理，返回 `calibrated=false`。决策日志通过 `evaluation_mode` 标明执行方式，旧记录缺少该字段时不推断为自评。独立验证、人工批准和权限检查仍然分别执行。三端入口见[项目协作](engineering/fork-client-parity.md)。
+
+## 设计背景
 
 本需求覆盖此前附件中“不引入本地模型/Python 推理依赖”的限制：桌面端提供模型目录和按需下载入口，用户选择 Mapika/decider-2b 后点击下载。桌面安装包不包含模型权重，安装、升级桌面端以及仅切换模型选项均不触发下载。模型仍在宿主机运行，由 daemon 承载，不恢复 VM/SmolVM 或支付能力。之前 code review 的问题仍需修复，不能用新模型选项代替整改。
 
@@ -17,7 +27,7 @@
 | 来源 | 配置和执行 | 结果语义 |
 |---|---|---|
 | local | 选择 Mapika/decider-2b；选择经验证的固定 revision/推理引擎；确认下载后，由目标 daemon 下载、校验、启动 | 模型实际决策分布；记录具体模型、revision、设备、温度/校准元数据，不保证所有场景都可靠 |
-| agent_context | 当前正在运行的 Agent 使用已有任务上下文和显式候选/标准判断，不另起独立模型进程 | 主 Agent 上下文语义判断；记录 agent/session/task 与 source，不能冒充独立验证或 logits 概率 |
+| agent_context | 执行中的智能体提交本轮判断，工具校验结构、尝试编号与证据引用 | 自评没有独立验证结论、概率或额外模型调用 |
 | remote | 配置 Jev/SystemOne 端点、认证密钥引用、模型标识、协议版本、超时和并发；由目标 daemon 连接 | 根据远端能力探测记录返回分布/语义来源；没有能力声明和结构校验就不进入 ready |
 
 协议来源与模型来源分开：Mapika/官方 Jev 使用 Jev/SystemOne 适配器；普通 OpenAI-compatible endpoint 若支持，另明确选择 semantic adapter。不能把任何远端 URL 自动拼上 /chat/completions 后当作 Jev 服务。
@@ -90,7 +100,7 @@
 2. daemon 模型管理器：下载作业、共享模型服务、健康/资源/日志、cancel/stop/cleanup。
 3. 三来源 provider：local systemone、agent_context、remote systemone；保留现有 semantic adapter 的显式兼容选择。
 4. task claim：携带项目配置快照与受限凭据引用；真实秘密不进入模型提示或普通列表响应。
-5. Web/Desktop 共享项目配置页：来源选择、目标 runtime、下载确认、已安装选择、远端配置及连通检查。
+5. Web 和 Desktop 共享工作区设置，iPhone 使用原生页面。安装与检查针对选中的运行时。
 6. 补足 Choice/Score/Noul 协议核心与预算、撤权、并发和重派回归，再做真实验收。
 
 ## 验收条件

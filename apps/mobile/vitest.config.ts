@@ -34,6 +34,7 @@ export default defineConfig({
       "data/**/*.test.ts",
       "components/chat/chat-session-actions.test.ts",
       "components/project/checkout-source-control.test.ts",
+      "components/project/chat-file-selection.test.ts",
       "components/project/project-file-operation-modal.test.ts",
       "components/project/project-file-action-menu.test.ts",
       "components/project/project-handoff-progress.test.ts",

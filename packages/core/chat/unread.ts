@@ -24,7 +24,7 @@ export function countUnreadChatMessages(
   if (!sessions) return 0;
   return sessions.reduce(
     (sum, s) =>
-      s.id === excludeSessionId ? sum : sum + (s.unread_count ?? 0),
+      s.id === excludeSessionId || s.status === "archived" ? sum : sum + (s.unread_count ?? 0),
     0,
   );
 }

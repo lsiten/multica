@@ -1,6 +1,7 @@
 import { app } from "electron";
-import { readFile } from "fs/promises";
-import { join } from "path";
+import { copyFile, mkdir, readFile, rename, rm, writeFile } from "fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { dirname, extname, join } from "path";
 import {
   DEFAULT_RUNTIME_CONFIG,
   parseRuntimeConfig,
@@ -42,6 +43,43 @@ export async function loadRuntimeConfig(options: {
 
 export function desktopConfigPath(): string {
   return join(app.getPath("home"), ".multica", "desktop.json");
+}
+
+export async function saveRuntimeConfig(config: RuntimeConfig, existingIcon?: string): Promise<RuntimeConfig> {
+  const path = desktopConfigPath();
+  const directory = dirname(path);
+  await mkdir(directory, { recursive: true });
+  const temporary = path + "." + randomUUID() + ".tmp";
+  let copied: string | undefined;
+  try {
+    if (config.iconPath && config.iconPath !== existingIcon) {
+      copied = join(directory, "desktop-icon-" + randomUUID() + extname(config.iconPath));
+      await copyFile(config.iconPath, copied);
+    }
+    const stored = copied ? { ...config, iconPath: copied } : config;
+    await writeFile(temporary, JSON.stringify(stored, null, 2) + "\n", { mode: 0o600 });
+    await rename(temporary, path);
+    return stored;
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    if (copied) await rm(copied, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+// Keep existing session data and drafts on the first backend only. A new
+// backend must never receive the previous backend's localStorage token.
+export async function rendererPartition(userData: string, config: RuntimeConfigResult) {
+  const key = config.ok
+    ? createHash("sha256").update(JSON.stringify([config.config.apiUrl, config.config.wsUrl])).digest("hex")
+    : "invalid";
+  const marker = join(userData, "desktop-original-backend");
+  try {
+    await writeFile(marker, key, { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    if (!error || typeof error !== "object" || !("code" in error) || error.code !== "EEXIST") throw error;
+  }
+  return (await readFile(marker, "utf8")) === key ? undefined : "persist:backend-" + key;
 }
 
 function isMissingFileError(err: unknown): boolean {

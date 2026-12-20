@@ -53,7 +53,7 @@ export class RuntimeMirrorWindowManager {
   >();
   constructor(
     private readonly host: {
-      readonly mainWindow: () => BrowserWindow | null;
+      readonly mainWindow: (event?: WindowEvent) => BrowserWindow | null;
       readonly accountId: () => string | null;
       readonly generation: () => number;
       readonly backendIdentity: () => string | null;
@@ -95,13 +95,13 @@ export class RuntimeMirrorWindowManager {
     const request = parseRuntimeMirrorWindowRequest({ scope: value, title: "" });
     if (!request) return null;
     if (floating) return runtimeMirrorWindowKey(floating.scope) === runtimeMirrorWindowKey(request.scope) ? floating : null;
-    const main = this.host.mainWindow();
+    const main = this.host.mainWindow(event);
     if (!main || !this.trusted(event, main) || request.scope.accountId !== this.host.accountId() || request.scope.backendIdentity !== this.host.backendIdentity()) return null;
     return { ...request, kind: "runtime-mirror", generation: this.host.generation() };
   }
 
   async open(event: WindowEvent, value: unknown): Promise<boolean> {
-    const main = this.host.mainWindow();
+    const main = this.host.mainWindow(event);
     const request = parseRuntimeMirrorWindowRequest(value);
     if (
       !main ||
@@ -126,7 +126,10 @@ export class RuntimeMirrorWindowManager {
       return null;
     const key = runtimeMirrorWindowKey(request.scope);
     const existing = this.windows.get(key);
-    if (existing && !existing.window.isDestroyed()) {
+    if (existing && existing.context.generation !== this.host.generation()) {
+      if (!existing.window.isDestroyed()) existing.window.close();
+      this.windows.delete(key);
+    } else if (existing && !existing.window.isDestroyed()) {
       if (userInitiated) {
         existing.window.show();
         existing.window.focus();
@@ -182,11 +185,13 @@ export class RuntimeMirrorWindowManager {
       this.publishExclusions();
     });
     window.on("closed", () => {
-      this.windows.delete(key);
+      if (this.windows.get(key)?.window === window) this.windows.delete(key);
       this.host.unregister(window);
       this.publishExclusions();
     });
-    void window.loadURL(this.host.rendererURL());
+    void window.loadURL(this.host.rendererURL()).catch(() => {
+      if (!window.isDestroyed()) window.close();
+    });
     this.publishExclusions();
     return window;
   }

@@ -1,4 +1,5 @@
 "use client";
+import { supervisionReason } from "@multica/core/projects/coordination";
 import { issueRouteRef } from "@multica/core/paths/paths";
 
 import { humanRequestsOptions, useHumanRequestRealtime } from "@multica/core/human-requests";
@@ -30,12 +31,7 @@ export function ProjectSupervisionPanel({project,canManage}:{project:Project;can
  const hasPendingRequests=requests.data?.some(request=>request.status==="pending")===true;
  const view=query.data;
  if(!view)return <section className="rounded-lg border p-3 text-caption" aria-label={t($=>$.supervision.title)}>{query.isPending?<p role="status">{t($=>$.supervision.loading)}</p>:<div role="alert">{t($=>$.supervision.unavailable)} <Button size="sm" variant="outline" onClick={()=>void query.refetch()}>{t($=>$.supervision.retry)}</Button></div>}</section>;
- let reason=view.last_reason;
- if(view.last_task_status&&!['needs_human','runtime_offline','runtime_upgrade_required','permission_denied','authority_revoked','no_agent_lead','project_ended'].includes(reason)){
-  if(["queued","deferred"].includes(view.last_task_status))reason="coordination_queued";
-  else if(["running","dispatched","waiting_local_directory"].includes(view.last_task_status))reason="coordination_active";
-  else if(reason==="coordination_active"||reason==="coordination_queued")reason="waiting";
- }
+ const reason=supervisionReason(view);
  const reasonLabels:Record<string,string>={coordination_active:t($=>$.supervision.active),coordination_queued:t($=>$.supervision.queued),no_actionable_work:t($=>$.supervision.healthy),work_released:t($=>$.supervision.released),capacity_wait:t($=>$.supervision.capacity),agent_capacity:t($=>$.supervision.capacity),lead_capacity:t($=>$.supervision.capacity),runtime_offline:t($=>$.supervision.offline),runtime_upgrade_required:t($=>$.supervision.upgrade),no_agent_lead:t($=>$.supervision.no_lead),needs_human:t($=>$.supervision.needs_human),no_verified_progress:t($=>$.supervision.no_progress),missing_report:t($=>$.supervision.no_progress),project_ended:t($=>$.supervision.project_paused),authority_revoked:t($=>$.supervision.permission),permission_denied:t($=>$.supervision.permission)};
  const labels:Record<Category,string>={ready:t($=>$.supervision.ready),unassigned:t($=>$.supervision.unassigned),executing:t($=>$.supervision.executing),review:t($=>$.supervision.review),blocked:t($=>$.supervision.blocked),paused:t($=>$.supervision.paused),stalled:t($=>$.supervision.stalled)};
  return <section className="space-y-3 rounded-lg border p-3 text-caption" aria-label={t($=>$.supervision.title)}>

@@ -26,7 +26,7 @@ import { ApplicationRelations } from "./application-relations";
 import { ApplicationStatusBadge } from "./controls";
 import { ApplicationLogs } from "./application-logs";
 import { ApplicationCancelOperation } from "./application-cancel-operation";
-import { applicationRequestKey, type ApplicationRequestKey } from "./application-request-key";
+import { applicationRequestKey, type ApplicationRequestKey } from "@multica/core/applications/request-key";
 import { ApplicationOperations } from "./application-operations";
 import { ApplicationRevisionHistory } from "./application-revision-history";
 import { ApplicationAccessDialog } from "./application-access-dialog";

@@ -17,7 +17,7 @@ export function ChatReferenceChips({ references, onRemove, onOpen }: {
       {references.map((reference) => (
         <div key={reference.id} className="inline-flex max-w-full items-center gap-1 rounded-md border bg-surface-raised px-2 py-1 text-caption">
           <button type="button" disabled={(!reference.source && !reference.messageSource) || !onOpen} onClick={() => onOpen?.(reference)} className="min-w-0 truncate text-left hover:underline disabled:no-underline" title={reference.content}>
-            {reference.source?.resource.relativePath ?? reference.label}
+            {reference.label}
             {reference.source && <span className="ml-1 text-muted-foreground">
               {reference.source.state === "draft" ? t(($) => $.workspace.reference_draft) : t(($) => $.workspace.reference_saved)}
               {reference.source.revision ? ` · v${reference.source.revision}` : ""}

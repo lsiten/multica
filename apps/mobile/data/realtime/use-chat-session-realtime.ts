@@ -41,20 +41,17 @@ import {
   seedPendingTaskFromQueued,
 } from "./chat-ws-updaters";
 
-export function useChatSessionRealtime(
-  sessionId: string | null,
-  onSessionDeleted?: () => void,
-) {
+export function useChatSessionRealtime(sessionId: string | null, onSessionDeleted?: () => void) {
   const qc = useQueryClient();
 
   useWSSubscriptions(
-    (ws) => {
+    (ws, wsId) => {
       if (!sessionId) return;
 
-      const isMine = (p: { chat_session_id?: string }) =>
-        p.chat_session_id === sessionId;
+      const isMine = (p: { chat_session_id?: string }) => p.chat_session_id === sessionId;
 
       const invalidateMine = () => {
+        void qc.invalidateQueries({ queryKey: chatKeys.restores(wsId, sessionId) });
         qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
         qc.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) });
       };
@@ -89,6 +86,7 @@ export function useChatSessionRealtime(
         }),
         ws.on("task:cancelled", (payload) => {
           if (!isMine(payload)) return;
+          void qc.invalidateQueries({ queryKey: chatKeys.restores(wsId, sessionId) });
           invalidatePendingTask(qc, sessionId);
           qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
         }),

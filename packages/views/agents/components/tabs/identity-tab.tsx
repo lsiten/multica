@@ -53,7 +53,7 @@ function IdentityEditor({ agent, canEdit, onDirtyChange, wsId }: IdentityTabProp
     mutationFn: (value: IdentityDraft) => api.updateAgentIdentity(agent.id, {
       email: value.email.trim(),
       phone: value.phone.trim(),
-    }),
+    }, wsId),
     onMutate: () => queryClient.cancelQueries({ queryKey: options.queryKey }),
     onSuccess: async (identity) => {
       await queryClient.cancelQueries({ queryKey: options.queryKey });

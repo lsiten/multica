@@ -26,6 +26,7 @@ vi.mock("./agent-access-settings", () => ({
 vi.mock("./tabs/skills-tab", () => ({
   SkillsTab: () => <div>skills-tab</div>,
 }));
+vi.mock("./tabs/identity-tab", () => ({ IdentityTab: () => <div>identity-editor</div> }));
 vi.mock("./tabs/env-tab", () => ({
   EnvTab: () => <div>env-tab</div>,
 }));
@@ -265,11 +266,22 @@ describe("AgentAdvancedSettings Environment section visibility", () => {
 });
 
 describe("AgentAdvancedSettings section lists", () => {
+  it("opens the identity editor from its section link", () => {
+    renderDialog([makeRuntime("claude")], { section: "identity" });
+    expect(screen.getByText("identity-editor")).toBeInTheDocument();
+  });
+  it("keeps identity out of a non-manager's navigation, including Qoder", () => {
+    renderDialog([makeRuntime("qoder_cloud")], { canEdit: false, section: "identity" });
+    expect(screen.queryByRole("tab", { name: "Identity" })).not.toBeInTheDocument();
+    expect(screen.queryByText("identity-editor")).not.toBeInTheDocument();
+  });
+
   it("lists settings, then capabilities, for an ordinary runtime", () => {
     renderDialog([makeRuntime("claude")]);
     expect(sectionNames()).toEqual([
       "General",
       "Access",
+      "Identity",
       "Environment",
       "Custom Args",
       "Skills",
@@ -284,7 +296,7 @@ describe("AgentAdvancedSettings section lists", () => {
 
   it("drops what the Qoder bridge rejects and names the Qoder Cloud Agents section", () => {
     renderDialog([makeRuntime("qoder_cloud")]);
-    expect(sectionNames()).toEqual(["General", "Access", "Qoder Cloud Agents"]);
+    expect(sectionNames()).toEqual(["General", "Access", "Identity", "Qoder Cloud Agents"]);
   });
 
   it("keeps channel management out of Qoder advanced settings", async () => {
@@ -296,6 +308,7 @@ describe("AgentAdvancedSettings section lists", () => {
     expect(sectionNames()).toEqual([
       "General",
       "Access",
+      "Identity",
       "Qoder Cloud Agents",
     ]);
   });

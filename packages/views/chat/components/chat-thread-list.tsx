@@ -275,7 +275,7 @@ export function ChatThreadList({
   // offers the reversible archive instead.
   const rowActionsFor = (session: ChatSession): RowActionItem[] =>
     view === "archived"
-      ? [
+      ? session.is_project_default ? [] : [
           {
             key: "unarchive",
             icon: <ArchiveRestore className="size-3.5" />,
@@ -313,13 +313,13 @@ export function ChatThreadList({
                 danger: true,
                 onSelect: () => setConfirmingStopId(session.id),
               }
-            : {
+            : session.is_project_default ? null : {
                 key: "archive",
                 icon: <Archive className="size-3.5" />,
                 label: t(($) => $.list.archive),
                 onSelect: () => onArchive(session),
               },
-        ];
+        ].filter((action): action is NonNullable<typeof action> => !!action);
 
   // Menu-only entries: the touch and right-click menus have room for them,
   // the hover strip keeps its two quick actions.

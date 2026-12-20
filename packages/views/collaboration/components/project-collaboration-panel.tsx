@@ -16,7 +16,7 @@ import {
   collaborationDateBoundary,
   collaborationStatusFromParam,
   collaborationViewFromParam,
-} from "./collaboration-filter-state";
+} from "@multica/core/collaboration/filters";
 
 export function ProjectCollaborationPanel({projectId,agents,squads}:{projectId:string;agents:Agent[];squads:Squad[]}){
  const {t}=useT("collaboration");

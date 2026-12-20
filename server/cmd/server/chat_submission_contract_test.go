@@ -454,6 +454,10 @@ func TestChatSubmissionPreservesProjectContextContract(t *testing.T) {
 	fx.Exec(t, `UPDATE project SET visibility='private' WHERE id=$1`, project)
 	submissionStatus(t, testServer.URL, token, testWorkspaceID, "POST", "/api/chat/sessions", map[string]any{"agent_id": agent, "project_id": project}, http.StatusNotFound)
 	submissionStatus(t, testServer.URL, token, testWorkspaceID, "PATCH", "/api/chat/sessions/"+sessionID, map[string]any{"project_id": project}, http.StatusNotFound)
+	submissionStatus(t, testServer.URL, token, testWorkspaceID, "POST", path, map[string]any{
+		"content":          "bound after visibility change",
+		"expected_context": map[string]any{"agent_id": agent, "project_id": project},
+	}, http.StatusNotFound)
 	// The existing send path retains the selected project until claim time.
 	// Both legacy and keyed sends keep that behavior after visibility changes.
 	submissionStatus(t, testServer.URL, token, testWorkspaceID, "POST", path, map[string]any{"content": "legacy after visibility change"}, http.StatusCreated)

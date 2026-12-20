@@ -120,6 +120,7 @@ export function createScrollRestorationAdapter(
     return splitTabUrl(active.url).pathname;
   };
   return {
+    tabId,
     get(containerKey) {
       const routeKey = activeRouteKey();
       if (routeKey === null) return undefined;

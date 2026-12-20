@@ -22,7 +22,7 @@ const (
 // limits from the minimum typed boundary) plus the raw request payload and the
 // attempt sequence from the completion gate. It never carries the full
 // Task/Agent/Config, CustomEnv, an account PAT, or the model lease: local
-// selection obtains its lease inside AI, remote/agent_context carries only the
+// selection obtains its lease inside AI, remote carries only the
 // resolved credential, and unrelated MCP credentials stay with the gateway.
 type EvaluationAttempt struct {
 	Context EvaluationContext
@@ -105,8 +105,11 @@ func (a EvaluationAttempt) Validate() error {
 		return fmt.Errorf("ai evaluation: attempt has no task id")
 	}
 	// Local selection obtains its lease inside AI, so it carries neither a
-	// resolved endpoint nor a credential. remote/agent_context use the resolved
+	// resolved endpoint nor a credential. remote use the resolved
 	// endpoint and, only for remote, the resolved credential.
+	if a.Context.Source == "agent_context" {
+		return fmt.Errorf("ai evaluation: self-assessment must stay in the current task")
+	}
 	if a.Context.Source == "local" {
 		if a.Context.ResolvedEndpoint != "" || a.Context.ResolvedCredential != "" {
 			return fmt.Errorf("ai evaluation: local source must carry neither endpoint nor credential")

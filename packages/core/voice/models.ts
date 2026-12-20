@@ -26,6 +26,7 @@ export interface VoiceModel {
 export interface VoiceModels {
   /** False when this build has no speech engine for this platform. */
   engineAvailable: boolean;
+  runtimeModelId?: string | null;
   models: VoiceModel[];
 }
 

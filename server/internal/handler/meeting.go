@@ -61,15 +61,17 @@ func (h *Handler) CreateMeeting(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if agentID.Valid {
-		if _, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{ID: agentID, WorkspaceID: workspaceUUID}); err != nil {
-			writeError(w, http.StatusNotFound, "source agent not found")
-			return
-		}
+	if (req.TranscriptionSource != "" && req.TranscriptionSource != "runtime" && req.TranscriptionSource != "device") ||
+		(req.TranscriptionSource == "runtime" && !runtimeID.Valid) || (req.TranscriptionSource == "device" && runtimeID.Valid) {
+		writeError(w, http.StatusBadRequest, "invalid meeting transcription source")
+		return
 	}
-	if runtimeID.Valid {
-		if _, err := h.Queries.GetAgentRuntimeForWorkspace(r.Context(), db.GetAgentRuntimeForWorkspaceParams{ID: runtimeID, WorkspaceID: workspaceUUID}); err != nil {
-			writeError(w, http.StatusNotFound, "runtime not found")
+	projectID, ok := optionalUUID(w, req.ProjectID, "project_id")
+	if !ok {
+		return
+	}
+	if agentID.Valid {
+		if _, ok := h.loadAgentForUser(w, r, uuidToString(agentID)); !ok {
 			return
 		}
 	}
@@ -79,17 +81,34 @@ func (h *Handler) CreateMeeting(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "source chat session not found")
 			return
 		}
+		if session.CreatorID != creatorUUID || (agentID.Valid && agentID != session.AgentID) {
+			writeError(w, http.StatusNotFound, "source chat session not found")
+			return
+		}
+		if projectID.Valid && projectID != session.ProjectID {
+			writeError(w, http.StatusConflict, "meeting project differs from source chat")
+			return
+		}
+		projectID = session.ProjectID
 		if !agentID.Valid {
 			agentID = session.AgentID
 		}
-		if !runtimeID.Valid {
+		if !runtimeID.Valid && req.TranscriptionSource == "" {
 			runtimeID = session.RuntimeID
 		}
+	}
+	if runtimeID.Valid {
+		if _, _, ok := h.requireRuntimeReadAccess(w, r, "meeting_voice", uuidToString(runtimeID)); !ok {
+			return
+		}
+	}
+	if !h.validateMeetingProject(w, r, workspaceUUID, projectID) {
+		return
 	}
 	meeting, err := h.Queries.CreateMeetingSession(r.Context(), db.CreateMeetingSessionParams{
 		WorkspaceID: workspaceUUID, CreatorID: creatorUUID, SourceType: sourceType,
 		SourceChatSessionID: chatSessionID, SourceAgentID: agentID, RuntimeID: runtimeID,
-		Language: language, Timezone: timezone,
+		Language: language, Timezone: timezone, ProjectID: projectID,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create meeting")
@@ -134,20 +153,17 @@ func (h *Handler) ListMeetings(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = int32(parsed)
 	}
-	meetings, err := h.Queries.ListMeetingSessions(r.Context(), db.ListMeetingSessionsParams{WorkspaceID: workspaceUUID, Search: search, IncludeArchived: includeArchived, ProjectID: projectID, AgentID: agentID, Limit: limit})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list meetings")
-		return
-	}
 	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(workspaceUUID))
 	if !ok {
 		return
 	}
+	meetings, err := h.Queries.ListMeetingSessions(r.Context(), db.ListMeetingSessionsParams{WorkspaceID: workspaceUUID, HiddenProjectIds: hidden.Param(), Search: search, IncludeArchived: includeArchived, ProjectID: projectID, AgentID: agentID, Limit: limit})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list meetings")
+		return
+	}
 	responses := make([]MeetingResponse, 0, len(meetings))
 	for _, meeting := range meetings {
-		if !hidden.CanSeeProject(meeting.ProjectID) {
-			continue
-		}
 		responses = append(responses, meetingResponse(meeting, nil, false))
 	}
 	writeJSON(w, http.StatusOK, responses)
@@ -173,8 +189,28 @@ func (h *Handler) GetMeeting(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, meetingResponse(meeting, segments, true))
 }
 
-func (h *Handler) AppendMeetingSegment(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) loadOwnRecording(w http.ResponseWriter, r *http.Request) (db.MeetingSession, bool) {
 	meeting, ok := h.loadMeeting(w, r)
+	if !ok {
+		return db.MeetingSession{}, false
+	}
+	if requestUserID(r) != uuidToString(meeting.CreatorID) {
+		writeError(w, http.StatusForbidden, "only the recorder can change this recording")
+		return db.MeetingSession{}, false
+	}
+	return meeting, true
+}
+
+func meetingWriteFailed(w http.ResponseWriter, err error, message string) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusConflict, "meeting changed, refresh before retrying")
+		return
+	}
+	writeError(w, http.StatusInternalServerError, message)
+}
+
+func (h *Handler) AppendMeetingSegment(w http.ResponseWriter, r *http.Request) {
+	meeting, ok := h.loadOwnRecording(w, r)
 	if !ok {
 		return
 	}
@@ -183,7 +219,7 @@ func (h *Handler) AppendMeetingSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req AppendMeetingSegmentRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Sequence < 0 || req.StartMS < 0 || req.EndMS < req.StartMS || strings.TrimSpace(req.Text) == "" || len([]rune(req.Text)) > 16_384 {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&req); err != nil || req.Sequence < 0 || req.StartMS < 0 || req.EndMS < req.StartMS || strings.TrimSpace(req.Text) == "" || len([]rune(req.Text)) > 16_384 || len([]rune(req.SpeakerLabel)) > 200 || (req.Confidence != nil && (*req.Confidence < 0 || *req.Confidence > 1)) {
 		writeError(w, http.StatusBadRequest, "invalid meeting segment")
 		return
 	}
@@ -192,11 +228,11 @@ func (h *Handler) AppendMeetingSegment(w http.ResponseWriter, r *http.Request) {
 		confidence = pgtype.Float4{Float32: *req.Confidence, Valid: true}
 	}
 	segment, err := h.Queries.AppendMeetingSegment(r.Context(), db.AppendMeetingSegmentParams{
-		MeetingID: meeting.ID, Sequence: req.Sequence, StartMs: req.StartMS, EndMs: req.EndMS,
+		MeetingID: meeting.ID, WorkspaceID: meeting.WorkspaceID, Sequence: req.Sequence, StartMs: req.StartMS, EndMs: req.EndMS,
 		SpeakerLabel: strings.TrimSpace(req.SpeakerLabel), Text: strings.TrimSpace(req.Text), IsFinal: req.IsFinal, Confidence: confidence,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to save meeting segment")
+		meetingWriteFailed(w, err, "failed to save meeting segment")
 		return
 	}
 	writeJSON(w, http.StatusOK, meetingSegmentResponse(segment))

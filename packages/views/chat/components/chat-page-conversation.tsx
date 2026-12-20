@@ -1,5 +1,6 @@
 "use client";
 
+import { chatDraftScope, chatViewId, useChatTabId } from "./chat-view-scope";
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useDocModeStore, selectActiveDocument, documentDraftKey } from "@multica/core/chat";
@@ -17,7 +18,7 @@ import { ChatSessionHeader } from "./chat-session-header";
 import { ChatWorkbench } from "./chat-workbench";
 import { ChatResourceTabs } from "./chat-resource-tabs";
 import { ChatMessageSearch } from "./chat-message-search";
-import { DocModeFileList } from "./doc-file-list";
+import { ChatProjectPanel } from "./chat-project-panel";
 import { DocModeSurface } from "./doc-mode-surface";
 import { EmptyState } from "./chat-empty-state";
 import { OfflineBanner } from "./offline-banner";
@@ -35,16 +36,20 @@ import { useQuickActionsFailureToast } from "./use-quick-actions-failure-toast";
 import { useChatTaskPreviews } from "./use-chat-task-previews";
 import type { useChatController } from "./use-chat-controller";
 
-export function ChatPageConversation({ controller: c, reply, leading, onArchive, onProjectChange, onStartNewChat, sourceMessageId, enterTransition }: {
+export function ChatPageConversation({ controller: c, reply, leading, onArchive, onOpenMeeting, onProjectChange, onStartNewChat, sourceMessageId, enterTransition }: {
   readonly reply: ReturnType<typeof useImageReply>;
   readonly controller: ReturnType<typeof useChatController>;
   readonly leading?: ReactNode;
   readonly onArchive: (session: ChatSession) => void;
+  readonly onOpenMeeting?: (meetingId: string) => void;
   readonly onProjectChange: (projectId: string | null) => void;
   readonly sourceMessageId?: string;
   readonly enterTransition?: ChatMessageEnterTransition | null;
   readonly onStartNewChat?: (agent: Agent) => void;
 }) {
+  const tabId = useChatTabId();
+  const viewId = chatViewId(c.activeSessionId, tabId);
+  const viewScope = chatDraftScope(c.wsId, c.activeSessionId, tabId);
   const wakeups = useChatWakeups(c.activeSessionId);
   const controls = useChatRunControls(c);
   useChatTaskPreviews(c.wsId, c.activeSessionId, c.messages, c.pendingTask, c.currentSession?.title);
@@ -61,21 +66,21 @@ export function ChatPageConversation({ controller: c, reply, leading, onArchive,
   const [searchTarget, setSearchTarget] = useState<{ sessionId: string; messageId: string; term: string } | null>(null);
   const openMessageReference = useMessageSourceNavigation(c.wsId, (session, messageId) => {
     c.handleSelectSession(session);
-    useDocModeStore.getState().selectChat(session.id);
+    useDocModeStore.getState().selectChat(chatViewId(session.id, tabId));
     setSearchTarget({ sessionId: session.id, messageId, term: "" });
   });
   const references = useChatReferences(c.wsId, c.activeSessionId, c.requestInputFocus, openMessageReference);
   useEffect(() => {
     if (!sourceMessageId || !c.activeSessionId) return;
-    useDocModeStore.getState().selectChat(c.activeSessionId);
+    useDocModeStore.getState().selectChat(viewId);
     setSearchTarget({ sessionId: c.activeSessionId, messageId: sourceMessageId, term: "" });
-  }, [sourceMessageId, c.activeSessionId]);
+  }, [sourceMessageId, c.activeSessionId, viewId]);
   const revealMessage = annotations.revealMessage;
   useEffect(() => {
     if (searchTarget?.sessionId === c.activeSessionId) void revealMessage(searchTarget.messageId);
   }, [c.activeSessionId, revealMessage, searchTarget]);
-  const activeDoc = useDocModeStore(selectActiveDocument(c.activeSessionId));
-  useDocWorkingIndicator(c.activeSessionId ?? "", c.pendingTask?.status === "running");
+  const activeDoc = useDocModeStore(selectActiveDocument(viewId));
+  useDocWorkingIndicator(viewId, c.pendingTask?.status === "running");
   const sessionKey = c.activeSessionId ?? "";
   const disabled = !!c.pendingTaskId || c.isSessionArchived || c.isAgentArchived ||
     c.isAgentAccessRevoked || !c.isAgentRuntimeBound || c.noAgent;
@@ -93,7 +98,7 @@ export function ChatPageConversation({ controller: c, reply, leading, onArchive,
           onStartDiscussion={messageActions.onStartDiscussion}
           referenceWorkspaceId={c.wsId}
           onOpenMessageReference={openMessageReference}
-          onOpenDocumentReference={(reference) => useDocModeStore.getState().openDoc(sessionKey, reference.resource)}
+          onOpenDocumentReference={(reference) => useDocModeStore.getState().openDoc(viewId, reference.resource)}
           searchMatch={searchTarget?.sessionId === c.activeSessionId ? searchTarget : undefined}
           key={c.activeSessionId}
           messages={c.messages}
@@ -130,6 +135,7 @@ export function ChatPageConversation({ controller: c, reply, leading, onArchive,
         tasks={c.pendingTask?.queued_tasks ?? []}
         headStatus={c.pendingTask?.status}
         onSendNow={c.handleSendQueuedTaskNow}
+        onPrioritize={c.handlePrioritizeQueuedTask}
         sendNowDisabled={c.isAgentAccessRevoked}
         onEdit={c.handleEditQueuedTask}
         onRemove={c.handleRemoveQueuedTask}
@@ -139,6 +145,7 @@ export function ChatPageConversation({ controller: c, reply, leading, onArchive,
         <ChatComposer controller={c} controls={controls} annotations={annotations} inputProps={{
           ...references.inputProps,
           onProjectChange,
+          onOpenMeeting,
           onSend: async (...args) => {
             const close = reply.dismiss.current;
             const accepted = await controls.handleSend(...args);
@@ -154,19 +161,19 @@ export function ChatPageConversation({ controller: c, reply, leading, onArchive,
     <div className="flex min-h-0 min-w-0 flex-1 flex-col @container">
       {c.currentSession && <ChatSessionHeader session={c.currentSession} agent={c.activeAgent} onArchive={onArchive} leading={leading} />}
       <ChatWorkbench
-        scope={JSON.stringify([c.wsId, c.activeSessionId])}
+        scope={viewScope}
         documentKey={activeDoc ? documentDraftKey(activeDoc) : null}
         selectedDocument={activeDoc}
         conversationTitle={c.currentSession?.title}
         actions={<ChatMessageSearch wsId={c.wsId} sessions={c.sessions} activeSessionId={c.activeSessionId} onSelect={(session, messageId, term) => {
           c.handleSelectSession(session);
-          useDocModeStore.getState().selectChat(session.id);
+          useDocModeStore.getState().selectChat(chatViewId(session.id, tabId));
           setSearchTarget({ sessionId: session.id, messageId, term });
         }} />}
-        tabs={c.activeSessionId ? <ChatResourceTabs scope={JSON.stringify([c.wsId, c.activeSessionId])} sessionId={c.activeSessionId} /> : null}
+        tabs={c.activeSessionId ? <ChatResourceTabs scope={viewScope} sessionId={viewId} /> : null}
         conversation={conversation}
         document={activeDoc ? <DocModeSurface key={`${activeDoc.kind}:${activeDoc.id}`} wsId={c.wsId} sessionId={sessionKey} onAddToChat={references.addReference} /> : null}
-        files={<DocModeFileList wsId={c.wsId} sessionId={c.activeSessionId} session={c.currentSession} agents={c.agents} />}
+        files={<ChatProjectPanel wsId={c.wsId} sessionId={c.activeSessionId} session={c.currentSession} agents={c.agents} executionProjects={c.projects.map((project) => project.id)} onStartProjectChat={onProjectChange} />}
       />
       {messageActions.dialog}
     </div>

@@ -106,7 +106,8 @@ func (q *Queries) JevDecisionLogSnapshotTime(ctx context.Context) (pgtype.Timest
 }
 
 const listJevDecisionLogs = `-- name: ListJevDecisionLogs :many
-SELECT id, task_id, agent_id, agent_name, issue_identifier, tool, source, model, result_class, error_code, started_at, duration_ms
+SELECT id, task_id, agent_id, agent_name, issue_identifier, tool, source, model, result_class, error_code, started_at, duration_ms,
+       COALESCE(payload->>'evaluation_mode', '')::text AS evaluation_mode
 FROM jev_decision_log
 WHERE workspace_id = $1 AND created_at <= $2::timestamptz
   AND ($3::uuid[] IS NULL OR NOT (task_id = ANY($3::uuid[])))
@@ -147,6 +148,7 @@ type ListJevDecisionLogsRow struct {
 	ErrorCode       string             `json:"error_code"`
 	StartedAt       pgtype.Timestamptz `json:"started_at"`
 	DurationMs      int64              `json:"duration_ms"`
+	EvaluationMode  string             `json:"evaluation_mode"`
 }
 
 func (q *Queries) ListJevDecisionLogs(ctx context.Context, arg ListJevDecisionLogsParams) ([]ListJevDecisionLogsRow, error) {
@@ -183,6 +185,7 @@ func (q *Queries) ListJevDecisionLogs(ctx context.Context, arg ListJevDecisionLo
 			&i.ErrorCode,
 			&i.StartedAt,
 			&i.DurationMs,
+			&i.EvaluationMode,
 		); err != nil {
 			return nil, err
 		}

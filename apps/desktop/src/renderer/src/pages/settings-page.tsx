@@ -1,7 +1,8 @@
 import { useT } from "@multica/views/i18n";
 import { SettingsPage } from "@multica/views/settings";
 import { NetworkSettingsTab } from "../components/network-settings-tab";
-import { Download, HardDrive, Server, Wifi } from "@multica/ui/icons";
+import { AppSettingsTab } from "../components/app-settings-tab";
+import { Download, HardDrive, Server, Wifi, Settings } from "@multica/ui/icons";
 import { DaemonSettingsTab } from "../components/daemon-settings-tab";
 import { StorageSettingsTab } from "../components/storage-settings-tab";
 import { UpdatesSettingsTab } from "../components/updates-settings-tab";
@@ -17,6 +18,12 @@ export function DesktopSettingsRoute() {
   return (
     <SettingsPage
       extraDeviceTabs={[
+        ...(!import.meta.env.DEV ? [{
+          value: "application",
+          label: t(($) => $.desktop.application.title),
+          icon: Settings,
+          content: <AppSettingsTab />,
+        }] : []),
         {
           value: "daemon",
           label: t(($) => $.desktop.daemon.title),

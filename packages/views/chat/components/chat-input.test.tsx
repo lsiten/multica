@@ -1,3 +1,4 @@
+import { cancelVoice, connectVoiceRuntime, useVoiceSettingsStore } from "@multica/core/voice";
 import { cloneElement, forwardRef, useEffect, useRef, useImperativeHandle } from "react";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -34,23 +35,20 @@ const localVoice = vi.hoisted(() => ({
   signal: null as AbortSignal | null,
   resolve: (_text: string) => {},
 }));
-vi.mock("@multica/core/chat/mutations", () => ({
-  useTranscribeChatVoice: () => ({ mutateAsync: vi.fn(), reset: vi.fn(), error: null }),
-}));
-vi.mock("../../platform", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../platform")>()),
-  useLocalVoice: () => ({
-    status: { phase: "ready" },
-    adapter: {
-      transcribe: vi.fn(),
-      transcribeStream: (_stream: MediaStream, signal: AbortSignal) => {
+vi.mock("../../voice/voice-routing", () => ({
+  useVoiceRoute: () => ({
+    scope: "voice-test",
+    destination: { kind: "runtime" },
+    remote: {
+      label: "Voice host",
+      transcribe: (_clip: Blob, signal: AbortSignal) => {
         localVoice.signal = signal;
-        return { stop: vi.fn(), promise: new Promise<string>((resolve) => { localVoice.resolve = resolve; }) };
+        return new Promise<string>((resolve) => { localVoice.resolve = resolve; });
       },
     },
   }),
 }));
-vi.mock("./dictation-volume", () => ({ prepareDictationVolume: () => ({ connect() {}, close() {} }) }));
+vi.mock("../../voice/recorder", () => ({ voiceInputSupported: () => true }));
 vi.mock("./chat-voice-input", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./chat-voice-input")>();
   const Fixture = forwardRef<ChatVoiceInputRef, { onBegin: () => DictationDraft | null; disabled: boolean }>(function VoiceFixture({ onBegin, disabled }, ref) {
@@ -743,14 +741,27 @@ describe("ChatInput new-chat draft identity", () => {
 describe("ChatInput voice scope", () => {
   beforeEach(() => {
     voiceFixture.real = true;
-    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: localVoice.stopTrack }] })) } });
+    useVoiceSettingsStore.getState().update({ enabled: true });
+    connectVoiceRuntime(() => ({
+      record: () => ({
+        start: async () => {},
+        finish: async () => {
+          localVoice.stopTrack();
+          return { heardSpeech: true, durationMs: 1000, blob: new Blob(["audio"]) };
+        },
+        discard: localVoice.stopTrack,
+      }),
+      prepare() {}, watchModels() {}, transcribe: async () => ({ ok: false, reason: "engine-unavailable" }),
+    }));
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    act(() => { cancelVoice(); useVoiceSettingsStore.getState().update({ enabled: false }); });
+  });
 
   async function startDictation() {
-    fireEvent.click(screen.getByRole("button", { name: "Start dictation" }));
-    await screen.findByText("Listening");
-    expect(localVoice.signal?.aborted).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /Dictate/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Insert" }));
+    await waitFor(() => expect(localVoice.signal?.aborted).toBe(false));
     return localVoice.signal;
   }
 
@@ -780,7 +791,7 @@ describe("ChatInput voice scope", () => {
     rerender(element({ agentId: "agent-1", hidden: true }));
     expect(signal?.aborted).toBe(true);
     expect(localVoice.stopTrack).toHaveBeenCalledOnce();
-    expect(screen.getByRole("button", { name: "Start dictation" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /Dictate/ })).not.toBeInTheDocument();
   });
 });
 
@@ -1140,11 +1151,32 @@ describe("ChatInput project context", () => {
     expect(onSend).toHaveBeenCalledWith("use the new location", undefined, expect.any(Function), [], null);
   });
 
+  it("can explicitly queue an otherwise steerable message for the next run", async () => {
+    const onSend = vi.fn<ChatInputOnSend>(async () => true);
+    renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend });
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "Follow up" } });
+    fireEvent.click(screen.getByRole("button", { name: "Queue for next turn" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith(
+      "Follow up", undefined, expect.any(Function), [], null, { queue: true },
+    ));
+    expect(onSend).toHaveBeenCalledOnce();
+  });
+
   it("shows whether a draft will join the current run", () => {
     const props = { isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true };
     const { rerender } = renderInput(props);
     expect(screen.queryByText("Add to current run")).not.toBeInTheDocument();
     fireEvent.change(screen.getByTestId("editor"), { target: { value: "also check this" } });
+    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
+    rerender(
+      element({
+        ...props,
+        onAutonomyPolicyChange: vi.fn(),
+        autonomyPolicy: { mode: "autonomous", max_duration_seconds: 60, max_token_count: 0 },
+      }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Start after this run");
+    rerender(element({ ...props, onAutonomyPolicyChange: vi.fn(), autonomyPolicy: null }));
     expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
     rerender(element({ ...props, canSteerWhileRunning: false }));
     expect(screen.getByText("Start after this run")).toHaveAttribute("role", "status");
@@ -1680,6 +1712,18 @@ describe("ChatInput async send", () => {
       );
       expect(onRestoreDraftApplied).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("restores a phone chip as an editable markdown link so the new attachment can be bound", async () => {
+    const state = useChatStore.getState();
+    const attachment = makeUpload({ id: "fresh", filename: "saved.png", link: "/api/attachments/fresh/download" });
+    renderInput({ restoreDraftRequest: { id: "return-chip", content: "", attachments: [attachment] } });
+    await waitFor(() =>
+      expect(state.setInputDraft).toHaveBeenCalledWith(
+        "__draft_new__",
+        expect.stringContaining("/api/attachments/fresh/download"),
+      ),
+    );
   });
 
   it("holds the restore when the draft has staged attachments but no text", async () => {

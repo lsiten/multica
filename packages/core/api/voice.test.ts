@@ -13,7 +13,7 @@ describe("chat voice transcription", () => {
     expect(fetch.mock.calls[0]?.[0]).toBe("https://example.test/api/agents/agent/voice/transcribe");
     expect(JSON.parse(fetch.mock.calls[0]?.[1].body)).toEqual({ mime_type: "audio/webm", audio_base64: "YQ==" });
   });
-  it.each(["en", "zh-Hans", "zh-Hant", "es", "fr", "ja", "ko", "ru"])("forwards the UI locale %s on agent and runtime voice requests", async (locale) => {
+  it.each(["en", "zh-Hans", "zh-Hant", "es", "fr", "ja", "ko", "ru", "pt-BR", "yue"])("forwards the UI locale %s on agent and runtime voice requests", async (locale) => {
     const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ text: "recognized" })));
     vi.stubGlobal("fetch", fetch);
     const api = new ApiClient("https://example.test");
@@ -35,4 +35,18 @@ describe("chat voice transcription", () => {
     await expect(api.transcribeChatVoice("agent", new Blob([new Uint8Array(512 * 1024 + 1)]), new AbortController().signal)).rejects.toThrow("invalid_audio");
     expect(fetch).not.toHaveBeenCalled();
   });
+});
+
+it("pins the workspace, runtime and agent without forwarding the interface locale for auto detection", async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ text: "ok" })));
+  vi.stubGlobal("fetch", fetch);
+  const client = new ApiClient("https://example.test");
+  await client.transcribeRuntimeVoice("r", new Blob(["a"]), new AbortController().signal, "auto", {
+    workspaceId: "w", agentId: "a", followAgent: true,
+  });
+  expect(fetch).toHaveBeenCalledOnce();
+  const [url, init] = fetch.mock.calls[0]!;
+  expect(String(url)).toBe("https://example.test/api/runtimes/r/voice/transcribe?agent_id=a&follow_agent=true");
+  expect(new Headers(init.headers).get("X-Workspace-ID")).toBe("w");
+  expect(JSON.parse(init.body)).not.toHaveProperty("language");
 });

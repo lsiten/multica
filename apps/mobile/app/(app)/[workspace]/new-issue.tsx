@@ -15,18 +15,11 @@
  * recognised by util.ParseMentions on the server.
  */
 import { useCallback, useEffect, useState } from "react";
-import {
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  TextInput,
-  View,
-} from "react-native";
+import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
 import { Stack, router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { Text } from "@/components/ui/text";
+import { Button } from "@/components/ui/button";
 import { SubmitIssueButton } from "@/components/issue/submit-issue-button";
 import { CreateFormAttributeRow } from "@/components/issue/create-form-attribute-row";
 import { MentionSuggestionBar } from "@/components/issue/mention-suggestion-bar";
@@ -43,8 +36,10 @@ import { useT } from "@/lib/i18n";
 
 export default function NewIssueModal() {
   const { t } = useT("issues");
+  const [kind, setKind] = useState<"task" | "requirement">("task");
   const [title, setTitle] = useState("");
   const description = useMentionInput();
+  const [dictating, setDictating] = useState(false);
   // Attribute chips (status / priority / assignee / due date / project)
   // live in `useNewIssueDraftStore` so the new-issue-picker/* formSheet
   // routes can read and write the same values without a parent-child
@@ -61,9 +56,7 @@ export default function NewIssueModal() {
   const { getName } = useActorLookup();
   const { colorScheme } = useColorScheme();
   const mutedFg = THEME[colorScheme].mutedForeground;
-  const isParkedWithAgent =
-    isParked(status) &&
-    (assignee?.type === "agent" || assignee?.type === "squad");
+  const isParkedWithAgent = isParked(status) && (assignee?.type === "agent" || assignee?.type === "squad");
 
   useEffect(() => {
     resetDraft();
@@ -75,34 +68,32 @@ export default function NewIssueModal() {
   const createIssue = useCreateIssue();
   const isSubmitting = createIssue.isPending;
 
-  const canSubmit = !isSubmitting && title.trim().length > 0;
+  const canSubmit = !dictating && !isSubmitting && title.trim().length > 0;
 
   const onSubmit = useCallback(async () => {
     const trimmedTitle = title.trim();
-    if (trimmedTitle.length === 0) return;
+    if (!canSubmit) return;
     const finalDescription = description.serialize().trim();
     try {
       await createIssue.mutateAsync({
         title: trimmedTitle,
+        kind,
         description: finalDescription || undefined,
         status,
         priority,
-        ...(assignee
-          ? { assignee_type: assignee.type, assignee_id: assignee.id }
-          : {}),
+        ...(assignee ? { assignee_type: assignee.type, assignee_id: assignee.id } : {}),
         ...(dueDate ? { due_date: dueDate } : {}),
         ...(project ? { project_id: project.id } : {}),
         ...(isParkedWithAgent ? { suppress_run: true } : {}),
       });
       router.back();
     } catch (err) {
-      Alert.alert(
-        t("errors.create_failed"),
-        err instanceof Error ? err.message : t("common:states.error"),
-      );
+      Alert.alert(t("errors.create_failed"), err instanceof Error ? err.message : t("common:states.error"));
     }
   }, [
+    canSubmit,
     title,
+    kind,
     description,
     status,
     priority,
@@ -115,19 +106,13 @@ export default function NewIssueModal() {
   ]);
 
   const headerRight = useCallback(
-    () => (
-      <SubmitIssueButton
-        disabled={!canSubmit}
-        loading={isSubmitting}
-        onPress={onSubmit}
-      />
-    ),
+    () => <SubmitIssueButton disabled={!canSubmit} loading={isSubmitting} onPress={onSubmit} />,
     [canSubmit, isSubmitting, onSubmit],
   );
 
   return (
     <>
-      <Stack.Screen options={{ headerRight }} />
+      <Stack.Screen options={{ headerRight, gestureEnabled: !dictating && !isSubmitting }} />
       <KeyboardAvoidingView
         className="flex-1 bg-background"
         behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -137,6 +122,20 @@ export default function NewIssueModal() {
           contentContainerClassName="px-4 pt-4 pb-6 gap-4"
           keyboardShouldPersistTaps="handled"
         >
+          <View className="flex-row flex-wrap gap-2">
+            {(["task", "requirement"] as const).map((value) => (
+              <Button
+                key={value}
+                size="sm"
+                disabled={isSubmitting || dictating}
+                variant={kind === value ? "default" : "outline"}
+                accessibilityState={{ selected: kind === value }}
+                onPress={() => setKind(value)}
+              >
+                <Text>{t(value === "task" ? "requirement.task" : "requirement.marker")}</Text>
+              </Button>
+            ))}
+          </View>
           <TextInput
             value={title}
             onChangeText={setTitle}
@@ -149,6 +148,9 @@ export default function NewIssueModal() {
           />
           <DescriptionField
             description={description}
+            scope={JSON.stringify(["new-issue", kind, project?.id])}
+            dictating={dictating}
+            onDictating={setDictating}
             disabled={isSubmitting}
           />
           <CreateFormAttributeRow />
@@ -167,9 +169,7 @@ export default function NewIssueModal() {
                 onPress={() => setStatus("todo")}
                 className="rounded-md px-2 py-1 active:bg-secondary"
               >
-                <Text className="text-xs font-medium text-primary">
-                  {t("parked.switch_to_todo")}
-                </Text>
+                <Text className="text-xs font-medium text-primary">{t("parked.switch_to_todo")}</Text>
               </Pressable>
             </View>
           )}

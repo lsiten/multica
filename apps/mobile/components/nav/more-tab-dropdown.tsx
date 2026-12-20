@@ -68,7 +68,7 @@ import { resolveAttachmentUrl } from "@/lib/attachment-url";
 const TAB_BAR_HEIGHT = 49;
 
 interface NavItem {
-  labelKey: "more_menu.pinned" | "more_menu.issues" | "more_menu.projects";
+  labelKey: `more_menu.${"pinned" | "issues" | "projects" | "meetings" | "agents" | "applications" | "runtimes"}`;
   /** SF Symbol name, rendered via expo-image `source: "sf:<name>"`. */
   icon: string;
   /** Path under /:slug/ — final href is `/${slug}${path}`. */
@@ -79,6 +79,10 @@ const NAV_ITEMS: NavItem[] = [
   { labelKey: "more_menu.pinned", icon: "pin", path: "/more/pins" },
   { labelKey: "more_menu.issues", icon: "list.bullet", path: "/more/issues" },
   { labelKey: "more_menu.projects", icon: "square.stack", path: "/more/projects" },
+  { labelKey: "more_menu.agents", icon: "person.2", path: "/more/agents" },
+  { labelKey: "more_menu.meetings", icon: "waveform", path: "/more/meetings" },
+  { labelKey: "more_menu.applications", icon: "square.grid.2x2", path: "/more/applications" },
+  { labelKey: "more_menu.runtimes", icon: "desktopcomputer", path: "/more/runtimes" },
 ];
 
 export function MoreTabDropdownAnchor({
@@ -127,6 +131,7 @@ export function MoreTabDropdownAnchor({
         </DropdownMenuTrigger>
 
         <DropdownMenuContent
+          accessible={false}
           side="top"
           align="end"
           sideOffset={6}

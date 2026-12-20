@@ -15,6 +15,7 @@ import {
   Lock,
   MessagesSquare,
   Mic,
+  Network,
   Palette,
   Plug,
   Search,
@@ -50,7 +51,8 @@ import { TokensTab } from "./tokens-tab";
 import { WorkspaceTab } from "./workspace-tab";
 import { MembersTab } from "./members-tab";
 import { CodeTab } from "./code-tab";
-import { RuntimeTestingTab } from "./runtime-testing-tab";
+import { RuntimeEnvironmentsTab } from "./runtime-environments-tab";
+import { MirrorNetworkTab } from "./mirror-network-tab";
 import { ChannelsTab } from "./channels-tab";
 import { NotificationsTab } from "./notifications-tab";
 import { LabelsTab } from "./labels-tab";
@@ -58,7 +60,6 @@ import { WorkflowsTab } from "../../workflows/workflows-tab";
 import { PropertiesTab } from "./properties-tab";
 import { QuickActionsTab } from "./quick-actions-tab";
 import { KeyboardShortcutsTab } from "./keyboard-shortcuts-tab";
-import { localVoiceAPI } from "../../platform/local-voice";
 import { VoiceInputTab } from "./voice-input-tab";
 import { PluginsTab } from "./plugins-tab";
 import { McpTab } from "./mcp-tab";
@@ -152,7 +153,6 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
     BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
     false,
   );
-  const voiceInputAvailable = localVoiceAPI() !== undefined;
   const secretScanning = getSecretScanningExtension()?.settings;
   const secretScanningLabel = useSecretScanningSettingsLabel();
   const entry = (
@@ -196,9 +196,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
               Keyboard,
               <KeyboardShortcutsTab />,
             ),
-            ...(voiceInputAvailable
-              ? [entry("voice-input", t(($) => $.page.tabs.voice_input), Mic, <VoiceInputTab />)]
-              : []),
+            entry("voice-input", t(($) => $.page.tabs.voice_input), Mic, <VoiceInputTab />),
             entry("tokens", t(($) => $.page.tabs.tokens), KeyRound, <TokensTab />),
           ],
         },
@@ -268,10 +266,9 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
             entry("jev", t(($) => $.page.tabs.jev), Brain, <JevTab />, {
               adminOnly: true,
             }),
-            entry("jev-logs", t(($) => $.jev_logs.title), FileText, <JevDecisionLogsTab />, {
-              wide: true,
-              adminOnly: true,
-            }),
+            ...(role === "admin" || role === "owner" ? [
+              entry("jev-logs", t(($) => $.jev_logs.title), FileText, <JevDecisionLogsTab />, { wide: true, adminOnly: true }),
+            ] : []),
           ],
         },
         {
@@ -281,7 +278,10 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
             entry("code", t(($) => $.page.tabs.code), FolderGit2, <CodeTab />, {
               adminOnly: true,
             }),
-            entry("environments", t(($) => $.environments.title), Server, <RuntimeTestingTab />),
+            entry("environments", t(($) => $.environments.title), Server, <RuntimeEnvironmentsTab />, { wide: true }),
+            entry("mirror-network", t(($) => $.mirror_network.title), Network, <MirrorNetworkTab />, {
+              adminOnly: true, wide: true,
+            }),
             entry(
               "channels",
               t(($) => $.page.tabs.channels),

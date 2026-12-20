@@ -50,9 +50,6 @@ func (d *Daemon) startTaskConfiguredJevMCP(ctx context.Context, task Task, provi
 		return nil, nil, fmt.Errorf("invalid workspace Jev config: %w", err)
 	}
 	if !providerSupportsLLM2JevMCP(provider) {
-		if cfg.Source == "agent_context" && llm2jevMCPUnavailableReason(task, provider) == "" {
-			return nil, nil, nil
-		}
 		cleanup := registerTaskMCPReadinessProviderUnavailable(d, task, llm2jevMCPName, "task", "provider_unavailable")
 		return nil, &configuredJevMCPSet{readinessCleanup: cleanup}, nil
 	}
@@ -95,8 +92,8 @@ func (d *Daemon) startTaskConfiguredJevMCP(ctx context.Context, task Task, provi
 		effective.Agent.CustomEnv["MULTICA_JEV_SYSTEMONE"] = "1"
 		effective.Agent.Model = cfg.ModelID
 	case "agent_context":
-		// The current-context source uses the existing Agent model adapter; no
-		// independent model is started. Its semantic result remains uncalibrated.
+		// Preserve the provider environment only for log redaction. The
+		// self-assessment handler never constructs a model client.
 	default:
 		return nil, nil, fmt.Errorf("unsupported Jev source %q", cfg.Source)
 	}
@@ -107,7 +104,12 @@ func (d *Daemon) startTaskConfiguredJevMCP(ctx context.Context, task Task, provi
 	// not handed to the AI service, so a broken context cannot run an illegal
 	// evaluation. A local source already leased a model, so release it before
 	// returning the error.
-	evalCtx := d.buildEvaluationContext(effective, provider, &cfg, effective.Agent.CustomEnv["OPENAI_BASE_URL"], effective.Agent.CustomEnv["OPENAI_API_KEY"])
+	var endpoint, credential string
+	if cfg.Source == "remote" {
+		endpoint = env["OPENAI_BASE_URL"]
+		credential = env["OPENAI_API_KEY"]
+	}
+	evalCtx := d.buildEvaluationContext(effective, provider, &cfg, endpoint, credential)
 	if err := evalCtx.Validate(); err != nil {
 		if logger != nil {
 			logger.Warn("invalid Jev evaluation context", "task", task.ID, "error", err)

@@ -1,9 +1,11 @@
-# Local MR acceptance matrix
+# Historical local MR acceptance matrix
 
-This is the current requirement checklist. `LOCAL_MR_IMPLEMENTATION.md` contains
-chronological history and may describe superseded intermediate states.
+This archived matrix records the retired local review write flow. Its approval,
+staging, and merge results only describe the builds originally tested. For
+current Git inspection, see the [read-only review tests](packages/views/issues/components/local-review-file-browser.test.tsx)
+and [retirement contract](packages/core/types/local-review-retirement.ts).
 
-| User requirement | Current evidence | Status |
+| Historical requirement | Evidence at the time | Status at the time |
 | --- | --- | --- |
 | Task-associated branch/worktree MR entrance | Real dialog mounted by task-entry integration test; selected task/runtime/path and approval checked | Verified at component boundary |
 | Agent Work tab associated worktrees | Production tab imports shared worktree view; real-dialog tests filter agent and show selected diff | Source + component verified |

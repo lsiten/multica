@@ -33,6 +33,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
   useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
     const wsId = queryKey[1] as string;
+    if (queryKey.includes("execution-scope")) return { data: undefined, isSuccess: false };
     if (queryKey.includes("sessions")) {
       return { data: data.sessions[wsId] ?? [], isSuccess: true };
     }

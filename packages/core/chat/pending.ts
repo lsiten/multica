@@ -1,8 +1,41 @@
+import { hasActiveSkillRef } from "../markdown/skill-ref";
 import type { ChatMessage, ChatPendingTask, ChatQueuedTask } from "../types/chat";
 
 const EMPTY_PENDING_TASK: ChatPendingTask = {};
 
+/** A runtime can receive file attachments during a reply. Explicit skill
+ * invocation, a different policy or a quoted source starts a new turn. */
+export function canSupplementChatMessage(
+  capable: boolean | undefined,
+  content: string,
+  requiresNewTurn = false,
+) {
+  return capable === true && !requiresNewTurn && !hasActiveSkillRef(content);
+}
+
+/** Queue priority is available only while the daemon holds the visible reply. */
+export function canPrioritizeChatQueue(status?: string) {
+  return status === "dispatched" || status === "running" || status === "waiting_local_directory";
+}
+
+/** A late priority receipt must never stop the next reply that took over. */
+export function confirmsChatQueueHead(
+  expected: string | null | undefined,
+  selected: string,
+  actual: string | undefined,
+): actual is string {
+  return !!actual && actual !== selected && actual === expected;
+}
+
+// Match CreateChatTask and PrioritizeQueuedChatTask when reconciling an
+// acknowledgement with the server's queue, including sparse WS updates.
+const normalPriority = 2;
+const previousPriority = 3;
+const firstPriority = 4;
+
 function compareQueuedTasks(left: ChatQueuedTask, right: ChatQueuedTask): number {
+  const priority = (right.priority ?? normalPriority) - (left.priority ?? normalPriority);
+  if (priority) return priority;
   const leftTime = Date.parse(left.created_at);
   const rightTime = Date.parse(right.created_at);
   if (Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime !== rightTime) {
@@ -16,7 +49,14 @@ function uniqueQueue(tasks: ChatQueuedTask[]): ChatQueuedTask[] {
   // The send response carries the message preview while task:queued is sparse.
   // Keep whichever observation is rich regardless of network arrival order.
   for (const task of tasks) {
-    if (!byID.has(task.task_id) || task.message_id) byID.set(task.task_id, task);
+    const existing = byID.get(task.task_id);
+    if (!existing) {
+      byID.set(task.task_id, task);
+    } else {
+      const rich = task.message_id ? task : existing;
+      const priority = task.priority ?? existing.priority;
+      byID.set(task.task_id, priority === undefined ? rich : { ...rich, priority });
+    }
   }
   return [...byID.values()];
 }
@@ -26,7 +66,7 @@ function normalizeQueue(tasks: ChatQueuedTask[]): ChatQueuedTask[] {
 }
 
 function asSummary(task: ChatPendingTask): ChatQueuedTask | undefined {
-  if (!task.task_id) return undefined;
+  if (!task.task_id || task.group_continuation) return undefined;
   return {
     task_id: task.task_id,
     status: task.status ?? "queued",
@@ -172,7 +212,10 @@ export function prioritizePendingChatTask(
   if (!selected) return current;
   return {
     ...current,
-    queued_tasks: [selected, ...queue.filter((task) => task.task_id !== taskID)],
+    queued_tasks: normalizeQueue(queue.map((task) => {
+      if (task.task_id === taskID) return { ...task, priority: firstPriority };
+      return (task.priority ?? normalPriority) >= firstPriority ? { ...task, priority: previousPriority } : task;
+    })),
   };
 }
 

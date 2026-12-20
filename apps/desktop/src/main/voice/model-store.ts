@@ -23,6 +23,7 @@ export interface ModelStoreOptions {
   fetch: Fetch;
   onChange: () => void;
   catalog?: readonly CatalogModel[];
+  legacyFolders?: Readonly<Record<string, string>>;
   mirrors?: readonly string[];
 }
 
@@ -75,14 +76,23 @@ export class ModelStore {
           };
           if (marker.revision === model.revision) this.installed.add(model.id);
         } catch {
-          // Not installed, or installed from another revision.
+          // Reuse the previous desktop cache only after validating every
+          // pinned file. An incomplete cache never triggers a download.
+          const folder = this.options.legacyFolders?.[model.id];
+          if (!folder) return;
+          for (const file of model.files) {
+            const path = join(folder, file.name);
+            if (await sizeOf(path) !== file.size || await sha256Of(path).catch(() => "") !== file.sha256) return;
+          }
+          await writeFile(join(folder, MARKER), JSON.stringify({ id: model.id, revision: model.revision })).catch(() => {});
+          this.installed.add(model.id);
         }
       }),
     );
   }
 
   modelDir(id: string): string {
-    return join(this.options.root, id);
+    return this.options.legacyFolders?.[id] ?? join(this.options.root, id);
   }
 
   isReady(id: string): boolean {
@@ -132,6 +142,7 @@ export class ModelStore {
       download.controller.signal.throwIfAborted();
       const dir = this.modelDir(id);
       await rm(dir, { recursive: true, force: true });
+      await mkdir(dirname(dir), { recursive: true });
       await rename(partialDir, dir);
       await writeFile(join(dir, MARKER), JSON.stringify({ id, revision: model.revision }));
       this.installed.add(id);
