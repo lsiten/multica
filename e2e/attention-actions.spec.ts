@@ -19,7 +19,7 @@ test("a bound comment answer persists its receipt and exactly one continuation",
   const workspace = await loginAsDefault(page);
   const issue = await api.createIssue("E2E dimensions choice", { status: "in_progress" });
   const request = await api.createHumanRequestFixture(issue.id, { key: "dimensions", kind: "choice", title: "接受原生1086×1448尺寸？", action_label: "提交尺寸选择", next: "继续交付四张图", response_mode: "chat_or_card", choices: [{ id: "native", label: "接受1086×1448原生尺寸" }, { id: "resize", label: "调整尺寸" }] });
-  await page.goto(`/${workspace}/issues/${issue.id}`, { waitUntil: "domcontentloaded" });
+  await page.goto(`/${workspace}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
   await expect(page.locator(`[data-human-request-id="${request.id}"]`).first()).toBeVisible();
   await page.getByRole("button", { name: "Leave a comment...", exact: true }).click();
   const editor = page.locator('[data-issue-comment-composer] [contenteditable="true"]');
@@ -114,7 +114,7 @@ test("multiple requests require an explicit target and unsupported replies retai
  const payload={kind:"choice",action_label:"Submit choice",next:"Continue",response_mode:"chat_or_card",choices:[{id:"native",label:"Native dimensions"},{id:"resize",label:"Resize"}]};
  await api.createHumanRequestFixture(issue.id,{...payload,key:"first",title:"First choice"});
  const second=await api.createHumanRequestFixture(issue.id,{...payload,key:"second",title:"Second choice"});
- await page.goto(`/${workspace}/issues/${issue.id}`,{waitUntil:"domcontentloaded"});
+ await page.goto(`/${workspace}/issues/${issue.identifier}`,{waitUntil:"domcontentloaded"});
  const composer=page.locator("[data-issue-comment-composer]");
  await expect(page.locator(`[data-human-request-id="${second.id}"]`).first()).toBeVisible();
  await composer.getByRole("button",{name:"Leave a comment...",exact:true}).click();
@@ -140,7 +140,7 @@ test("multiple requests require an explicit target and unsupported replies retai
 test("stale and expired decisions remain unconsumed in the real composer",async({page})=>{
  const workspace=await loginAsDefault(page);const issue=await api.createIssue("E2E decision revision",{status:"in_progress"});
  const request=await api.createHumanRequestFixture(issue.id,{key:"revision",kind:"choice",title:"Revision-bound choice",action_label:"Submit choice",next:"Continue",response_mode:"chat_or_card",choices:[{id:"native",label:"Native dimensions"},{id:"resize",label:"Resize"}]});
- await page.goto(`/${workspace}/issues/${issue.id}`,{waitUntil:"domcontentloaded"});const composer=page.locator("[data-issue-comment-composer]");await composer.getByRole("button",{name:"Leave a comment...",exact:true}).click();const input=composer.locator('[contenteditable="true"]');await input.fill("A");await expect(composer.getByText(/Will confirm/)).toBeVisible();
+ await page.goto(`/${workspace}/issues/${issue.identifier}`,{waitUntil:"domcontentloaded"});const composer=page.locator("[data-issue-comment-composer]");await composer.getByRole("button",{name:"Leave a comment...",exact:true}).click();const input=composer.locator('[contenteditable="true"]');await input.fill("A");await expect(composer.getByText(/Will confirm/)).toBeVisible();
  await api.reviseHumanRequestFixture(request.id);
  await composer.getByRole("button",{name:"Submit answer",exact:true}).click();await expect(composer.getByRole("alert").first()).toContainText("latest version");await expect(input).toHaveText("A");expect(await api.fixtureRuns(issue.id)).toHaveLength(1);
  await composer.getByRole("button",{name:"Refresh request",exact:true}).click();await expect(composer.getByRole("alert")).toHaveCount(0);

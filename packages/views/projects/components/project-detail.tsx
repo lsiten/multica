@@ -46,6 +46,7 @@ import { usePaidFeatureErrorMessage } from "../../billing";
 import { AgentPicker } from "../../chat/components/new-chat-button";
 import { canAssignAgent } from "../../issues/components/pickers/assignee-picker";
 import { ProjectExecutionScope } from "./project-execution-scope";
+import { WorkProgressActionDraftScope } from "../../issues/components/work-progress-actions";
 import { ProjectDetailContent, type ProjectDetailTab } from "./project-detail-content";
 import { ProjectWorkflowMenuItem, ProjectWorkflowSheet } from "../../workflows/project-workflow-sheet";
 import { IssueSurface } from "../../issues/surface/issue-surface";
@@ -483,19 +484,19 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 
   const handleDelete = useCallback(() => {
     if (!project || deleteProject.isPending) return;
-    deleteProject.mutate(project.id, {
-      onSuccess: () => {
+    void deleteProject.mutateAsync(project.id).then(
+      () => {
         setDeleteDialogOpen(false);
         toast.success(t(($) => $.detail.toast_project_deleted));
         router.push(wsPaths.projects());
       },
-      onError: (err) =>
+      (err: unknown) =>
         toast.error(
           err instanceof ProjectDeletionOfflineError
             ? t(($) => $.delete_dialog.offline_error)
             : err instanceof Error ? err.message : String(err),
         ),
-    });
+    );
   }, [project, deleteProject, router, wsPaths, t]);
 
   if (isLoading || deleted || (target && destination.isLoading)) {
@@ -878,7 +879,9 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 
   return (
     <>
-    {projectPage}
+      <WorkProgressActionDraftScope key={`${userId}:${wsId}:${projectId}`}>
+        {projectPage}
+      </WorkProgressActionDraftScope>
 
       <ProjectWorkflowSheet project={project} open={workflowSheetOpen} onOpenChange={setWorkflowSheetOpen} />
       {archiveDialog}

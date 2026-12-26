@@ -3007,15 +3007,14 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Get("/api/attachments/{id}/preview-binary", h.GetAttachmentBinaryPreview)
 			r.Delete("/api/attachments/{id}", h.DeleteAttachment)
 
-			// Attachment (binary) content versions — document mode.
-			r.Route("/api/attachments/{id}", func(r chi.Router) {
-				r.Get("/content-versions", h.ListDocumentContentVersionsForAttachment)
-				r.Post("/content-versions", h.RecordDocumentContentVersionForAttachment)
-				r.Get("/content-versions/{revision}", h.GetDocumentContentVersionForAttachment)
-				r.Delete("/content-versions/{revision}", h.DeleteDocumentContentVersionForAttachment)
-				r.Post("/content-versions/{revision}/rollback", h.RollbackDocumentContentVersionForAttachment)
-				r.Get("/content-versions/current", h.GetDocumentContentVersionLatestForAttachment)
-			})
+			// Attachment (binary) content versions — document mode. Register these on the
+			// same router as metadata so a subrouter cannot shadow the bare id.
+			r.Get("/api/attachments/{id}/content-versions", h.ListDocumentContentVersionsForAttachment)
+			r.Post("/api/attachments/{id}/content-versions", h.RecordDocumentContentVersionForAttachment)
+			r.Get("/api/attachments/{id}/content-versions/{revision}", h.GetDocumentContentVersionForAttachment)
+			r.Delete("/api/attachments/{id}/content-versions/{revision}", h.DeleteDocumentContentVersionForAttachment)
+			r.Post("/api/attachments/{id}/content-versions/{revision}/rollback", h.RollbackDocumentContentVersionForAttachment)
+			r.Get("/api/attachments/{id}/content-versions/current", h.GetDocumentContentVersionLatestForAttachment)
 
 			// Comments
 			r.Route("/api/comments/{commentId}", func(r chi.Router) {

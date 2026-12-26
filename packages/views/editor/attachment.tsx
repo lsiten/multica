@@ -550,6 +550,7 @@ export function Attachment({
           onResize={onResize}
           onCaptionChange={onCaptionChange}
           onCaptionEnter={onCaptionEnter}
+          loading={showThumbnail && isObjectURL(imageSrc) ? "eager" : "lazy"}
           onError={showThumbnail ? () => setFailedThumbnail(thumbnailPath) : undefined}
           onContextMenu={showThumbnail ? openImageMenu : undefined}
           scopeRef={scopeRef}
@@ -662,6 +663,8 @@ interface ImageAttachmentViewProps {
   onResize?: (width: number | null) => void;
   onCaptionChange?: (caption: string) => void;
   onCaptionEnter?: () => void;
+  /** Blob thumbnails have already been fetched, so they can decode immediately. */
+  loading?: "lazy" | "eager";
   /** Called when `src` fails to load. */
   onError?: () => void;
   /** Replaces the host's right-click menu on the image. */
@@ -691,6 +694,7 @@ function ImageAttachmentView({
   onResize,
   onCaptionChange,
   onCaptionEnter,
+  loading = "lazy",
   onError,
   onContextMenu,
   scopeRef,
@@ -928,7 +932,7 @@ function ImageAttachmentView({
           aria-label={!src && alt ? alt : undefined}
           width={width}
           height={height}
-          loading="lazy"
+          loading={loading}
           decoding="async"
           data-loaded={loaded || undefined}
           className={cn("image-content", uploading && "image-uploading")}
