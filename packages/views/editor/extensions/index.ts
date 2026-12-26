@@ -46,7 +46,7 @@ import {
 import { ReactNodeViewRenderer } from "@tiptap/react";
 import type { AnyExtension } from "@tiptap/core";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
-import type { AgentSkillSummary } from "@multica/core/types";
+import type { AgentSkillRef } from "@multica/core/types";
 import { shouldAutoLink } from "@multica/ui/markdown/linkify";
 import { BaseMentionExtension } from "./mention-extension";
 import { createMentionSuggestion, type MentionItem } from "./mention-suggestion";
@@ -55,7 +55,7 @@ import {
   type IssueIdentifierResolver,
 } from "./issue-identifier-autolink";
 import { SlashCommandExtension } from "./slash-command-extension";
-import { createSlashCommandSuggestion, createBuiltinCommandSuggestion } from "./slash-command-suggestion";
+import { createBuiltinCommandSuggestion } from "./slash-command-suggestion";
 import type { BuiltinCommandSuggestionOptions } from "./slash-command-suggestion";
 import { createSkillSuggestionExtension, type SkillPickerMode } from "./skill-suggestion";
 import { createBlockInsertSuggestion } from "./block-insert-suggestion";
@@ -109,7 +109,7 @@ export const ImageExtension = ImageSchema.extend({
 
 export interface EditorCollaboration {
   document: Y.Doc;
-  provider: { awareness: Awareness | null };
+  provider: { awareness: Awareness | null; hasUnsyncedChanges?: boolean };
   /** Shared with everyone in the session; the caret label shows `name`. */
   user: { name: string; color: string; [field: string]: unknown };
 }
@@ -127,6 +127,7 @@ export interface EditorExtensionsOptions {
   onEscapeRef?: RefObject<(() => void) | null> | null;
   onSubmitRef?: RefObject<(() => void) | undefined>;
   onHistoryNavigateRef?: RefObject<((direction: InputHistoryDirection, empty: boolean) => boolean) | undefined>;
+  onAlternateSubmitRef?: RefObject<(() => void) | undefined>;
   onEnterRef?: RefObject<(() => void) | undefined>;
   onUploadFileRef?: RefObject<
     ((file: File, uploadId: string) => Promise<UploadResult | null>) | undefined
@@ -151,21 +152,20 @@ export interface EditorExtensionsOptions {
   getMentionContextItems?: () => MentionItem[];
   mentionHideGuests?: boolean;
   mentionHideSquads?: boolean;
-  /** When true, attach the `/` picker. Default false. */
+  /** When true, attach the `/` picker. Default false. Requires `slashCommandMode`. */
   enableSlashCommands?: boolean;
   /**
-   * Which `/` menu to attach when enableSlashCommands is true:
-   * - "skill" (default) — the chat picker listing `getSlashSkills()`.
-   * - "command" — Issue quick actions, skills matching a nonempty query, and /note.
-   * - "blocks" — the document block menu: headings, lists, code, tables, uploads.
+   * Which `/` menu to attach when `enableSlashCommands` is true:
+   * - `"command"` — Issue quick actions and built-ins such as `/note`.
+   * - `"blocks"` — the document block menu: headings, lists, code, tables, uploads.
    */
-  slashCommandMode?: "skill" | "command" | "blocks";
+  slashCommandMode?: "command" | "blocks";
   /** Disable the `$` skill picker (e.g. external feedback modal or squad instructions). */
   disableSkills?: boolean;
   /** "execute" for Chat & Issue comments; "reference" for descriptions, docs, and autopilots. */
   skillPickerMode?: SkillPickerMode;
   /** Target agent's enabled skills pinned above workspace skills in the `$` picker. */
-  getSlashSkills?: () => AgentSkillSummary[];
+  getSlashSkills?: () => AgentSkillRef[];
   /**
    * Quick actions and Issue target-agent skills offered in the "command" `/`
    * menu, plus the resolver that turns a quick-action pick into draft text.
@@ -295,7 +295,7 @@ export function createEditorExtensions(
           ? createBlockInsertSuggestion(options.onUploadFileRef)
           : options.slashCommandMode === "command"
             ? createBuiltinCommandSuggestion(options.quickActionMenu)
-            : createSlashCommandSuggestion(options.getSlashSkills ?? (() => [])),
+            : { char: "/", allow: () => false },
     }),
     // `$` Skill picker — orthogonal to `/`, offering target-agent enabled
     // skills first followed by all viewer-accessible workspace skills mounted
@@ -317,12 +317,21 @@ export function createEditorExtensions(
     Typography,
     Placeholder.configure({ placeholder: placeholderText }),
     createMarkdownPasteExtension(),
-    createSubmitShortcutExtension(() => {
-      const fn = options.onSubmitRef?.current;
-      if (!fn) return false;
-      fn();
-      return true;
-    }, () => options.onEnterRef?.current),
+    createSubmitShortcutExtension(
+      () => {
+        const fn = options.onSubmitRef?.current;
+        if (!fn) return false;
+        fn();
+        return true;
+      },
+      () => options.onEnterRef?.current,
+      () => {
+        const fn = options.onAlternateSubmitRef?.current;
+        if (!fn) return false;
+        fn();
+        return true;
+      },
+    ),
     createBlurShortcutExtension(options.onEscapeRef),
     ...(options.onHistoryNavigateRef
       ? [createInputHistoryExtension((direction, empty) => options.onHistoryNavigateRef?.current?.(direction, empty) ?? false)]

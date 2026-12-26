@@ -77,7 +77,8 @@
     "no_description": "説明なし",
     "fallback_runtime_cloud": "クラウド",
     "actions_aria": "行の操作",
-    "task_count_other": "{{count}} 件の実行"
+    "task_count_other": "{{count}} 件の実行",
+    "queued_count_other": "待機中 {{count}} 件"
   },
   "activity_tooltip": {
     "last_7_days": "過去7日",
@@ -141,8 +142,7 @@
     "archive_failed_toast": "エージェントをアーカイブできませんでした",
     "agent_restored_toast": "エージェントを復元しました",
     "restore_failed_toast": "エージェントを復元できませんでした",
-    "dm": "DM",
-    "open_runtime_mirror": "ランタイムミラーを開く",
+    "dm": "{{name}} と新しいチャット",
     "dm_no_permission_toast": "このエージェントとチャットする権限がありません。",
     "runtime_required_toast": "このエージェントを実行する前にランタイムを設定してください。",
     "assign_work": "作業を割り当てる",
@@ -152,6 +152,7 @@
     "copy_id": "エージェント ID をコピー",
     "link_copied_toast": "リンクをコピーしました",
     "id_copied_toast": "エージェント ID をコピーしました",
+    "open_runtime_mirror": "ランタイムミラーを開く",
     "back_to_agents": "エージェント",
     "updated": "{{when}}に更新"
   },
@@ -808,8 +809,6 @@
     "image_result": "画像",
     "steps_count_other": "{{count}} ステップ",
     "steps_filtered": "{{total}} 件中 {{shown}} ステップ",
-    "timeline_zoom_in": "拡大",
-    "timeline_zoom_out": "縮小",
     "tool_kind_command": "コマンド",
     "tool_kind_write": "編集",
     "tool_kind_read": "読み取り",
@@ -859,7 +858,20 @@
     "tool_details_hidden_title": "ツールの入力と出力は非表示です",
     "tool_details_hidden_body": "このエージェントのオーナーとワークスペース管理者のみが閲覧できます。",
     "tool_details_hidden_toolbar": "ツールの詳細は非表示",
-    "tool_details_restricted_toolbar": "ツールの詳細はオーナーと管理者のみに表示"
+    "tool_details_restricted_toolbar": "ツールの詳細はオーナーと管理者のみに表示",
+    "stat_duration": "所要時間",
+    "stat_usage": "費用とトークン",
+    "stat_slowest": "最も遅いステップ",
+    "stat_model_tool": "モデル {{model}} · ツール {{tools}}",
+    "stat_tokens_cached": "{{tokens}} トークン · キャッシュ {{percent}}",
+    "stat_tokens_only": "{{tokens}} トークン",
+    "col_step": "ステップ",
+    "col_offset": "開始",
+    "col_duration": "時間",
+    "badge_slowest": "最遅",
+    "jump_slowest_aria": "最も遅いステップへ移動: {{name}}",
+    "details_triggered_by": "実行元",
+    "details_source": "トリガー種別"
   },
   "task_failure": {
     "cancelled_by_system": "システムによってキャンセルされました",
@@ -870,6 +882,7 @@
       "runtime_reconnect_timeout": "デーモンが時間内に再接続しませんでした",
       "runtime_recovery": "デーモンが再起動しました",
       "runtime_access_revoked": "ランタイムへのアクセスが取り消されました",
+      "project_access_revoked": "プロジェクトへのアクセス権を失いました",
       "timeout": "実行がタイムアウトしました",
       "cleanup_unconfirmed": "エージェントプロセスの終了を確認できませんでした",
       "cleanup_blocked": "前回の実行が未終了の可能性。手動で再実行",
@@ -886,6 +899,7 @@
       "agent_error_provider_capacity_or_rate_limit": "プロバイダーによるレート制限",
       "agent_error_provider_server_error": "プロバイダーのサーバーエラー",
       "agent_error_provider_network": "プロバイダーへの接続でネットワークエラー",
+      "agent_error_provider_content_filter": "プロバイダーのコンテンツフィルターによるブロック",
       "agent_error_process_failure": "エージェントプロセスがクラッシュしました",
       "agent_error_empty_or_unparseable_output": "エージェントから使用可能な出力がありません",
       "agent_error_agent_timeout": "エージェントがタイムアウトしました",
@@ -898,7 +912,6 @@
       "agent_fallback_message": "エージェントが有効な返信を生成できませんでした",
       "codex_resume_oversized": "セッションが大きすぎて再開できません",
       "idle_watchdog": "エージェントが長時間応答しなかったため停止しました",
-      "startup_timeout": "エージェント起動後に出力がなく、実行を停止しました（未ログインまたはネットワーク不通の可能性）",
       "local_directory_error": "ローカルディレクトリエラー",
       "local_directory_missing": "プロジェクトのローカルフォルダが見つかりません",
       "cancelled": "システムによってキャンセルされました",
@@ -906,20 +919,8 @@
       "codex_semantic_inactivity": "Codex の処理が進まなくなりました",
       "manual": "ユーザーがキャンセルしました",
       "user_cancelled": "ユーザーがキャンセルしました",
-      "agent_error_provider_content_filter": "プロバイダーのコンテンツフィルターによるブロック"
+      "startup_timeout": "エージェント起動後に出力がなく、実行を停止しました（未ログインまたはネットワーク不通の可能性）"
     }
-  },
-  "collaboration": {
-    "mode_label": "協働モード",
-    "append": "現在の実行に追加",
-    "next": "次のターンを開始",
-    "stop": "実行を停止",
-    "watch": "結果を監視",
-    "delegate": "別のエージェントに委任",
-    "target_agent": "対象エージェント",
-    "target_agent_placeholder": "エージェント UUID",
-    "run_prefix": "実行",
-    "sending": "送信中…"
   },
   "last_active": {
     "today": "今日",
@@ -1099,10 +1100,6 @@
     "created": "{{name}} を作成しました",
     "duplicate_restricted_skills_notice_other": "アクセス権のない制限付きスキル {{count}} 件はコピーされません。"
   },
-  "actions": {
-    "selected_other": "{{count}} 件選択中",
-    "clear_selection": "選択を解除"
-  },
   "intro": {
     "title": "最初の AI チームメイトを迎える",
     "description": "エージェントはチームメンバーと同じようにタスクを引き受けます。ランタイム上で Claude Code や Codex などを使って作業し、終わったらコメントで成果を渡します。",
@@ -1193,5 +1190,21 @@
     "partial_toast": "{{updated}} 件を更新、{{failed}} 件は失敗しました。入力は残っているので再試行できます。",
     "unconfirmed_toast": "結果を確認できませんでした。再試行する前に agent の環境変数を確認してください。",
     "apply_failed_toast": "環境変数を更新できませんでした"
+  },
+  "collaboration": {
+    "mode_label": "協働モード",
+    "append": "現在の実行に追加",
+    "next": "次のターンを開始",
+    "stop": "実行を停止",
+    "watch": "結果を監視",
+    "delegate": "別のエージェントに委任",
+    "target_agent": "対象エージェント",
+    "target_agent_placeholder": "エージェント UUID",
+    "run_prefix": "実行",
+    "sending": "送信中…"
+  },
+  "actions": {
+    "selected_other": "{{count}} 件選択中",
+    "clear_selection": "選択を解除"
   }
 }

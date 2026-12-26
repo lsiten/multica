@@ -7,6 +7,8 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     maxWorkers: 2,
+    pool: "vmThreads",
+    vmMemoryLimit: "512MB",
     globals: true,
     setupFiles: ["./test/setup.ts"],
     include: ["**/*.test.{ts,tsx}"],

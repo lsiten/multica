@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -183,7 +184,7 @@ func TestWorkspaceHandoffMoveDeniesUnconfirmedTargetAndOtherActor(t *testing.T) 
 	dbfx.Member(t, testWorkspaceID, other, "member")
 	user, err := f.handler.Queries.GetUser(f.ctx, parseUUID(other))
 	require.NoError(t, err)
-	token, err := f.handler.issueJWT(user)
+	token, err := f.handler.issueJWT(user, auth.SessionClientLoginToken)
 	require.NoError(t, err)
 	request := f.request(http.MethodPost, path, nil)
 	request.Header.Set("Authorization", "Bearer "+token)

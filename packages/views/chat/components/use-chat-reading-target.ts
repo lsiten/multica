@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import type { VirtuosoHandle } from "react-virtuoso";
+import type { ChatListHandle } from "./chat-virtual-list";
 import { useChatReadingPositionStore, type ChatReadingPosition } from "@multica/core/chat";
 import { chatMessagesPageOptions } from "@multica/core/chat/queries";
 import { chatReadingScope, chatScrollerVisible, nearestChatReadingAnchor, type ChatReadingAnchor, type ChatReadingContext, type ChatReadingRow } from "./chat-reading-position";
@@ -13,7 +13,7 @@ export function useChatReadingTarget(input: {
   readonly initial: ChatReadingPosition | undefined;
   readonly rows: readonly ChatReadingRow[];
   readonly container: HTMLElement | null;
-  readonly list: RefObject<VirtuosoHandle | null>;
+  readonly list: RefObject<Pick<ChatListHandle, "scrollToIndex"> | null>;
   readonly active: boolean;
   readonly explicitNavigation: ChatSearchMatch | undefined;
   readonly disengage: () => void;
@@ -73,7 +73,7 @@ export function useChatReadingTarget(input: {
     if (!scope || !target || rowIndex === undefined || ready || failed || !active || !element || !chatScrollerVisible(element)) return;
     disengage();
     const current = generation.current;
-    list.current?.scrollToIndex({ index: rowIndex, align: "start", offset: target.offset });
+    list.current?.scrollToIndex({ index: rowIndex, align: "start" });
     let frame = 0;
     let frames = 0;
     let stable = 0;
@@ -88,7 +88,7 @@ export function useChatReadingTarget(input: {
         if (stable >= 2) { setReady(true); return; }
       } else if (chatScrollerVisible(element)) {
         // Prepend anchoring may supersede the first virtual scroll.
-        list.current?.scrollToIndex({ index: rowIndex, align: "start", offset: target.offset });
+        list.current?.scrollToIndex({ index: rowIndex, align: "start" });
       }
       if (++frames >= 60) { setFailed(true); setReady(true); return; }
       frame = requestAnimationFrame(locate);

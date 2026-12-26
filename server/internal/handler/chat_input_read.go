@@ -63,7 +63,9 @@ func (h *Handler) GetChatRetryInput(w http.ResponseWriter, r *http.Request) {
 	}
 	response := make([]ChatMessageResponse, 0, len(messages))
 	for _, m := range messages {
-		response = append(response, chatMessageToResponse(m, attachments[uuidToString(m.ID)], uuidToPtr(input)))
+		item := chatMessageToResponse(m, attachments[uuidToString(m.ID)])
+		item.InputTaskID = uuidToPtr(input)
+		response = append(response, item)
 	}
 	writeJSON(w, http.StatusOK, response)
 }

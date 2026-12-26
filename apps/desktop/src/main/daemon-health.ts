@@ -24,6 +24,7 @@ const daemonHealthSchema = z.object({
   device_name: optionalText,
   server_url: optionalText,
   cli_version: optionalText,
+  has_active_environments: z.boolean().optional().catch(undefined),
   active_task_count: z.number().int().nonnegative().optional().catch(undefined),
   codex_inherit_user_hooks: z.boolean().optional().catch(undefined),
   codex_hooks_env_override: z.boolean().optional().catch(undefined),

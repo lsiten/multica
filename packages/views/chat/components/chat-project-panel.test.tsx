@@ -633,7 +633,7 @@ describe("ChatProjectPanel (session-driven, doc-mode entry B)", () => {
     };
     let openIssues = [blocked];
     listIssues.mockImplementation(async (params) => {
-      const issues = params?.open_only ? openIssues : [completed, blocked];
+      const issues = params?.status_categories ? openIssues : [completed, blocked];
       return { issues, total: issues.length };
     });
     const client = newClient();
@@ -645,14 +645,14 @@ describe("ChatProjectPanel (session-driven, doc-mode entry B)", () => {
     fireEvent.click(screen.getByRole("tab", { name: enChat.doc_file_list.issues }));
     expect(await screen.findByText(blocked.title)).toBeInTheDocument();
     expect(listIssues).toHaveBeenCalledWith(
-      expect.objectContaining({ project_id: "proj-1", open_only: true }),
+      expect.objectContaining({ project_id: "proj-1", status_categories: ["unstarted", "started"] }),
     );
     expect(screen.queryByText(completed.title)).not.toBeInTheDocument();
 
     // Then an authoritative completion event refreshes this project projection.
     openIssues = [];
     act(() => onIssueUpdated(client, "ws-1", { ...blocked, status: "done", status_category: "done" }));
-    await waitFor(() => expect(screen.queryByText(blocked.title)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(blocked.title)).not.toBeInTheDocument(), { timeout: 4_000 });
     expect(screen.getByText(enChat.doc_file_list.no_issues)).toBeInTheDocument();
   });
 

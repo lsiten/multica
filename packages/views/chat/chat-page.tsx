@@ -2,7 +2,7 @@
 
 import { chatDraftScope, useChatTabId } from "./components/chat-view-scope";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Bot, MessageSquare, Plus, Users } from "@multica/ui/icons";
+import { ArrowLeft, Bot, History, MessageSquare, Plus, Users } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -13,14 +13,16 @@ import { useRequiredWorkspaceSlug, useWorkspacePaths } from "@multica/core/paths
 import { getCurrentSlug } from "@multica/core/platform";
 import { useChatStore, useChatReferenceDraftStore } from "@multica/core/chat";
 import type { Agent, ChatSession } from "@multica/core/types";
+import { ActorAvatar } from "../common/actor-avatar";
 import { CollectionPageState } from "../layout/collection-page";
 import { CollapsedNavTrigger, PageHeader } from "../layout/page-header";
 import { PanelHeader } from "../layout/panel-nav";
-import { useListColumnCollapsed } from "../layout/app-shell-context";
+import { useAppShell, useListColumnCollapsed } from "../layout/app-shell-context";
 import { ListColumn } from "../layout/list-column";
+import { WindowTitleBarProvider, useWindowTitleBar } from "../platform/window-title-bar";
 import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
-import { ImageReplyContext, useImageReply } from "../editor/image-reply";
+import { useChatContextItems } from "./components/use-chat-context-items";
 import { IssuePeekHost } from "../issues/components/issue-peek";
 import { ChatPeekScope } from "./components/chat-peek-scope";
 import { ChatPageConversation } from "./components/chat-page-conversation";
@@ -33,22 +35,13 @@ import { useRegisterCommandBarContext } from "../search/register-context";
 
 /**
  * Chat tab — the first-class two-pane surface (thread list on the left,
- * conversation on the right), mirroring the Inbox page layout. Shares all
- * conversation logic with the floating FAB via `useChatController`; the
- * left rail reuses `ChatThreadList`.
+ * conversation on the right), mirroring the Inbox page layout. Shares
+ * workspace chat navigation with the floating overlay via `useChatController`
+ * and shares the single-conversation engine & stage via `ChatConversationBody`.
  *
  * Selection is URL-addressable via `?session=<id>` so a thread can be
- * deep-linked, opened from a notification, and survive refresh. The chat
- * store's `activeSessionId` stays the source of truth (both surfaces read
- * it); the URL is kept in sync in both directions. `?agent=<id>` is the
- * complementary one-shot deep link for a NEW chat: it starts a fresh compose
- * bound to that agent and is then stripped from the URL.
- *
- * Starting a chat is where the agent is chosen: the header ⊕ opens an agent
- * picker (see NewChatButton), so the compose box no longer needs its own
- * agent selector. Unlike the FAB, this page passes no `contextItems` to
- * `ChatInput`, so its `@` mentions fall back to manual search (issue-comment
- * style).
+ * deep-linked, opened from a notification, and survive refresh. `?agent=<id>`
+ * is the complementary one-shot deep link for a NEW chat.
  */
 export function ChatPage() {
   const { t } = useT("chat");
@@ -73,11 +66,13 @@ export function ChatPage() {
     activeSessionId: c.activeSessionId,
     isActive: isSurfaceActive,
   });
+  const contextItems = useChatContextItems(c.wsId, isSurfaceActive);
   const reduceMotion = useReducedMotion();
   const urlSession = searchParams.get("session") || null;
   const urlAgent = searchParams.get("agent") || null;
   const urlProject = urlAgent ? searchParams.get("project") || null : null;
   const intentKey = JSON.stringify([urlAgent,urlProject]);
+  const urlNew = searchParams.get("new") === "1";
 
   // "Composing a brand-new chat" — the user hit ⊕ but hasn't sent yet, so no
   // session exists. At compact widths this decides list-vs-conversation; on desktop the
@@ -91,26 +86,24 @@ export function ChatPage() {
     if (urlSession && useChatStore.getState().activeSessionId === urlSession) setComposingNew(false);
   }, [c.activeSessionId, urlSession]);
 
-  // Two-way sync between the URL (`?session=`) and the chat store's
-  // activeSessionId. Both effects read the LIVE store value via
-  // `useChatStore.getState()` rather than the render-captured `c.activeSessionId`.
-  // That is what keeps them from fighting on mount: a naive mirror effect fires
-  // with the stale (null) snapshot and "corrects" the URL by stripping the
-  // session before the URL→store effect has applied — breaking deep links and
-  // making selection / new-chat feel unresponsive. Reading getState() sees the
-  // value the sibling effect just wrote, so the reconciliation converges in one
-  // pass and is idempotent under StrictMode's double-invoke.
+  const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  // Multica 1.0 opens Chat from many places (sidebar, shortcuts, command bar,
+  // desktop menu). They all link to the bare page, which returns to the chat
+  // this window had open last.
+  const resumesLastChat = v1Enabled && !urlSession && !urlAgent && !urlNew;
 
   // URL → store: deep link, refresh, notification click, back/forward.
   useEffect(() => {
     if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
+    if (resumesLastChat) return;
     if (urlSession !== useChatStore.getState().activeSessionId) {
       c.setActiveSession(urlSession);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reconcile URL/route changes, not store updates
   }, [isCurrentChatRoute, workspaceSlug, urlSession]);
 
-  // store → URL: thread selection, "new chat", and sessions created by sending.
+  // store → URL: thread selection, "new chat", sessions created by sending, and
+  // the last chat when a bare link resumes it.
   useEffect(() => {
     if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
     const live = useChatStore.getState().activeSessionId;
@@ -119,27 +112,25 @@ export function ChatPage() {
       const base = wsPaths.chat();
       replace(live ? `${base}?session=${live}` : base);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reconcile store/route changes, not URL updates
-  }, [isCurrentChatRoute, workspaceSlug, c.activeSessionId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- searchParams is a fresh object per render; urlSession tracks what matters
+  }, [isCurrentChatRoute, workspaceSlug, c.activeSessionId, urlSession]);
 
   const listCollapsed = useListColumnCollapsed();
+  // Under Multica 1.0 the shell's toggle folds the outer sidebar, so the thread
+  // list has a toggle of its own.
+  const [v1HistoryOpen, setV1HistoryOpen] = useState(true);
+  const effectiveListCollapsed = v1Enabled ? !v1HistoryOpen : listCollapsed;
+  const outerTitleBar = useWindowTitleBar();
+  const detailTitleBar = useMemo(
+    () => (outerTitleBar ? { leadingInset: null } : null),
+    [outerTitleBar],
+  );
 
-  // `?agent=` intent bookkeeping. The ref holds the param value already
-  // consumed (or superseded) so the effect below fires at most once per deep
-  // link — it also bridges the async window between replace() and the
-  // searchParams actually dropping the param. Any explicit user action must
-  // supersede a still-pending intent: agent/member queries can resolve late,
-  // and a deferred intent firing after the user picked a thread (or started
-  // another chat) would clobber that choice.
   const consumedAgentIntent = useRef<string | null>(null);
   const supersedeAgentIntent = () => {
     if (urlAgent) consumedAgentIntent.current = intentKey;
   };
 
-  // Directional hint for in-page session transitions: archiving the current
-  // thread plays a subtle directional glide aligned with list order ("next" or
-  // "prev"); direct clicks or URL switches use a gentle opacity fade. Initial
-  // page load has no transition so first paint lands immediately.
   const [sessionTransition, setSessionTransition] = useState<{
     sessionId: string | null;
     direction: ChatMessageEnterTransition;
@@ -216,15 +207,9 @@ export function ChatPage() {
   const changeProjectContext = (projectId: string | null) => {
     if (projectId === c.activeProjectId) return;
     c.handleProjectChange(projectId);
-    // Removing a project stays in the current conversation. Choosing a
-    // project for an existing conversation starts a clean session, and a
-    // compact layout must stay in the compose pane after activeSessionId is
-    // cleared.
     if (!c.currentSession || projectId !== null) setComposingNew(true);
   };
 
-  // The command bar calls the page's own handlers so archiving or re-scoping
-  // from it moves the pane exactly like the header controls do.
   const commandBarHandlersRef = useRef({ handleArchive, changeProjectContext });
   useEffect(() => {
     commandBarHandlersRef.current = { handleArchive, changeProjectContext };
@@ -246,16 +231,17 @@ export function ChatPage() {
     ),
   );
 
-  // URL → new chat: `?agent=<id>` is the deep link used by "DM" entry points
-  // (e.g. the agent detail page) to land on a fresh compose bound to that
-  // agent. The permission-filtered agent list loads async, so the intent is
-  // consumed on the render where the agent resolves, then the param is
-  // stripped so refresh / the session sync above don't replay it. The ref
-  // resets once the param is gone so a later identical deep link fires again.
-  // A settled miss (access revoked, agent archived, bad id) is a denial: it
-  // explains itself with a toast and consumes the intent so a later refetch
-  // that surfaces the agent cannot start a chat without a fresh click. While
-  // the queries are still loading the intent simply stays pending.
+  // URL → new chat: `?new=1` one-shot deep link (used by shortcuts, command
+  // palette, and desktop menus under Multica 1.0 to land straight in the composer).
+  useEffect(() => {
+    if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
+    if (!urlNew) return;
+    startNewChat(null);
+    replace(wsPaths.chat());
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- consume the one-shot ?new=1 intent once per URL change
+  }, [isCurrentChatRoute, workspaceSlug, urlNew]);
+
+  // URL → new chat: `?agent=<id>` one-shot deep link.
   useEffect(() => {
     if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
     if (!urlAgent) {
@@ -321,6 +307,7 @@ export function ChatPage() {
       <ChatThreadList
         sessions={c.sessions}
         agents={c.agents}
+        agentsLoading={c.agentsLoading}
         activeSessionId={c.activeSessionId}
         onSelectSession={handleSelect}
         onArchive={handleArchive}
@@ -330,8 +317,6 @@ export function ChatPage() {
   );
 
   const compactConversation = isCompact && (!!c.activeSessionId || composingNew);
-  // Nothing to talk to and nothing to reread: the composer would only be a
-  // disabled box, so the page explains the prerequisite instead.
   const noAgentPage = c.noAgent && c.sessions.length === 0;
   const noAgentState = (
     <CollectionPageState
@@ -352,11 +337,24 @@ export function ChatPage() {
     setComposingNew(false);
   };
 
-  const reply = useImageReply();
-  const canSend = !c.isSessionArchived && !c.isAgentArchived && !c.isAgentAccessRevoked && c.isAgentRuntimeBound;
+  const v1HistoryToggle = v1Enabled ? (
+    <IconButton
+      label={t(($) => $.page.title)}
+      tooltipSide="bottom"
+      aria-expanded={v1HistoryOpen}
+      data-slot="v1-chat-history-toggle"
+      variant={v1HistoryOpen ? "secondary" : "ghost"}
+      className="text-muted-foreground"
+      onClick={() => setV1HistoryOpen((open) => !open)}
+    >
+      <History className="h-4 w-4" />
+    </IconButton>
+  ) : null;
+
   const conversation = (
     <ChatPageConversation
-      reply={reply}
+      contextItems={contextItems}
+      v1Enabled={v1Enabled}
       controller={c}
       enterTransition={activeTransition}
       onStartNewChat={startNewChat}
@@ -374,7 +372,12 @@ export function ChatPage() {
               >
                 <ArrowLeft />
               </IconButton>
-            ) : listCollapsed ? (
+            ) : v1Enabled ? (
+              <div className="flex items-center gap-1">
+                {effectiveListCollapsed ? <CollapsedNavTrigger /> : null}
+                {v1HistoryToggle}
+              </div>
+            ) : effectiveListCollapsed ? (
               <CollapsedNavTrigger />
             ) : undefined
       }
@@ -383,28 +386,25 @@ export function ChatPage() {
 
   // Shift+Click on an issue mention, or Preview on its hover card, opens the
   // issue beside the conversation; the conversation narrows so both stay
-  // whole. On a phone there is no room for two columns, so it floats instead.
+  // whole. On a phone there is no room for two columns, so it becomes a flush
+  // overlay drawer instead.
   const conversationWithPeek = (
     <IssuePeekHost
-      layout={isCompact ? "float" : "dock"}
       scopeLabel={tIssues(($) => $.peek.conversation_scope)}
+      scopeIcon={<MessageSquare className="size-3 shrink-0" aria-hidden="true" />}
     >
       <ChatPeekScope sessionId={c.activeSessionId} messages={c.messages} />
-      <ImageReplyContext value={c.activeAgent && canSend ? { ...reply, agent: c.activeAgent.name } : null}>
-        {conversation}
-      </ImageReplyContext>
+      {conversation}
     </IssuePeekHost>
   );
 
   // -- Compact: list / conversation toggle -----------------------------------
   if (isCompact) {
     if (compactConversation) {
-      // An open session carries the way back in its own header; a new chat
-      // has no session header yet, so it gets a bar of its own.
       return (
         <div className="flex flex-1 flex-col min-h-0">
           {!c.currentSession && (
-            <div className="flex h-12 shrink-0 items-center border-b px-2">
+            <div className="flex h-12 shrink-0 items-center px-2">
               <Button
                 variant="ghost"
                 size="sm"
@@ -432,35 +432,75 @@ export function ChatPage() {
     );
   }
 
-  // -- Desktop: list column + conversation. The conversation pane appears only once
-  // there is a chat target — an open thread or a new chat whose agent was just
-  // picked via ⊕. With nothing selected there is no agent, so we show a neutral
-  // prompt instead of an orphaned compose box. -------------------------------
+  // -- Desktop: list column + conversation -----------------------------------
   const hasTarget = !!c.activeSessionId || composingNew;
+  const conversationStage = (
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+      {effectiveListCollapsed && !c.currentSession ? (
+        <PageHeader
+          leading={
+            v1Enabled ? (
+              <div className="flex items-center gap-1">
+                <CollapsedNavTrigger />
+                {v1HistoryToggle}
+              </div>
+            ) : undefined
+          }
+        >
+          {v1Enabled && c.activeAgent ? (
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <ActorAvatar
+                actorType="agent"
+                actorId={c.activeAgent.id}
+                size="sm"
+                profileLink={false}
+                showStatusDot
+              />
+              <span className="truncate text-body font-medium text-foreground">
+                {c.activeAgent.name}
+              </span>
+            </div>
+          ) : (
+            <div className="flex-1" />
+          )}
+          {newChatButton}
+        </PageHeader>
+      ) : null}
+      {hasTarget ? (
+        conversationWithPeek
+      ) : noAgentPage ? (
+        noAgentState
+      ) : (
+        <div
+          className={cn(
+            "flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-muted-foreground",
+            activeTransition && !reduceMotion && "animate-chat-enter-fade",
+          )}
+        >
+          <MessageSquare className="h-10 w-10 text-faint-foreground" />
+          <p className="text-body">{t(($) => $.page.select_prompt)}</p>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="flex min-h-0 flex-1">
-      <ListColumn collapsed={listCollapsed} width="list">
+      <ListColumn
+        collapsed={effectiveListCollapsed}
+        width={v1Enabled ? "chat" : "list"}
+        onToggle={v1Enabled ? () => setV1HistoryOpen((open) => !open) : undefined}
+      >
         {listHeader}
         <div className="flex min-h-0 flex-1 flex-col">{listBody}</div>
       </ListColumn>
-      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-        {listCollapsed && !c.currentSession && <PageHeader>{newChatButton}</PageHeader>}
-        {hasTarget ? (
-          conversationWithPeek
-        ) : noAgentPage ? (
-          noAgentState
-        ) : (
-          <div
-            className={cn(
-              "flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-muted-foreground",
-              activeTransition && !reduceMotion && "animate-chat-enter-fade",
-            )}
-          >
-            <MessageSquare className="h-10 w-10 text-faint-foreground" />
-            <p className="text-body">{t(($) => $.page.select_prompt)}</p>
-          </div>
-        )}
-      </div>
+      {v1Enabled && !effectiveListCollapsed ? (
+        <WindowTitleBarProvider value={detailTitleBar}>
+          {conversationStage}
+        </WindowTitleBarProvider>
+      ) : (
+        conversationStage
+      )}
     </div>
   );
 }

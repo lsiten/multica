@@ -15,6 +15,7 @@ export function RuntimeDetailPage() {
   return (
     <SharedRuntimeDetailPage
       runtimeId={id}
+      identityLoading={context.identityLoading}
       localDaemonId={context.localDaemonId}
       localMachineName={context.localMachineName}
       localMachineActions={<DaemonRuntimeActions />}

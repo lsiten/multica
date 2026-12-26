@@ -14,6 +14,17 @@
     "standalone_only": "Agents autonomes uniquement",
     "squads_group": "Squads"
   },
+  "history_limit": {
+    "note": "Votre forfait couvre les {{days}} derniers jours. Passez à un forfait supérieur pour voir les données plus anciennes. Rien n'est supprimé.",
+    "fell_back": "Affichage des {{days}} derniers jours — la limite de votre forfait actuel.",
+    "view_plans": "Voir les forfaits",
+    "locked": "Non inclus dans votre forfait",
+    "plan": {
+      "pro": "Pro",
+      "business": "Business",
+      "scale": "Scale"
+    }
+  },
   "kpi": {
     "cost_label": "Coût · {{days}} j",
     "tokens_label": "Tokens · {{days}} j",
@@ -125,15 +136,5 @@
   },
   "duration": {
     "less_than_minute": "<1 min"
-  },
-  "history_limit": {
-    "note": "Votre forfait couvre les {{days}} derniers jours. Passez à un forfait supérieur pour voir les données plus anciennes. Rien n'est supprimé.",
-    "fell_back": "Affichage des {{days}} derniers jours — la limite de votre forfait actuel.",
-    "view_plans": "Voir les forfaits",
-    "locked": "Non inclus dans votre forfait",
-    "plan": {
-      "pro": "Pro",
-      "business": "Business"
-    }
   }
 }

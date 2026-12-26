@@ -855,14 +855,14 @@ const updateHumanRequestComment = `-- name: UpdateHumanRequestComment :one
 WITH changed AS (
     UPDATE comment AS c SET content = $1, revision = c.revision + 1, updated_at = now()
     WHERE c.human_request_id = $2 AND c.workspace_id = $3 AND c.deleted_at IS NULL
-    RETURNING c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id, c.human_request_id
+    RETURNING c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id, c.reply_actions, c.human_request_id
 ), touched AS (
     UPDATE issue SET revision = issue.revision + 1,
         last_activity_at = GREATEST(COALESCE(issue.last_activity_at, issue.updated_at), now())
     FROM changed WHERE issue.id = changed.issue_id AND issue.workspace_id = changed.workspace_id
     RETURNING issue.id
 )
-SELECT changed.id, changed.issue_id, changed.author_type, changed.author_id, changed.content, changed.type, changed.created_at, changed.updated_at, changed.parent_id, changed.workspace_id, changed.resolved_at, changed.resolved_by_type, changed.resolved_by_id, changed.source_task_id, changed.quick_action_id, changed.via_plugin_id, changed.revision, changed.recovery_settled_at, changed.deleted_at, changed.suppressed_agent_ids, changed.pinned_at, changed.pinned_by_type, changed.pinned_by_id, changed.actor_source, changed.actor_source_label, changed.question, changed.question_answer, changed.question_answered_at, changed.question_answer_comment_id, changed.human_request_id FROM changed CROSS JOIN (SELECT count(*) FROM touched) AS owner_update
+SELECT changed.id, changed.issue_id, changed.author_type, changed.author_id, changed.content, changed.type, changed.created_at, changed.updated_at, changed.parent_id, changed.workspace_id, changed.resolved_at, changed.resolved_by_type, changed.resolved_by_id, changed.source_task_id, changed.quick_action_id, changed.via_plugin_id, changed.revision, changed.recovery_settled_at, changed.deleted_at, changed.suppressed_agent_ids, changed.pinned_at, changed.pinned_by_type, changed.pinned_by_id, changed.actor_source, changed.actor_source_label, changed.question, changed.question_answer, changed.question_answered_at, changed.question_answer_comment_id, changed.reply_actions, changed.human_request_id FROM changed CROSS JOIN (SELECT count(*) FROM touched) AS owner_update
 `
 
 type UpdateHumanRequestCommentParams struct {
@@ -901,6 +901,7 @@ type UpdateHumanRequestCommentRow struct {
 	QuestionAnswer          []byte             `json:"question_answer"`
 	QuestionAnsweredAt      pgtype.Timestamptz `json:"question_answered_at"`
 	QuestionAnswerCommentID pgtype.UUID        `json:"question_answer_comment_id"`
+	ReplyActions            []byte             `json:"reply_actions"`
 	HumanRequestID          pgtype.UUID        `json:"human_request_id"`
 }
 
@@ -937,6 +938,7 @@ func (q *Queries) UpdateHumanRequestComment(ctx context.Context, arg UpdateHuman
 		&i.QuestionAnswer,
 		&i.QuestionAnsweredAt,
 		&i.QuestionAnswerCommentID,
+		&i.ReplyActions,
 		&i.HumanRequestID,
 	)
 	return i, err
@@ -945,7 +947,7 @@ func (q *Queries) UpdateHumanRequestComment(ctx context.Context, arg UpdateHuman
 const updateHumanRequestInbox = `-- name: UpdateHumanRequestInbox :one
 UPDATE inbox_item SET title = $1, body = $2, read = false, archived = false, created_at = now()
 WHERE id = $3 AND workspace_id = $4 AND type = 'human_action_requested'
-RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at
+RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, settled_at, result_at
 `
 
 type UpdateHumanRequestInboxParams struct {
@@ -983,6 +985,8 @@ func (q *Queries) UpdateHumanRequestInbox(ctx context.Context, arg UpdateHumanRe
 		&i.SnoozedUntil,
 		&i.SnoozedAt,
 		&i.ReturnedAt,
+		&i.SettledAt,
+		&i.ResultAt,
 	)
 	return i, err
 }

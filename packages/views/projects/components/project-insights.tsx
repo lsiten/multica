@@ -4,56 +4,42 @@ import type { Project } from "@multica/core/types";
 import { ObjectPanelSection } from "../../layout/object-page";
 import { useT } from "../../i18n";
 import { ProjectActivityFeed } from "./project-activity";
-import { ProjectBreakdown, ProjectProgressSection, type BreakdownFilter } from "./project-progress-section";
-import { getProjectProgress } from "./project-issue-metrics";
 
 const ACTIVITY_DIGEST = 5;
 
 /**
- * The panel sections under Properties, the same on every tab: how far along
- * the project is, where the work sits, and what just changed.
+ * The panel section under Properties, the same on every tab: what just changed.
  */
 export function ProjectInsights({
   project,
-  onFilter,
   onShowActivity,
   onShowDelivery,
-  readOnly = false,
 }: {
   project: Project;
-  onFilter: (filter: BreakdownFilter) => void;
   onShowActivity: () => void;
   onShowDelivery?: () => void;
-  readOnly?: boolean;
 }) {
   const { t } = useT("projects");
 
   return (
     <div className="space-y-5" data-testid="project-insights">
-      <ObjectPanelSection title={t(($) => $.detail.section_progress)} action={onShowDelivery && (
-        <button type="button" className="rounded-md px-1.5 py-0.5 text-caption text-muted-foreground hover:bg-accent/70 hover:text-foreground" onClick={onShowDelivery}>
-          {t(($) => $.delivery.title)}
-        </button>
-      )}>
-        <ProjectProgressSection project={project} readOnly={readOnly} />
-      </ObjectPanelSection>
-
-      {getProjectProgress(project).scope > 0 && (
-        <ObjectPanelSection title={t(($) => $.detail.section_breakdown)}>
-          <ProjectBreakdown project={project} onFilter={onFilter} />
-        </ObjectPanelSection>
-      )}
-
       <ObjectPanelSection
         title={t(($) => $.detail.section_activity)}
         action={
-          <button
-            type="button"
-            className="rounded-md px-1.5 py-0.5 text-caption text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
-            onClick={onShowActivity}
-          >
-            {t(($) => $.detail.activity.view_all)}
-          </button>
+          <div className="flex items-center gap-1">
+            {onShowDelivery && (
+              <button type="button" className="rounded-md px-1.5 py-0.5 text-caption text-muted-foreground hover:bg-accent/70 hover:text-foreground" onClick={onShowDelivery}>
+                {t(($) => $.delivery.title)}
+              </button>
+            )}
+            <button
+              type="button"
+              className="rounded-md px-1.5 py-0.5 text-caption text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
+              onClick={onShowActivity}
+            >
+              {t(($) => $.detail.activity.view_all)}
+            </button>
+          </div>
         }
       >
         <ProjectActivityFeed projectId={project.id} limit={ACTIVITY_DIGEST} dense />

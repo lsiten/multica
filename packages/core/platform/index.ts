@@ -15,6 +15,8 @@ export {
   requestWebNotificationPermission,
   showWebNotification,
   showSystemNotification,
+  holdProjectNotificationFocus,
+  claimProjectNotification,
   systemNotificationSuppressedByFocus,
   systemNotificationPath,
   type SystemNotificationPayload,

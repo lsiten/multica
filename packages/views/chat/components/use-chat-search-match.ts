@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type RefObject } from "react";
-import type { VirtuosoHandle } from "react-virtuoso";
+import type { ChatListHandle } from "./chat-virtual-list";
 import { clearChatSearchMatch, revealChatSearchMatch } from "./chat-search-match";
 
 export interface ChatSearchMatch {
@@ -13,7 +13,7 @@ export function useChatSearchMatch({ target, index, container, list, disengage }
   readonly target?: ChatSearchMatch;
   readonly index: number;
   readonly container: HTMLElement | null;
-  readonly list: RefObject<VirtuosoHandle | null>;
+  readonly list: RefObject<Pick<ChatListHandle, "scrollToIndex"> | null>;
   readonly disengage: () => void;
 }) {
   const completed = useRef<ChatSearchMatch | null>(null);

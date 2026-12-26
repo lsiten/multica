@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -89,7 +90,7 @@ func newWorkspaceHandoffHTTPFixtureForEntry(t *testing.T, folder bool) *workspac
 	dbfx.Cleanup(t, "DELETE FROM workspace_handoff WHERE workspace_id=$1 AND id=$2", testWorkspaceID, f.input.ID)
 	user, err := h.Queries.GetUser(ctx, parseUUID(testUserID))
 	require.NoError(t, err)
-	f.token, err = h.issueJWT(user)
+	f.token, err = h.issueJWT(user, auth.SessionClientLoginToken)
 	require.NoError(t, err)
 	return f
 }

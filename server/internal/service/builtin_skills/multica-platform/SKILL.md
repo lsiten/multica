@@ -1,6 +1,6 @@
 ---
 name: multica-platform
-description: "Multica operations: issues/PRs, requirements, issue wakeups, handoffs, agent collaboration, coordination, chats, notifications, sub-issues, batch, saved views, comment charts/files, mentions, inbox, docs, agents, squads, autopilots, projects, runtimes, local environments, skill import, themes."
+description: "Use for Multica issues/PRs, requirements, issue wakeups, handoffs, agent collaboration, coordination, chats, notifications, sub-issues, batch changes, views, comments, mentions, inbox, docs, agents, squads, autopilots, projects, runtimes, local environments, connected apps, skill import, themes."
 user-invocable: false
 allowed-tools: Bash(multica *), Bash(git *), Bash(gh *)
 ---
@@ -34,14 +34,15 @@ Read the invariants below, then open the reference(s) your task actually needs
 | `references/notifications.md` | Personal inbox notification bots: platform credentials, workspace scope, delivery and test-send boundaries |
 | `references/docs.md` | Docs (the workspace knowledge base / SSOT): when to create a doc vs deliver on an issue, reading, searching, editing a doc people may be editing live, folders, review comment threads, version history and restore, which doc actions are human-only |
 | `references/agents.md` | Creating, copying or debugging an agent definition: fields, secrets, MCP config, skill binding |
-| `references/squads.md` | Squads: leader routing, roster, member briefs and handoff mode (`leader` / `direct`), recording leader activity, why a squad did or did not run |
+| `references/squads.md` | Squads: leader routing, roster, member briefs and handoff mode (`leader` / `direct`), recording leader activity, exporting `.squad` packages, and importing/reconstructing a squad from `.squad` / GitHub `SQUAD.md` blueprints |
 | `references/autopilots.md` | Autopilots: schedule / webhook / manual triggers, `create_issue` vs `run_only`, why one did not fire |
 | `references/projects.md` | Projects and their durable resources (`github_repo`, `local_directory`, worktree mode); project workflows — status columns, handoffs, a `[Project workflow]` block in your prompt, reading or changing a workflow (`multica workflow`, `multica project workflow`); progress, activity and overview (`multica project progress` / `activity` / `overview`) |
 | `references/runtimes.md` | Runtimes, daemons, `repo checkout`, and the task CLI boundary |
 | `references/chat.md` | Chat: reading the current conversation (`chat history`, `chat thread [id]`), sending a message (`chat send`, with @-mentions in a group chat), and group chat — creating a (standalone or project-bound) group and managing its participants |
 | `references/requirements.md` | Requirement documents, confirmation, breakdown, acceptance, and opt-in Jev progress advice |
+| `references/connected-apps.md` | Connected Apps: `multica_apps` MCP gateway, direct remote MCP servers, `multica app list` / `multica app feishu`, and requesting missing connections or scopes |
 | `references/environments.md` | Local environments in the issue sidebar: writing `.multica/environments.toml`, `multica env start` / `stop` / `list`, detected servers |
-| `references/skill-import.md` | Importing a skill into this workspace from a URL or a local archive; editing a workspace skill's content without overwriting someone else's save (`--base-revision`) |
+| `references/skill-import.md` | Importing a skill into this workspace from a URL, a local archive, or a local directory; editing a workspace skill's content without overwriting someone else's save (`--base-revision`) |
 | `references/themes.md` | Building or changing a Multica app theme: the format, the checker, delivering to Desktop's themes folder or as a `.zip` |
 | `references/inbox.md` | Going through the runtime owner's inbox for them: listing unread notifications, marking read or unread, archiving, snoozing, bulk clean-up (`multica inbox`) |
 

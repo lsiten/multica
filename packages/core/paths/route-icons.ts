@@ -24,6 +24,7 @@ export type RouteIconName =
   | "MessageSquare"
   | "AudioLines"
   | "CircleUser"
+  | "SquarePen"
   | "ListTodo"
   | "FolderKanban"
   | "Layers"

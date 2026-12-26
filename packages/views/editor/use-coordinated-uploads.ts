@@ -494,7 +494,7 @@ export function useCoordinatedUploads(
             } else {
               retryingUploadIdsRef.current.delete(clientUploadId);
               const reason = outcome.error.message;
-              const refusal = storageLimitRefusal(outcome.error, file.name);
+              const refusal = storageLimitRefusal(outcome.error, file.name, file);
               const discardFailure = discardFailedUploads || refusal !== null;
               if (target) {
                 if (target.getUploads().some((u) => u.clientUploadId === clientUploadId)) {

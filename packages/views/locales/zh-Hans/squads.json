@@ -12,7 +12,12 @@
     },
     "no_matches": "没有匹配的小队",
     "row_menu": "小队操作",
-    "archive_action": "归档"
+    "archive_action": "归档",
+    "create_blank": "新建空白小队",
+    "create_blank_desc": "使用当前工作区的智能体从零组建",
+    "import_action": "导入小队",
+    "import_action_desc": "从 .squad 包、本地目录或 GitHub 链接导入",
+    "export_action": "导出小队"
   },
   "member_type": {
     "agent": "智能体",
@@ -46,6 +51,10 @@
   "role_editor": {
     "empty": "添加角色...",
     "placeholder": "角色（例如：审查者）"
+  },
+  "description_editor": {
+    "empty": "添加描述",
+    "placeholder": "这个小队负责什么？"
   },
   "members_tab": {
     "section_title": "成员",
@@ -91,6 +100,21 @@
     "visibility": "可见范围",
     "visibility_workspace": "工作区"
   },
+  "handoff": {
+    "section_title": "协作方式",
+    "mode_leader_title": "由队长派活",
+    "mode_leader_description": "每一步都回到队长 {{leader}}，由它决定下一棒。现有小队默认这样。",
+    "mode_direct_title": "成员直接交接",
+    "mode_direct_description": "队长派第一棒、处理异常；成员做完自己选下一步，审查、@ 人确认这类交接不再唤醒队长。",
+    "guard_rounds": "审查来回最多 {{limit}} 轮",
+    "guard_daily": "每个任务每天最多交接 {{limit}} 次",
+    "guard_failed": "运行失败 → 交回队长",
+    "guard_no_next": "没写下一步 → 交回队长",
+    "saved": "协作方式已更新",
+    "brief_title": "成员实际会收到什么",
+    "brief_hint": "每次在这个小队的任务里运行时注入",
+    "brief_empty": "还没有智能体成员"
+  },
   "toasts": {
     "member_added": "已添加成员",
     "member_add_failed": "添加成员失败",
@@ -122,36 +146,6 @@
     "mine": "我的小队",
     "all": "全部小队"
   },
-  "toolbar": {
-    "display": "显示",
-    "sort_by": "排序",
-    "direction_asc": "升序",
-    "direction_desc": "降序",
-    "section_columns": "列",
-    "result_count_title": "当前结果 / 全部小队",
-    "filter_label": "筛选",
-    "filter_active_count_other": "{{count}} 项筛选",
-    "clear_filters": "清除筛选"
-  },
-  "inspector": {
-    "details_section": "详情",
-    "archive_button": "归档"
-  },
-  "discard_changes_dialog": {
-    "title": "放弃未保存的修改？",
-    "description": "当前标签页有未保存的修改，切换标签会丢弃这些修改。",
-    "keep_editing": "继续编辑",
-    "discard_button": "放弃"
-  },
-  "detail_tabs": {
-    "graph": "协作图谱",
-    "members": "成员",
-    "instructions": "指引"
-  },
-  "description_editor": {
-    "empty": "添加描述",
-    "placeholder": "这个小队负责什么？"
-  },
   "intro": {
     "title": "让智能体组队，像团队一样干活",
     "description": "把任务交给小队，队长智能体会读懂需求，按成员的角色分派下一步，并跟进到目标完成。你只需要对接一个入口。",
@@ -182,19 +176,94 @@
       "role_product": "产品"
     }
   },
-  "handoff": {
-    "section_title": "协作方式",
-    "mode_leader_title": "由队长派活",
-    "mode_leader_description": "每一步都回到队长 {{leader}}，由它决定下一棒。现有小队默认这样。",
-    "mode_direct_title": "成员直接交接",
-    "mode_direct_description": "队长派第一棒、处理异常；成员做完自己选下一步，审查、@ 人确认这类交接不再唤醒队长。",
-    "guard_rounds": "审查来回最多 {{limit}} 轮",
-    "guard_daily": "每个任务每天最多交接 {{limit}} 次",
-    "guard_failed": "运行失败 → 交回队长",
-    "guard_no_next": "没写下一步 → 交回队长",
-    "saved": "协作方式已更新",
-    "brief_title": "成员实际会收到什么",
-    "brief_hint": "每次在这个小队的任务里运行时注入",
-    "brief_empty": "还没有智能体成员"
+  "export_dialog": {
+    "title": "导出 {{name}}",
+    "description": "导出包含所选成员与关联 skill 的可移植 SQUAD.md 配置包。",
+    "members_label": "成员",
+    "selected_count": "{{selected}} / {{total}}",
+    "human_slot_default": "人类审阅者",
+    "human_slot_badge": "人类席位",
+    "human_slot_hint": "按角色席位导出",
+    "inaccessible_badge": "无权限",
+    "skills_label": "关联 skill",
+    "skill_origin_link": "引用链接",
+    "skill_origin_bundled": "打包文件",
+    "review_notice": "环境变量、MCP 配置、运行时和成员邮箱会自动排除；指令正文、skill 文件与来源链接按原文导出，分享前请自行检查或取消勾选含敏感信息的成员或 skill。",
+    "copy_to_workspace": "复制到工作区",
+    "copy_menu_hint": "选择目标工作区",
+    "copy_same_workspace": "在 {{workspace}} 内克隆一份",
+    "other_window_fallback": "目标工作区已在另一窗口打开，已为你下载 .squad 包，可在该窗口导入。",
+    "cancel": "取消",
+    "download": "下载 .squad",
+    "exporting": "导出中...",
+    "load_failed": "加载导出预览失败。",
+    "toast_downloaded": "已导出小队",
+    "toast_failed": "导出小队失败"
+  },
+  "import_dialog": {
+    "title": "导入小队",
+    "description": "将 .squad 包、目录或 GitHub 链接交给智能体，在当前工作区按需重建并定制小队。",
+    "source_label": "小队来源",
+    "tab_local": "本地小队包",
+    "tab_github": "GitHub 链接",
+    "choose_archive": "选择 .squad / .zip",
+    "choose_folder": "选择文件夹",
+    "packing_folder": "正在打包文件夹...",
+    "drop_hint": "拖拽 .squad / .zip 文件或小队文件夹到此处",
+    "replace_file": "替换",
+    "from_workspace": "来自 {{workspace}}",
+    "file_count_other": "{{count}} 个文件",
+    "github_hint": "粘贴包含 SQUAD.md 的公开 GitHub 仓库或子目录链接。",
+    "agent_label": "交给哪位智能体执行",
+    "agent_hint": "读取配置并创建智能体、skill 与小队",
+    "select_agent": "选择智能体",
+    "agent_online": "在线",
+    "no_agents": "当前工作区还没有绑定运行环境的智能体，请先连接运行环境并创建智能体。",
+    "no_online_agents": "当前没有在线的智能体，请先连接运行环境再发起导入。",
+    "connect_runtime_cta": "前往运行环境",
+    "customization_label": "按需定制要求",
+    "customization_hint": "可选",
+    "customization_placeholder": "例如：适配我的 Go + Next.js 项目，成员统一绑定本地 Claude 运行环境，去掉 DB 角色",
+    "footer_hint": "将创建一条任务交由所选智能体执行",
+    "cancel": "取消",
+    "submit": "开始导入",
+    "submitting": "正在创建...",
+    "issue_title_prefix": "导入小队",
+    "toast_created": "已创建导入任务",
+    "toast_failed": "发起导入失败",
+    "error_missing_squad_md": "所选文件夹中未找到 SQUAD.md 文件。",
+    "error_empty": "所选文件或文件夹为空。",
+    "error_too_large": "小队包大小超过 50 MB 上限。",
+    "error_too_many_files": "所选文件夹包含的文件过多（上限 500 个）。",
+    "error_invalid_extension": "请选择 .squad 或 .zip 格式的小队包。",
+    "error_unreadable": "无法读取所选文件。",
+    "error_invalid_github_url": "请输入有效的 GitHub 仓库链接（如 https://github.com/owner/repo）。",
+    "error_github_url_credentials": "请先移除 GitHub 链接中的账号凭据、令牌、查询参数或锚点后再导入。"
+  },
+  "toolbar": {
+    "display": "显示",
+    "sort_by": "排序",
+    "direction_asc": "升序",
+    "direction_desc": "降序",
+    "section_columns": "列",
+    "result_count_title": "当前结果 / 全部小队",
+    "filter_label": "筛选",
+    "filter_active_count_other": "{{count}} 项筛选",
+    "clear_filters": "清除筛选"
+  },
+  "inspector": {
+    "details_section": "详情",
+    "archive_button": "归档"
+  },
+  "discard_changes_dialog": {
+    "title": "放弃未保存的修改？",
+    "description": "当前标签页有未保存的修改，切换标签会丢弃这些修改。",
+    "keep_editing": "继续编辑",
+    "discard_button": "放弃"
+  },
+  "detail_tabs": {
+    "graph": "协作图谱",
+    "members": "成员",
+    "instructions": "指引"
   }
 }

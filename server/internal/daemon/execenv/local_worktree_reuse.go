@@ -62,11 +62,11 @@ func FindRetainedLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) 
 	if err != nil {
 		return "", err
 	}
-	unlock, err := lockGitRoot(gitRoot, logger)
+	unlock, err := lockGitRoot(gitRoot, gitSection{Op: "reuse"}, logger)
 	if err != nil {
 		return "", err
 	}
-	defer unlock()
+	defer unlock.unlock()
 	head, err := runGitTrimmed(gitRoot, "rev-parse", "--verify", "HEAD")
 	if err != nil {
 		return "", err
@@ -127,11 +127,11 @@ func ReuseLocalWorktree(previous *LocalWorktree, params LocalWorktreeParams, log
 	if err != nil || common != originCommon {
 		return nil, ErrLocalWorktreeNotReusable
 	}
-	unlock, err := lockGitRoot(gitRoot, logger)
+	unlock, err := lockGitRoot(gitRoot, gitSection{Op: "reuse"}, logger)
 	if err != nil {
 		return nil, err
 	}
-	defer unlock()
+	defer unlock.unlock()
 	dirty, err := worktreeIsDirty(previous.Path)
 	if err != nil {
 		return nil, err

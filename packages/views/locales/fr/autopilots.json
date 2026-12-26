@@ -15,6 +15,7 @@
     },
     "no_matches": "Aucune automatisation correspondante",
     "retry": "Réessayer",
+    "next_run_after": "Après le {{date}}",
     "title": "Automatisation",
     "scope_all": "Toutes"
   },
@@ -291,6 +292,12 @@
     "toast_updated": "Planification mise à jour",
     "toast_update_failed": "Échec de la mise à jour de la planification"
   },
+  "edit_webhook_dialog": {
+    "title": "Modifier le webhook",
+    "label_placeholder": "ex. Pull requests GitHub",
+    "toast_updated": "Webhook mis à jour",
+    "toast_update_failed": "Échec de la mise à jour du webhook"
+  },
   "dialog": {
     "sr_create": "Nouvelle automatisation",
     "sr_edit": "Modifier l'automatisation",
@@ -429,6 +436,7 @@
     "no_upcoming_runs": "Cette expression n'a aucune exécution à venir.",
     "describe": {
       "days_every": "Tous les jours",
+      "days_at": "{{days}} à {{time}}",
       "days_monthly": "Le {{day}} du mois",
       "days_long": {
         "sun": "dim.",
@@ -575,19 +583,12 @@
     "fires_once": "Se déclenche une fois",
     "assignee_target": "Responsable · {{name}}",
     "no_target": "Aucun agent responsable",
+    "banner_one": "{{count}} wakeup was paused automatically: {{issue}} “{{condition}}” — {{reason}}",
     "banner_other": "{{count}} réveils mis en pause automatiquement. Dernier : {{issue}} « {{condition}} » — {{reason}}",
     "banner_view": "Voir",
     "create": "Nouveau réveil",
     "create_pick_issue": "Choisissez la tâche où ajouter un réveil",
     "create_pick_issue_description": "Le réveil appartient à cette tâche et s’arrête avec elle.",
-    "scope": "Périmètre",
-    "search": "Rechercher des tâches ou agents",
-    "selected": "{{count}} sélectionnés",
-    "clear": "Effacer la sélection",
-    "results": "Page {{page}} · {{count}} résultats",
-    "previous": "Précédent",
-    "next_page": "Suivant",
-    "clear_filters": "Effacer les filtres",
     "intro": {
       "title": "Rappelez vos agents au bon moment",
       "description": "Les réveils sont attachés aux tâches : quand une PR est fusionnée, que quelqu'un répond ou que l'heure arrive, l'agent revient reprendre le travail. Quand la tâche se termine, ses réveils s'arrêtent.",
@@ -614,10 +615,10 @@
       }
     },
     "defaults": {
-      "title": "À la fin des sous-tâches",
+      "title": "Réveiller le responsable de la tâche parente",
       "description": "Réveille le responsable de la tâche parente quand une étape se termine alors qu’une étape suivante attend, puis une fois de plus quand toutes les sous-tâches sont fermées. Un responsable humain reçoit une notification à la place.",
+      "description_delivered": "Réveille le responsable de la tâche parente quand plus personne ne travaille sur une sous-tâche, y compris celles qui sont bloquées ou en échec. Une sous-tâche reprise le réveille à nouveau. Un responsable humain reçoit une notification à la place.",
       "badge": "Valeur par défaut de l’espace",
-      "enabled": "Activé par défaut",
       "instruction": "Instruction par défaut",
       "instruction_hint": "Envoyée à l’agent réveillé. Laissez vide pour utiliser l’instruction intégrée ci-dessous.",
       "instruction_placeholder": "Laisser vide pour l’instruction intégrée",
@@ -633,8 +634,15 @@
       "edit_instruction": "Modifier l’instruction par défaut",
       "view_instruction": "Voir l’instruction par défaut"
     },
-    "banner_one": "{{count}} wakeup was paused automatically: {{issue}} “{{condition}}” — {{reason}}",
-    "banner_single": "1 réveil a été mis en pause automatiquement : {{issue}} « {{condition}} » — {{reason}}"
+    "banner_single": "1 réveil a été mis en pause automatiquement : {{issue}} « {{condition}} » — {{reason}}",
+    "scope": "Périmètre",
+    "search": "Rechercher des tâches ou agents",
+    "selected": "{{count}} sélectionnés",
+    "clear": "Effacer la sélection",
+    "results": "Page {{page}} · {{count}} résultats",
+    "previous": "Précédent",
+    "next_page": "Suivant",
+    "clear_filters": "Effacer les filtres"
   },
   "intro": {
     "label": "Automatisation",
@@ -642,10 +650,88 @@
     "description": "Définissez une planification ou un webhook. À chaque déclenchement, Multica crée une tâche pour un agent, ou lance directement l'agent. Choisissez un modèle et adaptez-le.",
     "templates": "Partir d'un modèle"
   },
-  "edit_webhook_dialog": {
-    "title": "Modifier le webhook",
-    "label_placeholder": "ex. Pull requests GitHub",
-    "toast_updated": "Webhook mis à jour",
-    "toast_update_failed": "Échec de la mise à jour du webhook"
+  "automation": {
+    "tabs": {
+      "routines": "Routines",
+      "followups": "Suivis"
+    },
+    "carriers": {
+      "agent_chat": "Chat avec l’agent",
+      "project_chat": "Chat du projet",
+      "project_chat_named": "Chat du projet {{project}}",
+      "issue": "Suivi de tâche"
+    },
+    "quiet": {
+      "column": "Heures calmes",
+      "header_badge": "Heures calmes {{window}}",
+      "inherited_short": "Par défaut {{window}}",
+      "always_on": "Toujours active",
+      "use_default": "Rétablir",
+      "customize": "Personnaliser"
+    },
+    "routines": {
+      "new_routine": "Nouvelle routine",
+      "active": "Actives",
+      "webhook": "Sur événement webhook",
+      "api": "Sur appel API",
+      "no_trigger": "Aucun déclencheur",
+      "on_event": "Sur événement",
+      "last_failed": "Dernière exécution en échec",
+      "deferred": "reportée à {{time}} (heures calmes)",
+      "deferred_override": "reportée à {{time}} (heures calmes propres)",
+      "checkin_started": "Bilan lancé",
+      "checkin_owner_only": "Seule la personne qui a créé le chat du projet peut gérer ce bilan",
+      "checkin_needs_lead": "Désignez d’abord un agent responsable du projet",
+      "read_only": "Vous ne pouvez pas modifier cette routine",
+      "load_error": "Impossible de charger les routines",
+      "loading": "Chargement des routines...",
+      "no_matches": "Aucune routine correspondante"
+    },
+    "followups": {
+      "scopes": {
+        "active": "En attente",
+        "paused": "En pause automatique",
+        "disabled": "Désactivés",
+        "ended": "Terminés",
+        "all": "Tous les suivis"
+      },
+      "expected": "Prévu",
+      "on_condition": "Dès que la condition est remplie",
+      "cancel": "Annuler le suivi",
+      "cancelled": "Suivi annulé",
+      "cancel_failed": "Impossible d’annuler ce suivi",
+      "undo_failed": "Impossible de rétablir ce suivi",
+      "load_error": "Impossible de charger les suivis",
+      "load_partial": "Certains suivis n’ont pas pu être chargés.",
+      "loading": "Chargement des suivis...",
+      "load_more": "Afficher plus",
+      "no_matches": "Aucun suivi correspondant",
+      "empty_title": "Aucun suivi en attente",
+      "empty_hint": "Demandez à un agent dans le chat de vous prévenir quand une chose est terminée, ou de revenir à une heure précise.",
+      "read_only": "Seuls la personne qui l’a créé et les administrateurs peuvent gérer ce suivi",
+      "auto_paused_one": "{{count}} suivi a été mis en pause automatiquement : {{issue}}, {{reason}}",
+      "auto_paused_other": "{{count}} suivis ont été mis en pause automatiquement. Dernier : {{issue}}, {{reason}}"
+    },
+    "rules": {
+      "title": "Règles par défaut",
+      "child_done_on": "Réveil du responsable de la tâche parente à la fin des sous-tâches : activé",
+      "child_done_delivered": "Le responsable de la tâche parente est réveillé une fois les sous-tâches livrées",
+      "child_done_off": "Réveil du responsable de la tâche parente à la fin des sous-tâches : désactivé",
+      "adjust": "Ajuster les règles",
+      "view": "Voir les règles",
+      "loading": "Chargement des règles..."
+    },
+    "popover": {
+      "title": "Suivis et routines",
+      "all_automation": "Toute l’automatisation",
+      "next_run": "prochaine : {{time}}",
+      "followups_empty": "Aucun suivi dans ce chat.",
+      "routines_empty": "Cet agent n’a pas encore de routine."
+    },
+    "silence": {
+      "quiet_title": "Heures calmes par défaut",
+      "quiet_description": "Les routines planifiées attendent la fin de cette plage. Chaque routine peut définir la sienne.",
+      "save_error": "Impossible d’enregistrer les réglages d’automatisation"
+    }
   }
 }

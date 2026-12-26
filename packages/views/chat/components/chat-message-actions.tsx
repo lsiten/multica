@@ -13,13 +13,13 @@ export interface ChatMessageActionCallbacks {
   readonly onStartDiscussion?: (message: ChatMessage, trigger: HTMLElement) => void;
 }
 
-export function ChatMessageActions({ message, onQuoteMessage, onStartDiscussion, inline = false }: ChatMessageActionCallbacks & { readonly message: ChatMessage; readonly inline?: boolean }) {
+export function ChatMessageActions({ message, onQuoteMessage, onStartDiscussion, inline = false, hideCopy = false }: ChatMessageActionCallbacks & { readonly message: ChatMessage; readonly inline?: boolean; readonly hideCopy?: boolean }) {
   const { t } = useT("chat");
   const text = canonicalAnswerText(message);
   if ((!text.trim() && !message.attachments?.length) || message.message_kind === "no_response" || message.failure_reason) return null;
   if (message.role === "assistant" && !onQuoteMessage && !onStartDiscussion) return null;
   return <div className={inline ? "contents" : `mt-1 flex flex-wrap gap-1 ${message.role === "user" ? "justify-end" : ""}`}>
-    {message.role === "user" && text.trim() && <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={t(($) => $.message_list.copy_action)} onClick={() => void copyText(text).then((copied) => {
+    {message.role === "user" && !hideCopy && text.trim() && <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={t(($) => $.message_list.copy_action)} onClick={() => void copyText(text).then((copied) => {
       if (copied) toast.success(t(($) => $.message_list.copied_toast));
       else toast.error(t(($) => $.message_list.copy_failed_toast));
     })}><Copy /></Button>}

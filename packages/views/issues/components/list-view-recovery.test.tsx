@@ -89,7 +89,7 @@ describe("ListView row-page recovery through the agent work dialog", () => {
   function mount() {
     return render(<QueryClientProvider client={qc}>
       <WorkspaceSlugProvider slug="synthetic">
-        <I18nProvider locale="en" resources={getTestResources()}>
+        <I18nProvider locale="en" resources={getTestResources("en")}>
           <NavigationProvider value={{ pathname: "/synthetic/agents", searchParams: new URLSearchParams(), hash: "", push: () => {}, replace: () => {}, back: () => {}, getShareableUrl: (path) => path }}>
             <AgentWorkDialog agent={{ id: actorId, name: "Synthetic agent" } as Agent} open onOpenChange={() => {}} />
           </NavigationProvider>

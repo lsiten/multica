@@ -14,6 +14,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	slackintegration "github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	slackapi "github.com/slack-go/slack"
@@ -360,7 +361,7 @@ func TestChannelChatCommandE2ERotatesRouteAndFreezesTaskDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load agent for direct send: %v", err)
 	}
-	direct, err := testHandler.TaskService.SendDirectChatMessage(ctx, emptySession, agent, util.MustParseUUID(testUserID), "continue from the web client", nil, "member", util.MustParseUUID(testUserID), nil)
+	direct, err := testHandler.TaskService.SendDirectChatMessage(ctx, emptySession, agent, util.MustParseUUID(testUserID), "continue from the web client", nil, "member", util.MustParseUUID(testUserID))
 	if err != nil {
 		t.Fatalf("direct send to channel-created Chat: %v", err)
 	}
@@ -403,7 +404,7 @@ func TestChannelChatCommandE2ERotatesRouteAndFreezesTaskDelivery(t *testing.T) {
 	}
 	attachmentSend, err := testHandler.TaskService.SendDirectChatMessage(
 		ctx, attachmentSession, agent, util.MustParseUUID(testUserID), "", []pgtype.UUID{attachmentID},
-		"member", util.MustParseUUID(testUserID), nil,
+		"member", util.MustParseUUID(testUserID),
 	)
 	if err != nil {
 		t.Fatalf("send attachment-only first message: %v", err)
@@ -807,7 +808,7 @@ func runChannelClearCommandE2E(t *testing.T, channelType channel.Type, text, com
 		t.Fatalf("seed channel chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE origin_type = 'test_e2e_chat' AND origin_id = $1`, sessionID)
+		testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`origin_type = 'test_e2e_chat' AND origin_id = $1`), sessionID)
 	})
 	if _, err := testPool.Exec(ctx, `
 		UPDATE chat_session

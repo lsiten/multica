@@ -96,6 +96,25 @@ describe("native notification API boundaries", () => {
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/inbox/inbox-1/read"), expect.objectContaining({ headers: expect.objectContaining({ "X-Workspace-Slug": "other-workspace" }) }));
     fetchMock.mockResolvedValueOnce(Response.json({ id: 42 }));
     await expect(api.markInboxRead("inbox-1", "other-workspace")).rejects.toThrow("Inbox read response invalid");
+
+  });
+});
+
+describe("api.searchIssues", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    [true, true],
+    ["yes", undefined],
+  ])("asks for partial results and reads comments_incomplete %j as %j", async (raw, want) => {
+    const fetchMock = vi.fn(async () => Response.json({ issues: [], comments_incomplete: raw }));
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await api.searchIssues({ q: "bug", allow_partial: true });
+    expect(res).toEqual({ issues: [], comments_incomplete: want });
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      "https://api.example.test/api/issues/search?q=bug&allow_partial=true",
+      expect.any(Object),
+    );
   });
 });
 

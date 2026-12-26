@@ -15,6 +15,7 @@
     },
     "no_matches": "No autopilots match",
     "retry": "Retry",
+    "next_run_after": "After {{date}}",
     "title": "Autopilot",
     "scope_all": "All"
   },
@@ -291,6 +292,12 @@
     "toast_updated": "Schedule updated",
     "toast_update_failed": "Failed to update schedule"
   },
+  "edit_webhook_dialog": {
+    "title": "Edit webhook",
+    "label_placeholder": "e.g. GitHub pull requests",
+    "toast_updated": "Webhook updated",
+    "toast_update_failed": "Failed to update webhook"
+  },
   "dialog": {
     "sr_create": "New autopilot",
     "sr_edit": "Edit autopilot",
@@ -429,6 +436,7 @@
     "no_upcoming_runs": "This expression has no upcoming runs.",
     "describe": {
       "days_every": "Every day",
+      "days_at": "{{days}} at {{time}}",
       "days_monthly": "Day {{day}} of the month",
       "days_long": {
         "sun": "Sun",
@@ -581,14 +589,6 @@
     "create": "New wakeup",
     "create_pick_issue": "Choose the issue to add a wakeup to",
     "create_pick_issue_description": "The wakeup belongs to this issue and ends with it.",
-    "scope": "Scope",
-    "search": "Search issues or agents",
-    "selected": "{{count}} selected",
-    "clear": "Clear selection",
-    "results": "Page {{page}} · {{count}} results",
-    "previous": "Previous",
-    "next_page": "Next",
-    "clear_filters": "Clear filters",
     "intro": {
       "title": "Bring agents back at the right moment",
       "description": "Wakeups live on issues: when a PR merges, someone replies, or the time comes, the agent comes back to pick up the work. When the issue ends, its wakeups stop.",
@@ -615,10 +615,10 @@
       }
     },
     "defaults": {
-      "title": "When sub-issues finish",
+      "title": "Wake the parent's assignee",
       "description": "Wakes the parent's assignee when a stage finishes and a later stage is waiting, and once more when every sub-issue is closed. A member assignee gets an inbox notification instead.",
+      "description_delivered": "Wakes the parent's assignee once nobody is working on a sub-issue any more, including ones that got blocked or failed. Reworked sub-issues wake it again. A member assignee gets an inbox notification instead.",
       "badge": "Workspace default",
-      "enabled": "On by default",
       "instruction": "Default instruction",
       "instruction_hint": "Sent to the woken agent. Leave empty to use the built-in instruction below.",
       "instruction_placeholder": "Leave empty to use the built-in instruction",
@@ -634,7 +634,15 @@
       "edit_instruction": "Edit default instruction",
       "view_instruction": "View default instruction"
     },
-    "banner_single": "1 wakeup was paused automatically: {{issue}} “{{condition}}” — {{reason}}"
+    "banner_single": "1 wakeup was paused automatically: {{issue}} “{{condition}}” — {{reason}}",
+    "scope": "Scope",
+    "search": "Search issues or agents",
+    "selected": "{{count}} selected",
+    "clear": "Clear selection",
+    "results": "Page {{page}} · {{count}} results",
+    "previous": "Previous",
+    "next_page": "Next",
+    "clear_filters": "Clear filters"
   },
   "intro": {
     "label": "Autopilot",
@@ -642,10 +650,88 @@
     "description": "Set a schedule or a webhook. Each time it fires, Multica creates an issue for an agent, or runs the agent directly. Pick a template and adjust it.",
     "templates": "Start from a template"
   },
-  "edit_webhook_dialog": {
-    "title": "Edit webhook",
-    "label_placeholder": "e.g. GitHub pull requests",
-    "toast_updated": "Webhook updated",
-    "toast_update_failed": "Failed to update webhook"
+  "automation": {
+    "tabs": {
+      "routines": "Routines",
+      "followups": "Follow-ups"
+    },
+    "carriers": {
+      "agent_chat": "Agent chat",
+      "project_chat": "Project chat",
+      "project_chat_named": "{{project}} project chat",
+      "issue": "Issue follow-up"
+    },
+    "quiet": {
+      "column": "Quiet hours",
+      "header_badge": "Quiet {{window}}",
+      "inherited_short": "Default {{window}}",
+      "always_on": "Always on",
+      "use_default": "Use default",
+      "customize": "Customize"
+    },
+    "routines": {
+      "new_routine": "New routine",
+      "active": "Active",
+      "webhook": "On webhook event",
+      "api": "On API call",
+      "no_trigger": "No trigger set",
+      "on_event": "On event",
+      "last_failed": "Last run failed",
+      "deferred": "quiet hours move it to {{time}}",
+      "deferred_override": "own quiet hours move it to {{time}}",
+      "checkin_started": "Check-in started",
+      "checkin_owner_only": "Only the owner of the project chat can manage its check-in",
+      "checkin_needs_lead": "Give the project an agent lead first",
+      "read_only": "You can’t edit this routine",
+      "load_error": "Could not load routines",
+      "loading": "Loading routines...",
+      "no_matches": "No matching routines"
+    },
+    "followups": {
+      "scopes": {
+        "active": "Waiting",
+        "paused": "Paused automatically",
+        "disabled": "Turned off",
+        "ended": "Ended",
+        "all": "All follow-ups"
+      },
+      "expected": "Expected",
+      "on_condition": "When condition is met",
+      "cancel": "Cancel follow-up",
+      "cancelled": "Follow-up cancelled",
+      "cancel_failed": "Could not cancel this follow-up",
+      "undo_failed": "Could not restore this follow-up",
+      "load_error": "Could not load follow-ups",
+      "load_partial": "Some follow-ups could not be loaded.",
+      "loading": "Loading follow-ups...",
+      "load_more": "Load more",
+      "no_matches": "No matching follow-ups",
+      "empty_title": "Nothing waiting",
+      "empty_hint": "Ask an agent in chat to tell you when something finishes, or to check back at a set time.",
+      "read_only": "Only its creator or a workspace admin can manage this follow-up",
+      "auto_paused_one": "{{count}} follow-up was paused automatically: {{issue}}, {{reason}}",
+      "auto_paused_other": "{{count}} follow-ups were paused automatically. Latest: {{issue}}, {{reason}}"
+    },
+    "rules": {
+      "title": "Default rules",
+      "child_done_on": "Parent issue’s assignee is woken when sub-issues finish",
+      "child_done_delivered": "Parent issue’s assignee is woken when sub-issues are delivered",
+      "child_done_off": "Parent issue’s assignee is not woken when sub-issues finish",
+      "adjust": "Adjust default rules",
+      "view": "View default rules",
+      "loading": "Loading default rules..."
+    },
+    "popover": {
+      "title": "Follow-ups and routines",
+      "all_automation": "All automation",
+      "next_run": "next {{time}}",
+      "followups_empty": "No follow-ups in this chat.",
+      "routines_empty": "This agent has no routines yet."
+    },
+    "silence": {
+      "quiet_title": "Default quiet hours",
+      "quiet_description": "Scheduled routines wait until these hours end. A routine can set its own.",
+      "save_error": "Could not save workspace automation settings"
+    }
   }
 }

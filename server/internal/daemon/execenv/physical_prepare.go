@@ -10,6 +10,7 @@ import (
 // PhysicalPrepareParams contains only checkout identity and physical policy.
 // Provider configuration, task text, MCP credentials and environment values do not belong here.
 type PhysicalPrepareParams struct {
+	reuseEnvRoot                 string
 	ReserveOnly                  bool                 `json:"reserve_only,omitempty"`
 	CodeWorkspaceIssueID         string               `json:"code_workspace_issue_id,omitempty"`
 	CodeWorkspaceIssueIdentifier string               `json:"code_workspace_issue_identifier,omitempty"`
@@ -77,15 +78,31 @@ func preparePhysical(params PhysicalPrepareParams, preclaimed bool, logger *slog
 		}
 	}
 
-	envRoot, err := ResolveRootDir(RootDirParams{
-		WorkspacesRoot:  params.WorkspacesRoot,
-		WorkspaceID:     params.WorkspaceID,
-		WorkspaceSlug:   params.WorkspaceSlug,
-		TaskID:          params.TaskID,
-		IssueIdentifier: params.IssueIdentifier,
-	})
-	if err != nil {
-		return nil, err
+	envRoot := params.reuseEnvRoot
+	if envRoot == "" {
+		var err error
+		envRoot, err = ResolveRootDir(RootDirParams{
+			WorkspacesRoot:  params.WorkspacesRoot,
+			WorkspaceID:     params.WorkspaceID,
+			WorkspaceSlug:   params.WorkspaceSlug,
+			TaskID:          params.TaskID,
+			IssueIdentifier: params.IssueIdentifier,
+		})
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if !preclaimed || params.LocalWorktree == nil {
+			return nil, fmt.Errorf("execenv: ReuseEnvRoot requires EnvRootPreclaimed and LocalWorktree")
+		}
+		root, rootErr := filepath.EvalSymlinks(params.WorkspacesRoot)
+		resolved, resolveErr := filepath.EvalSymlinks(envRoot)
+		rel, relErr := filepath.Rel(root, resolved)
+		info, statErr := os.Stat(resolved)
+		if rootErr != nil || resolveErr != nil || relErr != nil || !filepath.IsLocal(rel) || rel == "." ||
+			statErr != nil || !info.IsDir() {
+			return nil, fmt.Errorf("execenv: reuse env root %s: %w", envRoot, ErrReuseEnvRootUnavailable)
+		}
 	}
 
 	if scope, readErr := ReadManagedEnvProvenance(envRoot); readErr == nil && scope.CodeWorkspaceIssueID != "" {

@@ -78,7 +78,6 @@ const alpha: Agent = {
   runtime_id: "runtime-1",
   name: "Alpha",
   description: "",
-  instructions: "",
   avatar_url: null,
   runtime_mode: "local",
   runtime_config: {},

@@ -104,7 +104,7 @@ function ProgressRunDialog({ issueId, runId, onClose }: { issueId: string; runId
   const tasks = useQuery(issueTasksOptions(issueId));
   const task = tasks.data?.find(run => run.id === runId);
   const live = !!task && ["queued", "deferred", "dispatched", "running", "waiting_local_directory"].includes(task.status);
-  const messages = useTaskMessages(runId, live, !!task);
+  const messages = useTaskMessages(task ?? { id: runId, completed_at: null }, live, !!task);
   const { getActorName } = useActorName();
   if (!task) return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent><DialogHeader><DialogTitle>{t($ => $.work_progress.view_run)}</DialogTitle></DialogHeader><p role={tasks.isPending ? "status" : "alert"}>{tasks.isPending ? t($ => $.work_progress.loading) : t($ => $.work_progress.run_unavailable)}</p>{tasks.isError && <Button variant="outline" onClick={() => void tasks.refetch()}>{t($ => $.work_progress.retry)}</Button>}</DialogContent></Dialog>;
   return <AgentTranscriptDialog open onOpenChange={open => { if (!open) onClose(); }} task={task} items={buildTimeline(messages.data ?? [])} agentName={getActorName("agent", task.agent_id)} isLive={live} finalFocus contentState={messages.isPending ? <p role="status">{t($ => $.work_progress.loading)}</p> : messages.isError ? <div role="alert">{t($ => $.work_progress.unavailable)} <Button variant="outline" size="sm" onClick={() => void messages.refetch()}>{t($ => $.work_progress.retry)}</Button></div> : undefined} />;

@@ -26,7 +26,6 @@ function controller(overrides: Partial<Controller> = {}): Controller {
     wsId: "workspace-1",
     activeSessionId: "session-1",
     activeAgent: { id: "agent-1" },
-    messages: [],
     enqueueLocalRestore: vi.fn(),
     handleSend: vi.fn(async () => true),
     ...overrides,
@@ -127,7 +126,7 @@ describe("shared chat run controls", () => {
     const send = vi.fn(async () => true);
     const enqueueLocalRestore = vi.fn();
     getInput.mockResolvedValueOnce([original, { ...original, id: "follow-up", content: "Do not publish" }]);
-    const { result } = setup(controller({ messages: [failed], handleSend: send, enqueueLocalRestore }));
+    const { result } = setup(controller({ handleSend: send, enqueueLocalRestore }));
     act(() => result.current.page.setAutonomyPolicy(policy));
 
     await act(() => result.current.floating.handleFailureAction(failed, "retry"));

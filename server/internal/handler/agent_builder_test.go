@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -23,10 +24,8 @@ func TestCreateAgentBuilderSessionCreatesIsolatedHiddenBuilder(t *testing.T) {
 		t.Skip("database not available")
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `
-			DELETE FROM agent
-			WHERE workspace_id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%'
-		`, testWorkspaceID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentsWhere(
+			`workspace_id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%'`), testWorkspaceID)
 	})
 
 	create := func(model string) CreateAgentBuilderSessionResponse {
@@ -135,8 +134,8 @@ func TestCreateAgentAttachesSkillsWithoutCreatingAWelcomeChat(t *testing.T) {
 		t.Fatalf("create skill fixture: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE workspace_id = $1 AND name = 'Atomic Skill Agent'`, testWorkspaceID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, skillID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentsWhere("workspace_id = $1 AND name = 'Atomic Skill Agent'"), testWorkspaceID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteSkillByID, skillID)
 	})
 
 	w := httptest.NewRecorder()
@@ -171,10 +170,8 @@ func TestCreateAgentAttachesSkillsWithoutCreatingAWelcomeChat(t *testing.T) {
 func newBuilderSession(t *testing.T) CreateAgentBuilderSessionResponse {
 	t.Helper()
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `
-			DELETE FROM agent
-			WHERE workspace_id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%'
-		`, testWorkspaceID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentsWhere(
+			`workspace_id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%'`), testWorkspaceID)
 	})
 
 	w := httptest.NewRecorder()
@@ -207,7 +204,7 @@ func newTestRuntime(t *testing.T, name, status string) string {
 		t.Fatalf("create runtime %q: %v", name, err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, runtimeID)
 	})
 	return runtimeID
 }
@@ -305,7 +302,7 @@ func TestSwitchAgentBuilderRuntimeRejectsWhileReplyPending(t *testing.T) {
 		t.Fatalf("insert pending task: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, session.SessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id = $1`), session.SessionID)
 	})
 
 	if w := switchBuilderRuntime(t, session.SessionID, target); w.Code != http.StatusConflict {
@@ -341,8 +338,8 @@ func TestSwitchAgentBuilderRuntimeRejectsNonBuilderSession(t *testing.T) {
 		t.Fatalf("create user chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, userSessionID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, userAgentID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, userSessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentByID, userAgentID)
 	})
 
 	if w := switchBuilderRuntime(t, userSessionID, target); w.Code != http.StatusNotFound {
@@ -519,8 +516,8 @@ func TestSaveAgentBuilderDraftRejectsNonBuilderSession(t *testing.T) {
 		t.Fatalf("create user chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, userSessionID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, userAgentID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, userSessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentByID, userAgentID)
 	})
 
 	if w := saveBuilderDraft(t, userSessionID, map[string]any{"name": "X"}); w.Code != http.StatusNotFound {
@@ -661,7 +658,7 @@ func TestSaveAgentBuilderDraftLosesToAConcurrentDelete(t *testing.T) {
 	w, req := newSaveDraftRequest(t, session.SessionID, map[string]any{"name": "Discarded"})
 
 	runSaveDraftAgainst(t, session.SessionID, w, req,
-		`DELETE FROM chat_session WHERE id = $1`)
+		testutil.DeleteChatSessionByID)
 
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("save after the conversation was deleted: expected 404, got %d: %s", w.Code, w.Body.String())
@@ -792,8 +789,8 @@ func TestListAgentBuilderSessionsExcludesOrdinaryChats(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id = $1`, userSessionID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, userSessionID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, userAgentID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, userSessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentByID, userAgentID)
 	})
 	insertChatMessage(t, userSessionID, "user", "Hello")
 
@@ -833,11 +830,11 @@ func TestSendDirectChatMessageUsesCurrentlyBoundRuntime(t *testing.T) {
 		t.Fatalf("SwitchAgentBuilderRuntime: expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, created.SessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id = $1`), created.SessionID)
 	})
 
 	source := &protocol.MirrorSourceBinding{Resource: protocol.ResourceKey{BackendIdentity: "https://fixture.invalid", WorkspaceID: testWorkspaceID, RuntimeID: testRuntimeID, UID: 501, DisplayID: 1}, Source: protocol.MirrorSource{Kind: protocol.MirrorSourcePhysical, SourceID: "display:original"}, NativeEpoch: "native", Generation: "display"}
-	_, mirrorErr := testHandler.TaskService.SendDirectChatMessage(ctx, session, staleAgent, parseUUID(testUserID), "operate the original display", nil, "member", parseUUID(testUserID), source)
+	_, mirrorErr := testHandler.TaskService.SendDirectChatMessage(ctx, session, staleAgent, parseUUID(testUserID), "operate the original display", nil, "member", parseUUID(testUserID), service.ChatSendMode{MirrorSource: source})
 	if mirrorErr == nil {
 		t.Fatal("mirror send followed a runtime rebind instead of rejecting its original source")
 	}
@@ -846,7 +843,7 @@ func TestSendDirectChatMessageUsesCurrentlyBoundRuntime(t *testing.T) {
 		t.Fatalf("rejected source persisted a user message: count=%d err=%v", persisted, err)
 	}
 	sent, err := testHandler.TaskService.SendDirectChatMessage(
-		ctx, session, staleAgent, parseUUID(testUserID), "hello after the switch", nil, "member", parseUUID(testUserID), nil,
+		ctx, session, staleAgent, parseUUID(testUserID), "hello after the switch", nil, "member", parseUUID(testUserID),
 	)
 	if err != nil {
 		t.Fatalf("SendDirectChatMessage: %v", err)
@@ -926,7 +923,7 @@ func TestSendDirectChatMessageWaitsForUncommittedRebind(t *testing.T) {
 	created := newBuilderSession(t)
 	target := newTestRuntime(t, "Builder Interleave Send Target", "online")
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, created.SessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id = $1`), created.SessionID)
 	})
 
 	session, err := testHandler.Queries.GetChatSession(ctx, parseUUID(created.SessionID))
@@ -973,7 +970,7 @@ func TestSendDirectChatMessageWaitsForUncommittedRebind(t *testing.T) {
 	go func() {
 		sent, err := testHandler.TaskService.SendDirectChatMessage(
 			context.Background(), session, staleAgent, parseUUID(testUserID),
-			"sent while the rebind was still open", nil, "member", parseUUID(testUserID), nil,
+			"sent while the rebind was still open", nil, "member", parseUUID(testUserID),
 		)
 		if err != nil {
 			results <- sendResult{err: err}
@@ -1046,7 +1043,7 @@ func TestSendDirectChatMessageRejectsSessionArchivedWhileWaitingForLock(t *testi
 	go func() {
 		_, err := testHandler.TaskService.SendDirectChatMessage(
 			context.Background(), session, agent, parseUUID(testUserID),
-			"must not enqueue after archive", nil, "member", parseUUID(testUserID), nil,
+			"must not enqueue after archive", nil, "member", parseUUID(testUserID),
 		)
 		results <- err
 	}()
@@ -1160,7 +1157,7 @@ func TestSwitchAgentBuilderRuntimeWaitsForUncommittedSend(t *testing.T) {
 	created := newBuilderSession(t)
 	target := newTestRuntime(t, "Builder Interleave Switch Target", "online")
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, created.SessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id = $1`), created.SessionID)
 	})
 
 	// Hold an uncommitted send: the chat_session lock plus its task row, in the
@@ -1243,7 +1240,7 @@ func TestSwitchAgentBuilderRuntimeEnforcesRuntimeAndSessionOwnership(t *testing.
 		t.Fatalf("create plain member user: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, plainMemberID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteUserByID, plainMemberID)
 	})
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')
@@ -1264,7 +1261,7 @@ func TestSwitchAgentBuilderRuntimeEnforcesRuntimeAndSessionOwnership(t *testing.
 		t.Fatalf("create public runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, publicRuntimeID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, publicRuntimeID)
 	})
 
 	// That member's own builder session, so the creator gate passes and the
@@ -1281,10 +1278,8 @@ func TestSwitchAgentBuilderRuntimeEnforcesRuntimeAndSessionOwnership(t *testing.
 		t.Fatalf("decode create response: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `
-			DELETE FROM agent
-			WHERE workspace_id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%'
-		`, testWorkspaceID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentsWhere(
+			`workspace_id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%'`), testWorkspaceID)
 	})
 
 	// The workspace owner's private runtime is not a legal target for them.
@@ -1299,7 +1294,7 @@ func TestSwitchAgentBuilderRuntimeEnforcesRuntimeAndSessionOwnership(t *testing.
 		t.Fatalf("create private runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, privateRuntimeID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, privateRuntimeID)
 	})
 
 	forbiddenW := httptest.NewRecorder()

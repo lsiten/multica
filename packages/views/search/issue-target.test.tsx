@@ -52,7 +52,7 @@ function renderWriter(target: IssueTarget) {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>
-      <I18nProvider locale="en" resources={getTestResources()}>
+      <I18nProvider locale="en" resources={getTestResources("en")}>
         {children}
       </I18nProvider>
     </QueryClientProvider>

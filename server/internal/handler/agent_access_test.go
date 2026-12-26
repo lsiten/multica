@@ -110,12 +110,6 @@ func TestMemberAllowedToViewAgent_Pure(t *testing.T) {
 	}
 }
 
-// privateAgentTestFixture sets up a private agent owned by a freshly created
-// user, plus a second non-admin member in the workspace. Returns the agent
-// id, the owner's user id, and the unrelated member's user id. The caller's
-// own testUserID stays workspace owner so it can act as the privileged
-// admin path.
-
 func newRequestAs(userID, method, path string, body any) *http.Request {
 	req := newRequest(method, path, body)
 	req.Header.Set("X-User-ID", userID)
@@ -476,7 +470,7 @@ func TestListChatMessages_PrivateAgentForbidsAfterAccessRevoked(t *testing.T) {
 		t.Fatalf("seed chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, sessionID)
+		testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, sessionID)
 	})
 
 	memberRow, err := testHandler.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
@@ -521,7 +515,7 @@ func TestMentionAgent_RejectsCrossWorkspaceAgentUUID(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM "user" WHERE email = 'cross-ws-foreign@multica.test'`)
+			testutil.DeleteUsersWhere("email = 'cross-ws-foreign@multica.test'"))
 	})
 
 	if err := testPool.QueryRow(ctx, `
@@ -533,7 +527,7 @@ func TestMentionAgent_RejectsCrossWorkspaceAgentUUID(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM workspace WHERE slug = 'cross-ws-foreign'`)
+			testutil.DeleteWorkspaceBySlug, "cross-ws-foreign")
 	})
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO member (workspace_id, user_id, role)
@@ -570,7 +564,7 @@ func TestMentionAgent_RejectsCrossWorkspaceAgentUUID(t *testing.T) {
 		t.Fatalf("create test issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	// Multica's mention format is markdown-linked: [@Name](mention://agent/<uuid>).
@@ -658,7 +652,7 @@ func TestShouldEnqueueOnComment_PrivateAgentGate(t *testing.T) {
 		t.Fatalf("create issue assigned to private agent: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	issue, err := testHandler.Queries.GetIssue(ctx, util.MustParseUUID(issueID))

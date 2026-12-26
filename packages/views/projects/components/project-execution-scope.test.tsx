@@ -35,7 +35,6 @@ const agent: Agent = {
   workspace_id: "ws",
   runtime_id: "runtime",
   description: "",
-  instructions: "",
   avatar_url: null,
   runtime_mode: "local",
   runtime_config: {},

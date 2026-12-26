@@ -17,6 +17,7 @@
     "chats": "Discussions",
     "skills": "Skills",
     "docs": "Documents",
+    "settings": "Paramètres",
     "cancelled": "Annulés",
     "recent": "Récents",
     "workspaces": "Espaces de travail",
@@ -48,6 +49,8 @@
     "copy_identifier": "Copier l'identifiant ({{identifier}})",
     "fold_all_comments": "Replier tous les commentaires",
     "unfold_all_comments": "Déplier tous les commentaires",
+    "switch_to_classic_layout": "Passer à la disposition classique",
+    "switch_to_new_layout": "Passer à la nouvelle disposition",
     "switch_to_light": "Passer au thème clair",
     "switch_to_dark": "Passer au thème sombre",
     "use_system_theme": "Utiliser le thème du système"
@@ -80,7 +83,7 @@
     "copy_link": "Copier le lien du projet"
   },
   "agent": {
-    "chat": "Discuter avec {{name}}",
+    "chat": "Nouvelle discussion avec {{name}}",
     "assign_issue": "Assigner une tâche à {{name}}...",
     "new_issue": "Nouvelle tâche pour {{name}}",
     "pin_in_chat": "Épingler dans la discussion",
@@ -121,7 +124,8 @@
   "theme": {
     "light": "Clair",
     "dark": "Sombre",
-    "system": "Système"
+    "system": "Système",
+    "browse_store": "Parcourir la boutique de thèmes..."
   },
   "toast": {
     "link_copied": "Lien copié",
@@ -134,6 +138,12 @@
     "label_removed": "Libellé {{name}} retiré",
     "update_failed": "Échec de la mise à jour",
     "assigned": "{{identifier}} assignée à {{name}}"
+  },
+  "search_status": {
+    "comments_incomplete": "Tous les commentaires n'ont pas pu être parcourus : il peut manquer des tâches.",
+    "no_title_matches": "Aucun résultat dans les titres ni les descriptions. Tous les commentaires n'ont pas pu être parcourus.",
+    "failed": "La recherche n'a pas abouti.",
+    "retry": "Réessayer"
   },
   "empty": {
     "search_failed": "La recherche a échoué. Réessayez.",
@@ -150,7 +160,7 @@
   },
   "best": {
     "assign": "Assigner {{subject}} à {{name}}",
-    "chat": "Discuter avec {{name}}",
+    "chat": "Nouvelle discussion avec {{name}}",
     "new_issue_in": "Nouvelle tâche dans {{name}}"
   },
   "types": {

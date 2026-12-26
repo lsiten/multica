@@ -25,7 +25,7 @@ func TestRuntimeViewerOrderedControlRequiresLiveBoundViewer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := h.issueJWT(user)
+	token, err := h.issueJWT(user, auth.SessionClientLoginToken)
 	if err != nil {
 		t.Fatal(err)
 	}

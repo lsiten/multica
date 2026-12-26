@@ -7,7 +7,7 @@ import { ChatMessageActions } from "./chat-message-actions";
 import { useChatMessageActions } from "./use-chat-message-actions";
 
 const agent: Agent = {
-  id: "agent", workspace_id: "workspace", runtime_id: "runtime", name: "Fixture", description: "", instructions: "", avatar_url: null,
+  id: "agent", workspace_id: "workspace", runtime_id: "runtime", name: "Fixture", description: "", avatar_url: null,
   runtime_mode: "local", runtime_config: {}, custom_args: [], visibility: "private", permission_mode: "private", invocation_targets: [],
   status: "idle", max_concurrent_tasks: 1, model: "", owner_id: "member", skills: [], created_at: "", updated_at: "", archived_at: null, archived_by: null,
 };

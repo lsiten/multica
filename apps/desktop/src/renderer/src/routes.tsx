@@ -5,6 +5,7 @@ import { ApplicationDetailPage } from "./pages/application-detail-page";
 import { RuntimeDetailPage, RuntimeMirrorPage, RuntimeSettingsPage } from "./pages/runtime-detail-page";
 import { ApplicationsPage } from "@multica/views/applications";
 import { MeetingDetailPage as MeetingDetailView, MeetingsPage } from "@multica/views/meetings";
+import { CreateIssueTab } from "./components/create-issue-tab";
 import { WorkspaceRouteLayout } from "./components/workspace-route-layout";
 import { DesktopRouteErrorPage } from "./components/route-error-page";
 import { IssueViewUrlSync } from "./platform/issue-view-tabs";
@@ -123,6 +124,7 @@ export const appRoutes: RouteObject[] = [
               </IssueViewUrlSync>
             ),
           },
+          { path: "compose/:draftId", element: <CreateIssueTab /> },
           { path: "issues/:id", element: <IssueDetailPage /> },
           {
             // The issue, opened on the newest version of one deliverable.

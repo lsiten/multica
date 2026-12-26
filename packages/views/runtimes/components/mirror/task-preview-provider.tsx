@@ -90,7 +90,7 @@ function TaskPreview({ accountId, preview, candidates, choice, choose, close }: 
   const [expanded, setExpanded] = useState(false);
   const id = preview.task.id;
   const label = preview.title ?? t(($) => $.task_preview.open);
-  const transcript = useTaskMessages(id, true, preview.value.kind === "desktop");
+  const transcript = useTaskMessages({ id, completed_at: null }, true, preview.value.kind === "desktop");
   const waiting = preview.value.kind === "device" && preview.value.waiting_for_device === true;
   const step = waiting ? "waiting_for_device" : preview.value.kind === "desktop" ? desktopPreviewStep(transcript.data) ?? "desktop" : preview.value.kind;
   const runningStep = preview.value.kind === "web" || preview.value.kind === "device" ? preview.value.step : undefined;

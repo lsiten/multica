@@ -4,7 +4,7 @@ import { MirrorPlatformProvider, TaskPreviewProvider, type MirrorPlatform } from
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { CoreProvider } from "@multica/core/platform";
-import { pickLocale, type SupportedLocale } from "@multica/core/i18n";
+import { HTML_LANG, pickLocale, type SupportedLocale } from "@multica/core/i18n";
 import { useAuthStore } from "@multica/core/auth";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { useWorkspaceList } from "@multica/core/workspace";
@@ -23,7 +23,8 @@ import { DesktopAuthRecoveryPage } from "./pages/auth-recovery";
 import { DesktopShell } from "./components/desktop-layout";
 import { DesktopAccountSwitchDialog } from "./components/account-switch-dialog";
 import { NativeContextMenu } from "./components/native-context-menu";
-import { IssueWindow } from "./components/issue-window";
+import { isEntityWindowContext } from "../../shared/entity-window";
+import { EntityWindow } from "./components/entity-window";
 import { DesktopDevToolbar } from "./components/desktop-dev-toolbar";
 import {
   DESKTOP_EMERGENCY_COPY,
@@ -81,24 +82,6 @@ function DesktopLocalApplicationsPage() {
   return <div className="flex h-screen flex-col"><DragStrip/><main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-4 overflow-auto p-8"><h1 className="text-title font-semibold">{t(($) => $.local_offline.title)}</h1><p className="text-body text-muted-foreground">{t(($) => $.local_offline.description)}</p>{syncMessage&&<p role="status" className="text-caption text-muted-foreground">{syncMessage}</p>}{error&&<div className="flex items-center gap-3"><p role="alert" className="text-caption text-destructive">{error}</p><Button size="sm" variant="outline" onClick={load}>{t(($) => $.retry)}</Button></div>}{applications.length===0?<p className="text-body text-muted-foreground">{t(($) => $.local_offline.empty)}</p>:applications.map((application)=><section key={`${application.workspace_id}:${application.application_id}`} className="rounded-lg border p-4"><p className="break-all text-body font-medium">{application.application_id}</p><p className="text-caption text-muted-foreground">{t(($) => $.runtime)} {application.runtime_id} · {t(($) => $.revision)} {application.revision}</p><div className="mt-3 flex gap-2">{(["start","stop","restart"] as const).map((action)=><Button key={action} size="sm" variant="outline" disabled={busy!==""} aria-busy={busy===`${application.application_id}:${action}`} onClick={()=>void run(application,action)}>{busy===`${application.application_id}:${action}`?t(($) => $.local_offline.working):t(($) => $[action])}</Button>)}</div></section>)}</main></div>;
 }
 
-// BCP-47 region tags for the <html lang> attribute, mirroring
-// apps/web/app/layout.tsx HTML_LANG. index.html ships a static lang="en";
-// we sync it to the resolved locale at boot so screen readers announce the
-// right language AND the Japanese-scoped CJK font override in globals.css
-// (`html[lang|="ja"]`) can take effect.
-const HTML_LANG: Record<SupportedLocale, string> = {
-  en: "en",
-  "zh-Hans": "zh-CN",
-  "zh-Hant": "zh-TW",
-  ko: "ko-KR",
-  ja: "ja-JP",
-  fr: "fr-FR",
-  es: "es",
-  ru: "ru",
-  "pt-BR": "pt-BR",
-};
-
-
 /**
  * Cmd/Ctrl+W: close the active tab. When the last real tab is closed
  * (or no tabs/workspace exist — e.g. login page), close the window.
@@ -111,7 +94,7 @@ const HTML_LANG: Record<SupportedLocale, string> = {
 function useCmdWCloseTab() {
   useEffect(() => {
     return window.desktopAPI.onCloseActiveTab(() => {
-      if (window.desktopAPI.windowContext?.kind === "issue") {
+      if (isEntityWindowContext(window.desktopAPI.windowContext)) {
         window.desktopAPI.closeWindow();
         return;
       }
@@ -134,13 +117,13 @@ function useCmdWCloseTab() {
   }, []);
 }
 
-function IssueWindowContent() {
+function EntityWindowContent() {
   const user = useAuthStore((state) => state.user);
   const isLoading = useAuthStore((state) => state.isLoading);
   const authStatus = useAuthStore((state) => state.status);
   const context = window.desktopAPI.windowContext ?? { kind: "main" as const };
 
-  if (context.kind !== "issue") return null;
+  if (!isEntityWindowContext(context)) return null;
   if (authStatus === "recovering") return <DesktopAuthRecoveryPage />;
   if (isLoading) {
     return (
@@ -150,7 +133,7 @@ function IssueWindowContent() {
     );
   }
 
-  return user ? <IssueWindow context={context} /> : <DesktopLoginPage />;
+  return user ? <EntityWindow context={context} /> : <DesktopLoginPage />;
 }
 
 function waitForAuthSettled(): Promise<void> {
@@ -624,8 +607,7 @@ export default function App() {
     () => ({ platform: "desktop", version, os }),
     [version, os],
   );
-  // Locale resolution happens once at app boot. Switching language goes
-  // through window.location.reload() to avoid hydration mismatch.
+  // Resolve the initial language before mounting the renderer.
   const localeAdapter = useMemo(
     () => createDesktopLocaleAdapter(systemLocale),
     [systemLocale],
@@ -700,8 +682,8 @@ export default function App() {
                 apiUrl={runtimeConfigResult.config.apiUrl}
               />
             )}
-            {windowContext.kind === "issue" ? (
-              <IssueWindowContent />
+            {isEntityWindowContext(windowContext) ? (
+              <EntityWindowContent />
             ) : (
               <AppContent />
             )}

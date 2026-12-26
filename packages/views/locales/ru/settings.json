@@ -1,175 +1,4 @@
 {
-  "test_devices": {
-    "added": "Добавленные",
-    "available": "Не добавленные",
-    "platform_filter": "Операционная система",
-    "all_platforms": "Все системы",
-    "type_filter": "Тип устройства",
-    "all_types": "Все типы",
-    "virtual_type": "Виртуальное устройство",
-    "empty": "Подходящих устройств нет.",
-    "add_success": "Устройство {{name}} добавлено",
-    "local_host": "Этот компьютер",
-    "manage_hosts": "Управлять средами",
-    "driver_pending": "Требуется тестовый драйвер",
-    "title": "Тестовые хосты и устройства",
-    "scan": "Найти устройства",
-    "scanning": "Поиск устройств…",
-    "loading": "Загрузка устройств…",
-    "busy": "Используется",
-    "last_online": "Последнее подключение {{time}}",
-    "add": "Добавить устройство",
-    "manage": "Управлять доступом",
-    "access_help": "Выберите, кто может использовать {{name}}, и разрешённые приложения и действия.",
-    "name": "Имя устройства",
-    "registered": "Добавить в список рабочего пространства",
-    "automatic": "Разрешить автоматический выбор",
-    "confirmation": "Подтверждать каждое использование",
-    "principal_kind": "Тип разрешения",
-    "select_principal": "Выберите получателя",
-    "applications": "Идентификаторы приложений через запятую",
-    "operations": "Разрешённые действия",
-    "remove_grant": "Удалить разрешение",
-    "add_grant": "Добавить разрешение",
-    "kind": {
-      "desktop": "Рабочий стол",
-      "physical": "Физическое устройство",
-      "simulator": "Симулятор",
-      "virtual_machine": "Виртуальная машина",
-      "unknown": "Неизвестно"
-    },
-    "presence": {
-      "online": "В сети",
-      "offline": "Не в сети",
-      "unauthorized": "Требуется авторизация",
-      "on_demand": "Запуск по запросу",
-      "runtime_offline": "Хост не в сети",
-      "unknown": "Неизвестно"
-    },
-    "principal": {
-      "member": "Участник",
-      "agent": "Агент",
-      "project": "Проект"
-    },
-    "operation": {
-      "read_ui": "Читать интерфейс",
-      "screenshot": "Снимки экрана",
-      "interact": "Взаимодействие",
-      "launch": "Запуск приложения"
-    }
-  },
-  "voice_readiness": {
-    "title": "Расшифровка речи",
-    "local": "Локальный движок речи",
-    "recheck": "Проверить снова",
-    "retry": "Повторить",
-    "configure": "Настройте MULTICA_VOICE_TRANSCRIBER в этой среде для запуска движка через командную строку.",
-    "status": {
-      "ready": "Готово",
-      "busy": "Идёт расшифровка",
-      "downloading": "Загрузка речевой модели",
-      "loading": "Подготовка речевой модели",
-      "failed": "Ошибка подготовки",
-      "configured": "Настроено · нужна проверка",
-      "unconfigured": "Не настроено",
-      "unavailable": "Недоступно",
-      "offline": "Среда не в сети",
-      "upgrade_required": "Требуется обновление",
-      "unknown": "Неизвестно"
-    }
-  },
-  "device_environment": {
-    "title": "Среда управления устройствами",
-    "drivers": "Драйверы устройств",
-    "install": "Установить",
-    "install_dependency": "Установить {{dependency}}",
-    "start": "Запустить",
-    "start_dependency": "Запустить {{dependency}}",
-    "install_description": "Компонент будет загружен и настроен в выбранной среде. При необходимости установится совместимая версия Node.js.",
-    "download_description": "Компонент будет загружен и настроен в выбранной среде.",
-    "start_description": "Запускает установленную службу в выбранной среде.",
-    "installing": "Настройка {{dependency}}…",
-    "install_failed": "Не удалось настроить устройство. Повторите попытку.",
-    "permissions": "Открыть настройки разрешений",
-    "xcode_required": "Установите и инициализируйте Xcode на этом Mac.",
-    "sdk_required": "Настройте Android SDK и Java в этой среде для нативных тестов Android.",
-    "dependencies": {
-      "desktop": "Agent Desktop",
-      "mobile": "Agent Device",
-      "android_tools": "Инструменты платформы Android (ADB)",
-      "android_sdk": "Android SDK",
-      "xcode": "Xcode",
-      "ios_runtime": "Среда симулятора iOS",
-      "appium_android": "Appium · Android",
-      "appium_ios": "Appium · iOS",
-      "appium_macos": "Appium · macOS",
-      "appium_windows": "Appium · Windows"
-    },
-    "status": {
-      "ready": "Готово",
-      "missing": "Отсутствует",
-      "unavailable": "Требует настройки",
-      "external": "Внешняя служба",
-      "installed": "Установлено",
-      "unknown": "Неизвестно"
-    }
-  },
-  "sandbox_testing": {
-    "docker_engine": "Docker Engine",
-    "open_sandbox": "OpenSandbox",
-    "web_e2e": "Web E2E",
-    "report_steps": "Шаги теста",
-    "step_kind": {
-      "launch": "Запустить приложение",
-      "open": "Открыть страницу",
-      "click": "Нажать",
-      "fill": "Ввести текст",
-      "assert_text": "Проверить видимый текст"
-    },
-    "runtime_required": "Выберите подключённую среду, чтобы проверить песочницу.",
-    "low_memory": "Этому Docker Engine не хватает памяти. Выделите песочнице и браузеру не менее 2 ГБ.",
-    "windows_setup": "Подключите эту среду Windows к существующему сервису OpenSandbox или запустите песочницу в отдельной среде Linux.",
-    "reports": "Отчёты E2E",
-    "no_reports": "Отчётов о тестах пока нет",
-    "report_screenshot": "Снимок экрана теста",
-    "report_status": {
-      "skipped": "Пропущено",
-      "passed": "Пройден",
-      "failed": "Не пройден",
-      "error": "Ошибка",
-      "unknown": "Неизвестно"
-    },
-    "web_origins": "Разрешённые веб-источники через запятую",
-    "install": "Установить и включить",
-    "installing": "Настройка тестов в песочнице…",
-    "install_interrupted": "Установка прервана. Запустите её ещё раз, чтобы продолжить.",
-    "install_description": "Устанавливает недостающие компоненты в выбранной среде и включает OpenSandbox и Web E2E. На macOS может запуститься ВМ Colima с 2 ГБ памяти. В Linux могут потребоваться права администратора.",
-    "cancel": "Отмена",
-    "disable_e2e": "Отключить E2E",
-    "title": "Тесты в песочнице",
-    "detect": "Проверить окружение",
-    "detecting": "Проверка окружения…",
-    "check": "Проверить браузер",
-    "checking": "Идёт проверка…",
-    "last_check": "Последняя проверка",
-    "endpoint": "URL OpenSandbox",
-    "image": "Образ и версия раннера",
-    "api_key": "Ключ API",
-    "replace_key": "Заменить ключ API",
-    "use_server_proxy": "Использовать прокси OpenSandbox",
-    "disabled": "Отключить OpenSandbox и E2E",
-    "status": {
-      "ready": "Готово",
-      "missing": "Не установлено",
-      "unavailable": "Недоступно",
-      "unconfigured": "Не настроено",
-      "invalid_config": "Неверные настройки",
-      "disabled": "Отключено",
-      "waiting_for_sandbox": "Ожидание OpenSandbox",
-      "needs_self_check": "Требуется проверка",
-      "unknown": "Неизвестно"
-    }
-  },
   "issue_statuses": {
     "title": "Статусы задач",
     "loading": "Загрузка статусов…",
@@ -346,7 +175,8 @@
       "empty": "Нет подходящего часового пояса"
     },
     "sticky_comment_bar": {
-      "title": "Закрепить панель комментариев внизу"
+      "title": "Закрепить панель комментариев внизу",
+      "short_hint": "Закрепить поле комментария внизу"
     },
     "running_agent_reply": {
       "title": "При ответе выполняющемуся агенту",
@@ -360,8 +190,16 @@
       "full": "Полный размер",
       "hint": "Миниатюры делают длинные обсуждения короче; нажмите на изображение, чтобы открыть его в полном размере."
     },
-    "comments_title": "Комментарии и чат",
-    "region_title": "Язык и регион",
+    "auto_fold_comments": {
+      "title": "Автоматически сворачивать длинные комментарии",
+      "hint": "Сворачивает старые длинные комментарии, чтобы лента оставалась компактной. Последний, закреплённые и открытые по ссылке комментарии остаются развёрнутыми.",
+      "short_hint": "Сворачивать длинные комментарии"
+    },
+    "comments_title": "Комментарии и обсуждения",
+    "layout_title": "Интерфейс",
+    "classic_layout": "Использовать старый интерфейс",
+    "classic_layout_description": "Только на этом устройстве. В проектах останется новый интерфейс. В будущем старый интерфейс будет удалён.",
+    "region_title": "Язык и время",
     "issue_fields_title": "Поля, отображаемые при создании задач",
     "issue_fields": {
       "field": "Поле",
@@ -369,15 +207,25 @@
       "manual": "Ручное создание",
       "unsupported": "Недоступно при создании с агентом"
     },
+    "auto_fold_agent_handoffs": {
+      "title": "Сворачивать внутренние передачи команды",
+      "hint": "Сворачивает промежуточные передачи между агентами в ленте задачи. Первый комментарий, упоминания людей, вопросы, активные или неудавшиеся запуски и итоговый ответ остаются развёрнутыми.",
+      "short_hint": "Скрывать промежуточные передачи"
+    },
+    "chat_agents_title": "Чат и агенты",
+    "issues_section_title": "Задачи",
+    "reset_fields": "Сбросить",
+    "issue_fields_short_hint": "Остальные доступны в меню ⋯",
+    "desktop_app_title": "Приложение для компьютера",
+    "auto_open_in_desktop": {
+      "title": "Автоматически открывать ссылки в приложении",
+      "hint": "Автоматически передаёт открытые извне ссылки на задачи, чаты, проекты и документы в приложение Multica. Сохраняется в этом браузере."
+    },
     "meeting_title": "Встречи",
     "meeting_runtime": {
       "title": "Runtime по умолчанию для встреч",
       "hint": "Используется при запуске встречи с этого устройства.",
       "unselected": "Выберите runtime"
-    },
-    "auto_fold_comments": {
-      "title": "Автоматически сворачивать длинные комментарии",
-      "hint": "Сворачивает старые длинные комментарии, чтобы лента оставалась компактной. Последний, закреплённые и открытые по ссылке комментарии остаются развёрнутыми."
     }
   },
   "appearance": {
@@ -395,7 +243,6 @@
       "title": "Тема",
       "description": "Цвета, границы, тени и скругления во всём приложении.",
       "default": "По умолчанию",
-      "pop": "Pop",
       "built_in": "Встроенные",
       "installed": "Установленные",
       "remove": "Удалить {{name}}",
@@ -433,8 +280,10 @@
     },
     "store": {
       "manage": "Управление",
+      "open": "Магазин тем",
+      "browse": "Открыть магазин тем...",
       "title": "Темы",
-      "description": "Установленные вами темы и темы от сообщества.",
+      "description": "Установленные вами темы, а также официальные и созданные сообществом темы.",
       "description_local": "Установленные вами темы.",
       "search": "Поиск тем",
       "installed_only": "Только установленные",
@@ -466,7 +315,7 @@
       "installed_toast": "Тема «{{name}}» установлена.",
       "updated": "Тема «{{name}}» обновлена до {{version}}.",
       "install_failed": "Не удалось установить «{{name}}»",
-      "warning": "Тема может менять оформление любой страницы, включая диалоги и предупреждения. Темы из магазина проверяются автоматически, но их создаёт сообщество."
+      "warning": "Темы могут менять оформление любой страницы, включая диалоги и предупреждения. Темы в магазине автоматически проверяются перед публикацией."
     },
     "updates": {
       "title": "Темы из магазина",
@@ -481,7 +330,7 @@
     },
     "own": {
       "title": "Создайте свою",
-      "description": "Попросите любого агента сделать тему в чате или задаче, импортируйте тему из .zip или папки либо начните с копии текущей."
+      "description": "Создайте с агентом, импортируйте .zip/папку или скопируйте текущую тему."
     },
     "tools": {
       "duplicate": "Дублировать «{{name}}» как новую тему",
@@ -559,7 +408,7 @@
     },
     "content_width": {
       "title": "Ширина страницы",
-      "description": "Ширина контента в задачах, документах, чате и карточках. В узких панелях поля сужаются автоматически.",
+      "description": "Ширина текста на страницах деталей; сужается автоматически на узких панелях.",
       "standard": "Стандарт",
       "wide": "Широкая",
       "full": "Во всю",
@@ -567,14 +416,14 @@
     },
     "density": {
       "title": "Плотность",
-      "description": "Высота строк в списках, поиске и боковой панели, а также отступы на доске и в карточках.",
+      "description": "Высота строк и отступы в списках, на досках и страницах деталей.",
       "compact": "Компактная",
       "default": "По умолчанию",
       "comfortable": "Свободная"
     },
     "reduce_motion": {
       "title": "Уменьшить движение",
-      "description": "Отключает анимации и переходы. Когда выключено, действует системная настройка."
+      "description": "Отключает анимации. При выключении применяется системная настройка."
     },
     "high_contrast": {
       "title": "Повысить контраст",
@@ -583,7 +432,7 @@
   },
   "shortcuts": {
     "title": "Горячие клавиши",
-    "description": "Настройте действия продукта на этом устройстве. Нажмите на сочетание клавиш, затем введите новую комбинацию.",
+    "description": "Нажмите на сочетание клавиш, чтобы задать новое.",
     "search_placeholder": "Поиск действий...",
     "reset_all": "Восстановить значения по умолчанию",
     "reset_confirm": {
@@ -844,6 +693,12 @@
     "ask_agent_last_used": "Последний использованный"
   },
   "issue": {
+    "new_tab": {
+      "label": "Открывать в новой вкладке",
+      "hint": "Для всех рабочих пространств на этом устройстве.",
+      "create": "Новая задача",
+      "issues": "Все задачи"
+    },
     "opening": {
       "title": "Открытие задач",
       "click": "Клик по карточке или строке открывает",
@@ -851,7 +706,7 @@
       "peek": "Боковой предпросмотр",
       "hint": "Shift+клик открывает второй вариант."
     },
-    "description": "Выберите, какие поля отображаются на панели инструментов каждого диалога создания. Скрытые поля остаются доступны в меню ⋯ и снова появляются, когда получают значение.",
+    "description": "Выберите, какие поля отображаются на панели инструментов диалога создания. Скрытые поля остаются доступны в меню ⋯ и снова появляются, когда получают значение.",
     "fields": {
       "status": "Статус",
       "priority": "Приоритет",
@@ -911,21 +766,23 @@
       "properties": "Свойства",
       "quick_actions": "Быстрые действия",
       "plugins": "Плагины",
-      "mcp": "MCP-серверы",
+      "mcp": "Общие MCP-инструменты",
       "billing": "Оплата",
       "code": "Код",
       "channels": "Мессенджеры",
-      "workflows": "Рабочие процессы",
-      "jev": "Jev decision model",
-      "mirror_network": "Screen mirroring",
+      "workflows": "Процессы и статусы",
       "voice_input": "Голосовой ввод",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "access": "Доступ разработчика",
+      "taxonomy": "Метки и свойства",
+      "jev": "Jev decision model",
+      "mirror_network": "Screen mirroring"
     },
     "groups": {
       "personal": "Личное",
       "workspace": "Рабочее пространство",
-      "issues": "Задачи и процессы",
-      "connections": "Подключения и расширения",
+      "issues": "Задачи",
+      "connections": "Интеграции",
       "device": "Это устройство"
     },
     "navigate": "Перейти на страницу настроек",
@@ -1138,7 +995,7 @@
     },
     "usage_count": "Использовано {{count}} раз",
     "loading": "Загрузка меток...",
-    "empty": "Меток «{{scope}}» пока нет",
+    "empty": "Меток пока нет",
     "no_results": "Нет подходящих меток",
     "save_failed": "Не удалось сохранить метку",
     "actions": {
@@ -1185,7 +1042,7 @@
     "toast_profile_failed": "Не удалось обновить профиль",
     "delete": {
       "title": "Удалить аккаунт",
-      "description": "Безвозвратно удалить ваш аккаунт и личные данные.",
+      "description": "Безвозвратно удалить аккаунт и личные данные. Это действие нельзя отменить.",
       "button": "Удалить аккаунт",
       "toast_deleted": "Ваш аккаунт удалён",
       "dialog": {
@@ -1236,9 +1093,107 @@
         "deleting": "Удаление..."
       }
     },
+    "two_factor": {
+      "title": "Двухэтапная аутентификация",
+      "authenticator_label": "Приложение-аутентификатор",
+      "off_description": "При каждом входе запрашивается код из приложения-аутентификатора.",
+      "on": "Включена",
+      "on_since": "Включена с {{date}}",
+      "turn_on": "Включить",
+      "recovery_label": "Коды восстановления",
+      "recovery_remaining": "Не использовано: {{count}}",
+      "recovery_low": "Коды заканчиваются. Перегенерируйте их, чтобы получить новый набор.",
+      "regenerate": "Перегенерировать",
+      "toast_disabled": "Двухэтапная аутентификация отключена",
+      "copy_failed": "Не удалось скопировать. Выделите текст и скопируйте вручную.",
+      "passkey_label": "Ключ доступа",
+      "passkeys_label": "Ключи доступа",
+      "passkey_description": "Вход по отпечатку пальца, лицу или блокировке экрана.",
+      "passkey_browser_only": "Чтобы добавить ключ доступа, откройте настройки в браузере с поддержкой ключей доступа.",
+      "add_passkey": "Добавить ключ доступа",
+      "passkey_added_on": "Добавлен {{date}}",
+      "passkey_last_used": "Последнее использование: {{date}}",
+      "passkey_never_used": "Ещё не использовался",
+      "rename": "Переименовать",
+      "actions_for": "Действия для {{name}}",
+      "remove": "Удалить",
+      "set_up": "Настроить",
+      "not_set_up": "Не настроено",
+      "authenticator_unavailable": "Настроено, но этот сервер не может проверить коды.",
+      "toast_totp_added": "Приложение-аутентификатор добавлено",
+      "toast_totp_removed": "Приложение-аутентификатор удалено",
+      "toast_passkey_removed": "Ключ доступа удалён",
+      "failed": "Что-то пошло не так. Попробуйте ещё раз.",
+      "setup": {
+        "title": "Включить двухэтапную аутентификацию",
+        "email_sending": "Отправляем код подтверждения на {{email}}...",
+        "email_description": "Мы отправили код подтверждения на {{email}}. Введите его, чтобы продолжить.",
+        "email_code_label": "Код подтверждения",
+        "resend_code": "Отправить код повторно",
+        "resend_in": "Повторная отправка через {{seconds}} с",
+        "send_failed": "Не удалось отправить код.",
+        "email_code_invalid": "Неверный или просроченный код.",
+        "scan_description": "Отсканируйте QR-код в приложении-аутентификаторе, затем введите 6-значный код, который оно покажет.",
+        "secret_label": "Не получается отсканировать? Введите этот ключ в приложении вручную.",
+        "copy_secret": "Скопировать ключ",
+        "expired": "Время настройки истекло. Начните заново.",
+        "already_enabled": "Двухэтапная аутентификация уже включена.",
+        "failed": "Не удалось включить двухэтапную аутентификацию. Попробуйте ещё раз.",
+        "cancel": "Отмена",
+        "continue": "Продолжить",
+        "submit": "Включить",
+        "submitting": "Включение...",
+        "add_title": "Настроить приложение-аутентификатор",
+        "already_added": "Приложение-аутентификатор уже настроено."
+      },
+      "passkey": {
+        "add_title": "Добавить ключ доступа",
+        "prompt": "Следуйте подсказкам браузера, чтобы создать ключ доступа.",
+        "saving": "Сохраняем ключ доступа...",
+        "dismissed": "Ключ доступа не был создан. Попробуйте ещё раз, когда будете готовы.",
+        "create_failed": "Не удалось создать ключ доступа на этом устройстве.",
+        "try_again": "Повторить",
+        "exists": "Этот ключ доступа уже добавлен в ваш аккаунт.",
+        "limit": "Достигнут лимит ключей доступа. Удалите один, чтобы добавить новый.",
+        "unavailable": "Ключи доступа недоступны на этом сервере.",
+        "not_found": "Этого ключа доступа больше нет в вашем аккаунте.",
+        "failed": "Не удалось добавить ключ доступа. Попробуйте ещё раз.",
+        "added_title": "Ключ доступа добавлен",
+        "added_description": "Дайте ему название, чтобы различать ключи доступа.",
+        "name_label": "Название ключа доступа",
+        "done": "Готово",
+        "close": "Закрыть",
+        "rename_title": "Переименовать ключ доступа",
+        "rename_save": "Сохранить",
+        "rename_failed": "Не удалось переименовать ключ доступа. Попробуйте ещё раз."
+      },
+      "codes": {
+        "title": "Сохраните коды восстановления",
+        "description": "Если ключ доступа или приложение-аутентификатор недоступны, каждый код позволяет войти один раз. Повторно они показаны не будут.",
+        "copy": "Копировать",
+        "download": "Скачать",
+        "saved": "Коды сохранены"
+      },
+      "confirm": {
+        "regenerate_title": "Перегенерировать коды восстановления",
+        "regenerate_description": "Текущие коды восстановления перестанут действовать.",
+        "disable_title": "Отключить двухэтапную аутентификацию",
+        "disable_description": "При входе второй шаг больше запрашиваться не будет.",
+        "not_enabled": "Двухэтапная аутентификация уже отключена.",
+        "cancel": "Отмена",
+        "regenerate_submit": "Перегенерировать",
+        "disable_submit": "Отключить",
+        "remove_totp_title": "Удалить приложение-аутентификатор",
+        "remove_totp_description": "Коды из приложения-аутентификатора перестанут действовать при входе.",
+        "remove_passkey_title": "Удалить ключ доступа",
+        "remove_passkey_description": "Ключ «{{name}}» перестанет действовать при входе.",
+        "last_method": "Это единственный способ подтверждения. Чтобы отказаться от него, отключите двухэтапную аутентификацию.",
+        "passkey_description": "Подтвердите действие ключом доступа, чтобы продолжить."
+      }
+    },
     "git_identity": {
       "section_title": "Идентификация Git",
-      "section_description": "Используется для указания вас соавтором коммитов и ссылки на аккаунт GitHub, когда агенты создают коммиты или PR от вашего имени.",
+      "section_description": "Указывает вас автором коммитов и PR, когда агенты отправляют код от вашего имени.",
       "github_label": "GitHub",
       "status_connected": "Подключено",
       "status_not_connected": "Не подключено",
@@ -1252,7 +1207,7 @@
       "customize": "Настроить",
       "done_customizing": "Готово",
       "manual_label": "Ручная настройка подписи",
-      "manual_hint": "Используете GitLab, собственный Git или не хотите связывать GitHub? Укажите имя и email вручную.",
+      "manual_hint": "Для GitLab, своего Git или работы без привязки GitHub.",
       "manual_action": "Настроить",
       "git_name_label": "Имя для Git-коммитов",
       "git_name_hint": "Отображаемое имя в строке Co-authored-by.",
@@ -1267,11 +1222,59 @@
       "toast_disconnect_failed": "Не удалось отвязать аккаунт GitHub",
       "toast_not_configured": "Интеграция GitHub не настроена в этом развертывании",
       "toast_save_failed": "Не удалось сохранить данные Git"
-    }
+    },
+    "email_label": "Электронная почта"
   },
   "notifications": {
     "title": "Входящие",
     "description": "Выберите, какие события попадают во «Входящие» на боковой панели «Работа». Отключённое событие не создаёт уведомлений, а после включения пропущенные не вернутся.",
+    "categories": {
+      "direct": "О вас",
+      "issues": "Задачи, на которые вы подписаны",
+      "projects": "Проекты, на которые вы подписаны",
+      "agents": "Агенты"
+    },
+    "others_issues": {
+      "label": "Чужие задачи",
+      "description": "@упоминания, ответы в ваших ветках и статусы, требующие внимания",
+      "key_updates": "Только ключевые",
+      "all": "Все события"
+    },
+    "leaving": {
+      "title": "Когда уведомление уходит из «Входящих»",
+      "description": "Прочитанное уведомление остаётся во «Входящих».",
+      "manual_label": "Архивировать вручную",
+      "manual_description": "Из строки на боковой панели или в верхней части уведомления",
+      "manual_value": "В любой момент",
+      "auto_label": "Архивировать задачи, с которыми вы работали",
+      "auto_description": "Учитываются только ваши действия. Новое уведомление вернёт задачу.",
+      "auto_presets": {
+        "never": "Никогда",
+        "completed": "Когда вы её завершаете",
+        "handled": "При завершении или запуске агента",
+        "custom": "Свои настройки",
+        "custom_item": "Свои настройки..."
+      },
+      "auto_recommended": "Рекомендуется",
+      "auto_groups": {
+        "settle": "Решение",
+        "tidy": "Упорядочивание"
+      },
+      "auto_actions": {
+        "completed": "Завершить",
+        "agent_trigger": "Запустить агента",
+        "comment": "Ответить",
+        "status": "Продвинуть статус",
+        "assignee": "Переназначить",
+        "priority": "Сменить приоритет",
+        "project": "Сменить проект",
+        "dates": "Сменить даты",
+        "labels": "Сменить метки"
+      },
+      "archived_label": "Архивные уведомления",
+      "archived_description": "Здесь их можно найти и вернуть из архива.",
+      "archived_action": "Открыть архив"
+    },
     "toast_failed": "Не удалось обновить настройки уведомлений",
     "system": {
       "title": "Системные уведомления",
@@ -1326,53 +1329,6 @@
       "chat_replies": {
         "label": "Включать ответы в чате"
       }
-    },
-    "categories": {
-      "direct": "О вас",
-      "issues": "Задачи, на которые вы подписаны",
-      "projects": "Проекты, на которые вы подписаны",
-      "agents": "Агенты"
-    },
-    "others_issues": {
-      "label": "Чужие задачи",
-      "description": "Задачи, назначенные на другого участника или его агента, которые вы отслеживаете, потому что создали их, комментировали или были упомянуты. Ключевые обновления включают @упоминания, ответы в ветках, в которых вы участвовали, а при включённом параметре «Изменения статуса» — статусы, требующие внимания («На проверке», «Заблокировано», «Готово»).",
-      "key_updates": "Только ключевые",
-      "all": "Все события"
-    },
-    "leaving": {
-      "title": "Когда уведомление уходит из «Входящих»",
-      "description": "Прочитанное уведомление остаётся во «Входящих».",
-      "manual_label": "Архивировать вручную",
-      "manual_description": "Из строки на боковой панели или в верхней части уведомления",
-      "manual_value": "В любой момент",
-      "auto_label": "Архивировать задачи, с которыми вы работали",
-      "auto_description": "Учитываются только ваши действия. Новое уведомление вернёт задачу.",
-      "auto_presets": {
-        "never": "Никогда",
-        "completed": "Когда вы её завершаете",
-        "handled": "При завершении или запуске агента",
-        "custom": "Свои настройки",
-        "custom_item": "Свои настройки..."
-      },
-      "auto_recommended": "Рекомендуется",
-      "auto_groups": {
-        "settle": "Решение",
-        "tidy": "Упорядочивание"
-      },
-      "auto_actions": {
-        "completed": "Завершить",
-        "agent_trigger": "Запустить агента",
-        "comment": "Ответить",
-        "status": "Продвинуть статус",
-        "assignee": "Переназначить",
-        "priority": "Сменить приоритет",
-        "project": "Сменить проект",
-        "dates": "Сменить даты",
-        "labels": "Сменить метки"
-      },
-      "archived_label": "Архивные уведомления",
-      "archived_description": "Здесь их можно найти и вернуть из архива",
-      "archived_action": "Открыть архив"
     }
   },
   "tokens": {
@@ -1448,7 +1404,7 @@
     "leave_confirm_description": "Покинуть {{name}}? Вы потеряете доступ до повторного приглашения.",
     "toast_leave_failed": "Не удалось покинуть рабочее пространство",
     "delete_title": "Удалить рабочее пространство",
-    "delete_description": "Безвозвратно удалить это рабочее пространство и все его данные.",
+    "delete_description": "Безвозвратно удалить рабочее пространство и все его данные. Это действие нельзя отменить.",
     "delete_button": "Удалить рабочее пространство",
     "deleting": "Удаление...",
     "toast_delete_failed": "Не удалось удалить рабочее пространство",
@@ -1505,7 +1461,7 @@
     "feature_co_author_description_suffix": "к коммитам, созданным агентами.",
     "feature_auto_link_label": "Автосвязывание задач и PR",
     "toast_failed": "Не удалось обновить настройки GitHub",
-    "feature_auto_link_description": "Автоматически связывать pull request с задачей, если ID задачи указан в имени ветки или заголовке либо идёт после «Closes {{example}}» в описании.",
+    "feature_auto_link_description": "Связывает PR с ID задачи в ветке или заголовке либо «Closes {{example}}» в описании.",
     "status_paused": "Приостановлено",
     "pause": "Приостановить функции GitHub",
     "resume": "Возобновить функции GitHub",
@@ -1520,7 +1476,22 @@
       "verification_failed": "Не удалось проверить ваш доступ к установке GitHub. Повторите попытку; если ошибка повторяется, попросите оператора Multica проверить настройки GitHub App.",
       "persist_failed": "Не удалось сохранить подключение GitHub. Повторите попытку в Настройки → Код; если ошибка повторяется, обратитесь к оператору Multica."
     },
-    "feature_co_author_bot_description": "В режиме управляемого бота агент является автором коммита и добавляет инициатора в Co-authored-by (пропускается без привязки и в автономных задачах)."
+    "feature_co_author_bot_description": "В режиме управляемого бота этот переключатель действует только для неуправляемых репозиториев (неподключённых или self-hosted Git). Подключённые репозитории GitHub независимо указывают инициатора из «Настройки → Профиль».",
+    "permissions_update_needed": "Нужно обновить права",
+    "permissions_update_action": "Обновить права",
+    "permissions_missing_workflows": "Не хватает прав на Workflows; подтвердите на GitHub, чтобы изменять конфигурацию CI",
+    "permissions_missing_list": "Не хватает прав: {{permissions}}",
+    "permission_labels": {
+      "contents": "Contents",
+      "pull_requests": "Pull requests",
+      "workflows": "Workflows",
+      "actions": "Actions",
+      "issues": "Issues",
+      "checks": "Checks",
+      "statuses": "Commit statuses"
+    },
+    "connect_existing": "Подключить существующую установку",
+    "install_new": "Установить в другой аккаунт или организацию"
   },
   "vcs": {
     "section_title": "Git (self-hosted)",
@@ -1806,6 +1777,7 @@
       "unpin": "Открепить вкладку",
       "close": "Закрыть вкладку",
       "close_others": "Закрыть другие вкладки",
+      "open_tab": "Открыть в новой вкладке",
       "open_window": "Открыть в новом окне",
       "new": "Новая вкладка",
       "pinned_name": "{{title}} (закреплено)",
@@ -1817,7 +1789,7 @@
       "title": "Обновления",
       "current_version": "Текущая версия",
       "automatic_updates_title": "Автоматические фоновые обновления",
-      "automatic_updates_description": "Проверять вскоре после запуска и каждый час, затем загружать доступные обновления в фоновом режиме.",
+      "automatic_updates_description": "Проверять каждый час и загружать обновления в фоновом режиме.",
       "automatic_updates_save_failed": "Не удалось сохранить настройки автоматического обновления",
       "check_section_title": "Проверить наличие обновлений",
       "check_section_description": "Когда загрузка обновления будет готова, вам предложат перезапустить приложение.",
@@ -1847,15 +1819,21 @@
       "signin_again": "Войти снова",
       "external_description_before": "Демон этого устройства работает вне приложения — например, внутри WSL2 — поэтому приложение не может запустить или остановить его. Запускайте или останавливайте его в той среде с помощью",
       "external_description_after": ".",
+      "codex_hooks": "Наследовать пользовательские хуки Codex",
+      "codex_hooks_description": "Разрешает задачам Codex на этом устройстве (включая запросы других участников) запускать доверенные локальные скрипты.",
+      "codex_hooks_pending": "Сохранено. Когда задачи завершатся, перезапустите демон для применения изменений.",
+      "codex_hooks_override": "Управляется переменной окружения",
+      "codex_hooks_external": "Настройте и перезапустите демон на его устройстве.",
+      "codex_hooks_unavailable": "Настройка недоступна. Проверьте версию и профиль демона.",
       "auto_start_title": "Автозапуск при открытии приложения",
       "auto_start_description": "Автоматически запускать локальный демон при открытии Multica Desktop",
       "auto_stop_title": "Автоостановка при выходе",
       "auto_stop_description": "Останавливать демон при закрытии Desktop.",
+      "show_tray_task_count_title": "Показывать число активных задач в строке меню",
       "cli_status": "Статус CLI",
-      "cli_checking": "Проверка…",
-      "cli_installed": "CLI multica установлен и доступен в PATH.",
       "cli_missing": "CLI multica не найден. Установите его, чтобы включить управление демоном.",
       "installation_guide": "Руководство по установке",
+      "advanced_title": "Дополнительно",
       "diagnostics_title": "Диагностика",
       "state": "Состояние",
       "uptime": "Время работы",
@@ -1878,6 +1856,7 @@
       "restarting": "Перезапуск демона",
       "restarting_description": "Среды выполнения снова будут в сети через несколько секунд.",
       "view_logs": "Посмотреть логи",
+      "start_local": "Запустить локальный демон",
       "managed_externally": "Управляется вне приложения",
       "restart": "Перезапустить",
       "stop": "Остановить",
@@ -1920,17 +1899,71 @@
       "copied_lines_many": "Скопировано {{count}} строк",
       "runtime_count_few": "{{count}} среды выполнения",
       "runtime_count_many": "{{count}} сред выполнения",
+      "copy_diagnostics": "Копировать",
       "jev_reports": "Jev reports · {{pending}} pending · {{failed}} failed",
-      "jev_reports_hint": "Pending reports retry automatically. Search the logs for Jev to investigate retained failures.",
-      "codex_hooks": "Наследовать пользовательские хуки Codex",
-      "codex_hooks_description": "Все задачи Codex на этом демоне, включая запросы других участников, могут вызывать одобренные локальные команды. Скрипты должны быть доступны на этом устройстве.",
-      "codex_hooks_pending": "Сохранено. Когда задачи завершатся, перезапустите демон для применения изменений.",
-      "codex_hooks_override": "Управляется переменной окружения",
-      "codex_hooks_external": "Настройте и перезапустите демон на его устройстве.",
-      "codex_hooks_unavailable": "Настройка недоступна. Проверьте версию и профиль демона.",
-      "show_tray_task_count_title": "Показывать число активных задач в строке меню",
-      "show_tray_task_count_description": "Отображать текущее число локальных задач рядом со значком в строке меню.",
-      "start_local": "Запустить локальный демон"
+      "jev_reports_hint": "Pending reports retry automatically. Search the logs for Jev to investigate retained failures."
+    },
+    "errors": {
+      "not_found_title": "Эта страница не существует",
+      "not_found_description": "Этот адрес недоступен. Проверьте ссылку или вернитесь назад.",
+      "tab_error_title": "В этой вкладке произошла ошибка",
+      "tab_error_description": "Не удалось загрузить эту вкладку. Перезагрузите её или отправьте отчёт, если проблема сохраняется.",
+      "go_to_issues": "Перейти к задачам",
+      "reload_tab": "Перезагрузить вкладку",
+      "close_tab": "Закрыть вкладку",
+      "report_error": "Сообщить об ошибке",
+      "issue_unavailable_title": "Задача недоступна",
+      "issue_unavailable_description": "Это рабочее пространство больше недоступно в вашей учётной записи.",
+      "doc_unavailable_title": "Документ недоступен",
+      "doc_unavailable_description": "Это рабочее пространство или документ недоступны в вашей учётной записи.",
+      "something_went_wrong": "Что-то пошло не так",
+      "reload": "Перезагрузить",
+      "close_window": "Закрыть окно",
+      "unknown_route_error": "Неизвестная ошибка маршрута"
+    },
+    "storage": {
+      "title": "Хранилище",
+      "description": "Multica automatically clears completed task caches and idle workspaces.",
+      "description_with_quota": "Multica automatically clears completed task caches and frees idle workspaces above {{quota}}.",
+      "refresh": "Обновить",
+      "used_label": "used",
+      "reclaimable_summary": "{{size}} can be safely freed without affecting active tasks or uncommitted changes.",
+      "nothing_reclaimable": "No idle caches need cleanup right now.",
+      "clean_space": "Free up space ({{size}})",
+      "clean_space_short": "Free up space",
+      "legend_in_use": "In use & caches {{size}}",
+      "legend_cleanable": "Safe to clean {{size}}",
+      "auto_limit": "Auto-clean above {{quota}}",
+      "workspaces_title": "Local workspaces",
+      "filter_all": "Все",
+      "filter_cleanable": "Можно очистить",
+      "status_running": "Running",
+      "status_dirty": "Unsaved changes",
+      "status_unpushed": "Unpushed commits",
+      "active_now": "Active now",
+      "action_reveal": "Reveal in file manager",
+      "action_delete": "Delete workspace",
+      "empty_title": "No local workspaces",
+      "empty_desc": "Local task directories created on this device will appear here.",
+      "offline_notice": "Start the local daemon to clean up storage.",
+      "loading": "Checking local storage...",
+      "load_failed": "Unable to check storage",
+      "error_daemon_unavailable": "Запустите локальный демон, чтобы проверить хранилище.",
+      "error_reveal_failed": "Не удалось открыть эту папку.",
+      "retry": "Retry",
+      "cleanup_title": "Free up local storage?",
+      "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
+      "cleanup_empty": "There is nothing to clean right now.",
+      "delete_title": "Delete {{name}}?",
+      "delete_desc": "This removes the local workspace directory and frees about {{size}}.",
+      "delete_dirty_warning": "This workspace has uncommitted or unpushed changes. Deleting it cannot be undone.",
+      "confirm_cancel": "Отмена",
+      "confirm_cleanup": "Очистить",
+      "confirm_delete": "Удалить",
+      "confirm_force_delete": "Удалить всё равно",
+      "toast_cleaned": "Freed {{size}} across {{count}} items",
+      "toast_cleaned_partial": "Freed {{size}} across {{count}} items ({{failed}} skipped: {{error}})",
+      "toast_clean_failed": "Cleanup failed: {{error}}"
     },
     "processes": {
       "title": "Processes",
@@ -2162,66 +2195,6 @@
       "restart": "Restart now",
       "save_failed": "Could not save application settings.",
       "icon_failed": "Could not load the selected icon."
-    },
-    "errors": {
-      "not_found_title": "Эта страница не существует",
-      "not_found_description": "Этот адрес недоступен. Проверьте ссылку или вернитесь назад.",
-      "tab_error_title": "В этой вкладке произошла ошибка",
-      "tab_error_description": "Не удалось загрузить эту вкладку. Перезагрузите её или отправьте отчёт, если проблема сохраняется.",
-      "go_to_issues": "Перейти к задачам",
-      "reload_tab": "Перезагрузить вкладку",
-      "close_tab": "Закрыть вкладку",
-      "report_error": "Сообщить об ошибке",
-      "issue_unavailable_title": "Задача недоступна",
-      "issue_unavailable_description": "Это рабочее пространство больше недоступно в вашей учётной записи.",
-      "something_went_wrong": "Что-то пошло не так",
-      "reload": "Перезагрузить",
-      "close_window": "Закрыть окно",
-      "unknown_route_error": "Неизвестная ошибка маршрута"
-    },
-    "storage": {
-      "title": "Хранилище",
-      "description": "Multica automatically clears completed task caches and idle workspaces.",
-      "description_with_quota": "Multica automatically clears completed task caches and frees idle workspaces above {{quota}}.",
-      "refresh": "Обновить",
-      "used_label": "used",
-      "reclaimable_summary": "{{size}} can be safely freed without affecting active tasks or uncommitted changes.",
-      "nothing_reclaimable": "No idle caches need cleanup right now.",
-      "clean_space": "Free up space ({{size}})",
-      "clean_space_short": "Free up space",
-      "legend_in_use": "In use & caches {{size}}",
-      "legend_cleanable": "Safe to clean {{size}}",
-      "auto_limit": "Auto-clean above {{quota}}",
-      "workspaces_title": "Local workspaces",
-      "filter_all": "Все",
-      "filter_cleanable": "Можно очистить",
-      "status_running": "Running",
-      "status_dirty": "Unsaved changes",
-      "status_unpushed": "Unpushed commits",
-      "active_now": "Active now",
-      "action_reveal": "Reveal in file manager",
-      "action_delete": "Delete workspace",
-      "empty_title": "No local workspaces",
-      "empty_desc": "Local task directories created on this device will appear here.",
-      "offline_notice": "Start the local daemon to clean up storage.",
-      "loading": "Checking local storage...",
-      "load_failed": "Unable to check storage",
-      "error_daemon_unavailable": "Запустите локальный демон, чтобы проверить хранилище.",
-      "error_reveal_failed": "Не удалось открыть эту папку.",
-      "retry": "Retry",
-      "cleanup_title": "Free up local storage?",
-      "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
-      "cleanup_empty": "There is nothing to clean right now.",
-      "delete_title": "Delete {{name}}?",
-      "delete_desc": "This removes the local workspace directory and frees about {{size}}.",
-      "delete_dirty_warning": "This workspace has uncommitted or unpushed changes. Deleting it cannot be undone.",
-      "confirm_cancel": "Отмена",
-      "confirm_cleanup": "Очистить",
-      "confirm_delete": "Удалить",
-      "confirm_force_delete": "Удалить всё равно",
-      "toast_cleaned": "Freed {{size}} across {{count}} items",
-      "toast_cleaned_partial": "Freed {{size}} across {{count}} items ({{failed}} skipped: {{error}})",
-      "toast_clean_failed": "Cleanup failed: {{error}}"
     }
   },
   "members": {
@@ -2229,7 +2202,19 @@
     "invite_email_placeholder": "user@company.com",
     "invite_button": "Пригласить",
     "inviting": "Приглашение...",
-    "toast_invitation_sent": "Приглашение отправлено",
+    "invitation_created": "Приглашение создано",
+    "invitation_pending": "Ожидает принятия",
+    "invite_link_hint": "После отправки письма можно скопировать личную ссылку.",
+    "personal_link_hint": "Отправьте ссылку в личном сообщении. Принять приглашение можно только из приглашённого аккаунта.",
+    "copy_personal_link": "Скопировать личную ссылку",
+    "copied": "Скопировано",
+    "copy_manually": "Выделите ссылку ниже и скопируйте её вручную.",
+    "invite_another": "Пригласить ещё",
+    "invite_done": "Готово",
+    "view_invitation": "К приглашению",
+    "replace_link": "Заменить общую ссылку",
+    "replace_link_hint": "Старая ссылка сразу перестанет работать. Личные приглашения останутся в силе.",
+    "confirm_replace": "Подтвердить замену",
     "toast_invitation_failed": "Не удалось отправить приглашение",
     "toast_seat_capacity_unavailable": "Не удалось проверить доступность мест. Попробуйте снова.",
     "toast_seat_capacity_rate_limited": "Слишком много изменений мест за один раз. Повторите попытку чуть позже.",
@@ -2275,18 +2260,17 @@
         "description": "Просматривает и комментирует общие с ним проекты. Не может запускать агентов."
       }
     },
-    "share_links_create_title": "Создать ссылку для приглашения",
+    "share_links_create_title": "Создать общую ссылку",
     "share_links_create_button": "Создать",
     "share_links_creating": "Создание...",
     "share_link_uses": "{{used}} / {{max}} использований",
     "share_link_expires": "Истекает {{date}}",
     "share_link_copy_tooltip": "Скопировать ссылку",
     "share_link_revoke_tooltip": "Отозвать ссылку",
-    "toast_share_link_created": "Ссылка для приглашения создана",
-    "toast_share_link_failed": "Не удалось создать ссылку для приглашения",
-    "toast_share_link_revoked": "Ссылка для приглашения отозвана",
-    "toast_share_link_revoke_failed": "Не удалось отозвать ссылку для приглашения",
-    "toast_share_link_copied": "Ссылка скопирована",
+    "toast_share_link_created": "Общая ссылка создана",
+    "toast_share_link_failed": "Не удалось создать общую ссылку",
+    "toast_share_link_revoked": "Общая ссылка отозвана",
+    "toast_share_link_revoke_failed": "Не удалось отозвать общую ссылку",
     "toast_share_link_copy_failed": "Не удалось скопировать ссылку",
     "expiry_24h": "24 часа",
     "expiry_7d": "7 дней",
@@ -2294,12 +2278,12 @@
     "expiry_never": "Никогда",
     "members_label": "Участники",
     "pending_label": "Ожидающие приглашения",
-    "share_links_label": "Ссылки для приглашения",
+    "share_links_label": "Общие ссылки",
     "share_links_description": "Любой, у кого есть ссылка, может присоединиться с выбранной ролью, пока она не истечёт или вы её не отзовёте.",
     "search_placeholder": "Поиск по имени или email",
     "no_results": "Нет участников, соответствующих запросу.",
     "no_invitations": "Нет ожидающих приглашений.",
-    "no_share_links": "Пока нет ссылок для приглашения.",
+    "no_share_links": "Общих ссылок пока нет.",
     "email_label": "Email",
     "role_label": "Роль",
     "expiry_label": "Истекает через",
@@ -2315,6 +2299,12 @@
     "member_limit_full_description_pending": "Ожидающие приглашения тоже занимают место (сейчас: {{pending}}). Перейдите на Pro, чтобы снять ограничение (каждый участник — это оплаченное место, и смена тарифа включает место для этого приглашения), или сначала отзовите приглашение либо удалите участника.",
     "member_limit_usage": "Участников: {{used}} из {{limit}}",
     "upgrade_and_invite": "Сменить тариф и пригласить",
+    "member_limit_trial_description_one": "Попробуйте Business бесплатно {{count}} день и продолжайте приглашать, карта не нужна. После пробного периода рабочее пространство вернётся на Free, а уже вступившие участники останутся.",
+    "member_limit_trial_description_few": "Попробуйте Business бесплатно {{count}} дня и продолжайте приглашать, карта не нужна. После пробного периода рабочее пространство вернётся на Free, а уже вступившие участники останутся.",
+    "member_limit_trial_description_many": "Попробуйте Business бесплатно {{count}} дней и продолжайте приглашать, карта не нужна. После пробного периода рабочее пространство вернётся на Free, а уже вступившие участники останутся.",
+    "member_limit_trial_description_other": "Попробуйте Business бесплатно {{count}} дня и продолжайте приглашать, карта не нужна. После пробного периода рабочее пространство вернётся на Free, а уже вступившие участники останутся.",
+    "trial_and_invite": "Попробовать и пригласить",
+    "upgrade_instead": "Вместо этого перейти на Pro",
     "toast_member_limit_reached": "Все места заняты. Чтобы пригласить больше участников, смените тариф.",
     "member_limit_full_description_no_upgrade": "Отзовите ожидающее приглашение или удалите участника, чтобы освободить место.",
     "toast_invalid_email": "Введите корректный адрес электронной почты.",
@@ -2357,7 +2347,19 @@
     "save_projects": "Сохранить",
     "toast_projects_updated": "Проекты обновлены",
     "revoke_invitation_confirm": "Отозвать приглашение",
-    "remove_member_confirm": "Удалить участника"
+    "remove_member_confirm": "Удалить участника",
+    "retry": "Повторить",
+    "clear_search": "Очистить поиск",
+    "members_load_failed": "Не удалось загрузить участников.",
+    "members_refresh_failed": "Не удалось обновить список участников. Показан последний загруженный список.",
+    "invitations_load_failed": "Не удалось загрузить ожидающие приглашения.",
+    "invitations_refresh_failed": "Не удалось обновить ожидающие приглашения. Показан последний загруженный список.",
+    "share_links_load_failed": "Не удалось загрузить общие ссылки.",
+    "share_links_refresh_failed": "Не удалось обновить общие ссылки. Показан последний загруженный список.",
+    "share_links_no_permission": "Просматривать общие ссылки могут только владельцы и администраторы рабочего пространства.",
+    "loading_members": "Загрузка участников",
+    "loading_invitations": "Загрузка ожидающих приглашений",
+    "loading_share_links": "Загрузка общих ссылок"
   },
   "integrations": {
     "status_connected": "Подключено",
@@ -2392,10 +2394,10 @@
     "github_actions": "GitHub Actions",
     "agent_git_identity": {
       "section_title": "Идентификация Git для агентов",
-      "section_description": "Выберите, от чьего имени агенты отправляют код и открывают PR. Существующие рабочие пространства сохраняют режим совместимости до переключения.",
+      "section_description": "Выберите профиль, от имени которого агенты отправляют код и открывают PR.",
       "bot_label": "Управляемый бот (multica[bot])",
       "bot_badge": "Рекомендуется",
-      "bot_description": "Подключенные репозитории используют multica[bot] локально и в облаке. Автором коммита является агент, а инициатор добавляется в Co-authored-by.",
+      "bot_description": "Подключенные репозитории используют multica[bot] для кода, PR и CI локально и в облаке; на вашем локальном узле создание репозиториев, настройки и внешние репозитории автоматически используют локальный gh.",
       "host_label": "Локальная конфигурация узла",
       "host_badge": "Совместимость",
       "host_description": "Сохраняет прежнее поведение с локальной конфигурацией Git и учетными данными машины. Удобно на время обновления правил CLA или ревью.",
@@ -2404,7 +2406,9 @@
       "upgrade_action": "Переключить",
       "toast_updated": "Режим идентификации Git обновлен",
       "toast_failed": "Не удалось обновить режим идентификации Git"
-    }
+    },
+    "apps_pointer_text": "Ищете Gmail, Linear или Notion? Внешние приложения находятся в разделе «Приложения».",
+    "apps_pointer_action": "Открыть приложения"
   },
   "channels": {
     "breadcrumb": "Хлебные крошки",
@@ -2454,6 +2458,30 @@
     "mcp": "Добавляются администраторами и доступны всему рабочему пространству, затем назначаются отдельным агентам.",
     "apps": "Аккаунты команды или личные аккаунты, подключённые через Multica и добавленные каждому агенту.",
     "plugins": "Установленные пакеты, которые могут добавлять инструменты, запланированные хуки и хранилище, каждый со своими правами доступа."
+  },
+  "weixin": {
+    "section_title": "WeChat",
+    "page_description": "Личные сообщения аккаунта, который отсканировал QR-код подключения.",
+    "loading": "Подключение…",
+    "empty": "Подключите WeChat на вкладке «Интеграции» агента.",
+    "close": "Закрыть",
+    "action_failed": "Не удалось выполнить действие. Повторите попытку.",
+    "privacy_hint": "Сообщения будут обрабатываться от вашего имени в этом рабочем пространстве. Не делитесь QR-кодом.",
+    "qr_label": "QR-код для подключения WeChat",
+    "scan_hint": "Отсканируйте QR-код в WeChat и подтвердите подключение на телефоне.",
+    "scanned": "QR-код отсканирован. Подтвердите подключение в WeChat.",
+    "verify_hint": "WeChat требует код подтверждения. Введите код, показанный на телефоне.",
+    "verify_label": "Код подтверждения",
+    "verify": "Подтвердить",
+    "success": "Подключено. Отправьте новое сообщение боту в WeChat, чтобы начать.",
+    "expired": "Срок действия QR-кода истёк. Создайте новый.",
+    "blocked": "WeChat заблокировал дальнейшие попытки подтверждения. Повторите позже.",
+    "already_bound": "Этот бот уже привязан в WeChat. Отключите предыдущий клиент и повторите попытку.",
+    "refresh": "Новый QR-код",
+    "retry": "Повторить",
+    "already_connected": "Этот аккаунт WeChat подключён к {{agent}}. Сначала отключите его там.",
+    "connected_elsewhere": "Этот аккаунт WeChat подключён в другом месте. Сначала отключите существующее подключение.",
+    "authorization_expired": "Авторизация WeChat истекла. Отсканируйте код повторно для подключения."
   },
   "connected_apps": {
     "loading": "Загрузка приложений…",
@@ -2870,6 +2898,452 @@
       "toast_retry_failed": "Не удалось запустить установку lark-cli.",
       "toast_copied": "Команда для ручной установки скопирована.",
       "toast_copy_failed": "Буфер обмена недоступен. Скопируйте команду ниже вручную."
+    }
+  },
+  "voice_input": {
+    "description": "Диктуйте сообщения, комментарии и ответы. Перед записью проверьте, какое устройство получит аудио.",
+    "model_title": "Речевая модель",
+    "model_hint": "Модели работают на этом компьютере. Скачайте модель или переключайтесь между скачанными.",
+    "engine_unavailable": "Расшифровка на устройстве недоступна на этом компьютере.",
+    "enabled": {
+      "title": "Голосовой ввод",
+      "hint": "Показывать микрофон в чате, комментариях и ответах и включить голосовую комбинацию клавиш."
+    },
+    "input_title": "Ввод",
+    "shortcut": {
+      "title": "Сочетание клавиш",
+      "hint": "Работает, когда на экране есть поле ввода, даже без фокуса.",
+      "change": "Изменить",
+      "unassigned": "Не задано"
+    },
+    "activation": {
+      "title": "Активация",
+      "auto": "Нажатие или удержание",
+      "toggle": "Нажатие",
+      "hold": "Удержание",
+      "hints": {
+        "auto": "Нажмите, чтобы начать, и ещё раз, чтобы вставить. Удерживайте, чтобы говорить, отпустите, чтобы вставить.",
+        "toggle": "Нажмите, чтобы начать, и ещё раз, чтобы вставить.",
+        "hold": "Удерживайте, чтобы говорить, отпустите, чтобы вставить."
+      }
+    },
+    "recognition_title": "Распознавание",
+    "language": {
+      "title": "Язык речи",
+      "hint": "Автоопределение подходит в большинстве случаев. Выберите язык, если короткие фразы распознаются как другой.",
+      "auto": "Автоопределение"
+    },
+    "fillers": {
+      "title": "Убирать слова-паразиты",
+      "hint": "Удаляет «э-э», «м-м» и подобные запинки."
+    },
+    "vocabulary": {
+      "title": "Словарь",
+      "hint": "Имена и термины, которые нужно писать по-вашему, например названия продуктов или имена коллег. До {{max}}.",
+      "placeholder": "Добавить слово",
+      "remove": "Удалить {{word}}"
+    },
+    "microphone_title": "Микрофон",
+    "device": {
+      "title": "Устройство ввода",
+      "default": "По умолчанию в системе",
+      "unnamed": "Микрофон {{index}}",
+      "permission_hint": "Проверьте микрофон один раз, чтобы увидеть названия устройств."
+    },
+    "test": {
+      "title": "Проверить микрофон",
+      "hint": "Говорите, чтобы проверить уровень. Ничего не записывается.",
+      "blocked": "Доступ к микрофону заблокирован. Разрешите его в браузере или в настройках системы.",
+      "start": "Проверить",
+      "stop": "Остановить"
+    },
+    "history": {
+      "title": "История",
+      "description": "Записи и их текст хранятся только на этом компьютере и никуда не отправляются. Запись, которую не удалось расшифровать или которая была прервана, можно расшифровать заново по исходному аудио.",
+      "keep": {
+        "title": "Хранить историю",
+        "hint": "Сколько записи хранятся на этом компьютере.",
+        "options": {
+          "off": "Не хранить",
+          "1d": "1 день",
+          "7d": "7 дней",
+          "30d": "30 дней",
+          "forever": "Всегда"
+        }
+      },
+      "clear": "Очистить всё",
+      "clear_dialog": {
+        "title": "Очистить историю голосового ввода?",
+        "description": "Все записи и расшифровки на этом компьютере будут удалены.",
+        "cancel": "Отмена"
+      },
+      "empty": "Здесь появятся ваши диктовки.",
+      "off": "История отключена. Новые записи не сохраняются.",
+      "today": "Сегодня",
+      "yesterday": "Вчера",
+      "status": {
+        "transcribing": "Расшифровка…",
+        "failed": "Не удалось расшифровать",
+        "interrupted": "Прервано до расшифровки"
+      },
+      "actions": {
+        "play": "Воспроизвести запись",
+        "pause": "Пауза",
+        "retranscribe": "Расшифровать заново",
+        "copy": "Копировать текст",
+        "delete": "Удалить"
+      },
+      "copied": "Скопировано",
+      "copy_failed": "Не удалось скопировать",
+      "retry_failed": "Не удалось расшифровать эту запись",
+      "show_more": "Показать ещё"
+    },
+    "priority": "Порядок расшифровки",
+    "priority_hint": "Запись получает первое доступное устройство. Автоматической повторной отправки на другое устройство нет.",
+    "destination": "Устройство расшифровки",
+    "agent_host": "Среда текущего агента",
+    "automatic": "Автоматически",
+    "add_host": "Добавить устройство расшифровки",
+    "raise_host": "Выше — {{name}}",
+    "lower_host": "Ниже — {{name}}",
+    "remove_host": "Удалить {{name}}",
+    "unsupported_language": "Выбранный язык не поддерживается",
+    "provide_voice": "Расшифровка для этой среды",
+    "provide_hint": "Участники с доступом к этой среде могут отправлять аудио выбранной локальной модели.",
+    "sharing_off": "Выкл.",
+    "sharing_failed": "Не удалось изменить общий доступ. Повторите попытку."
+  },
+  "private_projects": {
+    "title": "Закрытые проекты",
+    "description": "Видно только участникам проекта. Владельцы могут просматривать состав и присоединяться при необходимости.",
+    "empty": "В этом рабочем пространстве нет закрытых проектов.",
+    "load_failed": "Не удалось загрузить закрытые проекты.",
+    "retry": "Повторить",
+    "no_members": "Нет участников",
+    "lead_name": "{{name}} (руководитель)",
+    "more_members": "и ещё {{count}}",
+    "archived": "В архиве",
+    "member": "Вы участник",
+    "open": "Открыть",
+    "join": "Присоединиться",
+    "join_title": "Присоединиться к «{{title}}»?",
+    "join_description": "Вы появитесь в списке участников проекта и увидите его задачи, комментарии и вложения. Нынешние участники получат уведомление.",
+    "join_description_empty": "В этом проекте нет участников. Вы станете его единственным участником и увидите его задачи, комментарии и вложения.",
+    "join_confirm": "Присоединиться к проекту",
+    "cancel": "Отмена",
+    "toast_joined": "Вы присоединились к {{title}}",
+    "toast_failed": "Не удалось присоединиться к проекту."
+  },
+  "multica_mcp": {
+    "description": "Подключите любой MCP-клиент (OpenCode, Claude Code, Codex, Cursor, Claude.ai или собственный harness) к этому рабочему пространству.",
+    "connect_title": "Подключение",
+    "connected_title": "Подключённые клиенты",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI (stdio)",
+      "http": "HTTP",
+      "claude_ai": "Claude.ai",
+      "json": "Общий JSON"
+    },
+    "access_label": "Доступ",
+    "access": {
+      "rw": "Чтение и запись",
+      "ro": "Только чтение"
+    },
+    "connect_action": "Подключить",
+    "copy": "Копировать",
+    "copy_url": "Копировать URL",
+    "copied": "Скопировано",
+    "add_to_cursor": "Добавить в Cursor",
+    "cli_note": "Использует локальную сессию multica login — ключ не требуется.",
+    "shown_once_note": "Показывается один раз — скопируйте сейчас или отключите клиент ниже в любой момент.",
+    "empty": "Внешние клиенты ещё не подключены.",
+    "load_failed": "Не удалось загрузить подключённые клиенты. Обновите страницу и повторите попытку.",
+    "all_workspaces": "Все рабочие пространства",
+    "last_used_with_date": "Последнее использование: {{date}}",
+    "last_used_never": "Не использовался",
+    "disconnect": "Отключить",
+    "disconnect_dialog": {
+      "title": "Отключить клиент?",
+      "description": "{{name}} сразу потеряет доступ к Multica MCP.",
+      "cancel": "Отмена",
+      "confirm": "Отключить"
+    },
+    "toast_load_failed": "Не удалось загрузить подключённые клиенты",
+    "toast_connect_failed": "Не удалось подключить клиент",
+    "toast_disconnected": "Клиент отключён",
+    "toast_disconnect_failed": "Не удалось отключить клиент",
+    "connect_description": "Авторизация в браузере через OAuth 2.1 — статический ключ не нужен.",
+    "oauth_badge": "OAuth 2.1 · Без ключа",
+    "oauth_hint": {
+      "claude": "Выполните /mcp после добавления — в браузере откроется страница подтверждения Multica.",
+      "codex": "Вставьте в ~/.codex/config.toml и подтвердите вход в браузере.",
+      "cursor": "Нажмите «Добавить в Cursor» или добавьте в mcp.json и подтвердите в браузере.",
+      "claude_ai": "Вставьте этот URL в Claude.ai → Settings → Connectors → Add custom connector.",
+      "http": "Используйте этот URL в любом MCP-клиенте с поддержкой OAuth 2.1.",
+      "json": "Подходит для OpenCode, Windsurf, Cline, Cursor, Claude Desktop и любых клиентов со стандартным JSON mcpServers."
+    },
+    "static_fallback_toggle": "Среда без браузера? Использовать статический токен",
+    "static_fallback_note": "Создает статический Bearer-токен для скриптов и неинтерактивных клиентов.",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "Статический токен"
+    },
+    "views": {
+      "connect": "Подключения",
+      "logs": "Журнал"
+    },
+    "logs": {
+      "filter_label": "Фильтр журнала MCP",
+      "filters": {
+        "all": "Все",
+        "write": "Запись",
+        "failed": "Ошибки"
+      },
+      "client_filter_label": "Фильтр по клиенту",
+      "all_clients": "Все клиенты",
+      "refresh": "Обновить",
+      "retry": "Повторить",
+      "load_more": "Загрузить ещё",
+      "empty": "В этом рабочем пространстве ещё нет вызовов внешнего MCP.",
+      "load_failed": "Не удалось загрузить журнал MCP. Попробуйте снова.",
+      "unknown_client": "Внешний MCP",
+      "focused_comment_notice": "Журнал MCP для комментария #{{id}}",
+      "show_all": "Показать все",
+      "target_comment": "Комментарий",
+      "target_comment_suffix": "· Комментарий",
+      "kind": {
+        "read": "Чтение",
+        "write": "Запись"
+      },
+      "status": {
+        "ok": "Успешно",
+        "error": "Ошибка",
+        "denied": "Отказано"
+      },
+      "detail": {
+        "client": "Клиент и токен",
+        "status": "Статус и длительность",
+        "target": "Объект",
+        "idempotency_key": "Ключ идемпотентности",
+        "error": "Ошибка",
+        "summary": "Сводка",
+        "comment_summary": "Фрагмент комментария",
+        "caller": "Участник"
+      },
+      "tools": {
+        "list_workspaces": "Список пространств",
+        "search": "Поиск",
+        "get_project_context": "Контекст проекта",
+        "list_issues": "Список задач",
+        "get_issue": "Чтение задачи",
+        "list_docs": "Список документов",
+        "get_doc": "Чтение документа",
+        "list_agents_and_squads": "Агенты и команды",
+        "list_members": "Список участников",
+        "create_issue": "Создание задачи",
+        "update_issue": "Обновление задачи",
+        "add_comment": "Добавление комментария",
+        "create_doc": "Создание документа",
+        "edit_doc": "Редактирование документа",
+        "resources_read": "Чтение ресурса",
+        "resources_list": "Список ресурсов"
+      },
+      "duration_ms": "{{ms}} мс",
+      "scope_label": "Область журнала",
+      "scope_me": "Мои",
+      "scope_workspace": "Всё пространство"
+    },
+    "endpoint_title": "Эндпоинт MCP-сервера",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Без ключа",
+    "endpoint_hint": "Вставьте этот URL в любой стандартный MCP-клиент (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline и др.) для авторизации через браузер.",
+    "quick_setup_title": "Быстрая настройка клиента"
+  },
+  "access": {
+    "tabs": {
+      "mcp": "Внешние клиенты (MCP)",
+      "tokens": "API-токены"
+    }
+  },
+  "taxonomy": {
+    "tabs": {
+      "issue_labels": "Метки задач",
+      "skill_labels": "Метки навыков",
+      "properties": "Свойства"
+    }
+  },
+  "test_devices": {
+    "added": "Добавленные",
+    "available": "Не добавленные",
+    "platform_filter": "Операционная система",
+    "all_platforms": "Все системы",
+    "type_filter": "Тип устройства",
+    "all_types": "Все типы",
+    "virtual_type": "Виртуальное устройство",
+    "empty": "Подходящих устройств нет.",
+    "add_success": "Устройство {{name}} добавлено",
+    "local_host": "Этот компьютер",
+    "manage_hosts": "Управлять средами",
+    "driver_pending": "Требуется тестовый драйвер",
+    "title": "Тестовые хосты и устройства",
+    "scan": "Найти устройства",
+    "scanning": "Поиск устройств…",
+    "loading": "Загрузка устройств…",
+    "busy": "Используется",
+    "last_online": "Последнее подключение {{time}}",
+    "add": "Добавить устройство",
+    "manage": "Управлять доступом",
+    "access_help": "Выберите, кто может использовать {{name}}, и разрешённые приложения и действия.",
+    "name": "Имя устройства",
+    "registered": "Добавить в список рабочего пространства",
+    "automatic": "Разрешить автоматический выбор",
+    "confirmation": "Подтверждать каждое использование",
+    "principal_kind": "Тип разрешения",
+    "select_principal": "Выберите получателя",
+    "applications": "Идентификаторы приложений через запятую",
+    "operations": "Разрешённые действия",
+    "remove_grant": "Удалить разрешение",
+    "add_grant": "Добавить разрешение",
+    "kind": {
+      "desktop": "Рабочий стол",
+      "physical": "Физическое устройство",
+      "simulator": "Симулятор",
+      "virtual_machine": "Виртуальная машина",
+      "unknown": "Неизвестно"
+    },
+    "presence": {
+      "online": "В сети",
+      "offline": "Не в сети",
+      "unauthorized": "Требуется авторизация",
+      "on_demand": "Запуск по запросу",
+      "runtime_offline": "Хост не в сети",
+      "unknown": "Неизвестно"
+    },
+    "principal": {
+      "member": "Участник",
+      "agent": "Агент",
+      "project": "Проект"
+    },
+    "operation": {
+      "read_ui": "Читать интерфейс",
+      "screenshot": "Снимки экрана",
+      "interact": "Взаимодействие",
+      "launch": "Запуск приложения"
+    }
+  },
+  "voice_readiness": {
+    "title": "Расшифровка речи",
+    "local": "Локальный движок речи",
+    "recheck": "Проверить снова",
+    "retry": "Повторить",
+    "configure": "Настройте MULTICA_VOICE_TRANSCRIBER в этой среде для запуска движка через командную строку.",
+    "status": {
+      "ready": "Готово",
+      "busy": "Идёт расшифровка",
+      "downloading": "Загрузка речевой модели",
+      "loading": "Подготовка речевой модели",
+      "failed": "Ошибка подготовки",
+      "configured": "Настроено · нужна проверка",
+      "unconfigured": "Не настроено",
+      "unavailable": "Недоступно",
+      "offline": "Среда не в сети",
+      "upgrade_required": "Требуется обновление",
+      "unknown": "Неизвестно"
+    }
+  },
+  "device_environment": {
+    "title": "Среда управления устройствами",
+    "drivers": "Драйверы устройств",
+    "install": "Установить",
+    "install_dependency": "Установить {{dependency}}",
+    "start": "Запустить",
+    "start_dependency": "Запустить {{dependency}}",
+    "install_description": "Компонент будет загружен и настроен в выбранной среде. При необходимости установится совместимая версия Node.js.",
+    "download_description": "Компонент будет загружен и настроен в выбранной среде.",
+    "start_description": "Запускает установленную службу в выбранной среде.",
+    "installing": "Настройка {{dependency}}…",
+    "install_failed": "Не удалось настроить устройство. Повторите попытку.",
+    "permissions": "Открыть настройки разрешений",
+    "xcode_required": "Установите и инициализируйте Xcode на этом Mac.",
+    "sdk_required": "Настройте Android SDK и Java в этой среде для нативных тестов Android.",
+    "dependencies": {
+      "desktop": "Agent Desktop",
+      "mobile": "Agent Device",
+      "android_tools": "Инструменты платформы Android (ADB)",
+      "android_sdk": "Android SDK",
+      "xcode": "Xcode",
+      "ios_runtime": "Среда симулятора iOS",
+      "appium_android": "Appium · Android",
+      "appium_ios": "Appium · iOS",
+      "appium_macos": "Appium · macOS",
+      "appium_windows": "Appium · Windows"
+    },
+    "status": {
+      "ready": "Готово",
+      "missing": "Отсутствует",
+      "unavailable": "Требует настройки",
+      "external": "Внешняя служба",
+      "installed": "Установлено",
+      "unknown": "Неизвестно"
+    }
+  },
+  "sandbox_testing": {
+    "docker_engine": "Docker Engine",
+    "open_sandbox": "OpenSandbox",
+    "web_e2e": "Web E2E",
+    "report_steps": "Шаги теста",
+    "step_kind": {
+      "launch": "Запустить приложение",
+      "open": "Открыть страницу",
+      "click": "Нажать",
+      "fill": "Ввести текст",
+      "assert_text": "Проверить видимый текст"
+    },
+    "runtime_required": "Выберите подключённую среду, чтобы проверить песочницу.",
+    "low_memory": "Этому Docker Engine не хватает памяти. Выделите песочнице и браузеру не менее 2 ГБ.",
+    "windows_setup": "Подключите эту среду Windows к существующему сервису OpenSandbox или запустите песочницу в отдельной среде Linux.",
+    "reports": "Отчёты E2E",
+    "no_reports": "Отчётов о тестах пока нет",
+    "report_screenshot": "Снимок экрана теста",
+    "report_status": {
+      "skipped": "Пропущено",
+      "passed": "Пройден",
+      "failed": "Не пройден",
+      "error": "Ошибка",
+      "unknown": "Неизвестно"
+    },
+    "web_origins": "Разрешённые веб-источники через запятую",
+    "install": "Установить и включить",
+    "installing": "Настройка тестов в песочнице…",
+    "install_interrupted": "Установка прервана. Запустите её ещё раз, чтобы продолжить.",
+    "install_description": "Устанавливает недостающие компоненты в выбранной среде и включает OpenSandbox и Web E2E. На macOS может запуститься ВМ Colima с 2 ГБ памяти. В Linux могут потребоваться права администратора.",
+    "cancel": "Отмена",
+    "disable_e2e": "Отключить E2E",
+    "title": "Тесты в песочнице",
+    "detect": "Проверить окружение",
+    "detecting": "Проверка окружения…",
+    "check": "Проверить браузер",
+    "checking": "Идёт проверка…",
+    "last_check": "Последняя проверка",
+    "endpoint": "URL OpenSandbox",
+    "image": "Образ и версия раннера",
+    "api_key": "Ключ API",
+    "replace_key": "Заменить ключ API",
+    "use_server_proxy": "Использовать прокси OpenSandbox",
+    "disabled": "Отключить OpenSandbox и E2E",
+    "status": {
+      "ready": "Готово",
+      "missing": "Не установлено",
+      "unavailable": "Недоступно",
+      "unconfigured": "Не настроено",
+      "invalid_config": "Неверные настройки",
+      "disabled": "Отключено",
+      "waiting_for_sandbox": "Ожидание OpenSandbox",
+      "needs_self_check": "Требуется проверка",
+      "unknown": "Неизвестно"
     }
   },
   "actions": {
@@ -4958,291 +5432,5 @@
     },
     "unconfirmed": "Результат не подтверждён. Проверьте исходную операцию перед повтором.",
     "retry_same": "Повторить с тем же ID"
-  },
-  "weixin": {
-    "section_title": "WeChat",
-    "page_description": "Личные сообщения аккаунта, который отсканировал QR-код подключения.",
-    "loading": "Подключение…",
-    "empty": "Подключите WeChat на вкладке «Интеграции» агента.",
-    "close": "Закрыть",
-    "action_failed": "Не удалось выполнить действие. Повторите попытку.",
-    "privacy_hint": "Сообщения будут обрабатываться от вашего имени в этом рабочем пространстве. Не делитесь QR-кодом.",
-    "qr_label": "QR-код для подключения WeChat",
-    "scan_hint": "Отсканируйте QR-код в WeChat и подтвердите подключение на телефоне.",
-    "scanned": "QR-код отсканирован. Подтвердите подключение в WeChat.",
-    "verify_hint": "WeChat требует код подтверждения. Введите код, показанный на телефоне.",
-    "verify_label": "Код подтверждения",
-    "verify": "Подтвердить",
-    "success": "Подключено. Отправьте новое сообщение боту в WeChat, чтобы начать.",
-    "expired": "Срок действия QR-кода истёк. Создайте новый.",
-    "blocked": "WeChat заблокировал дальнейшие попытки подтверждения. Повторите позже.",
-    "already_bound": "Этот бот уже привязан в WeChat. Отключите предыдущий клиент и повторите попытку.",
-    "refresh": "Новый QR-код",
-    "retry": "Повторить",
-    "already_connected": "Этот аккаунт WeChat подключён к {{agent}}. Сначала отключите его там.",
-    "connected_elsewhere": "Этот аккаунт WeChat подключён в другом месте. Сначала отключите существующее подключение.",
-    "authorization_expired": "Авторизация WeChat истекла. Отсканируйте код повторно для подключения."
-  },
-  "voice_input": {
-    "description": "Диктуйте сообщения, комментарии и ответы. Перед записью проверьте, какое устройство получит аудио.",
-    "model_title": "Речевая модель",
-    "model_hint": "Модели работают на этом компьютере. Скачайте модель или переключайтесь между скачанными.",
-    "engine_unavailable": "Расшифровка на устройстве недоступна на этом компьютере.",
-    "enabled": {
-      "title": "Голосовой ввод",
-      "hint": "Показывать микрофон в чате, комментариях и ответах и включить голосовую комбинацию клавиш."
-    },
-    "input_title": "Ввод",
-    "shortcut": {
-      "title": "Сочетание клавиш",
-      "hint": "Работает, когда на экране есть поле ввода, даже без фокуса.",
-      "change": "Изменить",
-      "unassigned": "Не задано"
-    },
-    "activation": {
-      "title": "Активация",
-      "auto": "Нажатие или удержание",
-      "toggle": "Нажатие",
-      "hold": "Удержание",
-      "hints": {
-        "auto": "Нажмите, чтобы начать, и ещё раз, чтобы вставить. Удерживайте, чтобы говорить, отпустите, чтобы вставить.",
-        "toggle": "Нажмите, чтобы начать, и ещё раз, чтобы вставить.",
-        "hold": "Удерживайте, чтобы говорить, отпустите, чтобы вставить."
-      }
-    },
-    "recognition_title": "Распознавание",
-    "language": {
-      "title": "Язык речи",
-      "hint": "Автоопределение подходит в большинстве случаев. Выберите язык, если короткие фразы распознаются как другой.",
-      "auto": "Автоопределение"
-    },
-    "fillers": {
-      "title": "Убирать слова-паразиты",
-      "hint": "Удаляет «э-э», «м-м» и подобные запинки."
-    },
-    "vocabulary": {
-      "title": "Словарь",
-      "hint": "Имена и термины, которые нужно писать по-вашему, например названия продуктов или имена коллег. До {{max}}.",
-      "placeholder": "Добавить слово",
-      "remove": "Удалить {{word}}"
-    },
-    "microphone_title": "Микрофон",
-    "device": {
-      "title": "Устройство ввода",
-      "default": "По умолчанию в системе",
-      "unnamed": "Микрофон {{index}}",
-      "permission_hint": "Проверьте микрофон один раз, чтобы увидеть названия устройств."
-    },
-    "test": {
-      "title": "Проверить микрофон",
-      "hint": "Говорите, чтобы проверить уровень. Ничего не записывается.",
-      "blocked": "Доступ к микрофону заблокирован. Разрешите его в браузере или в настройках системы.",
-      "start": "Проверить",
-      "stop": "Остановить"
-    },
-    "history": {
-      "title": "История",
-      "description": "Записи и их текст хранятся только на этом компьютере и никуда не отправляются. Запись, которую не удалось расшифровать или которая была прервана, можно расшифровать заново по исходному аудио.",
-      "keep": {
-        "title": "Хранить историю",
-        "hint": "Сколько записи хранятся на этом компьютере.",
-        "options": {
-          "off": "Не хранить",
-          "1d": "1 день",
-          "7d": "7 дней",
-          "30d": "30 дней",
-          "forever": "Всегда"
-        }
-      },
-      "clear": "Очистить всё",
-      "clear_dialog": {
-        "title": "Очистить историю голосового ввода?",
-        "description": "Все записи и расшифровки на этом компьютере будут удалены.",
-        "cancel": "Отмена"
-      },
-      "empty": "Здесь появятся ваши диктовки.",
-      "off": "История отключена. Новые записи не сохраняются.",
-      "today": "Сегодня",
-      "yesterday": "Вчера",
-      "status": {
-        "transcribing": "Расшифровка…",
-        "failed": "Не удалось расшифровать",
-        "interrupted": "Прервано до расшифровки"
-      },
-      "actions": {
-        "play": "Воспроизвести запись",
-        "pause": "Пауза",
-        "retranscribe": "Расшифровать заново",
-        "copy": "Копировать текст",
-        "delete": "Удалить"
-      },
-      "copied": "Скопировано",
-      "copy_failed": "Не удалось скопировать",
-      "retry_failed": "Не удалось расшифровать эту запись",
-      "show_more": "Показать ещё"
-    },
-    "priority": "Порядок расшифровки",
-    "priority_hint": "Запись получает первое доступное устройство. Автоматической повторной отправки на другое устройство нет.",
-    "destination": "Устройство расшифровки",
-    "agent_host": "Среда текущего агента",
-    "automatic": "Автоматически",
-    "add_host": "Добавить устройство расшифровки",
-    "raise_host": "Выше — {{name}}",
-    "lower_host": "Ниже — {{name}}",
-    "remove_host": "Удалить {{name}}",
-    "unsupported_language": "Выбранный язык не поддерживается",
-    "provide_voice": "Расшифровка для этой среды",
-    "provide_hint": "Участники с доступом к этой среде могут отправлять аудио выбранной локальной модели.",
-    "sharing_off": "Выкл.",
-    "sharing_failed": "Не удалось изменить общий доступ. Повторите попытку."
-  },
-  "private_projects": {
-    "title": "Закрытые проекты",
-    "description": "Закрытый проект могут открыть только его участники. Как владелец рабочего пространства вы видите, кто состоит в каждом из них, и можете добавить себя, когда нужно вмешаться.",
-    "empty": "В этом рабочем пространстве нет закрытых проектов.",
-    "load_failed": "Не удалось загрузить закрытые проекты.",
-    "retry": "Повторить",
-    "no_members": "Нет участников",
-    "lead_name": "{{name}} (руководитель)",
-    "more_members": "и ещё {{count}}",
-    "archived": "В архиве",
-    "member": "Вы участник",
-    "open": "Открыть",
-    "join": "Присоединиться",
-    "join_title": "Присоединиться к «{{title}}»?",
-    "join_description": "Вы появитесь в списке участников проекта и увидите его задачи, комментарии и вложения. Нынешние участники получат уведомление.",
-    "join_description_empty": "В этом проекте нет участников. Вы станете его единственным участником и увидите его задачи, комментарии и вложения.",
-    "join_confirm": "Присоединиться к проекту",
-    "cancel": "Отмена",
-    "toast_joined": "Вы присоединились к {{title}}",
-    "toast_failed": "Не удалось присоединиться к проекту."
-  },
-  "multica_mcp": {
-    "description": "Подключите любой MCP-клиент (OpenCode, Claude Code, Codex, Cursor, Claude.ai или собственный harness) к этому рабочему пространству.",
-    "connect_title": "Подключение",
-    "connected_title": "Подключённые клиенты",
-    "clients": {
-      "claude": "Claude Code",
-      "codex": "Codex",
-      "cursor": "Cursor",
-      "cli": "CLI (stdio)",
-      "http": "HTTP",
-      "claude_ai": "Claude.ai",
-      "json": "Общий JSON"
-    },
-    "access_label": "Доступ",
-    "access": {
-      "rw": "Чтение и запись",
-      "ro": "Только чтение"
-    },
-    "connect_action": "Подключить",
-    "copy": "Копировать",
-    "copy_url": "Копировать URL",
-    "copied": "Скопировано",
-    "add_to_cursor": "Добавить в Cursor",
-    "cli_note": "Использует локальную сессию multica login — ключ не требуется.",
-    "shown_once_note": "Показывается один раз — скопируйте сейчас или отключите клиент ниже в любой момент.",
-    "empty": "Внешние клиенты ещё не подключены.",
-    "load_failed": "Не удалось загрузить подключённые клиенты. Обновите страницу и повторите попытку.",
-    "all_workspaces": "Все рабочие пространства",
-    "last_used_with_date": "Последнее использование: {{date}}",
-    "last_used_never": "Не использовался",
-    "disconnect": "Отключить",
-    "disconnect_dialog": {
-      "title": "Отключить клиент?",
-      "description": "{{name}} сразу потеряет доступ к Multica MCP.",
-      "cancel": "Отмена",
-      "confirm": "Отключить"
-    },
-    "toast_load_failed": "Не удалось загрузить подключённые клиенты",
-    "toast_connect_failed": "Не удалось подключить клиент",
-    "toast_disconnected": "Клиент отключён",
-    "toast_disconnect_failed": "Не удалось отключить клиент",
-    "connect_description": "Подключение по стандарту MCP OAuth 2.1 — подтвердите доступ в браузере без статических ключей.",
-    "oauth_badge": "OAuth 2.1 · Без ключа",
-    "oauth_hint": {
-      "claude": "Выполните /mcp после добавления — в браузере откроется страница подтверждения Multica.",
-      "codex": "Вставьте в ~/.codex/config.toml и подтвердите вход в браузере.",
-      "cursor": "Нажмите «Добавить в Cursor» или добавьте в mcp.json и подтвердите в браузере.",
-      "claude_ai": "Вставьте этот URL в Claude.ai → Settings → Connectors → Add custom connector.",
-      "http": "Используйте этот URL в любом MCP-клиенте с поддержкой OAuth 2.1.",
-      "json": "Подходит для OpenCode, Windsurf, Cline, Cursor, Claude Desktop и любых клиентов со стандартным JSON mcpServers."
-    },
-    "static_fallback_toggle": "Среда без браузера? Использовать статический токен",
-    "static_fallback_note": "Создает статический Bearer-токен для скриптов и неинтерактивных клиентов.",
-    "auth_type": {
-      "oauth": "OAuth 2.1",
-      "pat": "Статический токен"
-    },
-    "views": {
-      "connect": "Подключения",
-      "logs": "Журнал"
-    },
-    "logs": {
-      "filter_label": "Фильтр журнала MCP",
-      "filters": {
-        "all": "Все",
-        "write": "Запись",
-        "failed": "Ошибки"
-      },
-      "client_filter_label": "Фильтр по клиенту",
-      "all_clients": "Все клиенты",
-      "refresh": "Обновить",
-      "retry": "Повторить",
-      "load_more": "Загрузить ещё",
-      "empty": "В этом рабочем пространстве ещё нет вызовов внешнего MCP.",
-      "load_failed": "Не удалось загрузить журнал MCP. Попробуйте снова.",
-      "unknown_client": "Внешний MCP",
-      "focused_comment_notice": "Журнал MCP для комментария #{{id}}",
-      "show_all": "Показать все",
-      "target_comment": "Комментарий",
-      "target_comment_suffix": "· Комментарий",
-      "kind": {
-        "read": "Чтение",
-        "write": "Запись"
-      },
-      "status": {
-        "ok": "Успешно",
-        "error": "Ошибка",
-        "denied": "Отказано"
-      },
-      "detail": {
-        "client": "Клиент и токен",
-        "status": "Статус и длительность",
-        "target": "Объект",
-        "idempotency_key": "Ключ идемпотентности",
-        "error": "Ошибка",
-        "summary": "Сводка",
-        "comment_summary": "Фрагмент комментария",
-        "caller": "Участник"
-      },
-      "tools": {
-        "list_workspaces": "Список пространств",
-        "search": "Поиск",
-        "get_project_context": "Контекст проекта",
-        "list_issues": "Список задач",
-        "get_issue": "Чтение задачи",
-        "list_docs": "Список документов",
-        "get_doc": "Чтение документа",
-        "list_agents_and_squads": "Агенты и команды",
-        "list_members": "Список участников",
-        "create_issue": "Создание задачи",
-        "update_issue": "Обновление задачи",
-        "add_comment": "Добавление комментария",
-        "create_doc": "Создание документа",
-        "edit_doc": "Редактирование документа",
-        "resources_read": "Чтение ресурса",
-        "resources_list": "Список ресурсов"
-      },
-      "duration_ms": "{{ms}} мс",
-      "scope_label": "Область журнала",
-      "scope_me": "Мои",
-      "scope_workspace": "Всё пространство"
-    },
-    "endpoint_title": "Эндпоинт MCP-сервера",
-    "endpoint_label": "Remote MCP Server URL",
-    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Без ключа",
-    "endpoint_hint": "Вставьте этот URL в любой стандартный MCP-клиент (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline и др.) для авторизации через браузер.",
-    "quick_setup_title": "Быстрая настройка клиента"
   }
 }

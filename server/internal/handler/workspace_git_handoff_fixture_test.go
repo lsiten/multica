@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -46,7 +47,7 @@ func newWorkspaceGitHandoffHTTPFixture(t *testing.T) *workspaceGitHandoffHTTPFix
 	f.targetRepository = createRegisteredGitHandoffRepository(t, f.destination.project, workspaceGitHandoffTestRemote)
 	user, err := h.Queries.GetUser(ctx, parseUUID(testUserID))
 	require.NoError(t, err)
-	f.token, err = h.issueJWT(user)
+	f.token, err = h.issueJWT(user, auth.SessionClientLoginToken)
 	require.NoError(t, err)
 	f.gitInput = workspaceGitHandoffStart{
 		ID:                           uuid.NewString(),

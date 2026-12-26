@@ -4,6 +4,7 @@ package handler
 
 import (
 	"encoding/json"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -187,7 +188,7 @@ func TestWorkspaceItemHTTPRejectsUnsupportedAndUnboundRequests(t *testing.T) {
 	dbfx.Member(t, testWorkspaceID, other, "member")
 	user, err := base.relay.handler.Queries.GetUser(base.relay.ctx, parseUUID(other))
 	require.NoError(t, err)
-	token, err := base.relay.handler.issueJWT(user)
+	token, err := base.relay.handler.issueJWT(user, auth.SessionClientLoginToken)
 	require.NoError(t, err)
 	foreignUser := f.request(f.input)
 	foreignUser.Header.Set("Authorization", "Bearer "+token)

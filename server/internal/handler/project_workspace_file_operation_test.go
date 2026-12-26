@@ -5,6 +5,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -110,7 +111,7 @@ func TestProjectWorkspaceFileHTTPOperationsUseAdmittedIdentityAndReceipts(t *tes
 	dbfx.Member(t, testWorkspaceID, other, "member")
 	member, err := f.relay.handler.Queries.GetUser(f.relay.ctx, parseUUID(other))
 	require.NoError(t, err)
-	token, err := f.relay.handler.issueJWT(member)
+	token, err := f.relay.handler.issueJWT(member, auth.SessionClientLoginToken)
 	require.NoError(t, err)
 	foreign := f.request(f.operation("foreign-create", protocol.WorkspaceFileOperation{Kind: protocol.WorkspaceCreateFile, Path: "foreign.md"}))
 	foreign.Header.Set("Authorization", "Bearer "+token)
@@ -473,7 +474,7 @@ func newProjectWorkspaceFileHTTPFixture(t *testing.T, supported bool) *projectWo
 	side := createWorkspaceHandoffTestSide(t, "ordinary project file operations", capabilities)
 	user, err := h.Queries.GetUser(ctx, parseUUID(testUserID))
 	require.NoError(t, err)
-	token, err := h.issueJWT(user)
+	token, err := h.issueJWT(user, auth.SessionClientLoginToken)
 	require.NoError(t, err)
 	runtime, err := h.Queries.GetAgentRuntime(ctx, parseUUID(side.runtime))
 	require.NoError(t, err)

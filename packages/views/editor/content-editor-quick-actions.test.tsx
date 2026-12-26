@@ -32,11 +32,18 @@ vi.mock("@multica/core/realtime", async (importOriginal) => ({
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
   useIsGuest: () => false,
+  useCurrentMember: () => ({ userId: "user-1", role: "member", member: null, isLoading: false }),
 }));
 vi.mock("sonner", () => ({ toast: { error: toastError } }));
-vi.mock("@multica/core/auth", () => ({
-  useAuthStore: { getState: () => ({ user: { id: "user-1" } }) },
-}));
+vi.mock("@multica/core/auth", () => {
+  const state = { user: { id: "user-1" } };
+  return {
+    useAuthStore: Object.assign(
+      (selector?: (s: typeof state) => unknown) => (selector ? selector(state) : state),
+      { getState: () => state },
+    ),
+  };
+});
 
 vi.mock("@multica/core/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/api")>();
@@ -383,10 +390,10 @@ describe("comment quick-action catalog updates in the real editor", () => {
 
 describe("Issue agent-scoped skills in the real editor ($ trigger)", () => {
   it.each([false, true])("refreshes the open $ menu from a current preview (empty: %s)", async (empty) => {
-    const assignee = makeAgent("assignee", [{ id: "fallback", name: "fallback-preview", description: "" }]);
+    const assignee = makeAgent("assignee", [{ id: "fallback", name: "fallback-preview" }]);
     const target = makeAgent("target", [
-      { id: "preview", name: "preview", description: "" },
-      { id: "disabled", name: "disabled", description: "", enabled: false },
+      { id: "preview", name: "preview" },
+      { id: "disabled", name: "disabled", enabled: false },
     ]);
     getIssue.mockResolvedValue(makeIssue("agent", assignee.id));
     listAgents.mockResolvedValue([assignee, target]);
@@ -414,8 +421,8 @@ describe("Issue agent-scoped skills in the real editor ($ trigger)", () => {
   });
 
   it("uses live synchronous targets while a changed mention is debouncing or loading", async () => {
-    const previous = makeAgent("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", [{ id: "old", name: "old", description: "" }]);
-    const next = makeAgent("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", [{ id: "next", name: "next", description: "" }]);
+    const previous = makeAgent("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", [{ id: "old", name: "old" }]);
+    const next = makeAgent("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", [{ id: "next", name: "next" }]);
     getIssue.mockResolvedValue(makeIssue("agent", previous.id));
     listAgents.mockResolvedValue([previous, next]);
     previewCommentTriggers.mockResolvedValueOnce({ agents: [
@@ -440,10 +447,10 @@ describe("Issue agent-scoped skills in the real editor ($ trigger)", () => {
 
   it("uses a just-inserted mention and inserts the selected skill capsule as Markdown via $", async () => {
     const explicit = makeAgent("explicit", [
-      { id: "deploy-skill", name: "deploy", description: "" },
+      { id: "deploy-skill", name: "deploy" },
     ]);
     const assignee = makeAgent("assignee", [
-      { id: "fallback-skill", name: "fallback", description: "" },
+      { id: "fallback-skill", name: "fallback" },
     ]);
     getIssue.mockResolvedValue(makeIssue("agent", assignee.id));
     listAgents.mockResolvedValue([explicit, assignee]);
@@ -501,8 +508,8 @@ describe("Issue agent-scoped skills in the real editor ($ trigger)", () => {
   );
 
   it("refreshes an open $ menu on agent and Issue cache updates without resetting the editor", async () => {
-    const first = makeAgent("first", [{ id: "one", name: "target-one", description: "" }]);
-    const second = makeAgent("second", [{ id: "two", name: "target-two", description: "" }]);
+    const first = makeAgent("first", [{ id: "one", name: "target-one" }]);
+    const second = makeAgent("second", [{ id: "two", name: "target-two" }]);
     getIssue.mockResolvedValue(makeIssue("agent", first.id));
     listAgents.mockResolvedValue([first, second]);
     const { client, dom, editor } = await mount();
@@ -510,7 +517,7 @@ describe("Issue agent-scoped skills in the real editor ($ trigger)", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "$target-one" })).toBeVisible());
 
     await act(async () => client.setQueryData(workspaceKeys.agents("ws"), [
-      makeAgent("first", [{ id: "updated", name: "target-updated", description: "" }]),
+      makeAgent("first", [{ id: "updated", name: "target-updated" }]),
       second,
     ]));
     await waitFor(() => expect(screen.getByRole("button", { name: "$target-updated" })).toBeVisible());

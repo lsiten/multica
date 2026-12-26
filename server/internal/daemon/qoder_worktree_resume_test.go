@@ -98,6 +98,11 @@ done
 			}
 			// Simulate a checkout reclaimed between turns to exercise relocation.
 			worktreeTestGit(t, repo, "worktree", "remove", "--force", first.WorkDir)
+			// Remove the prior env root so the second turn falls back to a fresh
+			// worktree path and exercises cross-worktree transcript migration.
+			if err := os.RemoveAll(first.EnvRoot); err != nil {
+				t.Fatalf("remove prior env root: %v", err)
+			}
 			const transcript = "{\"type\":\"user\",\"message\":{\"content\":\"prior discussion\"}}\n"
 			if !tt.missing {
 				src := filepath.Join(configDir, "projects", encodeTranscriptCwd(first.WorkDir), first.SessionID+".jsonl")

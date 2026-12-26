@@ -111,7 +111,7 @@ func TestDirectChatSendDoesNotDeadlockWithClaimDeliveryGate(t *testing.T) {
 	sendDone := make(chan error, 1)
 	go func() {
 		_, err := testHandler.TaskService.SendDirectChatMessage(context.Background(), sendSession, agent,
-			parseUUID(testUserID), "concurrent turn", nil, "member", parseUUID(testUserID), nil)
+			parseUUID(testUserID), "concurrent turn", nil, "member", parseUUID(testUserID))
 		sendDone <- err
 	}()
 	sendPID := waitForWaiterPIDBlockedBy(t, holderPID, 5*time.Second)
@@ -171,7 +171,7 @@ func TestDirectChatConcurrentSendsAcrossSessionsWhileDaemonClaims(t *testing.T) 
 	dbfx.Exec(t, `UPDATE agent SET max_concurrent_tasks = $1 WHERE id = $2`, (rounds+1)*sessions, agentID)
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM task_token WHERE agent_id = $1`, agentID)
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
 	})
 	sessionIDs := []string{firstSessionID}
 	for i := 1; i < sessions; i++ {
@@ -203,7 +203,7 @@ func TestDirectChatConcurrentSendsAcrossSessionsWhileDaemonClaims(t *testing.T) 
 			<-start
 			for r := 0; r < rounds && sendErrs[i] == nil; r++ {
 				_, sendErrs[i] = testHandler.TaskService.SendDirectChatMessage(context.Background(), chatSessions[i], agent,
-					parseUUID(testUserID), fmt.Sprintf("concurrent %d.%d", i, r), nil, "member", parseUUID(testUserID), nil)
+					parseUUID(testUserID), fmt.Sprintf("concurrent %d.%d", i, r), nil, "member", parseUUID(testUserID))
 			}
 		}(i)
 	}

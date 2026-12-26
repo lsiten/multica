@@ -68,7 +68,7 @@ func TestGroupChatDispatchGuardsAndSynthesis(t *testing.T) {
 				t.Fatal(err)
 			}
 			fx.Exec(t, "UPDATE workspace_jev_config SET revision=1 WHERE workspace_id=$1", ws)
-			send, err := svc.SendDirectChatMessage(WithChatAutonomyPolicy(ctx, &ChatAutonomyPolicy{Mode: "autonomous", MaxDurationSeconds: 300, MaxTokenCount: 3000}), session, agent, session.CreatorID, "Plan work", nil, "member", session.CreatorID, nil)
+			send, err := svc.SendDirectChatMessage(WithChatAutonomyPolicy(ctx, &ChatAutonomyPolicy{Mode: "autonomous", MaxDurationSeconds: 300, MaxTokenCount: 3000}), session, agent, session.CreatorID, "Plan work", nil, "member", session.CreatorID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -267,7 +267,7 @@ func TestGroupTerminalRecoveryAndRetry(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			m, err := svc.SendDirectChatMessage(WithChatAutonomyPolicy(ctx, &ChatAutonomyPolicy{Mode: "autonomous", MaxTokenCount: 400, MaxDurationSeconds: 120}), session, agent, session.CreatorID, "Original instruction", nil, "member", session.CreatorID, nil)
+			m, err := svc.SendDirectChatMessage(WithChatAutonomyPolicy(ctx, &ChatAutonomyPolicy{Mode: "autonomous", MaxTokenCount: 400, MaxDurationSeconds: 120}), session, agent, session.CreatorID, "Original instruction", nil, "member", session.CreatorID)
 			if err != nil {
 				t.Fatal(err)
 			}

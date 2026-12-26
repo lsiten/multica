@@ -34,6 +34,7 @@ import type {
   SendChatMessageResponse,
   TaskMessagePayload,
   TaskQueuedPayload,
+  TaskRunningPayload,
   TaskDispatchPayload,
 } from "@multica/core/types";
 import { chatKeys } from "@/data/queries/chat";
@@ -227,7 +228,7 @@ export function seedPendingTaskFromQueued(
 
 export function promotePendingTaskToRunning(
   qc: QueryClient,
-  payload: TaskDispatchPayload,
+  payload: TaskDispatchPayload | TaskRunningPayload,
 ) {
   if (!payload.chat_session_id) return;
   qc.setQueryData<ChatPendingTask>(

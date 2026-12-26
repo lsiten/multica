@@ -351,8 +351,24 @@ function ChatProjectPanelContent({
     enabled: !!projectID,
   });
   const projectIssuesQuery = useQuery({
-    queryKey: [...projectKeys.all(wsId), "chat-open-issues", projectID],
-    queryFn: () => api.listIssues({ project_id: projectID, open_only: true }),
+    queryKey: [...projectKeys.detail(wsId, projectID), "chat-open-issues"],
+    queryFn: async () => {
+      const limit = 100;
+      const issues: Awaited<ReturnType<typeof api.listIssues>>["issues"] = [];
+      let total = 0;
+      do {
+        const page = await api.listIssues({
+          project_id: projectID,
+          status_categories: ["unstarted", "started"],
+          limit,
+          offset: issues.length,
+        });
+        total = page.total;
+        if (!page.issues.length) break;
+        issues.push(...page.issues);
+      } while (issues.length < total);
+      return { issues, total };
+    },
     // The file list is the default tab; do not block its first paint on the
     // issues projection. Fetch the heavier issue window only when requested.
     enabled: !!projectID && activeTab === "issues",

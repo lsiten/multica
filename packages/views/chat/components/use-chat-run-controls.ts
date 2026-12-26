@@ -14,7 +14,7 @@ import type { useChatController } from "./use-chat-controller";
 
 type RunController = Pick<
   ReturnType<typeof useChatController>,
-  "wsId" | "activeSessionId" | "messages" | "handleSend" | "enqueueLocalRestore"
+  "wsId" | "activeSessionId" | "handleSend" | "enqueueLocalRestore"
 > &
   Partial<Pick<ReturnType<typeof useChatController>, "accountId" | "activeProjectId" | "activeSquadId">> & {
     readonly activeAgent: { readonly id: string } | null | undefined;

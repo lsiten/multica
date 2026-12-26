@@ -62,6 +62,9 @@ func TestRouterCORSContract(t *testing.T) {
 		for _, want := range []string{
 			"Retry-After",
 			handler.HeaderCommentsTruncated,
+			handler.HeaderCommentsContextIncomplete,
+			handler.HeaderNextBefore,
+			handler.HeaderNextBeforeID,
 			handler.HeaderTimelineTruncated,
 			handler.HeaderActiveRunsTruncated,
 			handler.HeaderAgentTasksNextCursor,

@@ -11,8 +11,9 @@ import type { AppConnectDeepLink } from "../shared/app-connect-deep-link";
 import type { DesktopAuthCallbackRejection } from "../shared/auth-session";
 import type {
   DesktopWindowContext,
+  EntityWindowRequest,
   IssueWindowRequest,
-} from "../shared/issue-window";
+} from "../shared/entity-window";
 import type {
   ManualUpdateCheckResult,
   UpdatePromptState,
@@ -113,10 +114,14 @@ interface DesktopAPI {
   ) => () => void;
   /** Open a URL in the default browser. */
   openExternal: (url: string) => Promise<void>;
-  /** Initiate browser-based Desktop sign-in with a main-owned one-time nonce. */
-  startBrowserLogin: () => Promise<
-    { ok: true } | { ok: false; reason: "no_runtime_config" }
-  >;
+  /**
+   * Initiate browser-based Desktop sign-in with a main-owned one-time nonce.
+   * `method: "passkey"` says the person chose a passkey, so the browser asks
+   * before handing over a session it already has.
+   */
+  startBrowserLogin: (request?: {
+    method?: "passkey";
+  }) => Promise<{ ok: true } | { ok: false; reason: "no_runtime_config" }>;
   /** Download a file by URL through Electron's native download system.
    *  Shows a native save dialog. On non-desktop platforms this is undefined. */
   downloadURL: (url: string) => Promise<void>;
@@ -128,6 +133,7 @@ interface DesktopAPI {
     itemId: string;
     issueKey?: string;
     chatSessionId?: string;
+    projectId?: string;
     title: string;
     body: string;
   }) => void;
@@ -148,6 +154,7 @@ interface DesktopAPI {
       itemId: string;
       issueKey?: string;
       chatSessionId?: string;
+      projectId?: string;
     }) => void,
   ) => () => void;
   /** Listen for native macOS back/forward swipe gestures. Returns an unsubscribe function. */
@@ -244,10 +251,22 @@ interface DesktopAPI {
   ) => () => void;
   /** Ask the main process to close the window. */
   closeWindow: () => void;
+  /** Open an issue or doc route in a dedicated native window. */
+  openEntityWindow?: (
+    request: EntityWindowRequest,
+  ) => Promise<{ ok: true } | { ok: false; reason: "invalid_request" }>;
   /** Open an issue-detail tab in a dedicated native window. */
   openIssueWindow: (
     request: IssueWindowRequest,
   ) => Promise<{ ok: true } | { ok: false; reason: "invalid_request" }>;
+  /** Open an in-app workspace path in the tabbed main window for that workspace. */
+  openInMainWindow?: (
+    path: string,
+  ) => Promise<{ ok: true } | { ok: false; reason: "invalid_request" }>;
+  /** Report the current route of a dedicated entity window to main. */
+  reportEntityWindowPath?: (path: string) => void;
+  /** Listen for route updates when an existing dedicated entity window is refocused. */
+  onEntityWindowNavigate?: (callback: (path: string) => void) => () => void;
   /** Tell main which workspace this main window shows (null while none). */
   reportWindowWorkspace: (workspaceSlug: string | null) => void;
   /** Workspaces shown by the other main windows (synchronous). */

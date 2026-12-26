@@ -56,7 +56,7 @@ func TestDirectChatSkillClaimUsesActualSender(t *testing.T) {
 				t.Fatal(err)
 			}
 			message := "[/spoofed label](slash://skill/selected) run this"
-			sent, err := testHandler.TaskService.SendDirectChatMessage(ctx, session, agent, parseUUID(testUserID), message, nil, actor, parseUUID(testUserID), nil)
+			sent, err := testHandler.TaskService.SendDirectChatMessage(ctx, session, agent, parseUUID(testUserID), message, nil, actor, parseUUID(testUserID))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -75,7 +75,7 @@ func CleanupLegacyFamilyContext(root, workdir string) error {
 			}
 		}
 		filtered.Files = files
-		if err := rollBackManifest(*filtered, path); err != nil {
+		if err := rollBackManifest(*filtered, path, nil); err != nil {
 			return err
 		}
 	}

@@ -96,6 +96,7 @@ export function ChatAddMenu({
         <DropdownMenuTrigger
           render={
             <IconButton
+              data-mc="chat-add"
               type="button"
               variant="ghost"
               size="icon-sm"

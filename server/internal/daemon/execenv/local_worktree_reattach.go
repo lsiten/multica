@@ -26,11 +26,11 @@ func ReattachRestoredLocalWorktree(ctx context.Context, previous *LocalWorktree,
 	if !gitInfo.IsDir() {
 		return nil
 	}
-	unlock, err := lockGitRoot(previous.GitRoot, logger)
+	unlock, err := lockGitRoot(previous.GitRoot, gitSection{Op: "reattach"}, logger)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer unlock.unlock()
 	record, owned := branchOwnedBy(previous.GitRoot, previous.Branch, params.owner(), logger)
 	if !owned {
 		return errors.New("restored branch no longer belongs to this workline")

@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 // sidecarManifestFile is the on-disk JSON Prepare writes into envRoot to
@@ -289,7 +291,7 @@ func cleanupReusedCodeSidecars(root, workdir string) error {
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		return err
 	}
-	return rollBackManifest(*sidecarsWithinWorkdir(&manifest, workdir), filepath.Join(root, sidecarManifestFile))
+	return rollBackManifest(*sidecarsWithinWorkdir(&manifest, workdir), filepath.Join(root, sidecarManifestFile), nil)
 }
 
 // CleanupSidecars removes manifest-owned files, then directories deepest first.
@@ -301,6 +303,12 @@ func cleanupReusedCodeSidecars(root, workdir string) error {
 // An empty envRoot or missing manifest is a no-op. Pair with CleanupRuntimeConfig,
 // which restores the runtime brief; this function handles the sidecar tree.
 func CleanupSidecars(envRoot string) error {
+	return cleanupSidecars(envRoot, "", "")
+}
+
+// A skills parent identifies a managed reuse. In-place teardown deliberately
+// has a separate scope: the user's workdir is outside the scratch directory.
+func cleanupSidecars(envRoot, skillsParent, workspacesRoot string) error {
 	if envRoot == "" {
 		return nil
 	}
@@ -317,7 +325,98 @@ func CleanupSidecars(envRoot string) error {
 		return fmt.Errorf("parse sidecar manifest %s: %w", manifestPath, err)
 	}
 
-	return rollBackManifest(m, manifestPath)
+	if skillsParent == "" {
+		return rollBackManifest(m, manifestPath, nil)
+	}
+
+	// Older Cursor manifests can include an enclosing repository's config.
+	// Never use those entries as authority to delete outside this environment.
+	// Both the original and the resolved spelling occur in the same manifest
+	// when the workspace is reached through a junction or a symlink.
+	resolved, err := util.ResolveSymlinks(envRoot)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(resolved)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	// Prepare writes under the configured workspaces root, while Reuse gets
+	// the canonical workdir. Verify the alias once against the open directory.
+	// Never resolve a manifest entry itself: a replacement link does not give
+	// us ownership of the file it points to.
+	prefixes := []string{envRoot, resolved}
+	if workspacesRoot != "" {
+		base, err := util.ResolveSymlinks(workspacesRoot)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(base, resolved)
+		if err != nil || !filepath.IsLocal(rel) || rel == "." {
+			return fmt.Errorf("reused environment is outside the workspaces root")
+		}
+		alias := filepath.Join(workspacesRoot, rel)
+		if alias != envRoot && alias != resolved {
+			opened, err := root.Stat(".")
+			if err != nil {
+				return err
+			}
+			info, err := os.Stat(alias)
+			if err != nil || !os.SameFile(opened, info) {
+				return fmt.Errorf("workspace alias %q does not identify the reused environment", alias)
+			}
+			prefixes = append(prefixes, alias)
+		}
+	}
+
+	for _, paths := range []*[]string{&m.Files, &m.Dirs} {
+		local := (*paths)[:0]
+		for _, path := range *paths {
+			if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+				return fmt.Errorf("invalid sidecar path %q", path)
+			}
+			for _, prefix := range prefixes {
+				rel, err := filepath.Rel(prefix, path)
+				if err == nil && filepath.IsLocal(rel) && rel != "." {
+					local = append(local, rel)
+					break
+				}
+			}
+		}
+		*paths = local
+	}
+
+	// A recorded directory replaced with a link is no longer ours to remove.
+	// Check before the first deletion and keep all removals rooted as well.
+	for _, dir := range m.Dirs {
+		info, err := root.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("inspect managed directory %s: %w", dir, err)
+		}
+		if !info.IsDir() || info.Mode()&os.ModeIrregular != 0 {
+			return fmt.Errorf("managed directory %s was replaced", dir)
+		}
+	}
+
+	// Reclaim whole managed skill directories, including scratch files left
+	// there by the agent, so the refresh can reuse their canonical names.
+	parent, err := filepath.Rel(envRoot, skillsParent)
+	if err != nil || !filepath.IsLocal(parent) {
+		return fmt.Errorf("invalid managed skills parent %q", skillsParent)
+	}
+	for _, d := range m.Dirs {
+		if filepath.Dir(d) == parent {
+			if err := root.RemoveAll(d); err != nil {
+				return fmt.Errorf("remove managed skill dir %s: %w", d, err)
+			}
+		}
+	}
+	return rollBackManifest(m, sidecarManifestFile, root)
 }
 
 // rollBackManifest removes everything m records, then removes manifestPath
@@ -330,7 +429,13 @@ func CleanupSidecars(envRoot string) error {
 // deletion semantics documented on CleanupSidecars — ENOENT and non-empty
 // directories tolerated, real I/O errors surfaced — instead of growing a second,
 // subtly different rollback that would drift from it.
-func rollBackManifest(m sidecarManifest, manifestPath string) error {
+func rollBackManifest(m sidecarManifest, manifestPath string, root *os.Root) error {
+	remove := os.Remove
+	readDir := os.ReadDir
+	if root != nil {
+		remove = root.Remove
+		readDir = func(name string) ([]os.DirEntry, error) { return fs.ReadDir(root.FS(), filepath.ToSlash(name)) }
+	}
 	var firstErr error
 	captureErr := func(err error) {
 		if firstErr == nil {
@@ -339,7 +444,7 @@ func rollBackManifest(m sidecarManifest, manifestPath string) error {
 	}
 
 	for _, f := range m.Files {
-		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			captureErr(fmt.Errorf("remove %s: %w", f, err))
 		}
 	}
@@ -350,11 +455,11 @@ func rollBackManifest(m sidecarManifest, manifestPath string) error {
 	// (permission denied, busy, etc. — capture and surface).
 	for i := len(m.Dirs) - 1; i >= 0; i-- {
 		d := m.Dirs[i]
-		err := os.Remove(d)
+		err := remove(d)
 		if err == nil || errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		hasEntries, ok := dirHasEntries(d)
+		hasEntries, ok := dirHasEntriesUsing(d, readDir)
 		switch {
 		case !ok:
 			// ReadDir also failed — we can't tell ENOTEMPTY apart
@@ -382,12 +487,25 @@ func rollBackManifest(m sidecarManifest, manifestPath string) error {
 	}
 
 	for _, file := range m.ReplacedProviderFiles {
-		if err := writeFileAtomic(file.Path, file.Content, os.FileMode(file.Mode)); err != nil {
+		var err error
+		if root == nil {
+			err = writeFileAtomic(file.Path, file.Content, os.FileMode(file.Mode))
+		} else {
+			var rel string
+			rel, err = filepath.Rel(root.Name(), file.Path)
+			if err == nil && (!filepath.IsLocal(rel) || rel == ".") {
+				err = fmt.Errorf("provider config path outside managed environment: %s", file.Path)
+			}
+			if err == nil {
+				err = root.WriteFile(rel, file.Content, os.FileMode(file.Mode))
+			}
+		}
+		if err != nil {
 			captureErr(fmt.Errorf("restore private provider config: %w", err))
 		}
 	}
 	if manifestPath != "" && firstErr == nil {
-		if err := os.Remove(manifestPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := remove(manifestPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			captureErr(fmt.Errorf("remove manifest %s: %w", manifestPath, err))
 		}
 	}
@@ -410,7 +528,7 @@ func rollBackManifest(m sidecarManifest, manifestPath string) error {
 //
 // There is no manifest file to remove, so manifestPath is empty.
 func rollBackPreparedSidecars(m sidecarManifest) error {
-	return rollBackManifest(m, "")
+	return rollBackManifest(m, "", nil)
 }
 
 // removeReusedManagedSkillDirs force-removes the skill directories the prior
@@ -499,7 +617,11 @@ func removeReusedManagedSkillDirs(envRoot, skillsParent string) error {
 //     every readdir failure as "user content present" and hid the
 //     underlying rmdir error.
 func dirHasEntries(dir string) (hasEntries bool, ok bool) {
-	entries, err := os.ReadDir(dir)
+	return dirHasEntriesUsing(dir, os.ReadDir)
+}
+
+func dirHasEntriesUsing(dir string, readDir func(string) ([]os.DirEntry, error)) (hasEntries bool, ok bool) {
+	entries, err := readDir(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return false, true

@@ -39,30 +39,29 @@ const MARKER_MAX_ROWS = 8;
 const ROW_ACTION_CLASS = "text-muted-foreground opacity-0 group-hover/relation:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100 [@media(pointer:coarse)]:opacity-100";
 const stopPress = (e: React.SyntheticEvent) => e.stopPropagation();
 
-/**
- * The red flag on list rows, board cards and table titles. A bare count says
- * nothing about what it counts, so hovering opens a card naming the blockers
- * and what happens once they end — the sidebar's Waiting section, in brief.
- */
-export function IssueBlockedMarker({
-  issue,
-  className,
-  delay,
-}: {
+interface IssueBlockedMarkerProps {
   issue: Issue;
   className?: string;
   /** Tests only. */
   delay?: number;
-}) {
+}
+
+// Only waiting rows need a status subscription. Parked issues still match the
+// Blocked filter and show their prerequisites in the detail sidebar.
+export function IssueBlockedMarker(props: IssueBlockedMarkerProps) {
+  return isIssueWaiting(props.issue) ? <WaitingMarker {...props} /> : null;
+}
+
+function WaitingMarker({ issue, className, delay }: IssueBlockedMarkerProps) {
   const { t } = useT("issues");
-  if (!isIssueWaiting(issue)) return null;
-  const count = issue.blocked_count ?? 0;
-  const label = t(($) => $.waiting.count, { count });
+  const { isParked } = useIssueStatuses(useWorkspaceId());
+  if (isParked(issue.status)) return null;
+  const label = t(($) => $.waiting.count, { count: issue.blocked_count ?? 0 });
   return <HoverCard>
     {/* A span, not the trigger's default anchor: rows and cards are links. */}
     <HoverCardTrigger delay={delay} render={<span />} aria-label={label}
-      className={cn("inline-flex shrink-0 cursor-default items-center gap-1 text-destructive text-caption", className)}>
-      <Flag className="size-3.5" aria-hidden="true" />{count}
+      className={cn("cursor-default truncate text-caption text-muted-foreground", className)}>
+      {t(($) => $.waiting.marker_label)}
     </HoverCardTrigger>
     <HoverCardContent align="start" className="w-80 max-w-[calc(100vw-1rem)] p-0">
       <IssueBlockedMarkerCard issue={issue} />
@@ -70,8 +69,7 @@ export function IssueBlockedMarker({
   </HoverCard>;
 }
 
-// Mounted only while the card is open, so the catalog and directory reads
-// cost nothing per row.
+// Only read the assignee directories while the card is open.
 function IssueBlockedMarkerCard({ issue }: { issue: Issue }) {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
@@ -110,7 +108,7 @@ function IssueBlockedMarkerCard({ issue }: { issue: Issue }) {
     : cannotRun ? t(($) => $.waiting.marker_unavailable, { name: assigneeName })
     : t(($) => $.waiting.marker_auto_start, { name: assigneeName });
   return <div className="text-caption">
-    <p className="px-3 pt-2.5 pb-1.5 font-medium text-foreground">
+    <p className="px-3 pt-3 pb-1.5 font-medium text-foreground">
       {t(($) => $.waiting.marker_title, { count })}
       {finished > 0 && <span className="font-normal text-muted-foreground">
         {" · "}{t(($) => $.waiting.marker_ended, { finished, total })}

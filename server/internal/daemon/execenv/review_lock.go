@@ -3,7 +3,7 @@ package execenv
 // LockRepositoryForReview shares the task preparation lock and fails closed
 // if cross-process exclusion cannot be established for a merge.
 func LockRepositoryForReview(path string) (func(), error) {
-	f, err := acquireGitRootFileLock(path, nil)
+	f, _, err := acquireGitRootFileLock(path, gitSection{Op: "review"}, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -48,8 +48,9 @@ export function WorkspaceFileActions({ context, path, fileId, directory, support
     try {
       resolved = await resolveFileId(attempt.signal);
     } catch (error) {
-      if (!(error instanceof Error)) throw error;
-      if (!attempt.signal.aborted && error.name !== "AbortError") identityUnavailable();
+      if (attempt.signal.aborted) return;
+      if (error instanceof Error && error.name === "AbortError") return;
+      identityUnavailable();
       return;
     } finally {
       if (active.current === attempt) {

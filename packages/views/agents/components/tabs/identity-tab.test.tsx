@@ -22,7 +22,7 @@ const identity: AgentIdentity = {
 };
 const agent: Agent = {
   id: "agent-1", workspace_id: "ws-1", runtime_id: "runtime-1", name: "Test agent",
-  description: "", instructions: "", avatar_url: null, runtime_mode: "local",
+  description: "", avatar_url: null, runtime_mode: "local",
   runtime_config: {}, custom_args: [], visibility: "private", permission_mode: "private",
   invocation_targets: [], status: "idle", max_concurrent_tasks: 1, model: "", owner_id: null,
   skills: [], created_at: "", updated_at: "", archived_at: null, archived_by: null,

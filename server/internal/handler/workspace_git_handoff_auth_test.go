@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -23,7 +24,7 @@ func TestWorkspaceGitHandoffHTTPRejectsUnauthenticatedAndRevokedReceiptAccess(t 
 	dbfx.Member(t, testWorkspaceID, other, "member")
 	otherRuntimeOwner, err := f.handler.Queries.GetUser(f.ctx, parseUUID(other))
 	require.NoError(t, err)
-	otherToken, err := f.handler.issueJWT(otherRuntimeOwner)
+	otherToken, err := f.handler.issueJWT(otherRuntimeOwner, auth.SessionClientLoginToken)
 	require.NoError(t, err)
 	otherWorkspace := dbfx.Workspace(t, "Git handoff other tenant", "git-handoff-"+uuid.NewString())
 	dbfx.Member(t, otherWorkspace, testUserID, "owner")

@@ -3,6 +3,7 @@ package handler
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -19,7 +20,7 @@ func TestWorkspaceHandoffHTTPRejectsUnboundActorsAndRoots(t *testing.T) {
 	dbfx.Member(t, testWorkspaceID, other, "member")
 	otherUser, err := f.handler.Queries.GetUser(f.ctx, parseUUID(other))
 	require.NoError(t, err)
-	token, err := f.handler.issueJWT(otherUser)
+	token, err := f.handler.issueJWT(otherUser, auth.SessionClientLoginToken)
 	require.NoError(t, err)
 	otherWorkspace := dbfx.Workspace(t, "handoff other tenant", "handoff-"+uuid.NewString())
 	dbfx.Member(t, otherWorkspace, testUserID, "owner")

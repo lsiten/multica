@@ -170,7 +170,7 @@ UPDATE issue SET workflow_handoff = jsonb_strip_nulls(jsonb_build_object(
     'target_type', $3::text, 'target_id', $4::uuid
 ))
 WHERE id=$5::uuid AND workspace_id=$6::uuid
-RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision, kind, workflow_handoff
+RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision, status_changed_at, kind, workflow_handoff
 `
 
 type RecordIssueWorkflowHandoffParams struct {
@@ -225,6 +225,7 @@ func (q *Queries) RecordIssueWorkflowHandoff(ctx context.Context, arg RecordIssu
 		&i.DuplicateOfIssueID,
 		&i.RequesterUserID,
 		&i.DescriptionRevision,
+		&i.StatusChangedAt,
 		&i.Kind,
 		&i.WorkflowHandoff,
 	)
