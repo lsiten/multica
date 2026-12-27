@@ -126,7 +126,9 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 	if scratchHome != "" {
-		_ = os.RemoveAll(scratchHome)
+		if err := testutil.RemoveScratchHome(scratchHome); err != nil {
+			fmt.Fprintln(os.Stderr, "remove daemon test home:", err)
+		}
 	}
 	os.Exit(code)
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/multica-ai/multica/server/internal/daemon/applicationhost"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -174,7 +175,13 @@ func applicationManagerFixture(t *testing.T, serverURL string) (*Daemon, protoco
 	config := protocol.DefaultApplicationConfig()
 	config.ResourceID = "55555555-5555-4555-8555-555555555555"
 	config.Command = []string{executable, "-test.run=^TestApplicationDaemonServiceFixture$"}
-	config.Environment = map[string]string{"APPLICATION_DAEMON_FIXTURE": "1", "APPLICATION_START_FILE": filepath.Join(source, "starts")}
+	// The host passes only explicitly configured variables to this fixture.
+	// Its service process can be killed without reaching TestMain's cleanup.
+	config.Environment = map[string]string{
+		"APPLICATION_DAEMON_FIXTURE": "1",
+		"APPLICATION_START_FILE":     filepath.Join(source, "starts"),
+		testutil.ScratchRootEnv:      t.TempDir(),
+	}
 	config.Port = port
 	config.Health.Kind = "http"
 	config.Health.Path = "/"

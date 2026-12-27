@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -119,17 +121,47 @@ func runAgentTests(m *testing.M) int {
 	if os.Getenv("MULTICA_RUN_REAL_AGENT_SMOKE") == "1" {
 		return m.Run()
 	}
-	home, err := os.MkdirTemp("", "multica-agent-test-codex-")
+	home, err := testutil.NewScratchHome("multica-agent-test-codex-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	defer os.RemoveAll(home)
+	defer func() {
+		if err := testutil.RemoveScratchHome(home); err != nil {
+			fmt.Fprintln(os.Stderr, "remove agent test home:", err)
+		}
+	}()
 	if err := os.Setenv("CODEX_HOME", home); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	return m.Run()
+}
+
+func TestAgentHelperHomeSurvivesOnlyUntilSuiteCleanup(t *testing.T) {
+	const helper = "GO_TEST_AGENT_HOME_HELPER"
+	if os.Getenv(helper) == "1" {
+		fmt.Print(os.Getenv("CODEX_HOME"))
+		os.Exit(0) // Like the fake CLIs, bypass the child's deferred cleanup.
+	}
+	root := t.TempDir()
+	t.Setenv(testutil.ScratchRootEnv, root)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAgentHelperHomeSurvivesOnlyUntilSuiteCleanup$")
+	cmd.Env = buildEnv(map[string]string{helper: "1"})
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := string(out)
+	if filepath.Dir(child) != root || child == os.Getenv("CODEX_HOME") {
+		t.Fatalf("helper home %q is not private to suite %q", child, root)
+	}
+	if err := testutil.RemoveScratchHome(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(child); !os.IsNotExist(err) {
+		t.Fatalf("helper home survived suite cleanup: %v", err)
+	}
 }
 
 // runFakeClaudeStartupStdoutBurst writes ~256 KiB to stdout BEFORE

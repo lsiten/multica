@@ -75,7 +75,9 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	// Windows cannot remove the current working directory.
 	_ = os.Chdir(os.TempDir())
-	_ = os.RemoveAll(scratchHome)
+	if err := testutil.RemoveScratchHome(scratchHome); err != nil {
+		fmt.Fprintln(os.Stderr, "remove CLI test home:", err)
+	}
 	os.Exit(code)
 }
 
