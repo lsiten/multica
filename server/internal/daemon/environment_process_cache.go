@@ -79,3 +79,25 @@ func (c *environmentRepoCache) CreateWorktreeContext(ctx context.Context, input 
 func (c *environmentRepoCache) WithRepoLock(_ string, _ func() error) error {
 	return errors.New("repository mutation must execute inside environment service")
 }
+
+type environmentCacheRemoval struct {
+	Path string `json:"path"`
+}
+
+func (d *Daemon) removeEnvironmentRepoCache(ctx context.Context, path string) (StorageCleanItemResult, error) {
+	var result StorageCleanItemResult
+	child, err := d.ensureEnvironmentProcess(ctx)
+	if err != nil {
+		return result, err
+	}
+	if err := child.sync(ctx); err != nil {
+		return result, err
+	}
+	if err := child.mutation(ctx, "cache.remove", environmentCacheRemoval{Path: path}, &result); err != nil {
+		return result, err
+	}
+	if result.Path != path || result.Action != "repo_cache" || (!result.Removed && result.Error == "") {
+		return result, errors.New("invalid environment cache removal result")
+	}
+	return result, nil
+}

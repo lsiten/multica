@@ -11,6 +11,32 @@ import (
 const physicalReservationFile = ".physical-reservation.json"
 const physicalCurrentFile = ".physical-current.json"
 
+// EnvRootInUse probes the execution lock without creating one in a directory
+// being inspected. A deletion still needs its own claim after this check.
+func EnvRootInUse(path string) (bool, error) {
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	lock, err := root.OpenFile(envRootLockFile, os.O_RDWR, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer lock.Close()
+	locked, err := lockFileExclusiveNonBlocking(lock)
+	if err != nil {
+		return false, err
+	}
+	if locked {
+		unlockFile(lock)
+	}
+	return !locked, nil
+}
+
 // PhysicalRootReservation bridges service preparation and worker lock ownership.
 // It is not permission to reset a root. The service keeps its original FileInfo
 // and verifies the worker-claimed directory before retiring the reservation.

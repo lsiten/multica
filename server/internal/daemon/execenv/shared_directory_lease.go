@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,46 +47,70 @@ func sharedDirectoryStateDir(path string) (string, error) {
 	return filepath.Join(cache, "multica", "shared-directories", hex.EncodeToString(hash[:])), nil
 }
 
+type SharedDirectoryState uint8
+
+const (
+	SharedDirectoryIdle SharedDirectoryState = iota
+	SharedDirectoryActive
+	SharedDirectoryPendingFinish
+	SharedDirectoryPendingDelivery
+)
+
 // SharedDirectoryUnsettled keeps live or not-yet-delivered work out of GC.
 func SharedDirectoryUnsettled(ctx context.Context, path string) (bool, error) {
+	state, err := SharedDirectoryCleanupState(ctx, path, false)
+	return state != SharedDirectoryIdle || err != nil, err
+}
+
+// SharedDirectoryCleanupState checks the same fences for storage previews and
+// deletion. A preview never creates lock files or reaps crashed participants.
+func SharedDirectoryCleanupState(ctx context.Context, path string, dryRun bool) (SharedDirectoryState, error) {
 	canonical, err := filepath.EvalSymlinks(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return SharedDirectoryIdle, nil
 	}
 	if err != nil {
-		return true, err
+		return SharedDirectoryIdle, err
 	}
 	dir, err := sharedDirectoryStateDir(canonical)
 	if err != nil {
-		return true, err
+		return SharedDirectoryIdle, err
 	}
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return SharedDirectoryIdle, nil
 	} else if err != nil {
-		return true, err
+		return SharedDirectoryIdle, err
 	}
-	unlock, err := lockSharedDirectoryState(ctx, dir)
-	if err != nil {
-		return true, err
+	var unlock func()
+	if dryRun {
+		file, err := os.OpenFile(filepath.Join(dir, "metadata.lock"), os.O_RDWR, 0)
+		if err != nil {
+			return SharedDirectoryIdle, err
+		}
+		locked, err := lockFileExclusiveNonBlocking(file)
+		if err != nil || !locked {
+			file.Close()
+			return SharedDirectoryActive, err
+		}
+		unlock = func() { releaseLockFile(file) }
+	} else {
+		unlock, err = lockSharedDirectoryState(ctx, dir)
+		if err != nil {
+			return SharedDirectoryIdle, err
+		}
 	}
 	defer unlock()
 	if pending, err := pendingPhysicalFinish(dir); err != nil || pending {
-		return true, err
+		return SharedDirectoryPendingFinish, err
 	}
-	live, err := liveSharedDirectoryUsers(dir, "")
+	live, pending, err := scanSharedDirectoryUsers(dir, "", dryRun)
 	if err != nil || live > 0 {
-		return true, err
+		return SharedDirectoryActive, err
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return true, err
+	if pending {
+		return SharedDirectoryPendingDelivery, nil
 	}
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), "delivery-") {
-			return true, nil
-		}
-	}
-	return false, nil
+	return SharedDirectoryIdle, nil
 }
 
 func lockSharedDirectoryState(ctx context.Context, dir string) (func(), error) {
@@ -121,58 +146,78 @@ func lockSharedDirectoryState(ctx context.Context, dir string) (func(), error) {
 }
 
 func liveSharedDirectoryUsers(dir, exclude string) (int, error) {
+	live, _, err := scanSharedDirectoryUsers(dir, exclude, false)
+	return live, err
+}
+
+func scanSharedDirectoryUsers(dir, exclude string, dryRun bool) (live int, pending bool, err error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	live := 0
 	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "delivery-") {
+			pending = true
+		}
 		if !strings.HasPrefix(entry.Name(), "participant-") || entry.Name() == exclude {
 			continue
 		}
 		if !entry.Type().IsRegular() {
-			return 0, errors.New("invalid shared directory participant")
+			return 0, false, errors.New("invalid shared directory participant")
 		}
 		if _, err := os.Lstat(physicalFinishFile(dir, entry.Name())); err == nil {
-			return 0, ErrPhysicalFinishPending
+			return 0, false, ErrPhysicalFinishPending
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return 0, err
+			return 0, false, err
 		}
 		path := filepath.Join(dir, entry.Name())
-		file, err := openLockFile(path)
+		var file *os.File
+		if dryRun {
+			file, err = os.OpenFile(path, os.O_RDWR, 0)
+		} else {
+			file, err = openLockFile(path)
+		}
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		locked, err := lockFileExclusiveNonBlocking(file)
 		if err != nil {
 			file.Close()
-			return 0, err
+			return 0, false, err
 		}
 		if !locked {
 			live++
 			file.Close()
 			continue
 		}
-		if data, readErr := os.ReadFile(path); readErr != nil {
+		if data, readErr := io.ReadAll(file); readErr != nil {
 			releaseLockFile(file)
-			return 0, readErr
+			return 0, false, readErr
 		} else if len(data) > 0 {
 			var receipt SharedWorktreeDelivery
 			if err := json.Unmarshal(data, &receipt); err != nil {
 				releaseLockFile(file)
-				return 0, err
+				return 0, false, err
 			}
-			if err := preserveSharedWorktreeReceipt(dir, receipt); err != nil {
-				releaseLockFile(file)
-				return 0, err
+			if receipt.TaskID != "" && receipt.Namespace != "" {
+				pending = true
+				if !dryRun {
+					if err := preserveSharedWorktreeReceipt(dir, receipt); err != nil {
+						releaseLockFile(file)
+						return 0, false, err
+					}
+				}
 			}
 		}
 		releaseLockFile(file)
+		if dryRun {
+			continue
+		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return 0, err
+			return 0, false, err
 		}
 	}
-	return live, nil
+	return live, pending, nil
 }
 
 func restoreSharedDirectoryGuard(dir string) error {

@@ -2226,6 +2226,9 @@ func runDaemonDiskUsage(cmd *cobra.Command, _ []string) error {
 	}
 
 	if output == "json" {
+		if !taskContext {
+			report.VerifyRepoCaches(cmd.Context())
+		}
 		return cli.PrintJSON(os.Stdout, report)
 	}
 
@@ -2382,6 +2385,9 @@ func runDaemonDiskUsageAggregate(cmd *cobra.Command, byWorkspace bool, top int, 
 	}
 
 	if output == "json" {
+		for i := range agg.Roots {
+			agg.Roots[i].Report.VerifyRepoCaches(cmd.Context())
+		}
 		return cli.PrintJSON(os.Stdout, agg)
 	}
 	printAggregateDiskUsage(os.Stdout, agg, byWorkspace)

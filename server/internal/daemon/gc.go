@@ -940,7 +940,8 @@ func (d *Daemon) taskDirGCDecision(ctx context.Context, taskDir string) (gcActio
 }
 
 func (d *Daemon) taskDirGCDecisionWithContext(ctx context.Context, taskDir string, rc *gcRunContext) (gcAction, *execenv.GCMeta, gcRemovalDetails) {
-	if unsettled, err := execenv.SharedDirectoryUnsettled(ctx, filepath.Join(taskDir, "worktree")); err != nil || unsettled {
+	state, err := execenv.SharedDirectoryCleanupState(ctx, filepath.Join(taskDir, "worktree"), rc != nil && rc.dryRun)
+	if err != nil || state != execenv.SharedDirectoryIdle {
 		return gcActionSkip, nil, gcRemovalDetails{}
 	}
 	// A task currently running on this env root must never be reclaimed —
@@ -2544,6 +2545,7 @@ func runGitGCCommandContext(ctx context.Context, barePath string, args ...string
 func runGitGCReadOnlyCommandContext(ctx context.Context, repoDir string, args ...string) (string, error) {
 	return runGitCommandWithEnvContext(ctx, repoDir, gitCmdTimeout, []string{
 		"GIT_OPTIONAL_LOCKS=0",
+		"GIT_NO_LAZY_FETCH=1",
 		"GIT_TERMINAL_PROMPT=0",
 		"GCM_INTERACTIVE=never",
 	}, args...)

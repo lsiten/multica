@@ -150,39 +150,19 @@ func (d *Daemon) runArtifactsOnlyGC(ctx context.Context, dryRun bool, report *Ma
 				continue
 			}
 			taskDir := filepath.Join(wsDir, entry.Name())
-			if d.isActiveEnvRoot(taskDir) || d.environments.servesFrom(taskDir) {
-				report.SkippedActive++
-				continue
-			}
-			if _, ownerErr := d.gcTaskDirOwner(taskDir); ownerErr != nil {
-				continue
-			}
-			var release func()
-			if !dryRun {
-				var ok bool
-				release, ok = d.reserveEnvRootForGC(taskDir)
-				if !ok {
+			release, reason, _ := d.reserveStorageCleanup(ctx, taskDir, dryRun)
+			if release == nil {
+				if reason == "active_task_protected" {
 					report.SkippedActive++
-					continue
 				}
-				if d.environments.servesFrom(taskDir) {
-					release()
-					report.SkippedActive++
-					continue
-				}
-				if _, ownerErr := d.gcTaskDirOwner(taskDir); ownerErr != nil {
-					release()
-					continue
-				}
+				continue
 			}
 			activeMatcher := matcher
 			if meta, metaErr := execenv.ReadGCMeta(taskDir); metaErr == nil && meta.LocalDirectory {
 				activeMatcher = managedOnlyMatcher
 			}
 			removed, bytes, perPattern, _, _ := d.sweepTaskArtifactsWithMode(ctx, taskDir, activeMatcher, dryRun)
-			if release != nil {
-				release()
-			}
+			release()
 			if removed > 0 {
 				report.record(ManualGCItem{
 					Path:          taskDir,
@@ -390,16 +370,12 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 	if ctx.Err() != nil {
 		return 0, false
 	}
-	if !rc.dryRun {
-		release, ok := d.reserveEnvRootForGC(taskDir)
-		if !ok {
-			return 0, false
-		}
-		defer release()
-		if d.environments.servesFrom(taskDir) {
-			return 0, false
-		}
+	release, _, _ := d.reserveStorageCleanup(ctx, taskDir, rc.dryRun)
+	if release == nil {
+		return 0, false
 	}
+	defer release()
+
 	if !inspectTaskWorkdir(ctx, taskDir).allCleanAndPushed() {
 		return 0, false
 	}
@@ -441,21 +417,11 @@ func (d *Daemon) evictQuotaArtifacts(ctx context.Context, taskDir string, matche
 	if ctx.Err() != nil {
 		return 0
 	}
-	var release func()
-	if !rc.dryRun {
-		var ok bool
-		release, ok = d.reserveEnvRootForGC(taskDir)
-		if !ok {
-			return 0
-		}
-		defer release()
-		if d.environments.servesFrom(taskDir) {
-			return 0
-		}
-		if _, err := d.gcTaskDirOwner(taskDir); err != nil {
-			return 0
-		}
+	release, _, _ := d.reserveStorageCleanup(ctx, taskDir, rc.dryRun)
+	if release == nil {
+		return 0
 	}
+	defer release()
 
 	removed, bytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, rc.dryRun)
 	if removed == 0 {
@@ -492,21 +458,11 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 	if ctx.Err() != nil || *currentBytes <= rc.maxBytes {
 		return 0
 	}
-	var release func()
-	if !rc.dryRun {
-		var ok bool
-		release, ok = d.reserveEnvRootForGC(taskDir)
-		if !ok {
-			return 0
-		}
-		defer release()
-		if d.environments.servesFrom(taskDir) {
-			return 0
-		}
-		if _, err := d.gcTaskDirOwner(taskDir); err != nil {
-			return 0
-		}
+	release, _, _ := d.reserveStorageCleanup(ctx, taskDir, rc.dryRun)
+	if release == nil {
+		return 0
 	}
+	defer release()
 
 	absWorkdir, err := filepath.Abs(filepath.Join(taskDir, "workdir"))
 	if err != nil {

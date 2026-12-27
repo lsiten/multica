@@ -567,6 +567,37 @@ func TestGC_DiskQuotaLRUPriorityAndProtections(t *testing.T) {
 	}
 }
 
+func TestGCPreviewDoesNotRecoverSharedDelivery(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	ctx := t.Context()
+	root := t.TempDir()
+	d := New(Config{WorkspacesRoot: root}, slog.Default())
+	task := createTaskDir(t, root, "ws", "task", nil)
+	path := filepath.Join(task, "worktree")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	receipt := execenv.SharedWorktreeDelivery{TaskID: "task", Namespace: "test", WorkDir: path, NoWork: true}
+	lease, err := execenv.UseSharedDirectoryForTask(ctx, path, receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease.ReleaseUnsettled()
+
+	for _, preview := range []bool{true, false} {
+		action, _, _ := d.taskDirGCDecisionWithContext(ctx, task, newGCRunContext(preview, 0, nil))
+		if action != gcActionSkip {
+			t.Fatalf("preview=%v: reclaiming a pending delivery with action %v", preview, action)
+		}
+		got, err := execenv.PendingSharedWorktreeDeliveries(ctx, receipt.Namespace)
+		if err != nil || (preview && len(got) != 0) || (!preview && (len(got) != 1 || got[0].TaskID != receipt.TaskID)) {
+			t.Fatalf("preview=%v: recovered deliveries %v, %v", preview, got, err)
+		}
+	}
+}
+
 func TestGCHandler_DryRunAndArtifactsOnly(t *testing.T) {
 	t.Parallel()
 

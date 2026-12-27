@@ -374,7 +374,6 @@ func scanRepoCaches(reposRoot string, excludedRoots []string) (caches []RepoCach
 				PhysicalBytes: m.reclaimableBytes,
 				WorktreeCount: wtCount,
 				LastModified:  modTime,
-				SafeToRemove:  wtCount == 0,
 			}
 			caches = append(caches, item)
 			totalSize += m.logicalBytes

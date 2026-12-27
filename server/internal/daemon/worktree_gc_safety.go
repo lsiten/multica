@@ -41,6 +41,6 @@ func agentBranchPreserved(ctx context.Context, repo, branch string) (bool, error
 // Removing the cache also removes its non-agent branches and tags. Local refs
 // alone cannot prove those objects exist after the whole repository is deleted.
 func repoCachePublished(ctx context.Context, repo string) (bool, error) {
-	unpublished, err := worktreeGit(ctx, repo, "rev-list", "--all", "--not", "--remotes")
+	unpublished, err := worktreeGit(ctx, repo, "rev-list", "--max-count=1", "--all", "--not", "--remotes")
 	return err == nil && unpublished == "", err
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
@@ -76,6 +77,24 @@ func (s *environmentProcessService) resolveMutationScope(ctx context.Context, op
 			return scope, err
 		}
 		return s.preparationMutationScope(input.PreparationID), nil
+	case "cache.remove":
+		var input environmentCacheRemoval
+		if err := decodeEnvironmentPayload(raw, &input); err != nil {
+			return scope, err
+		}
+		s.mu.RLock()
+		if s.daemon == nil || s.daemon.cfg.WorkspacesRoot == "" {
+			s.mu.RUnlock()
+			return environmentMutationScope{Global: true}, nil
+		}
+		root := s.daemon.cfg.WorkspacesRoot
+		s.mu.RUnlock()
+		path, err := storageRepoPath(root, input.Path)
+		if err != nil {
+			return environmentMutationScope{Global: true}, nil
+		}
+		scope.WorkspaceID = filepath.Base(filepath.Dir(path))
+		scope.addPath(path)
 	case "cache.sync":
 		var input struct {
 			WorkspaceID string               `json:"workspace_id"`

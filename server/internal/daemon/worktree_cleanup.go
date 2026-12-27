@@ -151,7 +151,7 @@ func worktreeGit(ctx context.Context, path string, args ...string) (string, erro
 		options = append(options, filters...)
 	}
 	cmd := exec.CommandContext(ctx, "git", append(options, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1")
 	output, err := cmd.Output()
 	return strings.TrimSpace(string(output)), err
 }

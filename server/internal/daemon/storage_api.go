@@ -111,6 +111,20 @@ func (d *Daemon) BuildStorageReport(ctx context.Context, opts StorageReportOptio
 			continue
 		}
 
+		if _, ownerErr := d.gcTaskDirOwner(t.Path); ownerErr != nil {
+			t.ProtectionReason = "unowned_directory"
+			t.GitState = "unknown"
+			t.SafeToDelete = false
+			continue
+		}
+		if reason, _ := sharedTaskStorageProtection(ctx, t.Path, true); reason != "" {
+			t.ProtectionReason = reason
+			t.GitState = "unknown"
+			t.IsActive = reason == "active_task_protected"
+			t.SafeToDelete = false
+			continue
+		}
+
 		if opts.IncludeGit {
 			t.GitState, t.ProtectionReason, t.SafeToDelete = classifyTaskStorageSafety(ctx, t.Path)
 		} else {
@@ -127,6 +141,9 @@ func (d *Daemon) BuildStorageReport(ctx context.Context, opts StorageReportOptio
 
 	// Include unreferenced repo caches, pending trash, and eligible orphan
 	// Claude transcripts in SafeReclaimableBytes.
+	if opts.IncludeGit {
+		report.VerifyRepoCaches(ctx)
+	}
 	for _, rc := range report.RepoCaches {
 		if rc.SafeToRemove {
 			safeReclaimable += rc.PhysicalBytes
@@ -159,6 +176,35 @@ func (d *Daemon) invalidateStorageCache() {
 	d.storageCache.mu.Lock()
 	d.storageCache.generatedAt = time.Time{}
 	d.storageCache.mu.Unlock()
+}
+
+func sharedTaskStorageProtection(ctx context.Context, taskDir string, dryRun bool) (reason, message string) {
+	if reserved, err := execenv.PhysicalRootReserved(taskDir); err != nil {
+		return "shared_state_unavailable", "cannot verify physical root reservation"
+	} else if reserved {
+		return "pending_finish", "physical root handoff is pending"
+	}
+	if dryRun {
+		if busy, err := execenv.EnvRootInUse(taskDir); err != nil {
+			return "shared_state_unavailable", "cannot verify task directory lock"
+		} else if busy {
+			return "active_task_protected", "task directory is in use"
+		}
+	}
+	state, err := execenv.SharedDirectoryCleanupState(ctx, filepath.Join(taskDir, "worktree"), dryRun)
+	if err != nil {
+		return "shared_state_unavailable", "cannot verify shared worktree state"
+	}
+	switch state {
+	case execenv.SharedDirectoryIdle:
+		return "", ""
+	case execenv.SharedDirectoryPendingDelivery:
+		return "pending_delivery", "shared worktree has a pending delivery"
+	case execenv.SharedDirectoryPendingFinish:
+		return "pending_finish", "shared worktree is awaiting finish reconciliation"
+	default:
+		return "active_task_protected", "shared worktree is still in use"
+	}
 }
 
 func classifyTaskStorageSafety(ctx context.Context, taskDir string) (gitState string, protectionReason string, safeToDelete bool) {
@@ -275,9 +321,8 @@ func (d *Daemon) CleanStorage(ctx context.Context, req StorageCleanRequest) (Sto
 	case "repo_cache":
 		d.gcMu.Lock()
 		defer d.gcMu.Unlock()
-		reposRoot := filepath.Join(d.cfg.WorkspacesRoot, reposDirName)
 		for _, rawPath := range req.TargetPaths {
-			item := d.cleanSingleRepoCache(reposRoot, rawPath, req.DryRun)
+			item := d.cleanSingleRepoCache(ctx, rawPath, req.DryRun)
 			resp.Items = append(resp.Items, item)
 			if item.Error != "" {
 				resp.Errors = append(resp.Errors, item.Error)
@@ -360,6 +405,43 @@ func (d *Daemon) CleanStorage(ctx context.Context, req StorageCleanRequest) (Sto
 	}
 }
 
+// reserveStorageCleanup gives manual and quota cleanup the same cross-process
+// exclusion as scheduled GC. A preview checks existing locks without claiming
+// the directory or recovering an interrupted writer.
+func (d *Daemon) reserveStorageCleanup(ctx context.Context, taskDir string, dryRun bool) (release func(), reason, message string) {
+	if d.isActiveEnvRoot(taskDir) || (d.environments != nil && d.environments.servesFrom(taskDir)) {
+		return nil, "active_task_protected", "task or local environment is still running"
+	}
+	if _, err := d.gcTaskDirOwner(taskDir); err != nil {
+		return nil, "unowned_directory", "cannot verify task directory ownership: " + err.Error()
+	}
+	if reason, message := sharedTaskStorageProtection(ctx, taskDir, dryRun); reason != "" {
+		return nil, reason, message
+	}
+	if dryRun {
+		return func() {}, "", ""
+	}
+	unreserve, ok := d.reserveEnvRootForGC(taskDir)
+	if !ok {
+		return nil, "active_task_protected", "task directory is busy"
+	}
+	unlock, err := d.lockGCTaskDirectory(taskDir)
+	if err != nil {
+		unreserve()
+		return nil, "active_task_protected", err.Error()
+	}
+	release = func() { unlock(); unreserve() }
+	if d.environments != nil && d.environments.servesFrom(taskDir) {
+		release()
+		return nil, "active_task_protected", "local environment started serving from directory"
+	}
+	if _, err := d.gcTaskDirOwner(taskDir); err != nil {
+		release()
+		return nil, "unowned_directory", "cannot verify task directory ownership: " + err.Error()
+	}
+	return release, "", ""
+}
+
 func (d *Daemon) cleanSingleTaskPath(ctx context.Context, rawPath, mode string, force, dryRun bool) StorageCleanItemResult {
 	res := StorageCleanItemResult{Path: rawPath, Action: mode}
 	taskDir, err := validateContainedDir(d.cfg.WorkspacesRoot, rawPath, 2)
@@ -369,98 +451,43 @@ func (d *Daemon) cleanSingleTaskPath(ctx context.Context, rawPath, mode string, 
 	}
 	res.Path = taskDir
 
-	if d.isActiveEnvRoot(taskDir) || (d.environments != nil && d.environments.servesFrom(taskDir)) {
-		res.Reason = "active_task_protected"
-		res.Error = "refusing to clean an active task or running local environment"
+	release, reason, message := d.reserveStorageCleanup(ctx, taskDir, dryRun)
+	if release == nil {
+		res.Reason, res.Error = reason, message
 		return res
 	}
-
-	if _, ownerErr := d.gcTaskDirOwner(taskDir); ownerErr != nil {
-		res.Reason = "unowned_directory"
-		res.Error = "refusing to clean directory without valid task ownership: " + ownerErr.Error()
-		return res
-	}
-
+	defer release()
 	if mode == "artifacts" {
-		if dryRun {
-			matcher := newArtifactMatcher(d.cfg.GCArtifactPatterns, nil)
-			m := measureTaskFootprint(taskDir, matcher)
-			res.BytesReclaimed = m.artifactReclaimableBytes
-			return res
+		patterns := d.cfg.GCArtifactPatterns
+		if meta, err := execenv.ReadGCMeta(taskDir); err == nil && meta.LocalDirectory {
+			patterns = nil
 		}
-		release, reserved := d.reserveEnvRootForGC(taskDir)
-		if !reserved {
-			res.Reason = "active_task_protected"
-			res.Error = "task became active before artifact cleanup"
-			return res
-		}
-		defer release()
-
-		if d.environments != nil && d.environments.servesFrom(taskDir) {
-			res.Reason = "active_task_protected"
-			res.Error = "local environment started serving from directory before artifact cleanup"
-			return res
-		}
-		if _, ownerErr := d.gcTaskDirOwner(taskDir); ownerErr != nil {
-			res.Reason = "unowned_directory"
-			res.Error = "refusing to clean directory without valid task ownership: " + ownerErr.Error()
-			return res
-		}
-
-		removed, bytesReclaimed, _ := d.cleanTaskArtifacts(ctx, taskDir, d.cfg.GCArtifactPatterns)
-		res.BytesReclaimed = bytesReclaimed
-		res.Removed = removed > 0
+		matcher := newArtifactMatcher(patterns, execenv.ManagedReclaimableArtifactSubpaths())
+		removed, bytes, _, _, _ := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, dryRun)
+		res.BytesReclaimed = bytes
+		res.Removed = !dryRun && removed > 0
 		return res
 	}
 
-	// mode == "delete"
-	refuseUnsafe := func(gitState, protReason string) StorageCleanItemResult {
+	gitState, protReason, safe := classifyTaskStorageSafety(ctx, taskDir)
+	canOverride := gitState == "dirty" || gitState == "unpushed"
+	if !safe && !canOverride {
+		res.Reason = protReason
+		res.Error = "cannot verify the Git state of this task directory"
+		return res
+	}
+	if !safe && !force {
 		res.Reason = protReason
 		res.Error = fmt.Sprintf("refusing to delete task directory with git state %q without force=true", gitState)
 		return res
 	}
 	if dryRun {
-		gitState, protReason, safe := classifyTaskStorageSafety(ctx, taskDir)
-		if !safe && !force {
-			return refuseUnsafe(gitState, protReason)
-		}
 		res.BytesReclaimed = physicalReclaimableDirBytes(taskDir)
 		res.Reason = gitState
 		return res
 	}
-
-	release, reserved := d.reserveEnvRootForGC(taskDir)
-	if !reserved {
-		res.Reason = "active_task_protected"
-		res.Error = "task became active before deletion"
-		return res
-	}
-	defer release()
-
-	if d.environments != nil && d.environments.servesFrom(taskDir) {
-		res.Reason = "active_task_protected"
-		res.Error = "local environment started serving from directory before deletion"
-		return res
-	}
-	if _, ownerErr := d.gcTaskDirOwner(taskDir); ownerErr != nil {
-		res.Reason = "unowned_directory"
-		res.Error = "refusing to clean directory without valid task ownership: " + ownerErr.Error()
-		return res
-	}
-	// Classify once, under the reservation, so no task can start writing here
-	// between this decision and the removal.
-	gitState, protReason, safe := classifyTaskStorageSafety(ctx, taskDir)
-	if !safe && !force {
-		return refuseUnsafe(gitState, protReason)
-	}
-
-	if unsettled, err := execenv.SharedDirectoryUnsettled(ctx, filepath.Join(taskDir, "worktree")); err != nil || unsettled {
-		res.Reason = "active_task_protected"
-		res.Error = "shared worktree is still in use"
-		return res
-	}
 	clean := d.cleanTaskDir
-	if force && !safe && (gitState == "dirty" || gitState == "unpushed") {
+	if force && !safe {
 		clean = d.removeTaskDir
 	}
 	bytesReclaimed, removed := clean(taskDir)
@@ -473,59 +500,110 @@ func (d *Daemon) cleanSingleTaskPath(ctx context.Context, rawPath, mode string, 
 	return res
 }
 
-func (d *Daemon) cleanSingleRepoCache(reposRoot, rawPath string, dryRun bool) StorageCleanItemResult {
+// VerifyRepoCaches keeps the fast filesystem scan Git-free. A cache with no
+// checkouts can still hold the last copy of a branch or tag.
+func (report *DiskUsageReport) VerifyRepoCaches(ctx context.Context) {
+	for i := range report.RepoCaches {
+		item := &report.RepoCaches[i]
+		item.SafeToRemove = item.WorktreeCount == 0 && repoCacheProtection(ctx, item.Path) == ""
+	}
+}
+
+func repoCacheProtection(ctx context.Context, path string) string {
+	if strings.HasSuffix(filepath.Base(path), ".shared") || !isBareRepo(path) {
+		return "not_bare_repo"
+	}
+	count, err := linkedWorktreeCountContext(ctx, path)
+	if err != nil {
+		return "git_state_unknown"
+	}
+	if count > 0 {
+		return "active_worktrees"
+	}
+	published, err := repoCachePublished(ctx, path)
+	if err != nil {
+		return "git_state_unknown"
+	}
+	if !published {
+		return "unpublished_refs"
+	}
+	return ""
+}
+
+// Use the same spelling as Sync and CreateWorktree for the cache lock. The
+// controller may name the service's canonical root through a platform alias.
+func storageRepoPath(workspacesRoot, target string) (string, error) {
+	if !filepath.IsAbs(workspacesRoot) {
+		return "", errors.New("absolute workspaces root required")
+	}
+	path, err := validateContainedDir(filepath.Join(workspacesRoot, reposDirName), target, 2)
+	if err != nil {
+		return "", err
+	}
+	root, err := filepath.EvalSymlinks(workspacesRoot)
+	if err != nil {
+		return "", err
+	}
+	rel := filepath.Join(reposDirName, filepath.Base(filepath.Dir(path)), filepath.Base(path))
+	if actual, err := filepath.EvalSymlinks(path); err != nil || actual != filepath.Join(root, rel) {
+		return "", errors.New("unexpected repository cache location")
+	}
+	return filepath.Join(workspacesRoot, rel), nil
+}
+
+func (d *Daemon) cleanSingleRepoCache(ctx context.Context, rawPath string, dryRun bool) StorageCleanItemResult {
 	res := StorageCleanItemResult{Path: rawPath, Action: "repo_cache"}
-	repoPath, err := validateContainedDir(reposRoot, rawPath, 2)
+	repoPath, err := storageRepoPath(d.cfg.WorkspacesRoot, rawPath)
 	if err != nil {
 		res.Error = err.Error()
 		return res
 	}
-	res.Path = repoPath
-
-	if strings.HasSuffix(filepath.Base(repoPath), ".shared") || !isBareRepo(repoPath) {
-		res.Reason = "not_bare_repo"
-		res.Error = "target is not a bare repository cache"
-		return res
-	}
-
-	if dryRun {
-		if wtCount := countLinkedWorktreesInBareRepo(repoPath); wtCount > 0 {
-			res.Reason = "active_worktrees"
-			res.Error = fmt.Sprintf("cannot remove repo cache with %d active linked worktree(s)", wtCount)
+	if !dryRun && d.environmentProcessMode() {
+		// The controller cannot lock the service's cache. Send the path
+		// through the same receipt-tracked channel as sync and checkout.
+		result, err := d.removeEnvironmentRepoCache(ctx, rawPath)
+		if err != nil {
+			res.Error = err.Error()
 			return res
 		}
-		res.BytesReclaimed = physicalReclaimableDirBytes(repoPath)
-		return res
+		return result
 	}
 
-	runRemoval := func() error {
+	clean := func() error {
+		if _, err := storageRepoPath(d.cfg.WorkspacesRoot, repoPath); err != nil {
+			return err
+		}
 		if strings.HasSuffix(filepath.Base(repoPath), ".shared") || !isBareRepo(repoPath) {
 			res.Reason = "not_bare_repo"
-			res.Error = "target is not a bare repository cache"
-			return nil
+			return errors.New("target is not a bare repository cache")
 		}
-		if wtCount := countLinkedWorktreesInBareRepo(repoPath); wtCount > 0 {
-			res.Reason = "active_worktrees"
-			res.Error = fmt.Sprintf("cannot remove repo cache with %d active linked worktree(s)", wtCount)
-			return nil
+		// The scan can take longer than a checkout. Check the live Git
+		// references immediately before removal, after measuring the tree.
+		size := physicalReclaimableDirBytes(repoPath)
+		if reason := repoCacheProtection(ctx, repoPath); reason != "" {
+			res.Reason = reason
+			return fmt.Errorf("cannot remove repository cache: %s", reason)
 		}
-		res.BytesReclaimed = physicalReclaimableDirBytes(repoPath)
-		if err := d.removeDirAsyncOrSync(repoPath); err != nil {
-			res.Error = err.Error()
-			return nil
+		if !dryRun {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := d.removeDirAsyncOrSync(repoPath); err != nil {
+				return err
+			}
+			res.Removed = true
 		}
-		res.Removed = true
+		res.BytesReclaimed = size
 		return nil
 	}
-
-	if d.repoCache != nil {
-		if lockErr := d.repoCache.WithRepoLock(repoPath, runRemoval); lockErr != nil {
-			res.Error = "acquire repo cache lock: " + lockErr.Error()
-			res.Removed = false
-		}
-		return res
+	if dryRun || d.repoCache == nil {
+		err = clean()
+	} else {
+		err = d.repoCache.WithRepoLock(repoPath, clean)
 	}
-	_ = runRemoval()
+	if err != nil {
+		res.Error = err.Error()
+	}
 	return res
 }
 

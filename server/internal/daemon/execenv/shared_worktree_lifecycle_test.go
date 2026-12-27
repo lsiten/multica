@@ -300,3 +300,49 @@ func TestFixedProviderConfigCanUsePrivateNonGitDirectory(t *testing.T) {
 		t.Fatal("source code was changed during private cleanup")
 	}
 }
+
+func TestSharedDirectoryCleanupPreviewPreservesParticipants(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	ctx := t.Context()
+	for _, tt := range []struct {
+		name, namespace string
+		want            SharedDirectoryState
+	}{
+		{"without delivery", "", SharedDirectoryIdle},
+		{"pending delivery", "test", SharedDirectoryPendingDelivery},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := t.TempDir()
+			receipt := SharedWorktreeDelivery{TaskID: "task", Namespace: tt.namespace, WorkDir: path}
+			lease, err := UseSharedDirectoryForTask(ctx, path, receipt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lease.ReleaseUnsettled()
+			participant := filepath.Join(lease.stateDir, lease.name)
+			delivery := sharedDeliveryFile(lease.stateDir, receipt.TaskID, receipt.Namespace)
+			if state, err := SharedDirectoryCleanupState(ctx, path, true); err != nil || state != tt.want {
+				t.Fatalf("preview: %v, %v", state, err)
+			}
+			if _, err := os.Stat(participant); err != nil {
+				t.Fatalf("preview reaped a participant: %v", err)
+			}
+			if _, err := os.Stat(delivery); !os.IsNotExist(err) {
+				t.Fatalf("preview wrote a delivery: %v", err)
+			}
+			if state, err := SharedDirectoryCleanupState(ctx, path, false); err != nil || state != tt.want {
+				t.Fatalf("cleanup: %v, %v", state, err)
+			}
+			if _, err := os.Stat(participant); !os.IsNotExist(err) {
+				t.Fatalf("cleanup did not reap the participant: %v", err)
+			}
+			if tt.want == SharedDirectoryPendingDelivery {
+				if _, err := readSharedDelivery(delivery); err != nil {
+					t.Fatalf("cleanup did not recover the receipt: %v", err)
+				}
+			}
+		})
+	}
+}

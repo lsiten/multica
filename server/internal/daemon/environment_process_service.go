@@ -139,7 +139,7 @@ func RunEnvironmentService(ctx context.Context, b runtimeproc.Bootstrap) error {
 	d.rootCtx = life
 	owner := &environmentProcessService{bootstrap: b, daemon: d, life: life, cancel: cancel}
 	defer owner.shutdown(context.Background())
-	service, err := runtimeproc.NewService(runtimeproc.Config{Bootstrap: b, DetachMutations: true, ReconcileMutation: owner.reconcileMutation, Capabilities: []string{"environment.bind", "environment.local", "cache.sync", "cache.coauthor", "cache.checkout", "physical.prepare", "physical.recover_handoff", "physical.begin_task", "physical.root_confirm", "physical.root_claim", "physical.select", "physical.attach", "physical.abort", "physical.finish_begin", "physical_finish_confirm", "physical.verify_completion", "application.source", "review.run", "environment.operation", "environment.gc", "worktree-delivery.ack"}, ConcurrentCapabilities: []string{"physical_finish_confirm"}, ReadCapabilities: []string{"cache.lookup", "environment.inventory", "worktree-delivery.receipts", "review.read", "environment.command", "environment.mutation_scope"}, Handler: owner.mutate, ReadHandler: owner.read, Shutdown: owner.shutdown})
+	service, err := runtimeproc.NewService(runtimeproc.Config{Bootstrap: b, DetachMutations: true, ReconcileMutation: owner.reconcileMutation, Capabilities: []string{"environment.bind", "environment.local", "cache.sync", "cache.coauthor", "cache.checkout", "cache.remove", "physical.prepare", "physical.recover_handoff", "physical.begin_task", "physical.root_confirm", "physical.root_claim", "physical.select", "physical.attach", "physical.abort", "physical.finish_begin", "physical_finish_confirm", "physical.verify_completion", "application.source", "review.run", "environment.operation", "environment.gc", "worktree-delivery.ack"}, ConcurrentCapabilities: []string{"physical_finish_confirm"}, ReadCapabilities: []string{"cache.lookup", "environment.inventory", "worktree-delivery.receipts", "review.read", "environment.command", "environment.mutation_scope"}, Handler: owner.mutate, ReadHandler: owner.read, Shutdown: owner.shutdown})
 	if err != nil {
 		return err
 	}
@@ -413,6 +413,14 @@ func (s *environmentProcessService) mutate(ctx context.Context, request runtimep
 		}
 		s.daemon.publishCoAuthoredByState(input.WorkspaceID, func(string) bool { return input.Enabled })
 		return environmentOperationResult(struct{}{}, nil)
+	case "cache.remove":
+		var input environmentCacheRemoval
+		if err := decodeEnvironmentPayload(request.Payload, &input); err != nil {
+			return environmentOperationResult(nil, err)
+		}
+		s.daemon.gcMu.Lock()
+		defer s.daemon.gcMu.Unlock()
+		return environmentOperationResult(s.daemon.cleanSingleRepoCache(ctx, input.Path, false), nil)
 	case "cache.sync":
 		var input struct {
 			WorkspaceID string               `json:"workspace_id"`
