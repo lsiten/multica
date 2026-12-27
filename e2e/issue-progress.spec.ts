@@ -57,12 +57,18 @@ test("remaining work finds deep prerequisites and refreshes without completing t
   await expect(progress.getByText("Unfinished: 1", { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(progress.locator(`[data-progress-issue-id="${leaf.id}"]`)).toHaveCount(0);
   await expect(progress.locator(`[data-progress-issue-id="${parent.id}"]`).getByText("Descendants ended; parent unfinished", { exact: true })).toBeVisible();
+  const workbench = (await api.getWorkspaces()).find((entry) => entry.slug === workspace)?.feature_flags?.multica_v1;
   await page.goto(`/${workspace}/projects/${project.id}`, { waitUntil: "domcontentloaded" });
-  await page.getByRole("tab", { name: /^Issues\b/ }).click();
+  if (workbench) {
+    await page.getByTestId("project-workbench-expand-btn").click();
+  } else {
+    await page.getByRole("tab", { name: /^Issues\b/ }).click();
+  }
   await page.getByRole("tab", { name: "Needs attention", exact: true }).click();
   const attention = page.getByRole("region", { name: "Needs attention", exact: true });
   await expect(attention.locator(`[data-progress-issue-id="${parent.id}"]`)).toBeVisible();
   await attention.screenshot({ path: resolve(evidenceDir, "project-attention.png") });
+  if (workbench) await page.getByTestId("project-workbench-restore-split-btn").click();
   await page.getByRole("tab", { name: "Overview", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Overview", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.reload({ waitUntil: "domcontentloaded" });

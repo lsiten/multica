@@ -16,6 +16,11 @@ const viewport = { width: 1280, height: 900 };
 /** Two projects and their issues, created for this run. `cleanup` deletes
  *  only these, so projects that already use the same names are left alone. */
 async function createFixtures(api) {
+  // Use the classic Work panel in this browser context, including during the 1.0 rollout.
+  const { id } = await api("GET", "/api/me");
+  const storage = {
+    multica_v1_layout_override: JSON.stringify({ state: { classicByUserId: { [id]: true } }, version: 0 }),
+  };
   const projects = [];
   const issues = new Set();
   const remove = async (issue) => {
@@ -42,6 +47,8 @@ async function createFixtures(api) {
     return {
       aurora,
       bluewood,
+      storage,
+      make,
       remove,
       cleanup,
       toRow: await make("Draft the launch brief", aurora), // path A: dropped on the project's row
@@ -72,7 +79,7 @@ function smoothJitter(values) {
 }
 
 async function openSidebar(open, fixtures, { reducedMotion = false } = {}) {
-  const page = await open("/issues", { viewport, reducedMotion });
+  const page = await open("/issues", { viewport, reducedMotion, storage: fixtures.storage });
   // A dev-mode first render can take seconds to compile; the upstream
   // default of 20s is not enough on a busy machine.
   await page.waitForSelector(`[data-mc="panel-section"] a[href*="/projects/${fixtures.bluewood.id}"]`, { timeout: 45000 });
@@ -157,6 +164,7 @@ export default async function sidebarIssueMove(tools) {
   const fixtures = await createFixtures(tools.api);
   try {
     await run(tools, fixtures);
+    await verifyUndo(tools, fixtures);
   } finally {
     await fixtures.cleanup();
   }
@@ -263,5 +271,59 @@ async function run({ open, sample, record, check, checks, api }, fixtures) {
       detail: kept ? "project_id is unchanged" : "the drop moved the issue",
     });
     await page.close();
+  }
+}
+
+async function verifyUndo({ open, api, check }, fixtures) {
+  // Leave the original motion and GIF passes untouched. This row is registered
+  // with the same cleanup set, including when an assertion throws.
+  const issue = await fixtures.make("Verify the project handoff", fixtures.aurora);
+  const path = `/api/issues/${issue.id}`;
+  const selector = (project) => `[data-sidebar-list="project:${project.id}"] a[data-issue-id="${issue.id}"]`;
+  for (const pass of [
+    { label: "project row", target: "bluewood-block", header: true, reducedMotion: false },
+    { label: "task row, reduced motion", target: "bluewood-row", header: false, reducedMotion: true },
+  ]) {
+    const page = await openSidebar(open, fixtures, pass);
+    const verify = async (step, project, other) => {
+      const current = await api("GET", path);
+      const persisted = current.id === issue.id && current.project_id === project.id;
+      check(`${pass.label} / ${step}: persisted project`, {
+        ok: persisted,
+        detail: `${issue.identifier}: expected ${project.title}, got ${current.project_id}`,
+      });
+      if (!persisted) throw new Error(`${step}: unexpected project for ${issue.identifier}`);
+      const expected = page.locator(selector(project));
+      const stale = page.locator(selector(other));
+      await Promise.all([
+        expected.waitFor({ state: "visible", timeout: 6000 }),
+        stale.waitFor({ state: "detached", timeout: 6000 }),
+      ]);
+      check(`${pass.label} / ${step}: sidebar row`, {
+        ok: (await expected.count()) === 1 && (await stale.count()) === 0,
+        detail: `${issue.identifier} only in ${project.title}`,
+      });
+    };
+    const write = async (action) => {
+      const [response] = await Promise.all([
+        page.waitForResponse((r) => r.request().method() === "PUT" && new URL(r.url()).pathname === path, { timeout: 12000 }),
+        action(),
+      ]);
+      if (!response.ok()) throw new Error(`PUT ${path}: ${response.status()}`);
+    };
+    try {
+      await verify("before drag", fixtures.aurora, fixtures.bluewood);
+      await markProbes(page, fixtures);
+      const from = await issuePoint(page, issue.identifier);
+      const to = await probePoint(page, pass.target, pass);
+      await walkAndHover(page, from, to);
+      await write(() => page.mouse.up());
+      await verify("after drop", fixtures.bluewood, fixtures.aurora);
+      const toast = page.locator('[data-sonner-toast][data-type="success"]').filter({ hasText: "Issue moved" });
+      await write(() => toast.getByRole("button", { name: "Undo", exact: true }).click({ timeout: 8000 }));
+      await verify("after undo", fixtures.aurora, fixtures.bluewood);
+    } finally {
+      await page.close();
+    }
   }
 }

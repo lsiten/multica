@@ -51,7 +51,11 @@ test("desktop preserves direct child operations and follows deep work through th
     await expect(progress.getByText("Unfinished: 1", { exact: true })).toBeVisible({ timeout: 15_000 });
     const projects = page.getByRole("region", { name: "Projects", exact: true });
     await projects.getByRole("link", { name: project.title, exact: true }).click();
-    await page.getByRole("tab", { name: /^Issues\b/ }).click();
+    if (workspace.feature_flags?.multica_v1) {
+      await page.getByTestId("project-workbench-expand-btn").click();
+    } else {
+      await page.getByRole("tab", { name: /^Issues\b/ }).click();
+    }
     await page.getByRole("tab", { name: "Needs attention", exact: true }).click();
     const attention = page.getByRole("region", { name: "Needs attention", exact: true });
     await expect(attention.locator(`[data-progress-issue-id="${branch.id}"]`)).toBeVisible({ timeout: 30_000 });
