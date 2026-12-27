@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
-import { createTestApi, loginAsDefault } from "./helpers";
+import { createTestApi, loginAsDefault, navigateToIssueDescription } from "./helpers";
 import type { TestApiClient } from "./fixtures";
 
 const html = `<style>html,body{margin:0;padding:0}</style>
@@ -61,9 +61,11 @@ test.describe("HTML preview fullscreen", () => {
         description: location === "description" ? content : "Reply preview regression",
       });
       const comment = location === "reply" ? await api.createComment(issue.id, content) : null;
-      await page.goto(`/${workspaceSlug}/issues/${issue.identifier}`, {
-        waitUntil: "domcontentloaded",
-      });
+      if (location === "description") {
+        await navigateToIssueDescription(page, workspaceSlug, issue);
+      } else {
+        await page.goto(`/${workspaceSlug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
+      }
       const outer = await scrollContainer(
         page.getByText("Paragraph before the preview.", { exact: true }).first(),
       );
@@ -222,7 +224,14 @@ test.describe("HTML preview fullscreen", () => {
     const last = preview.locator("#last");
     const less = block.getByRole("button", { name: "Show less" });
     await expect(block.locator("[data-collapsed]")).toHaveCount(1);
-    await preview.locator("#first").click();
+    // Scroll the outer timeline before targeting a control inside a clipped
+    // document. Scrolling the iframe itself would trigger disclosure.
+    await block.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    const first = preview.locator("#first");
+    await expect(first).toBeInViewport({ ratio: 1 });
+    const firstBox = (await first.boundingBox())!;
+    await page.mouse.click(firstBox.x + firstBox.width / 2, firstBox.y + firstBox.height / 2);
+    await expect(first).toBeFocused();
     await expect(block.locator("[data-collapsed]")).toHaveCount(1);
     await page.keyboard.press("Tab");
     await expect(last).toBeFocused();
@@ -341,11 +350,20 @@ test.describe("HTML preview fullscreen", () => {
     const iframe = page.locator(`[data-comment-content="${comment.id}"] iframe`);
     const content = iframe.contentFrame().locator("main");
     await expect(iframe).toHaveCSS("height", "220px");
+    // The host style changes before the sandbox receives its resize event.
+    // Let that event run before each independent batch so it cannot be
+    // counted as another step driven by the viewport.
+    const setHeight = (height: string) => content.evaluate((el, value) => new Promise<void>(resolve => {
+      requestAnimationFrame(() => {
+        el.style.height = value;
+        resolve();
+      });
+    }), height);
     for (const height of [320, 420, 520, 620, 720, 160]) {
-      await content.evaluate((el, h) => { el.style.height = h + "px"; }, height);
+      await setHeight(height + "px");
       await expect(iframe).toHaveCSS("height", height + "px");
     }
-    await content.evaluate((el) => { el.style.height = "calc(100vh + 40px)"; });
+    await setHeight("calc(100vh + 40px)");
     // After the feedback guard stops the loop, the document is one step
     // taller than the frame. An independent change must still be accepted.
     await expect(iframe).toHaveCSS("height", "280px");
@@ -650,9 +668,7 @@ test.describe("HTML preview fullscreen", () => {
     // 1. Desktop: verify both editor description (left "Add title" + right actions)
     //    and readonly reply keep top-left/top-right buttons unobstructed and prose steady.
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(`/${workspaceSlug}/issues/${issue.identifier}`, {
-      waitUntil: "domcontentloaded",
-    });
+    await navigateToIssueDescription(page, workspaceSlug, issue);
     const descBlock = page.locator('[data-dynamic-code-block] [data-dynamic-block="html"]');
     const reply = page.locator(`[data-comment-content="${comment.id}"]`);
     const replyBlock = reply.locator('[data-dynamic-block="html"]');
@@ -660,6 +676,10 @@ test.describe("HTML preview fullscreen", () => {
     await expect(replyBlock.locator("iframe")).toHaveCSS("height", "140px");
 
     const nextProse = reply.getByText("Following prose", { exact: true });
+    // Hover scrolls an obscured reply into view. Start measuring after that
+    // intentional scroll, before the controls appear.
+    await replyBlock.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await expect(replyBlock).toBeInViewport({ ratio: 1 });
     const yBeforeHover = (await nextProse.boundingBox())!.y;
     await replyBlock.hover();
     await expect(replyBlock.locator("[data-dynamic-block-actions]")).toHaveCSS("opacity", "1");
@@ -692,14 +712,13 @@ test.describe("HTML preview fullscreen", () => {
         localStorage.setItem("multica:chat:isOpen", "false");
       }, token);
       const touchPage = await touchContext.newPage();
-      await touchPage.goto(`/${workspaceSlug}/issues/${issue.identifier}`, {
-        waitUntil: "domcontentloaded",
-      });
+      await navigateToIssueDescription(touchPage, workspaceSlug, issue);
       const touchReplyBlock = touchPage.locator(
         `[data-comment-content="${comment.id}"] [data-dynamic-block="html"]`,
       );
       await expect(touchReplyBlock.locator("iframe")).toHaveCSS("height", "140px");
       await expect(touchReplyBlock.locator("[data-dynamic-block-actions]")).toHaveCSS("opacity", "1");
+      await touchReplyBlock.evaluate((element) => element.scrollIntoView({ block: "center" }));
       const touchIframeBox = (await touchReplyBlock.locator("iframe").boundingBox())!;
       await touchPage.touchscreen.tap(
         touchIframeBox.x + touchIframeBox.width - 12 - 32,

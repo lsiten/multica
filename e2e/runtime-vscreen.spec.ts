@@ -46,14 +46,26 @@ const test = base.extend<{
 
 const surface = (page: Page) => page.getByRole("region", { name: "Runtime screen" });
 const picker = (page: Page) =>
-  page.getByRole("combobox", { name: "Screen source" });
+  surface(page).getByRole("button", { name: "Screen source", exact: true });
+const sourceList = (page: Page) =>
+  page.getByRole("listbox", { name: "Screen source", exact: true });
 const mirrorStatus = (page: Page, text: string) =>
   surface(page).getByRole("status").filter({ hasText: text }).first();
+
+async function chooseSource(page: Page, label: string) {
+  await picker(page).click();
+  const option = sourceList(page).getByTitle(label, { exact: true });
+  await option.click();
+  await expect(option).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
+  await expect(sourceList(page)).toBeHidden();
+}
 
 async function openMirror(page: Page, slug: string) {
   await page.goto(`/${slug}/runtimes/${RUNTIME_ID}/mirror`, {
     waitUntil: "domcontentloaded",
   });
+  await expect(surface(page)).toBeVisible({ timeout: 30_000 });
   await expect(picker(page)).toBeEnabled({ timeout: 15_000 });
 }
 
@@ -62,11 +74,10 @@ async function expectSyntheticFrame(
   label: string,
   pixel: number[],
 ) {
-  await expect(picker(page).locator("option:checked")).toHaveText(label);
-  await expect(
-    surface(page).getByText("Live · View only", { exact: true }),
-  ).toBeVisible();
-  await expect(surface(page).locator("video")).toBeVisible();
+  // The compact trigger keeps the full label in its title.
+  await expect(picker(page)).toHaveAttribute("title", label);
+  await expect(mirrorStatus(page, "Live · View only")).toHaveText("Live · View only");
+  await expect(surface(page).locator("video:visible")).toBeVisible();
   await expect
     .poll(async () => {
       const actual = await visibleVideoPixel(page);
@@ -77,7 +88,7 @@ async function expectSyntheticFrame(
     .toBe(true);
 }
 
-test.describe("Runtime read-only mirror (synthetic HTTP/RTC)", () => {
+test.describe("Runtime mirror (synthetic HTTP/RTC)", () => {
   test.use({ locale: "en-US" });
   test.beforeEach(async ({}, testInfo) => {
     testInfo.annotations.push({
@@ -108,7 +119,7 @@ test.describe("Runtime read-only mirror (synthetic HTTP/RTC)", () => {
       await openMirror(secondPage, identity.slug);
       await expectSyntheticFrame(page, PHYSICAL_LABEL, PHYSICAL_PIXEL);
       await expectSyntheticFrame(secondPage, PHYSICAL_LABEL, PHYSICAL_PIXEL);
-      await picker(page).selectOption({ label: SYSTEM_LABEL });
+      await chooseSource(page, SYSTEM_LABEL);
       await expectSyntheticFrame(page, SYSTEM_LABEL, SYSTEM_PIXEL);
       await expectSyntheticFrame(secondPage, PHYSICAL_LABEL, PHYSICAL_PIXEL);
       expect(first.created.at(-1)?.request.viewer_id).not.toBe(
@@ -141,12 +152,14 @@ test.describe("Runtime read-only mirror (synthetic HTTP/RTC)", () => {
     await openMirror(page, identity.slug);
     await expectSyntheticFrame(page, PHYSICAL_LABEL, PHYSICAL_PIXEL);
     fixture.holdNextSource = "system";
-    await picker(page).selectOption({ label: SYSTEM_LABEL });
+    await chooseSource(page, SYSTEM_LABEL);
     await expect.poll(() => fixture.held !== null).toBe(true);
-    await picker(page).selectOption({ label: PHYSICAL_LABEL });
+    await chooseSource(page, PHYSICAL_LABEL);
+    // The next peer waits for the outstanding session to be retired.
+    await expect(picker(page)).toHaveAttribute("title", PHYSICAL_LABEL);
     const staleSession = await fixture.releaseHeld();
-    await expectSyntheticFrame(page, PHYSICAL_LABEL, PHYSICAL_PIXEL);
     await expect.poll(() => fixture.closed).toContain(staleSession);
+    await expectSyntheticFrame(page, PHYSICAL_LABEL, PHYSICAL_PIXEL);
     expect(fixture.polled).not.toContain(staleSession);
     expect(fixture.created.map(({ request }) => request.source.kind)).toEqual([
       "physical",
@@ -166,31 +179,81 @@ test.describe("Runtime read-only mirror (synthetic HTTP/RTC)", () => {
     await surface(page)
       .getByRole("button", { name: "Reconnect", exact: true })
       .click();
-    await expect(picker(page).locator("option:checked")).toHaveText(
-      "This screen is no longer available. Choose a current source.",
-    );
+    const unavailable = "This screen is no longer available. Choose a current source.";
+    await expect(picker(page)).toHaveAttribute("title", unavailable);
+    await expect(mirrorStatus(page, unavailable)).toHaveText(unavailable);
     await expect(surface(page).locator("video")).toHaveCount(0);
     expect(fixture.created.some(({ request }) => request.source.kind === "system"))
       .toBe(false);
-    await picker(page).selectOption({ label: SYSTEM_LABEL });
+    await chooseSource(page, SYSTEM_LABEL);
     await expectSyntheticFrame(page, SYSTEM_LABEL, SYSTEM_PIXEL);
   });
 
-  test("the mirror exposes no control or takeover affordances", async ({
+  test("a viewer cannot send input or take over while awaiting control approval", async ({
     page,
     identity,
   }) => {
-    await mockMirrorBrowserUI(page, identity);
+    const fixture = await mockMirrorBrowserUI(page, identity, { readerOnly: true });
     await openMirror(page, identity.slug);
     await expectSyntheticFrame(page, PHYSICAL_LABEL, PHYSICAL_PIXEL);
-    await expect(
-      surface(page).getByRole("button", {
-        name: /control|takeover|return|remote interaction/i,
-      }),
-    ).toHaveCount(0);
-    await expect(
-      surface(page).getByRole("textbox", { name: /type|send/i }),
-    ).toHaveCount(0);
+    const expectReadOnly = async () => {
+      await expect(surface(page).getByRole("button", { name: "Keyboard", exact: true })).toBeDisabled();
+      await expect(surface(page).getByRole("button", {
+        name: /^(Stop control|Take back control|Approve control)$/,
+      })).toHaveCount(0);
+      await expect(surface(page).getByRole("textbox", { name: "Input method" })).toHaveCount(0);
+      await surface(page).locator("video:visible").click();
+    };
+    await expectReadOnly();
+    expect(fixture.controlWrites).toEqual([]);
+    await surface(page).getByRole("button", { name: "Request control", exact: true }).click();
+    await expect(mirrorStatus(page, "Waiting for approval")).toHaveText("Streaming · Waiting for approval");
+    await expectReadOnly();
+    expect(fixture.controlWrites).toEqual(["POST /agent-desktop/control/request"]);
+  });
+
+  test("two fingers scroll the synthetic desktop and hiding tools still leaves a way to stop", async ({ page, identity }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const fixture = await mockMirrorBrowserUI(page, identity, { allowSyntheticControl: true });
+    await openMirror(page, identity.slug);
+    await expectSyntheticFrame(page, PHYSICAL_LABEL, PHYSICAL_PIXEL);
+    const mirror = surface(page);
+    await mirror.getByRole("button", { name: "Request control", exact: true }).click();
+    const stop = mirror.getByRole("button", { name: "Stop control", exact: true });
+    await expect(stop).toBeVisible();
+    const pad = mirror.getByRole("group", { name: "Trackpad", exact: true });
+    await expect(pad).toBeInViewport();
+    const box = await pad.boundingBox();
+    if (!box || box.height < 56) throw new Error("Not enough room for a two-finger swipe");
+    const cdp = await page.context().newCDPSession(page);
+    const pair = (dy: number) => [0, 1].map(id => ({
+      id, x: box.x + box.width * (0.35 + id * 0.3), y: box.y + box.height * 0.75 + dy,
+    }));
+    try {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: pair(0) });
+      for (const dy of [-4, -9, -15, -24, -32]) {
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: pair(dy) });
+      }
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await expect.poll(() => fixture.inputs.length).toBeGreaterThan(0);
+      await expect.poll(() => {
+        const totals = new Map<number, number>();
+        for (const sample of fixture.inputs) {
+          if (sample.move_order) totals.set(sample.move_order.scroll_batch, sample.dy ?? 0);
+        }
+        return [...totals.values()].reduce((sum, delta) => sum + delta, 0);
+      }).toBe(-2);
+    } finally {
+      await cdp.detach();
+    }
+    await page.setViewportSize({ width: 900, height: 390 });
+    await mirror.getByRole("button", { name: "Hide tools", exact: true }).click();
+    await expect(mirror.getByRole("button", { name: "Show tools", exact: true })).toBeInViewport();
+    await expect(stop).toBeInViewport();
+    await stop.click();
+    await expect(mirror.getByRole("button", { name: "Request control", exact: true })).toBeVisible();
+    expect(fixture.inputs.every(item => item.action === "scroll" && !item.dx &&
+      item.move_order?.control_id === "fixture-control-lease")).toBe(true);
   });
 
   test("an empty source catalog explains the absence without a session", async ({
@@ -203,7 +266,10 @@ test.describe("Runtime read-only mirror (synthetic HTTP/RTC)", () => {
     await expect(
       mirrorStatus(page, "No authorized screens are available."),
     ).toHaveText("No authorized screens are available.");
-    await expect(picker(page)).toHaveValue("");
+    await expect(picker(page)).toHaveAttribute("title", "Choose a screen");
+    await picker(page).click();
+    await expect(sourceList(page)).toBeVisible();
+    await expect(sourceList(page).getByRole("option")).toHaveCount(0);
     await expect(surface(page).locator("video")).toHaveCount(0);
     expect(fixture.created).toEqual([]);
   });
@@ -215,6 +281,9 @@ test.describe("Runtime read-only mirror (synthetic HTTP/RTC)", () => {
     const fixture = await mockMirrorBrowserUI(page, identity);
     await openMirror(page, identity.slug);
     await expectSyntheticFrame(page, PHYSICAL_LABEL, PHYSICAL_PIXEL);
+    // The catalog refreshes on open and polls while the picker is visible.
+    await picker(page).click();
+    await expect(sourceList(page).getByTitle(PHYSICAL_LABEL)).toHaveAttribute("aria-selected", "true");
     fixture.permission = "denied";
     await expect(
       mirrorStatus(
@@ -235,11 +304,9 @@ test.describe("Runtime read-only mirror (synthetic HTTP/RTC)", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     const runtimeName =
       "Browser UI runtime " + "long-runtime-name-".repeat(12);
-    await mockMirrorBrowserUI(page, identity, { runtimeName });
+    const fixture = await mockMirrorBrowserUI(page, identity, { runtimeName });
     await openMirror(page, identity.slug);
-    await expect(
-      page.getByRole("heading", { name: runtimeName, exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText(runtimeName, { exact: true })).toBeVisible();
     await expectSyntheticFrame(page, PHYSICAL_LABEL, PHYSICAL_PIXEL);
     await expect
       .poll(() =>
@@ -250,11 +317,15 @@ test.describe("Runtime read-only mirror (synthetic HTTP/RTC)", () => {
       .toBe(true);
     await expect(surface(page)).toBeInViewport();
     await expect(picker(page)).toBeInViewport();
-    await picker(page).selectOption({ label: SYSTEM_LABEL });
+    await chooseSource(page, SYSTEM_LABEL);
     await expectSyntheticFrame(page, SYSTEM_LABEL, SYSTEM_PIXEL);
+    const previous = fixture.created.at(-1)!;
     await surface(page)
       .getByRole("button", { name: "Reconnect", exact: true })
       .click();
+    await expect.poll(() => fixture.closed).toContain(previous.id);
+    await expect.poll(() => fixture.created.at(-1)?.id).not.toBe(previous.id);
+    expect(fixture.created.at(-1)?.request.source.kind).toBe("system");
     await expectSyntheticFrame(page, SYSTEM_LABEL, SYSTEM_PIXEL);
   });
 });

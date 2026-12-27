@@ -10,15 +10,22 @@ function stringsIn(value: unknown): string[] {
 
 // Runtime setup copy is not rendered on /login. A distinctive phrase from
 // each dictionary identifies its downloaded JS even when chunk names change.
-const markers = SUPPORTED_LOCALES.map((locale) => {
+const dictionaries = SUPPORTED_LOCALES.map((locale) => {
   const namespace: unknown = JSON.parse(
     readFileSync(
       new URL(`../packages/views/locales/${locale}/runtimes.json`, import.meta.url),
       "utf8",
     ),
   );
-  const marker = stringsIn(namespace)
+  return { locale, strings: new Set(stringsIn(namespace)) };
+});
+
+const markers = dictionaries.map(({ locale, strings }) => {
+  // Some runtime instructions fall back to English in several locales.
+  // A shared phrase cannot tell us which chunk the browser received.
+  const marker = [...strings]
     .filter((text) => text.length > 30 && !/["'\\\n\r]/.test(text))
+    .filter(text => !dictionaries.some(other => other.locale !== locale && other.strings.has(text)))
     .sort((a, b) => b.length - a.length)[0];
   if (!marker) throw new Error(`No distinctive runtime copy for ${locale}`);
   return { locale, marker };

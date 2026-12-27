@@ -59,6 +59,18 @@ test("closing floating chat releases its list and preserves the live composer", 
         created_at: timestamp, updated_at: timestamp,
       }];
       case "/api/agents": return [agent];
+      case "/api/me/desktop-clients": return { clients: [] };
+      case "/api/project-folders": return { folders: [], filed: [] };
+      case "/api/runtimes/rate-limits": return { rate_limits: {} };
+      case `/api/workspaces/${wsId}/features`: return { features: {}, limits: {} };
+      case "/api/working-agents": return [];
+      case "/api/notification-preferences": return { workspace_id: wsId, preferences: {} };
+      case "/api/inbox/archived/page": return { items: [], next_cursor: null, has_more: false };
+      case "/api/human-requests/": case "/api/inbox/snoozed": case "/api/chat/my-wakeups":
+      case `/api/chat/sessions/${sessionId}/wakeups`: return [];
+      case `/api/agents/${agentId}/chat-execution-scope`:
+        return { project_ids: [], squads: [], requires_project: false };
+      case `/api/tasks/${taskId}/operation-preview`: return null;
       case "/api/chat/sessions": return [session];
       case `/api/chat/sessions/${sessionId}`: return session;
       case `/api/chat/sessions/${sessionId}/messages/page`: return {
@@ -75,6 +87,9 @@ test("closing floating chat releases its list and preserves the live composer", 
       case `/api/chat/sessions/${sessionId}/read`: return {};
       case `/api/chat/sessions/${sessionId}/draft-restores`: return [];
       case "/api/chat/pending-tasks/has-any": return { has_pending: true };
+      case "/api/chat/pending-tasks": return {
+        tasks: [{ task_id: taskId, chat_session_id: sessionId, status: "running" }],
+      };
       case "/api/projects": return { projects: [], total: 0 };
       case "/api/issues": return { issues: [], total: 0 };
       case "/api/issue-statuses": return { statuses: [] };
@@ -101,7 +116,7 @@ test("closing floating chat releases its list and preserves the live composer", 
       case "/api/skills": case "/api/autopilots":
       case "/api/runtimes": case "/api/squads": case "/api/agent-task-snapshot":
       case "/api/invitations": case "/api/inbox": case "/api/inbox/unread-summary":
-      case "/api/pins": case "/api/chat/pending-tasks": case "/api/assignee-frequency":
+      case "/api/pins": case "/api/assignee-frequency":
       case "/api/issue-views": case "/api/issue-wakeup-summaries":
       case "/api/agent-run-counts": case "/api/agent-activity-30d":
         return [];
@@ -193,7 +208,8 @@ test("closing floating chat releases its list and preserves the live composer", 
     };
     requestAnimationFrame(sample);
   });
-  await page.getByRole("button", { name: "Multica is working...", exact: true }).click();
+  const chip = page.locator('[data-slot="chat-bar"]').getByRole("button", { name: "Chat lifetime, Running", exact: true });
+  await chip.click({ timeout: 10_000 });
   await expect(page.getByText("Arrived while closed", { exact: true })).toBeVisible();
   const reopenFrames = () => page.evaluate(() =>
     (window as unknown as { __reopenFrames: Array<{ opacity: number; listVisible: boolean }> }).__reopenFrames);
@@ -210,7 +226,7 @@ test("closing floating chat releases its list and preserves the live composer", 
 
   // Reopening inside the exit animation must cancel removal of the same list.
   await reopened.locator('button:has(svg.icon-minus)').evaluate(button => (button as HTMLButtonElement).click());
-  await page.getByRole("button", { name: "Multica is working...", exact: true }).evaluate(button => (button as HTMLButtonElement).click());
+  await chip.evaluate(button => (button as HTMLButtonElement).click());
   // Let the interrupted 150ms exit finish before checking that it cannot remove the reopened list.
   await page.waitForTimeout(250);
   await expect(page.getByText("Arrived while closed", { exact: true })).toBeVisible();

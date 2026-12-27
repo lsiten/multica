@@ -118,9 +118,6 @@ test("merge_group selects every product scope while keeping full stress runs dai
 
 test("PR-side E2E skips excluded non-server directories while keeping server, daemonws, mixed PRs, and push/merge_group fail-closed", () => {
   for (const files of [
-    ["server/internal/daemon/gc.go"],
-    ["server/internal/daemon/processtree/controller_unix.go"],
-    ["server/internal/cli/config.go"],
     ["server/internal/testutil/ddl_guard_test.go"],
     ["server/cmd/multica/cmd_auth.go"],
     ["server/cmd/backfill_codex_usage_cache/main.go"],
@@ -138,6 +135,9 @@ test("PR-side E2E skips excluded non-server directories while keeping server, da
   }
 
   for (const files of [
+    ["server/internal/daemon/gc.go"],
+    ["server/internal/daemon/processtree/controller_unix.go"],
+    ["server/internal/cli/config.go"],
     ["server/internal/daemonws/hub.go"],
     ["server/internal/handler/issue.go"],
     ["server/pkg/agent/agent.go"],

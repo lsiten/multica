@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { createTestApi, loginAsDefault } from "./helpers";
 import type { TestApiClient } from "./fixtures";
 
@@ -7,6 +7,31 @@ const serviceConfig = {
   health: { kind: "tcp", path: "", timeout_seconds: 60, interval_seconds: 5 },
   restart: { enabled: false, max_attempts: 3, delay_seconds: 5, restore: false }, auto_publish: false, entry_path: "/",
 };
+
+// Registering an external service creates a definition. The runtime normally
+// supplies its instance separately; keep the real catalog and relationships.
+async function mockStoppedInstance(page: Page, serviceId: string) {
+  const instanceId = "33333333-3333-4333-8333-333333333333";
+  await page.route("**/api/applications/board", async (route) => {
+    const response = await route.fetch();
+    const board = await response.json();
+    const service = board.applications.find((app: { id: string }) => app.id === serviceId);
+    if (service) {
+      board.instances.push({
+        id: instanceId, workspace_id: service.workspace_id, application_id: serviceId,
+        runtime_id: "44444444-4444-4444-8444-444444444444", revision: service.revision,
+        generation: 1, observed_generation: 1, observed_revision: service.revision,
+        desired_state: "stopped", process_state: "stopped", health_state: "unknown",
+        runtime_state: "online", status: "stopped", can_manage: true,
+      });
+      board.summary.instances++;
+      board.summary.stopped++;
+      board.summary.runtimes++;
+    }
+    await route.fulfill({ response, json: board });
+  });
+  return instanceId;
+}
 
 test.describe("Applications module", () => {
   let api: TestApiClient;
@@ -22,7 +47,12 @@ test.describe("Applications module", () => {
     projectId = (await api.createProject(projectName)).id;
     serviceId = (await api.createApplication(projectId, serviceName, "service", serviceConfig)).id;
   });
-  test.afterEach(async () => { await api.cleanup(); });
+  test.afterEach(async ({ page }) => {
+    // A tab change or a viewport change can refetch the board. Let any
+    // intercepted requests finish before deleting their backing records.
+    await page.unrouteAll({ behavior: "wait" });
+    await api.cleanup();
+  });
 
   test("persists dependency URL bindings in the application editor", async ({ page }) => {
     test.setTimeout(150000);
@@ -102,51 +132,47 @@ test.describe("Applications module", () => {
 
   test("continues log pages, pauses polling and downloads the loaded output", async ({ page }) => {
 	test.setTimeout(150000);
-	const instanceId = "33333333-3333-4333-8333-333333333333";
+	const resource = await api.createApplicationProjectResource(projectId);
+	const logService = `Managed service ${suffix}`;
+	const managed = await api.createApplication(projectId, logService, "service", {
+	  ...serviceConfig, mode: "managed", resource_id: resource.id, command: ["test-created-application-command"],
+	});
+	const instanceId = await mockStoppedInstance(page, managed.id);
+	const first = "2026-10-06T23:59:59Z first event";
+	const second = "2026-10-07T00:00:00Z second event";
+	const loaded = `${first}\n${second}\n`;
 	let reads = 0;
-	await page.route(`**/api/applications/${serviceId}`, async (route) => {
-	  const response = await route.fetch();
-	  const application = await response.json();
-	  application.config = { ...application.config, mode: "managed", command: ["node", "server.js"] };
-	  await route.fulfill({ response, json: application });
-	});
-	const applicationRecord = await (
-	  await api.applicationRequest(`/${serviceId}`)
-	).json() as { workspace_id: string; created_by: string };
-	await page.route("**/api/applications/board", async (route) => {
-	  const response = await route.fetch();
-	  const board = await response.json();
-	  const application =
-	    board.applications.find(
-	      (app: { id: string }) => app.id === serviceId,
-	    ) ?? applicationRecord;
-	  board.instances = [{ id: instanceId, workspace_id: application.workspace_id, application_id: serviceId,
-	    runtime_id: "44444444-4444-4444-8444-444444444444", revision: 1, generation: 1, observed_generation: 1,
-	    observed_revision: 1, desired_state: "stopped", process_state: "stopped", health_state: "unknown",
-	    runtime_state: "online", status: "stopped", can_manage: true }];
-	  await route.fulfill({ response, json: board });
-	});
-	await page.route(`**/api/applications/${serviceId}/instances/${instanceId}/logs?**`, async (route) => {
+	await page.route(`**/api/applications/${managed.id}/instances/${instanceId}/logs?**`, async (route) => {
 	  reads++;
 	  const cursor = new URL(route.request().url()).searchParams.get("cursor");
-	  await route.fulfill({ json: cursor === "" ? { text: "first event\n", cursor: "host:0:12", gap: false }
-	    : cursor === "host:0:12" ? { text: "second event\n", cursor: "host:0:25", gap: false }
+	  await route.fulfill({ json: cursor === "" ? { text: `${first}\n`, cursor: "host:0:12", gap: false }
+	    : cursor === "host:0:12" ? { text: `${second}\n`, cursor: "host:0:25", gap: false }
 	    : { text: "", cursor: "host:0:25", gap: false } });
 	});
 	const slug = await loginAsDefault(page);
-	await page.goto(`/${slug}/applications/${serviceId}`, { waitUntil: "domcontentloaded" });
-	await expect(page.getByRole("heading", { name: serviceName })).toBeVisible({ timeout: 30000 });
-	await page.getByRole("button", { name: "Logs", exact: true }).click();
-	const output = page.locator("pre");
-	await expect(output).toHaveText("first event\nsecond event\n");
+	await page.goto(`/${slug}/applications/${managed.id}`, { waitUntil: "domcontentloaded" });
+	await expect(page.getByRole("heading", { name: logService })).toBeVisible({ timeout: 30000 });
 	await page.clock.install();
+	await page.getByRole("button", { name: "Logs", exact: true }).click();
+	// The viewer renders one block per line, including the final empty line.
+	const output = () => page.locator("pre code > span").evaluateAll((rows) =>
+	  rows.map((row) => {
+	    const line = row.cloneNode(true) as HTMLElement;
+	    line.querySelector('[aria-hidden="true"]')?.remove();
+	    return line.textContent;
+	  }).join("\n"),
+	);
+	await expect.poll(output).toBe(loaded);
 	await page.getByRole("button", { name: "Pause logs", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Resume logs", exact: true })).toBeVisible();
 	const pausedReads = reads;
 	await page.clock.runFor(6000);
 	expect(reads).toBe(pausedReads);
+	await page.getByLabel("Since", { exact: true }).fill("2026-10-07");
+	await expect.poll(output).toBe(`${second}\n`);
+	await page.getByLabel("Since", { exact: true }).fill("");
 	await page.getByRole("textbox", { name: "Search logs", exact: true }).fill("second");
-	await expect(output).toHaveText("second event");
+	await expect.poll(output).toBe(second);
 	const downloaded = page.waitForEvent("download");
 	await page.getByRole("button", { name: "Download loaded logs", exact: true }).click();
 	const download = await downloaded;
@@ -154,18 +180,19 @@ test.describe("Applications module", () => {
 	const stream = await download.createReadStream();
 	const chunks: Buffer[] = [];
 	for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
-	expect(Buffer.concat(chunks).toString()).toBe("first event\nsecond event\n");
+	expect(Buffer.concat(chunks).toString()).toBe(loaded);
 	await page.getByRole("button", { name: "Resume logs", exact: true }).click();
 	await page.clock.runFor(3000);
 	await expect.poll(() => reads).toBeGreaterThan(pausedReads);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.getByRole("textbox", { name: "Search logs", exact: true }).fill("");
-	await expect(output).toHaveText("first event\nsecond event\n");
+	await expect.poll(output).toBe(loaded);
 	await page.screenshot({ path: "_attachments/applications-logs-mobile.png", fullPage: true });
   });
 
   test("creates a composition, edits relationships and shows all board views", async ({ page }) => {
     test.setTimeout(150000);
+    await mockStoppedInstance(page, serviceId);
     const slug = await loginAsDefault(page);
     await page.getByRole("link", { name: "Applications", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/${slug}/applications`), { timeout: 30000 });
@@ -178,14 +205,19 @@ test.describe("Applications module", () => {
     await page.getByRole("option", { name: projectName, exact: true }).click();
     await dialog.getByRole("combobox", { name: "Type", exact: true }).click();
     await page.getByRole("option", { name: "Composition", exact: true }).click();
-    const created = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/applications/"));
+    // The production web proxy redirects the trailing slash before the
+    // application handler receives the POST. Assert the final API response.
+    const created = page.waitForResponse((response) =>
+      response.request().method() === "POST" &&
+      /^\/api\/applications\/?$/.test(new URL(response.url()).pathname) &&
+      ![307, 308].includes(response.status()),
+    );
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     const response = await created;
     expect(response.status()).toBe(201);
     const composition = await response.json() as { id: string };
     api.trackApplication(composition.id);
     await expect(dialog).toBeHidden();
-    await page.getByRole("link", { name: compositionName }).first().click();
     await expect(page).toHaveURL(new RegExp(`/applications/${composition.id}`), { timeout: 30000 });
     await expect(page.getByRole("heading", { name: compositionName })).toBeVisible({ timeout: 15000 });
     await page.getByRole("button", { name: "Orchestration", exact: true }).click();
@@ -196,10 +228,20 @@ test.describe("Applications module", () => {
     await expect(page.getByText("Wave 1", { exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: serviceName }).first()).toBeVisible();
     await page.getByRole("link", { name: "Applications", exact: true }).last().click();
-    await page.getByRole("button", { name: "Runtimes", exact: true }).click();
-    await page.getByRole("button", { name: "Run board", exact: true }).click();
-    await expect(page.getByText("Stopped", { exact: true }).first()).toBeVisible();
-    await page.getByRole("button", { name: "Projects", exact: true }).click();
+    await expect(page.getByRole("link", { name: compositionName })).toBeVisible();
+    const views = page.getByRole("group", { name: "Applications", exact: true });
+    const runtimes = views.getByRole("button", { name: "Runtimes", exact: true });
+    await runtimes.click();
+    await expect(runtimes).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("link", { name: serviceName, exact: true })).toBeVisible();
+    const board = views.getByRole("button", { name: "Run board", exact: true });
+    await board.click();
+    await expect(board).toHaveAttribute("aria-pressed", "true");
+    const stopped = page.locator("section").filter({ has: page.getByText("Stopped", { exact: true }) });
+    await expect(stopped.getByRole("link", { name: serviceName })).toBeVisible();
+    const projects = views.getByRole("button", { name: "Projects", exact: true });
+    await projects.click();
+    await expect(projects).toHaveAttribute("aria-pressed", "true");
     await page.getByRole("textbox", { name: "Search applications", exact: true }).fill(serviceName);
     await expect(page.getByRole("link", { name: serviceName }).first()).toBeVisible();
     await page.screenshot({ path: "_attachments/applications-project-desktop.png", fullPage: true });

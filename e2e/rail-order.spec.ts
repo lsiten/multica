@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { RAIL_SPACES } from "../packages/core/paths/spaces";
 import { loginAsDefault, reloadAppPage } from "./helpers";
 
 const railOrder = (page: Page) =>
@@ -24,7 +25,7 @@ test("rail spaces reorder by drag and keep their order", async ({ page }) => {
   await page.evaluate(() => localStorage.removeItem("multica_rail_order"));
   await reloadAppPage(page);
 
-  expect(await railOrder(page)).toEqual(["work", "team", "chat", "autopilots"]);
+  await expect.poll(() => railOrder(page)).toEqual(RAIL_SPACES);
 
   // A drag that starts but moves nothing must not open Chat on release.
   const chat = await page.locator("[data-slot='app-rail'] [data-rail-item='chat']").boundingBox();
@@ -34,19 +35,20 @@ test("rail spaces reorder by drag and keep their order", async ({ page }) => {
   await page.mouse.move(chat.x + chat.width / 2, chat.y + chat.height / 2 + 10, { steps: 5 });
   await page.mouse.up();
   await page.waitForTimeout(300);
-  expect(await railOrder(page)).toEqual(["work", "team", "chat", "autopilots"]);
+  expect(await railOrder(page)).toEqual(RAIL_SPACES);
   await expect(page).toHaveURL(new RegExp(`/${slug}/issues`));
 
   // Dropping Chat on Work must not also open Chat.
   await dragOnto(page, "chat", "work");
-  expect(await railOrder(page)).toEqual(["chat", "work", "team", "autopilots"]);
+  await expect.poll(() => railOrder(page)).toEqual(["applications", "chat", "work", "docs", "team", "meetings", "autopilots"]);
   await expect(page).toHaveURL(new RegExp(`/${slug}/issues`));
 
   await dragOnto(page, "work", "autopilots");
-  expect(await railOrder(page)).toEqual(["chat", "team", "autopilots", "work"]);
+  const reordered = ["applications", "chat", "docs", "team", "meetings", "autopilots", "work"];
+  await expect.poll(() => railOrder(page)).toEqual(reordered);
 
   await reloadAppPage(page);
-  expect(await railOrder(page)).toEqual(["chat", "team", "autopilots", "work"]);
+  await expect.poll(() => railOrder(page)).toEqual(reordered);
 
   // A plain click after a drag still works.
   await page.locator("[data-rail-item='chat'] a").click();

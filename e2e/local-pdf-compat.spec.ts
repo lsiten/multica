@@ -1,4 +1,4 @@
-import { test, expect, type Frame } from "@playwright/test";
+import { test, expect, type Frame, type Page } from "@playwright/test";
 import { createTestApi, loginAsDefault } from "./helpers";
 
 const apiBase = process.env.NEXT_PUBLIC_API_URL || `http://localhost:${process.env.PORT || "8080"}`;
@@ -42,7 +42,7 @@ test("cross-origin local PDF keeps its reading position past capability TTL", as
     const slug = await loginAsDefault(page);
     const issue = await api.createIssue("Local PDF reading position");
     const form = new FormData();
-    form.append("file", new Blob([twoPagePDF()], { type: "application/pdf" }), "reading.pdf");
+    form.append("file", new Blob([Uint8Array.from(twoPagePDF())], { type: "application/pdf" }), "reading.pdf");
     form.append("issue_id", issue.id);
     const uploaded = await fetch(`${apiBase}/api/upload-file`, {
       method: "POST", headers: { Authorization: `Bearer ${api.getToken()}`, "X-Workspace-Slug": slug }, body: form,
@@ -52,19 +52,9 @@ test("cross-origin local PDF keeps its reading position past capability TTL", as
     await page.goto(`/${slug}/attachments/${att.id}/preview`);
     const frame = page.locator('iframe[title="reading.pdf"]');
     await expect(frame).toHaveAttribute("src", /^blob:/);
-    let viewerFrame: Frame | undefined;
-    await expect.poll(async () => {
-      for (const child of page.frames()) {
-        if (await child.locator("pdf-viewer").count()) { viewerFrame = child; return true; }
-      }
-      return false;
-    }).toBe(true);
-    const pageNumber = viewerFrame!.getByRole("textbox", { name: "Page number" });
-    await pageNumber.fill("2");
-    await pageNumber.press("Enter");
-    await expect(pageNumber).toHaveValue("2");
+    const { viewerFrame, pageNumber } = await openSecondPage(page);
     const source = await frame.getAttribute("src");
-    const timeOrigin = await viewerFrame!.evaluate(() => performance.timeOrigin);
+    const timeOrigin = await viewerFrame.evaluate(() => performance.timeOrigin);
     const before = await page.screenshot({ path: testInfo.outputPath("pdf-page-two-before.png") });
     await testInfo.attach("pdf-page-two-before", { body: before, contentType: "image/png" });
     const openedAt = Date.now();
@@ -72,7 +62,7 @@ test("cross-origin local PDF keeps its reading position past capability TTL", as
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     expect(await frame.getAttribute("src")).toBe(source);
     await expect(pageNumber).toHaveValue("2");
-    expect(await viewerFrame!.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
+    expect(await viewerFrame.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
     const after = await page.screenshot({ path: testInfo.outputPath("pdf-page-two-after.png") });
     await testInfo.attach("pdf-page-two-after-65s", { body: after, contentType: "image/png" });
   } finally { await api.cleanup(); }
@@ -92,7 +82,7 @@ for (const [mode, inlineURL] of [
       const issue = await api.createIssue(`Same-origin ${mode} PDF preview`);
       const pdf = twoPagePDF();
       const form = new FormData();
-      form.append("file", new Blob([pdf], { type: "application/pdf" }), "reading.pdf");
+      form.append("file", new Blob([Uint8Array.from(pdf)], { type: "application/pdf" }), "reading.pdf");
       form.append("issue_id", issue.id);
       const uploaded = await fetch(`${apiBase}/api/upload-file`, {
         method: "POST", headers: { Authorization: `Bearer ${api.getToken()}`, "X-Workspace-Slug": slug }, body: form,
@@ -119,20 +109,31 @@ for (const [mode, inlineURL] of [
       }));
       await page.goto(`/${slug}/attachments/${att.id}/preview`);
       await expect(page.locator('iframe[title="reading.pdf"]')).toHaveAttribute("src", inlineURL);
-      let viewerFrame: Frame | undefined;
-      await expect.poll(async () => {
-        for (const child of page.frames()) {
-          if (await child.locator("pdf-viewer").count()) { viewerFrame = child; return true; }
-        }
-        return false;
-      }).toBe(true);
-      const pageNumber = viewerFrame!.getByRole("textbox", { name: "Page number" });
-      await pageNumber.fill("2");
-      await pageNumber.press("Enter");
-      await expect(pageNumber).toHaveValue("2");
+      await openSecondPage(page);
       expect(forcedDownloads).toBe(0);
       expect(downloads).toEqual([]);
       await page.screenshot({ path: testInfo.outputPath(`same-origin-${mode}-pdf.png`) });
     } finally { await api.cleanup(); }
   });
+}
+
+async function openSecondPage(page: Page) {
+  let viewer: Frame | undefined;
+  // Chromium attaches the native PDF viewer in its own frame after the
+  // preview iframe has navigated to the correct signed or blob URL.
+  await expect.poll(async () => {
+    for (const child of page.frames()) {
+      if (await child.locator("viewer-page-selector").getByRole("textbox").isVisible()) {
+        viewer = child;
+        return true;
+      }
+    }
+    return false;
+  }, { timeout: 15_000 }).toBe(true);
+  const viewerFrame = viewer!;
+  const pageNumber = viewerFrame.locator("viewer-page-selector").getByRole("textbox");
+  await pageNumber.fill("2");
+  await pageNumber.press("Enter");
+  await expect(pageNumber).toHaveValue("2");
+  return { viewerFrame, pageNumber };
 }

@@ -69,6 +69,41 @@ export async function createTestApi(): Promise<TestApiClient> {
   return api;
 }
 
+/** Wait for the editor that will remain mounted, whether live editing is on or off. */
+export async function navigateToIssueDescription(
+  page: Page,
+  slug: string,
+  issue: { id: string; identifier: string },
+) {
+  // A warm collaboration session can replace the solo editor before the
+  // ticket response reaches the test. Mark the solo node before releasing it.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(`**/api/issues/${issue.id}/collab-ticket`, async (route) => {
+    await held;
+    await route.continue();
+  }, { times: 1 });
+  const ticket = page.waitForResponse((response) => response.url().endsWith(`/api/issues/${issue.id}/collab-ticket`));
+  try {
+    await page.goto(`/${slug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
+    await issueDescription(page).evaluate((element) => element.setAttribute("data-e2e-solo", ""));
+  } finally {
+    release();
+  }
+  const live = ((await (await ticket).json()) as { enabled?: boolean }).enabled === true;
+  if (live) {
+    await expect(page.locator("[data-e2e-solo]")).toHaveCount(0, { timeout: 15_000 });
+  } else {
+    await issueDescription(page).evaluate((element) => element.removeAttribute("data-e2e-solo"));
+  }
+  await expect(issueDescription(page)).toBeVisible();
+  return live;
+}
+
+export function issueDescription(page: Page) {
+  return page.locator('[data-comment-content^="description:"] .ProseMirror[contenteditable="true"]:visible');
+}
+
 /** The app rail: workspace tiles, spaces, and the account menu. */
 export function appRail(page: Page) {
   return page.getByRole("navigation", { name: "App navigation" });

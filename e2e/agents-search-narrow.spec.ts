@@ -87,19 +87,29 @@ function overlaps(a: { x: number; width: number }, b: { x: number; width: number
   return a.x < b.x + b.width && b.x < a.x + a.width;
 }
 
+async function openSearch(page: Page) {
+  await page.getByRole("button", { name: "Search agents" }).click();
+  const field = page.getByRole("textbox", { name: "Search agents" });
+  await field.fill("review");
+  const group = page.getByRole("group").filter({ has: field });
+  // The field animates from its icon width to the width of its flex slot.
+  await expect.poll(() => group.evaluate((element) => {
+    const slot = element.closest('[data-collection-search="open"]');
+    return element.getBoundingClientRect().width === slot?.getBoundingClientRect().width;
+  })).toBe(true);
+  return { field, fieldBox: await box(group) };
+}
+
 for (const width of [375, 390]) {
   test(`keeps search, Reset and Display settings apart at ${width}px`, async ({ page }) => {
     await openFilteredList(page, width);
 
-    await page.getByRole("button", { name: "Search agents" }).click();
-    const field = page.getByRole("textbox", { name: "Search agents" });
-    await field.fill("review");
+    const { field, fieldBox } = await openSearch(page);
 
     const reset = page.getByRole("button", { name: "Reset" });
     const display = page.getByRole("button", { name: "Display settings" });
     const create = page.getByRole("button", { name: "New agent" });
     const filter = page.getByRole("button", { name: "1 filter" });
-    const fieldBox = await box(page.getByRole("group").filter({ has: field }));
     // The field keeps room to read a query.
     expect(fieldBox.width).toBeGreaterThanOrEqual(96);
     for (const other of [filter, reset, display, create]) {
@@ -126,13 +136,9 @@ for (const width of [375, 390]) {
 test("keeps the title beside an open search on a wide window", async ({ page }) => {
   await openFilteredList(page, 1280);
 
-  await page.getByRole("button", { name: "Search agents" }).click();
-  await page.getByRole("textbox", { name: "Search agents" }).fill("review");
+  const { fieldBox } = await openSearch(page);
 
   await expect(page.getByRole("heading", { level: 1, name: /All agents/ })).toBeVisible();
-  const fieldBox = await box(
-    page.getByRole("group").filter({ has: page.getByRole("textbox", { name: "Search agents" }) }),
-  );
   expect(fieldBox.width).toBe(240);
 });
 

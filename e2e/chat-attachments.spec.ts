@@ -11,8 +11,8 @@
 import "./env";
 import { test, expect } from "@playwright/test";
 import pg from "pg";
-import { createTestApi } from "./helpers";
-import type { TestApiClient } from "./fixtures";
+import { createTestApi, issueDescription, navigateToIssueDescription } from "./helpers";
+import { TestApiClient } from "./fixtures";
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || `http://localhost:${process.env.PORT || "8080"}`;
@@ -123,6 +123,82 @@ test.describe("Chat attachments", () => {
     createdSessionId = sessionIns.rows[0].id as string;
     return { ws, pgc, sessionId: createdSessionId };
   }
+
+  test("keeps a stashed private prompt across reload and opens only the selected issue for collaboration", async ({ page, browser, baseURL }) => {
+    const local = (url: string) => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
+    test.skip(!local(baseURL!) || !local(API_BASE), "Isolated local fixtures only");
+    test.setTimeout(90_000);
+    const { ws, pgc, sessionId } = await seedSession();
+    const project = await api.createProject("Editor collaboration");
+    const issue = await api.createIssue("Edit the acceptance criteria", {
+      project_id: project.id, description: "Keep the export available offline.",
+    });
+    await pgc.query("UPDATE chat_session SET project_id=$1 WHERE id=$2 AND workspace_id=$3", [project.id, sessionId, ws.id]);
+    await page.addInitScript((token) => localStorage.setItem("multica_token", token), api.getToken()!);
+    await page.setViewportSize({ width: 1440, height: 960 });
+    const url = `/${ws.slug}/chat?session=${sessionId}`;
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    const composer = page.locator('[data-mc="chat-input"]:visible .ProseMirror[contenteditable=true]').first();
+    const text = "Private note for my next prompt";
+    const projectChip = page.getByRole("button", { name: "Change project context" });
+    await expect(projectChip).toContainText("Editor collaboration", { timeout: 15_000 });
+    await composer.fill(text);
+    await expect(page.locator('[data-mc="chat-input"]:visible').getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+    await composer.press("ControlOrMeta+s");
+    await expect(composer).toHaveText("");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(projectChip).toContainText("Editor collaboration", { timeout: 15_000 });
+    await composer.press("ControlOrMeta+s");
+    await expect(composer).toHaveText(text);
+
+    const files = page.getByRole("button", { name: "Files", exact: true });
+    const issues = page.getByRole("tab", { name: "Issues", exact: true });
+    if (!await issues.isVisible()) await files.click();
+    await issues.click();
+    const edit = page.getByRole("button", { name: `Edit issue together ${issue.title}`, exact: true });
+    await edit.click();
+    const peek = page.locator("[data-issue-peek]");
+    await expect(peek).toBeVisible();
+    await expect(peek.getByText("Keep the export available offline.", { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(url);
+    await expect(composer).toHaveText(text);
+    const member = new TestApiClient();
+    await member.login(`chat-live-${sessionId}@multica.ai`, "Editor Two");
+    await member.markUserOnboarded();
+    const memberId = await api.addMemberByEmail(member.getEmail());
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    try {
+      const other = await context.newPage();
+      await other.addInitScript((token) => localStorage.setItem("multica_token", token), member.getToken()!);
+      if (await navigateToIssueDescription(other, ws.slug, issue)) {
+        await issueDescription(other).click();
+        await other.keyboard.press("End");
+        await other.keyboard.type(" Verify after reconnecting.");
+        await expect(issueDescription(page)).toContainText("Verify after reconnecting.");
+        await expect(page.locator(".collaboration-carets__label", { hasText: "Editor Two" })).toBeVisible();
+      }
+      await expect(issueDescription(other)).not.toContainText(text);
+      await expect(composer).toHaveText(text);
+      await page.keyboard.press("Escape");
+      await expect(peek).toBeHidden();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await files.click();
+      await issues.click();
+      await edit.click();
+      await expect(page.getByRole("dialog", { name: "Files", exact: true })).toBeHidden();
+      await expect(peek).toBeInViewport();
+      await expect(issueDescription(page)).toContainText("Keep the export available offline.");
+      await expect(page).toHaveURL(url);
+      await page.keyboard.press("Escape");
+      await expect(peek).toBeHidden();
+      await expect(composer).toHaveText(text);
+      const turns = await pgc.query("SELECT id FROM chat_message WHERE chat_session_id=$1 AND role='user'", [sessionId]);
+      expect(turns.rowCount).toBe(0);
+    } finally {
+      await context.close();
+      await api.removeMember(memberId);
+    }
+  });
 
   test("a Chat image shares the draft and a document returns to the linked issue in either order", async ({ page, baseURL }) => {
     const local = (url: string) => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
@@ -257,6 +333,11 @@ test.describe("Chat attachments", () => {
     const small = page.locator('[data-slot="user-message-media"] img');
     await expect(small).toBeVisible();
     await expect(page.getByRole("img", { name: "Details" })).toHaveJSProperty("naturalWidth", 2880);
+    // Chat lands at the latest reply. A native lazy image above the scroll
+    // container only needs to load once the reader returns to that turn.
+    await page.getByRole("img", { name: "Details" }).hover();
+    await page.mouse.wheel(0, -900);
+    await expect(small).toBeInViewport();
     await expect.poll(() => small.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
     expect(requests).toContain(`/api/attachments/${tile.id}/thumbnail`);
     expect(requests).not.toContain(`/api/attachments/${tile.id}/download`);
@@ -313,5 +394,91 @@ test.describe("Chat attachments", () => {
     // 4. Clean up the attachment we created (chat_session cascade handles the
     //    rest in afterEach via chat_session row deletion).
     await pgc.query(`DELETE FROM attachment WHERE id = $1`, [uploaded.id]);
+  });
+
+  test("recalls history and edits a queued follow-up without replacing the current draft", async ({ page, baseURL }) => {
+    const local = (url: string) => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
+    test.skip(!local(baseURL!) || !local(API_BASE), "Isolated local fixtures only");
+    const { ws, pgc, sessionId } = await seedSession();
+    const send = async (content: string) => {
+      const response = await authedFetch(api, `/api/chat/sessions/${sessionId}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Workspace-Slug": ws.slug },
+        body: JSON.stringify({ content, steer: false }),
+      });
+      expect(response.status).toBe(201);
+      return response.json() as Promise<{ message_id: string; task_id: string }>;
+    };
+    const initial = "Review the onboarding checklist";
+    const first = await send(initial);
+    await pgc.query(
+      "UPDATE agent_task_queue SET status='running', started_at=now() WHERE id=$1 AND chat_session_id=$2",
+      [first.task_id, sessionId],
+    );
+    await page.addInitScript(token => localStorage.setItem("multica_token", token), api.getToken()!);
+    await page.goto(`/${ws.slug}/chat?session=${sessionId}`, { waitUntil: "domcontentloaded" });
+    const composer = page.locator('[data-mc="chat-input"]:visible .ProseMirror[contenteditable=true]').first();
+    await expect(page.getByText(initial, { exact: true })).toBeVisible({ timeout: 15_000 });
+    await composer.press("ArrowUp");
+    await expect(composer).toHaveText(initial);
+    await composer.press("ArrowDown");
+    await expect(composer).toHaveText("");
+    await page.getByText(initial, { exact: true }).hover();
+    const editAsDraft = page.getByRole("button", { name: "Edit as draft", exact: true });
+    await editAsDraft.click();
+    await expect(composer).toHaveText(initial);
+    await expect(composer).toBeFocused();
+    await page.keyboard.type(" tomorrow");
+    await editAsDraft.click();
+    await expect(composer).toHaveText(initial + " tomorrow");
+    await expect(page.locator("[data-sonner-toast]").getByText("Stash or clear the current draft first.", { exact: true })).toBeVisible();
+    await composer.fill("");
+
+    const next = "List open questions";
+    const queued = await send(next);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("button", { name: "Edit queued message", exact: true })).toBeAttached({ timeout: 15_000 });
+    const draft = "Keep this private draft in the composer";
+    await composer.click();
+    await page.keyboard.type(draft);
+    await expect(composer).toHaveText(draft);
+    const editor = page.getByRole("textbox", { name: "Edit queued message", exact: true });
+    const moveCaret = async (offset: number) => {
+      await composer.focus();
+      await composer.evaluate(async (el, at) => {
+        const text = el.querySelector("p")!.firstChild!;
+        el.ownerDocument.getSelection()!.collapse(text, at);
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      }, offset);
+    };
+    await moveCaret(draft.length);
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect(editor).toBeHidden();
+    await moveCaret(0);
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect(editor).toHaveValue(next);
+    await editor.fill("An abandoned change");
+    await editor.press("Escape");
+    await expect(editor).toBeHidden();
+    await expect(composer).toHaveText(draft);
+    await moveCaret(0);
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect(editor).toHaveValue(next);
+    const revised = "List open questions by owner";
+    await editor.fill(revised);
+    const saving = page.waitForResponse(response => response.request().method() === "PATCH" &&
+      response.url().endsWith(`/api/chat/sessions/${sessionId}/queued-tasks/${queued.task_id}`));
+    await editor.press("Enter");
+    expect((await saving).ok()).toBe(true);
+    await expect(editor).toBeHidden();
+    await expect(composer).toHaveText(draft);
+    const turns = await pgc.query(
+      "SELECT id, content FROM chat_message WHERE chat_session_id=$1 AND role='user' ORDER BY created_at, id",
+      [sessionId],
+    );
+    expect(turns.rows).toEqual([
+      { id: first.message_id, content: initial },
+      { id: queued.message_id, content: revised },
+    ]);
   });
 });

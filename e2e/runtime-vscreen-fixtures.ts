@@ -109,6 +109,7 @@ export async function mockMirrorBrowserUI(
   options: {
     readerOnly?: boolean;
     runtimeName?: string;
+    allowSyntheticControl?: boolean;
   } = {},
 ) {
   await installSyntheticRTC(page);
@@ -147,6 +148,13 @@ export async function mockMirrorBrowserUI(
     created: [] as { id: string; request: SessionRequest }[],
     closed: [] as string[],
     polled: [] as string[],
+    controlWrites: [] as string[],
+    inputs: [] as {
+      action: string;
+      dx?: number;
+      dy?: number;
+      move_order?: { control_id: string; sequence: number; scroll_batch: number };
+    }[],
     sourceReads: 0,
     async releaseHeld() {
       const held = fixture.held;
@@ -157,6 +165,8 @@ export async function mockMirrorBrowserUI(
     },
   };
   const sessions = new Map<string, { viewer_grant: Record<string, unknown> }>();
+  const syntheticLease = "fixture-control-lease";
+  let control: Record<string, unknown> = { state: "view_only" };
   await page.route("**/api/runtimes**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -169,6 +179,38 @@ export async function mockMirrorBrowserUI(
     if (!path.includes(root)) return route.fallback();
     const suffix = path.slice(path.indexOf(root) + root.length);
     const backendIdentity = url.origin + path.slice(0, path.indexOf("/api/runtimes"));
+    if (suffix.startsWith("/agent-desktop/control")) {
+      if (request.method() === "GET" && suffix === "/agent-desktop/control") {
+        return route.fulfill({ json: control });
+      }
+      fixture.controlWrites.push(`${request.method()} ${suffix}`);
+      if (options.readerOnly && request.method() === "POST" && suffix === "/agent-desktop/control/request") {
+        control = { state: "waiting_for_approval", request_id: "ui-control-request" };
+        return route.fulfill({ json: control });
+      }
+      if (options.allowSyntheticControl && !options.readerOnly) {
+        if (request.method() === "POST" && suffix === "/agent-desktop/control/request") {
+          control = {
+            state: "controlling", control_id: syntheticLease, controller_id: identity.userId,
+            lease_expires_at: new Date(Date.now() + 120_000).toISOString(),
+            lease_max_expires_at: new Date(Date.now() + 180_000).toISOString(),
+            ordered_moves: true, ordered_scroll: true,
+          };
+          return route.fulfill({ json: control });
+        }
+        if (control.state === "controlling" && request.method() === "POST" && suffix === "/agent-desktop/control/input" &&
+            request.headers()["x-mirror-control-id"] === syntheticLease) {
+          fixture.inputs.push(request.postDataJSON());
+          return route.fulfill({ json: { clipboard: null } });
+        }
+        if (request.method() === "DELETE" && suffix === "/agent-desktop/control" &&
+            url.searchParams.get("expected_control_id") === syntheticLease) {
+          control = { state: "view_only" };
+          return route.fulfill({ json: {} });
+        }
+      }
+      return route.fulfill({ status: 403, json: { reason: "viewer_not_active" } });
+    }
     const source = (kind: SourceKind): SourceWire => ({
       resource: {
         backend_identity: backendIdentity,
@@ -302,7 +344,7 @@ export async function mockMirrorBrowserUI(
 
 export async function visibleVideoPixel(page: Page) {
   return page
-    .locator('section[aria-label="Runtime screen"] video')
+    .locator('section[aria-label="Runtime screen"] video:visible')
     .evaluate((video: HTMLVideoElement) => {
       if (video.readyState < 2) return null;
       const canvas = document.createElement("canvas");

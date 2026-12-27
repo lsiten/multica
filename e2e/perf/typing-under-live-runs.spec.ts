@@ -78,6 +78,8 @@ const issue = {
  * being measured.
  */
 function responseFor(pathname: string): unknown | undefined {
+  const preview = /^\/api\/tasks\/([0-9a-f-]+)\/operation-preview$/.exec(pathname);
+  if (preview && fx.runIds.includes(preview[1]!)) return null;
   const messages = /^\/api\/tasks\/([0-9a-f-]+)\/messages$/.exec(pathname);
   if (messages) {
     const index = fx.runIds.indexOf(messages[1]!);
@@ -86,6 +88,14 @@ function responseFor(pathname: string): unknown | undefined {
   switch (pathname) {
     case "/api/config": return { feature_flags: {}, allow_signup: true };
     case "/api/me": return me;
+    case "/api/me/desktop-clients": return { clients: [] };
+    case "/api/human-requests/": return [];
+    case `/api/secret-scan/issues/${fx.ISSUE_ID}/findings`: return { findings: [] };
+    case `/api/issues/${fx.ISSUE_ID}/progress`: return {
+      workspace_id: fx.WORKSPACE_ID, scope: { type: "issue", id: fx.ISSUE_ID },
+      as_of: issue.updated_at, version: "1", complete: true, filtered_total: 0, items: [],
+      summary: { total: 0, done: 0, closed: 0, open: 0, open_leaf: 0, open_parent: 0, attention: 0, pending_decisions: 0 },
+    };
     case "/api/workspaces": return [workspace];
     case "/api/client-usage": return {};
     case "/api/issue-view-preferences": return { prefs: { hidden: [], order: [] } };

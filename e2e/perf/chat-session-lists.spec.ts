@@ -37,6 +37,13 @@ function responseFor(path: string, rows: ReturnType<typeof sessions>): unknown {
       created_at: at, updated_at: at,
     };
     case "/api/workspaces": return [workspace];
+    case "/api/me/desktop-clients": return { clients: [] };
+    case "/api/notification-preferences": return { workspace_id: wsId, preferences: {} };
+    case "/api/issue-view-preferences": return { prefs: { hidden: [], order: [] } };
+    case "/api/inbox/archived/page": return { items: [], next_cursor: null, has_more: false };
+    case "/api/issue-views": case "/api/working-agents": return [];
+    case "/api/project-folders": return { folders: [], filed: [] };
+    case "/api/inbox/snoozed": case "/api/chat/my-wakeups": case "/api/human-requests/": return [];
     case "/api/client-usage": return {};
     case "/api/chat/sessions": return rows;
     case "/api/chat/pending-tasks": return { tasks: [] };
@@ -70,7 +77,7 @@ function responseFor(path: string, rows: ReturnType<typeof sessions>): unknown {
   if (!session) return undefined;
   switch (match[2]) {
     case "/messages/page": return { messages: [], limit: 50, has_more: false, next_cursor: null };
-    case "/messages": return [];
+    case "/messages": case "/wakeups": return [];
     case "/pending-task": case "/read": return {};
     case "/draft-restores": return { restores: [] };
     case "": return session;
@@ -162,12 +169,17 @@ for (const withArchive of [false, true]) {
   });
 }
 
+function floatingHistoryTrigger(page: Page, name: string) {
+  return page.locator('[data-mc="chat-window"]').getByRole("button", { name, exact: true })
+    .and(page.locator('[aria-haspopup="dialog"]'));
+}
+
 test("floating chat history scrolls to an offscreen session", async ({ page, baseURL }) => {
   const state = await setup(page, baseURL!, false);
   await page.addInitScript(() => localStorage.setItem("multica:chat:isOpen", "true"));
   await page.goto("/perf/inbox");
   const started = Date.now();
-  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await floatingHistoryTrigger(page, "New chat").click();
   const history = page.getByRole("group", { name: "Chat history" });
   await expect(history).toBeVisible();
   await record(page, "dropdown", started, history.getByText(/^Session \d{4}$/));
@@ -177,7 +189,7 @@ test("floating chat history scrolls to an offscreen session", async ({ page, bas
   await expect(last).toBeVisible();
   await last.click();
   await expect(history).not.toBeVisible();
-  await expect(page.getByRole("button", { name: "Session 1999", exact: true })).toBeVisible();
+  await expect(floatingHistoryTrigger(page, "Session 1999")).toBeVisible();
   expect(state.errors).toEqual([]);
   expect(state.unexpected).toEqual([]);
 });
@@ -200,7 +212,7 @@ for (const size of [0, 1]) {
     const state = await setup(page, baseURL!, false, size);
     await page.addInitScript(() => localStorage.setItem("multica:chat:isOpen", "true"));
     await page.goto("/perf/inbox");
-    await page.getByRole("button", { name: "New chat", exact: true }).click();
+    await floatingHistoryTrigger(page, "New chat").click();
     if (size === 0) {
       await expect(page.getByText("No previous chats", { exact: true })).toBeVisible();
     } else {

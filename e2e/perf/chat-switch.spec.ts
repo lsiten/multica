@@ -160,6 +160,10 @@ class Backend {
         name: "Fixture User", email: "fixture@example.test", avatar_url: null,
       }];
       case "/api/agents": return [agent];
+      case "/api/me/desktop-clients": return { clients: [] };
+      case "/api/human-requests/": return [];
+      case `/api/agents/${agentId}/chat-execution-scope`:
+        return { project_ids: [], squads: [], requires_project: false };
       case "/api/chat/sessions": return this.sessions();
       case "/api/chat/pending-tasks": return { tasks: [] };
       case "/api/chat/pending-tasks/has-any": return { has_pending: false };
@@ -179,11 +183,12 @@ class Backend {
       case "/api/search-index/changes": return {
         issues: [], comments: [], projects: [], deleted: { issues: [], comments: [], projects: [] }, cursor: "0", has_more: false,
       };
+      case "/api/runtimes/rate-limits": return { rate_limits: {} };
       case "/api/runtimes": case "/api/squads": case "/api/agent-task-snapshot": case "/api/invitations":
       case "/api/inbox": case "/api/inbox/unread-summary": case "/api/pins": case "/api/assignee-frequency":
       case "/api/skills": case "/api/autopilots": case "/api/issue-views": case "/api/issue-wakeup-summaries":
       case "/api/agent-run-counts": case "/api/agent-activity-30d": case "/api/chat/pinned-agents":
-      case "/api/inbox/snoozed": case "/api/runtimes/rate-limits":
+      case "/api/inbox/snoozed":
         return [];
       default: return undefined;
     }

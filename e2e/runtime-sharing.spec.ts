@@ -9,7 +9,7 @@ test("runtime owner can save specific members and revoke their access", async ({
   const workspace = await api.ensureWorkspace("Runtime sharing", `runtime-sharing-${run}`);
   await api.markUserOnboarded();
   try {
-    await member.login(`runtime-member-${run}@localhost`, "Alice");
+    const alice = await member.login(`runtime-member-${run}@localhost`, "Alice");
     const memberId = await api.addMemberByEmail(`runtime-member-${run}@localhost`);
     const runtimeId = await api.seedRuntime("Studio Mac");
     await page.addInitScript((token) => {
@@ -18,9 +18,16 @@ test("runtime owner can save specific members and revoke their access", async ({
     }, api.getToken());
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`/${workspace.slug}/runtimes/${runtimeId}`);
-    await page.getByRole("row", { name: /Studio Mac Built-in/ }).click();
-    const scope = (name: string) => page.getByRole("button", { name, exact: true });
-    const patched = () => page.waitForResponse((response) => response.url().endsWith(`/api/runtimes/${runtimeId}`) && response.request().method() === "PATCH");
+    const row = page.getByRole("row", { name: /Studio Mac Built-in/ });
+    // The machine row also includes independent visibility and action buttons.
+    await row.getByText("Studio Mac", { exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/runtimes/[^/]+/runtime/${runtimeId}$`));
+    const visibility = page.getByRole("group", { name: "Visibility", exact: true });
+    const scope = (name: string) => visibility.getByRole("button", { name, exact: true });
+    const patched = () => page.waitForResponse((response) =>
+      new URL(response.url()).pathname.endsWith(`/api/runtimes/${runtimeId}`) &&
+      response.request().method() === "PATCH",
+    );
     await expect(scope("Private")).toHaveAttribute("aria-pressed", "true");
     await page.screenshot({ path: testInfo.outputPath("runtime-private.png"), fullPage: true });
 
@@ -31,7 +38,12 @@ test("runtime owner can save specific members and revoke their access", async ({
     await page.screenshot({ path: testInfo.outputPath("runtime-member-picker.png"), fullPage: true });
     const saved = patched();
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    expect((await saved).status()).toBe(200);
+    const shared = await saved;
+    expect(shared.status()).toBe(200);
+    expect(shared.request().postDataJSON()).toMatchObject({
+      visibility: "private",
+      shared_with: [alice.user.id],
+    });
     await page.reload();
     await expect(scope("Members")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("button", { name: /Alice.*Edit/ })).toBeVisible();
@@ -40,7 +52,12 @@ test("runtime owner can save specific members and revoke their access", async ({
     // Private applies in one click.
     const revoked = patched();
     await scope("Private").click();
-    expect((await revoked).status()).toBe(200);
+    const privateAgain = await revoked;
+    expect(privateAgain.status()).toBe(200);
+    expect(privateAgain.request().postDataJSON()).toMatchObject({
+      visibility: "private",
+      shared_with: [],
+    });
     await page.reload();
     await expect(scope("Private")).toHaveAttribute("aria-pressed", "true");
 

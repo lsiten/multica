@@ -95,10 +95,15 @@ test.describe("Issues", () => {
     await expect(page.getByText(oldTitle)).toBeHidden({ timeout: 10000 });
     await expect(page.getByText(updatedTodayTitle)).toBeHidden({ timeout: 10000 });
 
-    await page.getByRole("button", { name: /1 filter/i }).click();
     const dateFilterItem = page.getByRole("menuitem", { name: /^Date\b/ });
-    await dateFilterItem.focus();
-    await page.keyboard.press("ArrowRight");
+    // Presets keep the submenu open for further refinement. Dismiss both
+    // levels before testing the keyboard path from a newly opened menu.
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(dateFilterItem).toBeHidden();
+    await page.getByRole("button", { name: /1 filter/i }).click();
+    await expect(dateFilterItem).toBeVisible();
+    await dateFilterItem.press("ArrowRight");
     const updatedDateField = page.getByRole("menuitemradio", { name: "Updated" });
     await expect(updatedDateField).toBeVisible();
     await updatedDateField.press("Enter");
@@ -177,10 +182,12 @@ test.describe("Issues", () => {
   test("narrow assignee row reveals a fourth pick without squeezing the quick picks", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const names = ["Lambda", "Emacs", "Deploy-Boy", "Reviewer"];
-    await page.route((url) => url.pathname === "/api/agents", (route) =>
-      route.fulfill({
+    await page.route((url) => url.pathname === "/api/agents", (route) => {
+      const workspaceId = new URL(route.request().url()).searchParams.get("workspace_id");
+      return route.fulfill({
         json: names.map((name, index) => ({
           id: `agent-${index}`,
+          workspace_id: workspaceId,
           name,
           runtime_id: "runtime",
           visibility: "workspace",
@@ -188,8 +195,8 @@ test.describe("Issues", () => {
           permission_mode: "public_to",
           invocation_targets: [{ target_type: "workspace" }],
         })),
-      }),
-    );
+      });
+    });
     await reloadAppPage(page);
     await page.keyboard.press("c");
     const dialog = page.getByRole("dialog");

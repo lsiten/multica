@@ -70,21 +70,25 @@ test("reopening an issue starts a fresh Activity read after leaving a stalled re
     await expect.poll(() => timelineRequests).toBeGreaterThan(0);
     await expect(page).toHaveURL(new RegExp(`/issues/${issue.identifier}$`));
     await expect(page.getByRole("heading", { name: "Activity", exact: true })).toBeVisible();
+    const comment = page.getByText("History loads after returning to the issue.", { exact: true });
+    await expect(comment).toBeHidden();
 
+    // Keep the original read stalled. A hover/focus prefetch can already
+    // start a fresh read while the issue list is being restored.
+    const requestsBeforeReturn = timelineRequests;
+    allowResponses = true;
     await page.goBack();
     await expect(page).toHaveURL(new RegExp(`/${workspace.slug}/issues$`));
     await expect(page.getByRole("heading", { name: "Activity", exact: true })).toBeHidden();
-    const requestsBeforeReturn = timelineRequests;
-    allowResponses = true;
     await page.getByText(title, { exact: true }).first().click();
 
     try {
-      await expect(page.getByText("History loads after returning to the issue.", { exact: true })).toBeVisible({ timeout: 10_000 });
+      await expect.poll(() => timelineRequests).toBeGreaterThan(requestsBeforeReturn);
+      await expect(comment).toBeVisible({ timeout: 10_000 });
     } catch (error) {
       await page.screenshot({ path: test.info().outputPath("navigation-stalled.png") });
       throw error;
     }
-    expect(timelineRequests).toBeGreaterThan(requestsBeforeReturn);
     await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
     await page.screenshot({ path: test.info().outputPath("navigation-recovered.png") });
   } finally {

@@ -41,6 +41,9 @@ function responseFor(path: string): unknown {
       created_at: at, updated_at: at,
     };
     case "/api/workspaces": return [workspace];
+    case "/api/me/desktop-clients": return { clients: [] };
+    case "/api/inbox/snoozed": return [];
+    case "/api/runtimes/rate-limits": return { rate_limits: {} };
     case "/api/agents": return [agent];
     case `/api/agents/${agentId}`: return agent;
     case "/api/agent-activity-30d": return [{
@@ -75,9 +78,10 @@ function responseFor(path: string): unknown {
       return [];
     case "/api/chat/pending-tasks/has-any": return { has_pending: false };
   }
-  if (new RegExp(`^/api/workspaces/${wsId}/(lark|slack|dingtalk|wecom|telegram)/installations$`).test(path)) {
+  if (new RegExp(`^/api/workspaces/${wsId}/(lark|slack|dingtalk|wecom|telegram|weixin)/installations$`).test(path)) {
     return { installations: [], configured: false };
   }
+  if (/^\/api\/issues\/PERF-\d+\/timeline$/.test(path)) return [];
   const issue = /^\/api\/issues\/PERF-(\d+)$/.exec(path);
   if (issue) return {
     id: `PERF-${issue[1]}`, workspace_id: wsId, identifier: `PERF-${issue[1]}`,
@@ -87,10 +91,12 @@ function responseFor(path: string): unknown {
     position: 0, start_date: null, due_date: null, metadata: {}, properties: {},
     created_at: at, updated_at: at,
   };
-  const messages = /^\/api\/tasks\/(aaaa\d{4}-4444-4444-8444-444444444444)\/messages$/.exec(path);
-  if (messages) return [{
-    task_id: messages[1], issue_id: "", seq: 1, type: "text",
-    content: `Synthetic transcript for run ${Number(messages[1]!.slice(4, 8)) + 1}.`, created_at: at,
+  const run = /^\/api\/tasks\/(aaaa\d{4}-4444-4444-8444-444444444444)\/(messages|usage|context-receipt)$/.exec(path);
+  if (run?.[2] === "usage") return { usage: [] };
+  if (run?.[2] === "context-receipt") return { receipt: null };
+  if (run) return [{
+    task_id: run[1], issue_id: "", seq: 1, type: "text",
+    content: `Synthetic transcript for run ${Number(run[1]!.slice(4, 8)) + 1}.`, created_at: at,
   }];
   return undefined;
 }
@@ -160,7 +166,9 @@ for (const compact of [false, true]) {
     }
     await expect(more).toHaveCount(0);
     await expect(recent.getByText("Synthetic work 1000", { exact: true })).toBeVisible();
-    expect(state.pages).toEqual(["first", "200", "400", "600", "800"]);
+    expect(state.pages).toEqual(Array.from({ length: count / 50 }, (_, page) =>
+      page === 0 ? "first" : String(page * 50),
+    ));
     const mounted = await rows.count();
     if (baseline) expect(mounted).toBe(count);
     else expect(mounted).toBeLessThan(50);

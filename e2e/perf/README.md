@@ -30,7 +30,7 @@ in full: these checks measure rendering, not API pagination or network savings.
 ## Agent recent work
 
 `agent-recent-work.spec.ts` opens the real agent detail page, reveals 1,000
-synthetic terminal runs using the existing Show more action and 200-run API
+synthetic terminal runs using the existing Show more action and 50-run API
 pages, then verifies a bounded mounted window, the last run's transcript,
 Escape dismissal, and dialog survival when its opener is recycled. It covers
 wide and compact layouts with the page's existing scroll owner. HTTP and

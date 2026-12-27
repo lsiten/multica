@@ -39,6 +39,7 @@ interface TestWorkspace {
   id: string;
   name: string;
   slug: string;
+  feature_flags?: Record<string, boolean>;
 }
 
 export type TestIssueStatus =
@@ -99,26 +100,20 @@ export class TestApiClient {
       await client.query("INSERT INTO task_token(token_hash,task_id,agent_id,workspace_id,user_id,expires_at) VALUES($1,$2,$3,$4,$5,now()+interval '1 hour')", [createHash("sha256").update(token).digest("hex"), source.taskId, source.agentId, this.workspaceId, userId]);
       await client.query("COMMIT");
       this.humanRequestSources.push(source);
+      return { ...source, token, userId, workspaceId: this.workspaceId };
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
     } finally {
       await client.end();
     }
-    return { ...source, token, userId: (await this.fixtureUserId()) };
   }
   async createHumanRequestFixture(issueId: string | null, payload: Record<string, unknown>, chatSessionId: string | null = null) {
-    const { token } = await this.createRunFixture(issueId, chatSessionId);
-    const response = await fetch(`${API_BASE}/api/human-requests/`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "X-Workspace-ID": this.workspaceId }, body: JSON.stringify(payload) });
+    const { token, workspaceId } = await this.createRunFixture(issueId, chatSessionId);
+    const response = await fetch(`${API_BASE}/api/human-requests/`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "X-Workspace-ID": workspaceId }, body: JSON.stringify(payload) });
     if (!response.ok) throw new Error(`Request fixture failed: ${response.status} ${await response.text()}`);
     const request = await response.json() as { id: string; revision: number };
     return request;
-  }
-
-  private async fixtureUserId() {
-    const client = new pg.Client(DATABASE_URL); await client.connect();
-    try { const result = await client.query<{id:string}>('SELECT id FROM "user" WHERE email=$1',[this.email]); return result.rows[0]!.id; }
-    finally { await client.end(); }
   }
 
   async createProgressFixture(issueId: string, status: "completed" | "failed", step?: { kind: string; summary: string; missing?: string[]; evidence?: string[] }) {
@@ -293,6 +288,7 @@ export class TestApiClient {
           UPDATE "user"
           SET
             onboarded_at = COALESCE(onboarded_at, now()),
+            layout_tour_seen_at = COALESCE(layout_tour_seen_at, now()),
             onboarding_questionnaire = COALESCE(onboarding_questionnaire, '{}'::jsonb)
               || '{"source":["friends_colleagues"],"source_other":null,"source_skipped":false}'::jsonb
           WHERE email = $1

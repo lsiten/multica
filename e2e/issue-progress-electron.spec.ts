@@ -1,7 +1,7 @@
-import { test, expect as baseExpect, _electron } from "@playwright/test";
-import { createRequire } from "node:module";
-import { basename, resolve } from "node:path";
-import { mkdir, rm } from "node:fs/promises";
+import { test, expect as baseExpect } from "@playwright/test";
+import { launchTestDesktop } from "./desktop-fixture";
+import { resolve } from "node:path";
+import { mkdir } from "node:fs/promises";
 import { createTestApi } from "./helpers";
 
 const expect = baseExpect.configure({timeout:30_000});
@@ -23,30 +23,20 @@ test("desktop preserves direct child operations and follows deep work through th
   await api.createProgressFixture(continuation.id,"completed");
   const workspace = (await api.getWorkspaces()).find(workspace => workspace.slug.startsWith("e2e-workspace-"));
   if (!workspace || !api.getToken()) throw new Error("Desktop fixture auth was not prepared");
-  const require = createRequire(resolve("apps/desktop/package.json"));
-  const electronPath: string = require("electron");
-  const suffix = `issue-progress-e2e-${process.pid}-${Date.now()}`;
-  const app = await _electron.launch({ executablePath: electronPath, args: [resolve("apps/desktop")], env: { ...process.env, NODE_ENV: "development", DESKTOP_APP_SUFFIX: suffix, MULTICA_DEV_PROFILE: suffix, ELECTRON_RENDERER_URL: "" }, timeout: 60_000 });
-  let userData: string | undefined;
+  const { app, close } = await launchTestDesktop();
   let renderer: Awaited<ReturnType<typeof app.firstWindow>> | undefined;
   try {
-    userData = await app.evaluate(({ app }) => app.getPath("userData"));
-    expect(basename(userData)).toBe(`Multica Canary ${suffix}`);
     const page = await app.firstWindow();
+    page.setDefaultTimeout(20_000);
     renderer = page;
     page.on("pageerror", error => console.log("Desktop progress QA browser error:", error.message));
-    await app.evaluate(({ ipcMain }) => {
-      for (const channel of ["daemon:set-target-api-url", "daemon:auto-start", "daemon:sync-token", "daemon:clear-token"]) {
-        ipcMain.removeHandler(channel);
-        ipcMain.handle(channel, async () => undefined);
-      }
-    });
     await page.waitForLoadState("domcontentloaded");
-    await page.evaluate(({ token }) => {
+    await page.evaluate(({ token, slug }) => {
       localStorage.setItem("multica_token", token);
       localStorage.setItem("multica-locale", "en");
       localStorage.setItem("multica:chat:isOpen", "false");
-    }, { token: api.getToken()! });
+      location.hash = `/${slug}/issues`;
+    }, { token: api.getToken()!, slug: workspace.slug });
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByText("Desktop progress goal", { exact: true }).click({ timeout: 30_000 });
     const progress = page.locator("[data-issue-work-progress]");
@@ -59,9 +49,10 @@ test("desktop preserves direct child operations and follows deep work through th
     await progress.screenshot({ path: resolve(evidenceDir, "electron-remaining.png") });
     await api.updateIssue(leaf.id, { status: "done" });
     await expect(progress.getByText("Unfinished: 1", { exact: true })).toBeVisible({ timeout: 15_000 });
-    await page.locator('a[href$="/projects"]').filter({ hasText: "Projects" }).first().click();
-    await page.getByText("Desktop progress project", { exact: true }).last().click();
-    await page.getByRole("button", { name: "Needs attention", exact: true }).click();
+    const projects = page.getByRole("region", { name: "Projects", exact: true });
+    await projects.getByRole("link", { name: project.title, exact: true }).click();
+    await page.getByRole("tab", { name: /^Issues\b/ }).click();
+    await page.getByRole("tab", { name: "Needs attention", exact: true }).click();
     const attention = page.getByRole("region", { name: "Needs attention", exact: true });
     await expect(attention.locator(`[data-progress-issue-id="${branch.id}"]`)).toBeVisible({ timeout: 30_000 });
     await attention.getByRole("checkbox", { name: "Needs my action", exact: true }).check();
@@ -84,8 +75,9 @@ test("desktop preserves direct child operations and follows deep work through th
     await expect(page.locator(`[data-human-response="${decision.id}"]`)).toBeVisible();
     expect(await api.fixtureRuns(branch.id)).toHaveLength(2);
     await page.getByRole("button",{name:"Search...",exact:true}).click();
-    await page.getByPlaceholder("Type a command or search...").fill("dark");
-    await page.getByText("Switch to Dark Theme",{exact:true}).click();
+    await page.getByRole("combobox", { name: "Command bar" }).fill("theme");
+    await page.getByRole("option", { name: /Change theme/ }).click();
+    await page.getByRole("option", { name: /^Dark\b/ }).first().click();
     await expect(page.locator("html")).toHaveClass(/dark/);
     await page.screenshot({path:resolve(evidenceDir,"electron-bound-answer-dark.png"),animations:"disabled"});
 
@@ -96,8 +88,7 @@ test("desktop preserves direct child operations and follows deep work through th
     }
     throw error;
   } finally {
-    await app.close();
-    if (userData && basename(userData) === `Multica Canary ${suffix}`) await rm(userData, { recursive: true, force: true });
+    await close();
     await api.cleanup();
   }
 });

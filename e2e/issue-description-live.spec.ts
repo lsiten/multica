@@ -3,6 +3,7 @@ import { test, expect, type Browser, type Page, type WebSocketRoute } from "@pla
 // run `make up` with FF_ISSUE_DESCRIPTION_LIVE=true. Without them the issue
 // page keeps its solo editor and this spec skips.
 import { TestApiClient } from "./fixtures";
+import { issueDescription as description, navigateToIssueDescription } from "./helpers";
 
 let alice: TestApiClient;
 let bob: TestApiClient;
@@ -24,7 +25,7 @@ test.afterEach(async () => {
 });
 
 /** Opens the issue as `token` and waits for the live editor to take over from the solo one. */
-async function openLive(browser: Browser, token: string, issueId: string) {
+async function openLive(browser: Browser, token: string, issue: { id: string; identifier: string }) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   const page = await context.newPage();
   page.on("pageerror", (error) => {
@@ -34,21 +35,8 @@ async function openLive(browser: Browser, token: string, issueId: string) {
     localStorage.setItem("multica_token", t);
     localStorage.setItem("multica:chat:isOpen", "false");
   }, token);
-  const ticket = page.waitForResponse((response) => response.url().endsWith(`/api/issues/${issueId}/collab-ticket`));
-  await page.goto(`/${slug}/issues/${issueId}`);
-  const live = ((await (await ticket).json()) as { enabled?: boolean }).enabled === true;
-  const editor = description(page);
-  await expect(editor).toBeVisible();
-  if (live) {
-    // The solo editor unmounts once the live one is shown.
-    await editor.evaluate((element) => element.setAttribute("data-e2e-solo", ""));
-    await expect(page.locator("[data-e2e-solo]")).toHaveCount(0, { timeout: 15_000 });
-  }
+  const live = await navigateToIssueDescription(page, slug, issue);
   return { page, live };
-}
-
-function description(page: Page) {
-  return page.locator('[data-comment-content^="description:"] .ProseMirror[contenteditable="true"]:visible');
 }
 
 /** The description's text without collaborators' carets, one line per block. */
@@ -70,9 +58,9 @@ test("two people and an API edit share one live description", async ({ browser }
   const issue = await alice.createIssue("Launch plan", {
     description: "Goals for the launch.\n\nOpen questions remain.",
   });
-  const a = await openLive(browser, alice.getToken()!, issue.id);
+  const a = await openLive(browser, alice.getToken()!, issue);
   test.skip(!a.live, "Live issue descriptions are off; start collab with FF_ISSUE_DESCRIPTION_LIVE=true.");
-  const b = await openLive(browser, bob.getToken()!, issue.id);
+  const b = await openLive(browser, bob.getToken()!, issue);
 
   // Both type at once, in different paragraphs; a status change and a
   // local edit through the API land while they are still typing.
@@ -125,7 +113,7 @@ test("typing before the live session is ready keeps the solo editor until it los
     await route.continue();
   });
   const ticket = page.waitForResponse((response) => response.url().endsWith(`/api/issues/${issue.id}/collab-ticket`));
-  await page.goto(`/${slug}/issues/${issue.id}`);
+  await page.goto(`/${slug}/issues/${issue.identifier}`);
   await expect(page.getByText("created this issue")).toBeVisible();
 
   await typeAt(page, "Draft notes.", "End", " First half.");
@@ -165,11 +153,9 @@ test("text typed without a connection survives closing the page and goes live ag
     localStorage.setItem("multica:chat:isOpen", "false");
   }, alice.getToken()!);
   const page = await context.newPage();
-  const ticket = page.waitForResponse((response) => response.url().endsWith(`/api/issues/${issue.id}/collab-ticket`));
-  await page.goto(`/${slug}/issues/${issue.id}`);
-  const live = ((await (await ticket).json()) as { enabled?: boolean }).enabled === true;
+  const live = await navigateToIssueDescription(page, slug, issue);
   test.skip(!live, "Live issue descriptions are off; start collab with FF_ISSUE_DESCRIPTION_LIVE=true.");
-  await expect(page.locator('[data-comment-content^="description:"] div:not([hidden]) > .ProseMirror')).toHaveCount(1);
+  await expect(description(page)).toHaveCount(1);
   await expect.poll(() => sockets.size).toBeGreaterThan(0);
 
   cut = true;
@@ -184,7 +170,7 @@ test("text typed without a connection survives closing the page and goes live ag
   await context.setOffline(false);
 
   const back = await context.newPage();
-  await back.goto(`/${slug}/issues/${issue.id}`);
+  await back.goto(`/${slug}/issues/${issue.identifier}`);
   const unsaved = back.getByTestId("issue-description-unsaved");
   await expect(unsaved).toBeVisible();
   expect(await descriptionText(back)).toBe("Draft notes. Written offline.");
@@ -201,12 +187,12 @@ test("the header shows who else is on the issue and where they are editing", asy
   const issue = await alice.createIssue("Launch plan", {
     description: "## Goals\n\nShip on Friday.\n\n## Risks\n\nThe import API may slip.",
   });
-  const a = await openLive(browser, alice.getToken()!, issue.id);
+  const a = await openLive(browser, alice.getToken()!, issue);
   test.skip(!a.live, "Live issue descriptions are off; start collab with FF_ISSUE_DESCRIPTION_LIVE=true.");
   const chip = a.page.getByRole("button", { name: "1 viewing" });
   await expect(chip).toHaveCount(0);
 
-  const b = await openLive(browser, bob.getToken()!, issue.id);
+  const b = await openLive(browser, bob.getToken()!, issue);
   await expect(chip).toBeVisible();
   await chip.click();
   await expect(a.page.getByText("Viewing · 1")).toBeVisible();

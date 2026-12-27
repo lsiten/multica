@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { TestApiClient } from "./fixtures";
-import { createTestApi, loginAsDefault } from "./helpers";
+import { createTestApi, issueDescription, loginAsDefault, navigateToIssueDescription } from "./helpers";
 
 async function imageMarkdown(page: Page, alt: string, width: number, height: number) {
   const url = `https://fixture-images.invalid/${width}x${height}.svg`;
@@ -33,9 +33,9 @@ test.describe("image attachment toolbar", () => {
     await page.setViewportSize({ width: 1280, height: 360 });
     const description = await imageMarkdown(page, "Tall editor image", 420, 1800);
     const issue = await api.createIssue("Tall image toolbar", { description });
-    await page.goto(`/${workspaceSlug}/issues/${issue.identifier}`);
+    await navigateToIssueDescription(page, workspaceSlug, issue);
 
-    const image = page.locator(".ProseMirror").getByAltText("Tall editor image");
+    const image = issueDescription(page).getByAltText("Tall editor image");
     await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalHeight)).toBe(1800);
     await image.evaluate((img) => {
       img.scrollIntoView({ block: "start" });
@@ -71,5 +71,8 @@ test.describe("image attachment toolbar", () => {
     const toolbar = thumbnail.locator("..").locator(".image-toolbar");
     await expect(toolbar).toHaveCSS("opacity", "0");
     await expect.poll(() => tableWrapper.evaluate((wrapper) => wrapper.scrollWidth - wrapper.clientWidth)).toBe(0);
+    await expect(tableWrapper).toHaveCSS("width", "340px");
+    await expect(thumbnail).toBeVisible();
+    await expect.poll(async () => (await thumbnail.boundingBox())!.width).toBeLessThanOrEqual(90);
   });
 });

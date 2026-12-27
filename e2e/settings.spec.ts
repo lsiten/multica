@@ -2,6 +2,21 @@ import { test, expect, type Page } from "@playwright/test";
 import { currentWorkspaceTile, loginAsDefault, waitForPageText } from "./helpers";
 
 test.describe("Settings", () => {
+  test("web voice input offers runtime routing without desktop model management", async ({ page }) => {
+    const slug = await loginAsDefault(page);
+    await page.goto(`/${slug}/settings?tab=voice-input`, { waitUntil: "domcontentloaded" });
+    const toggle = page.getByRole("switch", { name: "Enable voice input", exact: true });
+    await expect(toggle).toBeVisible();
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await expect(page.getByText("Transcription priority", { exact: true })).toBeVisible();
+    await expect(page.getByText("Speech model", { exact: true })).toHaveCount(0);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(toggle).toBeChecked();
+    await toggle.click();
+    await expect(page.getByText("Transcription priority", { exact: true })).toHaveCount(0);
+  });
+
   test("updating workspace name reflects in the rail immediately", async ({
     page,
   }) => {
@@ -19,10 +34,8 @@ test.describe("Settings", () => {
     await expect(page.getByRole("menu")).toBeHidden();
 
     await page.goto(`/${workspaceSlug}/settings?tab=workspace`, { waitUntil: "domcontentloaded" });
-    await waitForPageText(page, "Workspace details");
-
     // Change workspace name (General settings auto-save)
-    const nameInput = page.getByRole("textbox", { name: "Name" });
+    const nameInput = page.getByRole("textbox", { name: "Name", exact: true });
     await expect(nameInput).toBeVisible();
     const newName = "Renamed WS " + Date.now();
     await nameInput.fill(newName);
@@ -173,6 +186,6 @@ test.describe("Settings", () => {
 
     await page.goto(`/${workspaceSlug}/settings?tab=apps`, { waitUntil: "domcontentloaded" });
     await expect(page).toHaveURL(new RegExp(`/${workspaceSlug}/apps$`), { timeout: 10000 });
-    await expect(page.getByRole("tab", { name: /All apps/ })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Apps" }).getByRole("link", { name: /All apps/ })).toBeVisible();
   });
 });

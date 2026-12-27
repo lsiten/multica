@@ -12,6 +12,7 @@ type TableRequestBody = {
   group?: { kind?: string };
   group_key?: string | null;
   parent_id?: string | null;
+  hierarchy?: { enabled: boolean };
   page?: { limit?: number; cursor?: string | null };
 };
 
@@ -221,6 +222,7 @@ test.describe("Issue Table server grouping", () => {
       const body = tableBody(response.request());
       return (
         body.group_key === "status:todo" &&
+        body.hierarchy?.enabled === true &&
         body.parent_id === null &&
         response.status() === 200
       );
@@ -228,13 +230,21 @@ test.describe("Issue Table server grouping", () => {
     const todoChildrenPromise = page.waitForResponse((response) => {
       if (apiPath(response.request()) !== "/api/issues/table/rows") return false;
       const body = tableBody(response.request());
-      return body.parent_id === parent.id && response.status() === 200;
+      // The ungrouped table can still return both children for this parent
+      // while the display menu switches to status grouping.
+      return (
+        body.group_key === "status:todo" &&
+        body.hierarchy?.enabled === true &&
+        body.parent_id === parent.id &&
+        response.status() === 200
+      );
     });
     const doneRootPromise = page.waitForResponse((response) => {
       if (apiPath(response.request()) !== "/api/issues/table/rows") return false;
       const body = tableBody(response.request());
       return (
         body.group_key === "status:done" &&
+        body.hierarchy?.enabled === true &&
         body.parent_id === null &&
         response.status() === 200
       );
@@ -278,18 +288,15 @@ test.describe("Issue Table server grouping", () => {
 
     const sameGroupRow = page
       .getByRole("row")
-      .filter({ hasText: sameGroupTitle });
+      .filter({ has: page.getByRole("button", { name: sameGroupTitle }) });
     const crossGroupRow = page
       .getByRole("row")
-      .filter({ hasText: crossGroupTitle });
+      .filter({ has: page.getByRole("button", { name: crossGroupTitle }) });
     await expect(sameGroupRow).toBeVisible();
     await expect(crossGroupRow).toBeVisible();
-    await expect(
-      sameGroupRow.getByRole("button", { name: sameGroupTitle }).locator(".."),
-    ).toHaveCSS("padding-left", "18px");
-    await expect(
-      crossGroupRow.getByRole("button", { name: crossGroupTitle }).locator(".."),
-    ).toHaveCSS("padding-left", "0px");
+    const titleContent = '[data-column-id="title"] > div';
+    await expect(sameGroupRow.locator(titleContent)).toHaveCSS("padding-left", "18px");
+    await expect(crossGroupRow.locator(titleContent)).toHaveCSS("padding-left", "0px");
   });
 
   test("drops stale branch cursors after a realtime sort-boundary update", async ({

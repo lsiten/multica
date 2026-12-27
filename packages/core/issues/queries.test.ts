@@ -1017,6 +1017,38 @@ describe("prefetchIssuePage", () => {
 });
 
 describe("issueTimelineOptions", () => {
+  it("cancels a stalled read after its last viewer leaves and starts fresh on return", async () => {
+    const qc = createQueryClient();
+    const listTimeline = vi.fn<ApiClient["listTimeline"]>()
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValueOnce([]);
+    setApiInstance({ listTimeline } as unknown as ApiClient);
+    const options = issueTimelineOptions("issue-1");
+    const prefetch = qc.prefetchQuery(options);
+    const first = new QueryObserver(qc, options).subscribe(() => {});
+    const second = new QueryObserver(qc, options).subscribe(() => {});
+    const signal = listTimeline.mock.calls[0]?.[1]?.signal;
+    try {
+      expect(listTimeline).toHaveBeenCalledTimes(1);
+      first();
+      expect(signal?.aborted).toBe(false);
+      second();
+      expect(signal?.aborted).toBe(true);
+      await prefetch;
+      const reopened = new QueryObserver(qc, options);
+      const leave = reopened.subscribe(() => {});
+      try {
+        expect(listTimeline).toHaveBeenCalledTimes(2);
+        expect(listTimeline.mock.calls[1]?.[1]?.signal?.aborted).toBe(false);
+        await vi.waitFor(() => expect(reopened.getCurrentResult().isSuccess).toBe(true));
+      } finally {
+        leave();
+      }
+    } finally {
+      qc.clear();
+    }
+  });
+
   it("matches issueTasksOptions focus freshness so timeline and run cards recover together", () => {
     const timelineOpts = issueTimelineOptions("issue-1");
     const tasksOpts = issueTasksOptions("issue-1");

@@ -86,7 +86,14 @@ function watch(page: Page, { notFound = [] as string[] } = {}): PageWatch {
   const problems: string[] = [];
   let inFlight = 0;
   let lastActivity = Date.now();
-  const isApi = (url: string) => url.startsWith(API_BASE) || new URL(url).pathname.startsWith("/api/");
+  // A production build can proxy /api on the page origin. Its navigations,
+  // route prefetches and static assets must not hold the API idle check open.
+  const apiOrigin = new URL(API_BASE).origin;
+  const appOrigin = new URL(test.info().project.use.baseURL ?? API_BASE).origin;
+  const isApi = (url: string) => {
+    const { origin, pathname } = new URL(url);
+    return pathname.startsWith("/api/") || (apiOrigin !== appOrigin && origin === apiOrigin);
+  };
   page.on("request", (request) => {
     if (!isApi(request.url())) return;
     inFlight++;

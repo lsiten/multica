@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
+import { issueDescription, navigateToIssueDescription } from "./helpers";
 
 /**
  * Body images were capped by width only, so a portrait phone screenshot grew
@@ -129,9 +130,9 @@ test.describe("in Chinese", () => {
     const issue = await api.createIssue("Small image upload");
     // Never answered, so the image stays in its uploading state.
     await page.route("**/api/upload-file*", () => {});
-    await page.goto(`/${slug}/issues/${issue.identifier}`);
+    await navigateToIssueDescription(page, slug, issue);
 
-    const editor = page.locator(".ProseMirror[contenteditable=true]").first();
+    const editor = issueDescription(page);
     await editor.click();
     await editor.evaluate((element) => {
       const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="teal"/></svg>';

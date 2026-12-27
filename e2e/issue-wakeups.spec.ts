@@ -52,9 +52,15 @@ test("members see the child-done system rule and create a wakeup", async ({ page
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(`/${workspace.slug}/issues/${parent.identifier}`, { waitUntil: "domcontentloaded" });
 
+    const deliveryRule = page.getByRole("button", { name: "Wakes Wakeup Emacs on delivery" });
+    await expect(deliveryRule).toBeVisible({ timeout: 45_000 });
+    await deliveryRule.click();
+    const timing = page.getByRole("combobox", { name: "When to wake" });
+    await expect(timing).toContainText("After all are delivered");
+    await timing.click();
+    await page.getByRole("option", { name: "After all are closed", exact: true }).click();
     const systemRule = page.getByRole("button", { name: "Wakes Wakeup Emacs when all finish" });
-    await expect(systemRule).toBeVisible({ timeout: 45_000 });
-    await systemRule.click();
+    await expect(systemRule).toBeVisible();
     const ruleDetail = page.getByRole("dialog", { name: /When stage 1's sub-issues all finish/ });
     await expect(ruleDetail).toContainText("1/2 finished");
     await page.keyboard.press("Escape");
@@ -82,7 +88,8 @@ test("members see the child-done system rule and create a wakeup", async ({ page
     expect(stored.rows).toEqual([{ expiry_seconds: "259200", on_timeout: "wake", created_by: userId }]);
 
     await systemRule.click();
-    await page.getByRole("switch", { name: "Wake the assignee when sub-issues finish" }).click();
+    await timing.click();
+    await page.getByRole("option", { name: "Don't wake", exact: true }).click();
     await expect(page.getByRole("button", { name: "Sub-issue wakeup off" })).toBeVisible();
     const override = await db.query<{ enabled: boolean; customized: boolean }>(
       `SELECT enabled, customized_at IS NOT NULL AS customized FROM issue_wakeup WHERE issue_id = $1 AND system_rule = 'child_done'`,

@@ -29,7 +29,7 @@ test("remaining work finds deep prerequisites and refreshes without completing t
   await api.createIssue("E2E removed scope", { status: "cancelled", parent_issue_id: root.id, project_id: project.id });
   await api.createIssueDependency(leaf.id, intermediate.id);
   await api.createIssueDependency(intermediate.id, prerequisite.id);
-  await page.goto(`/${workspace}/issues/${root.id}`, { waitUntil: "domcontentloaded" });
+  await page.goto(`/${workspace}/issues/${root.identifier}`, { waitUntil: "domcontentloaded" });
   const progress = page.locator("[data-issue-work-progress]");
   await expect(progress.getByText("Unfinished: 2", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(progress.getByText("Completed: 1", { exact: true })).toBeVisible();
@@ -58,10 +58,15 @@ test("remaining work finds deep prerequisites and refreshes without completing t
   await expect(progress.locator(`[data-progress-issue-id="${leaf.id}"]`)).toHaveCount(0);
   await expect(progress.locator(`[data-progress-issue-id="${parent.id}"]`).getByText("Descendants ended; parent unfinished", { exact: true })).toBeVisible();
   await page.goto(`/${workspace}/projects/${project.id}`, { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "Needs attention", exact: true }).click();
+  await page.getByRole("tab", { name: /^Issues\b/ }).click();
+  await page.getByRole("tab", { name: "Needs attention", exact: true }).click();
   const attention = page.getByRole("region", { name: "Needs attention", exact: true });
   await expect(attention.locator(`[data-progress-issue-id="${parent.id}"]`)).toBeVisible();
   await attention.screenshot({ path: resolve(evidenceDir, "project-attention.png") });
+  await page.getByRole("tab", { name: "Overview", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Overview", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("tab", { name: "Overview", exact: true })).toHaveAttribute("aria-selected", "true");
 });
 
 test("attention surfaces the designated member's request and keeps its existing response flow", async ({ page }) => {
@@ -98,7 +103,7 @@ test("an unsupported progress endpoint leaves existing sub-issue operations avai
   const parent = await api.createIssue("E2E old service parent", { status: "in_progress" });
   const child = await api.createIssue("E2E original child", { parent_issue_id: parent.id, status: "todo" });
   await page.route(`**/api/issues/${parent.id}/progress?**`, route => route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "route not found" }) }));
-  await page.goto(`/${workspace}/issues/${parent.id}`, { waitUntil: "domcontentloaded" });
+  await page.goto(`/${workspace}/issues/${parent.identifier}`, { waitUntil: "domcontentloaded" });
   const progress = page.locator("[data-issue-work-progress]");
   await expect(progress.getByRole("alert")).toBeVisible({ timeout: 15_000 });
   await expect(progress.getByRole("button", { name: "Direct sub-issues", exact: true })).toHaveAttribute("aria-pressed", "true");
