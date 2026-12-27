@@ -179,7 +179,10 @@ func TestResolveSkillBundleHTTP2SlowDownloadUsesContextDeadline(t *testing.T) {
 		t.Run(budget.String(), func(t *testing.T) {
 			var requests atomic.Int32
 			client, connections := newHTTP2TestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests.Add(1)
+				if requests.Add(1) == 1 {
+					_, _ = io.WriteString(w, `{"bundles":[{"id":"skill"}]}`)
+					return
+				}
 				_, _ = io.WriteString(w, `{"bundles":[`)
 				w.(http.Flusher).Flush()
 				select {
@@ -192,9 +195,20 @@ func TestResolveSkillBundleHTTP2SlowDownloadUsesContextDeadline(t *testing.T) {
 			if client.bundleClient.Timeout != 0 {
 				t.Fatal("bundle downloads must use the caller's deadline")
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), budget)
+			// Exercise a deadline during the response body, without charging
+			// the first TLS handshake against the short download budget.
+			ref := SkillRefData{ID: "skill"}
+			warmCtx, stopWarm := context.WithTimeout(t.Context(), 3*time.Second)
+			_, _, warmErr := client.ResolveSkillBundle(warmCtx, "runtime", "task", ref)
+			stopWarm()
+			if warmErr != nil {
+				t.Fatalf("warm up bundle connection: %v", warmErr)
+			}
+			conn := <-connections
+			defer conn.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), budget)
 			defer cancel()
-			bundle, stats, err := client.ResolveSkillBundle(ctx, "runtime", "task", SkillRefData{ID: "skill"})
+			bundle, stats, err := client.ResolveSkillBundle(ctx, "runtime", "task", ref)
 			if budget > 500*time.Millisecond {
 				if err != nil || bundle.ID != "skill" {
 					t.Fatalf("healthy slow download failed: bundle=%+v err=%v", bundle, err)
@@ -205,10 +219,9 @@ func TestResolveSkillBundleHTTP2SlowDownloadUsesContextDeadline(t *testing.T) {
 			if !stats.ResponseStarted || stats.BytesRead == 0 {
 				t.Fatalf("missing body progress: %+v", stats)
 			}
-			if count := requests.Load(); count != 1 {
-				t.Fatalf("unexpected retry during slow download or after deadline: %d", count)
+			if count := requests.Load(); count != 2 {
+				t.Fatalf("expected one warmup and one download, got %d requests", count)
 			}
-			<-connections
 			select {
 			case <-connections:
 				t.Fatal("healthy connection was replaced during slow download")

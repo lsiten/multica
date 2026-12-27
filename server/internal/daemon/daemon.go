@@ -2563,6 +2563,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	defer d.closeJevModelManager()
 	// Wrap context so handleUpdate can cancel the daemon for restart.
 	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	d.cancelFunc = cancel
 	d.setLifecycleCtx(ctx)
 	d.rootCtx = ctx
@@ -2635,18 +2636,6 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		"launched_by", d.cfg.LaunchedBy,
 	)
 
-	// Mark the daemon-owned workspaces tree before any task runs. A sandbox
-	// fault can strip every MULTICA_* env var from an agent subprocess; the
-	// per-workdir marker then only protects cwds inside the workdir, and a
-	// subprocess that escaped to the workdir's parent would fall back to the
-	// user's config PAT. The root marker makes the CLI fail closed anywhere
-	// under the tree. Non-fatal: Prepare re-ensures it per task.
-	if !d.environmentProcessMode() {
-		if err := execenv.EnsureWorkspacesRootMarker(d.cfg.WorkspacesRoot); err != nil {
-			d.logger.Warn("workspaces root marker not written; CLI fail-closed guard limited to task workdirs", "error", err)
-		}
-	}
-
 	// Load auth token from CLI config.
 	if err := d.resolveAuth(); err != nil {
 		return err
@@ -2658,6 +2647,8 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	d.remoteBootstrapPending.Store(true)
 	d.ready.Store(true)
 	d.ownerReady.Store(false)
+	defer d.ready.Store(false)
+	defer d.ownerReady.Store(false)
 	go d.serveHealth(ctx, healthLn, time.Now())
 
 	// Before the workspace sync below has the server retry the tasks of an
@@ -2684,9 +2675,6 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	// on one shared owner lock, so only one uploads. Acquisition is then
 	// best-effort; a blocked owner defers the loops instead of double-delivering.
 	d.resolveReportOutboxAccount(ctx)
-	go d.startSandboxWhenDockerAvailable(ctx, 30*time.Second)
-	go d.startConfiguredAppium(ctx)
-	go d.reportTestDevicesLoop(ctx)
 	if d.accountID == "" && d.cfg.WorkspacesRoot != "" {
 		if err := d.awaitRemoteBootstrap(ctx); err != nil {
 			return err
@@ -2729,6 +2717,8 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go func() { defer close(jevReportsDone); d.jevDecisionReportLoop(ctx) }()
 	defer func() { cancel(); <-jevReportsDone }()
 
+	// The authenticated environment owner marks the workspaces root on
+	// binding, before any task can run. A failed login must leave it alone.
 	var environment *environmentProcessClient
 	if d.environmentProcessMode() {
 		environmentCtx, stop := context.WithTimeout(ctx, 30*time.Second)
@@ -2838,6 +2828,10 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		}
 	}
 
+	// Probe local device and sandbox services only after startup succeeds.
+	go d.startSandboxWhenDockerAvailable(ctx, 30*time.Second)
+	go d.startConfiguredAppium(ctx)
+	go d.reportTestDevicesLoop(ctx)
 	go d.autoUpdateLoop(ctx)
 	go d.tokenRenewalLoop(ctx)
 	go d.localReviewLoop(ctx)

@@ -48,6 +48,9 @@ func TestFailedStartLeavesNoWorkspacesRootMarker(t *testing.T) {
 			if err := d.RunWithHealthListener(ctx, ln); err == nil {
 				t.Fatal("daemon started; want a startup failure")
 			}
+			if d.ready.Load() || d.ownerReady.Load() || d.rootCtx.Err() == nil {
+				t.Error("failed startup left the daemon ready or its lifecycle active")
+			}
 			marker := filepath.Join(root, execenv.TaskContextMarkerRelPath)
 			if _, err := os.Stat(marker); !os.IsNotExist(err) {
 				t.Fatalf("stat %s = %v, want no marker after a failed start", marker, err)
