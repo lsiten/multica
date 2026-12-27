@@ -17,13 +17,19 @@
 
 Web、Desktop 和 iPhone 按同一工作区、项目与运行时授权协作。项目对话、转写、会议、需求、交付、应用、环境及管理设置的入口见[三端协作与验收](engineering/fork-client-parity.md)。下方文件数和提交数保留历史快照口径。
 
+### 从对话到需求交付
+
+- 在[聊天](../apps/docs/content/docs/chat.zh.mdx)中暂存草稿、复用已发送的消息或原地编辑队列。通过项目任务入口共同编辑任务正文，个人草稿留在原对话中。
+- [需求](../apps/docs/content/docs/issues.zh.mdx)按确认版本拆解和交付。验收覆盖各层子任务。Jev 可帮助核对证据，指定成员作出验收决定。
+- [项目监督](../apps/docs/content/docs/projects.zh.mdx)可限定到必交目标。系统按批次、依赖和验收情况重新确定可推进的工作，保留等待审批或授权的事项。
+
 ### 工作区 Git 与历史功能
 
 当前 Git 面板读取所选运行时目录，提供 **未提交、分支差异、提交历史** 三个范围。同一目录跨多次运行显示同一份当前状态，不追踪单次运行贡献，也不把较早运行当作历史工作目录。运行时需在线，源目录和仓库需可访问；不可用时显示原因，不当作空差异。
 
 Git 面板只读。本地 MR 入口以及提交评审、批准、要求修改、合并、选择性合并、暂存、取消暂存、Git 提交写入已退役；普通文件操作和任务验收不受影响。当前说明见[会话文档](../apps/docs/content/docs/chat.zh.mdx)。
 
-下文远程输入控制、托管虚拟屏和一次运行一个 worker 的内容保留为历史设计，不表示当前提供这些入口。当前镜像与运行时能力以[运行时文档](../apps/docs/content/docs/daemon-runtimes.zh.mdx)为准。Provider 运行由 daemon 管理，遵循 provider 后端生命周期并支持其可用的暖会话复用；环境、应用、镜像、网关和模型服务有独立生命周期。
+下文旧版控制授权、托管虚拟屏和一次运行一个 worker 的内容仅供历史追溯。当前[运行时镜像](../apps/docs/content/docs/daemon-runtimes.zh.mdx)支持在看到首帧后请求控制。切换画质时交还控制权，恢复观看时丢弃过期输入。Provider 运行由 daemon 管理，遵循 provider 后端生命周期并支持其可用的暖会话复用；环境、应用、镜像、网关和模型服务有独立生命周期。
 
 
 以下规模统计沿用 2026-11-07 快照。本轮优先处理 macOS，Windows 控制能力保留为独立需求。功能状态与剩余环境条件见 [需求文档 §19](fork-requirements.md#19-已知缺口与待办gap)，验证结论限定到实际执行的场景。
@@ -65,7 +71,7 @@ Git 面板只读。本地 MR 入口以及提交评审、批准、要求修改、
 
 ### 3.1 运行时镜像（`server/internal/mirror`，76 个 Go 文件 / 31 个测试文件）
 
-设计文档：`docs/prd/runtime-mirroring.md`；`docs/prd/runtime-mirror-control.md` 为历史控制设计。下列涉及输入控制与控制授予的描述仅供历史参考，镜像观看不因此退役。
+当前观看与控制的验收条件见[需求规格 §2.2](fork-requirements.md#22-fr-mir-02-镜像页面结构)。下列旧版控制授予流程和 `docs/prd/runtime-mirror-control.md` 仅供历史参考。原始镜像设计见 `docs/prd/runtime-mirroring.md`。
 
 - **采集**：daemon 所在主机原生捕屏，支持 macOS 与 Windows；Linux 首版不支持，入口显式说明。
 - **传输**：WebRTC 直连观看端，服务端不转发、不存储任何像素、截图或录像。
