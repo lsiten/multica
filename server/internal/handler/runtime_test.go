@@ -90,6 +90,17 @@ func TestRuntimeHandlersRejectMalformedRuntimeID(t *testing.T) {
 	}
 }
 
+// Runtime reads require the caller's access even for workspace admins.
+// Give each test its own runtime so its usage and cleanup are isolated.
+func runtimeUsageFixture(t *testing.T) (runtimeID, agentID string) {
+	t.Helper()
+	runtimeID = dbfx.Runtime(t, "usage runtime")
+	agentID = dbfx.Agent(t, "usage agent", runtimeID)
+	dbfx.Cleanup(t, `DELETE FROM task_usage_hourly_dirty WHERE runtime_id = $1`, runtimeID)
+	dbfx.Cleanup(t, `DELETE FROM task_usage_hourly WHERE runtime_id = $1`, runtimeID)
+	return runtimeID, agentID
+}
+
 // TestGetRuntimeUsage_BucketsByUsageTime ensures a task that was enqueued on
 // one calendar day but whose tokens were reported the next day (e.g. execution
 // crossed midnight, or the task sat in the queue) is attributed to the day
@@ -100,34 +111,8 @@ func TestGetRuntimeUsage_BucketsByUsageTime(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	ctx := context.Background()
-
-	// Pick a runtime bound to the fixture workspace.
-	var runtimeID string
-	if err := testPool.QueryRow(ctx, `
-		SELECT id FROM agent_runtime WHERE workspace_id = $1 LIMIT 1
-	`, testWorkspaceID).Scan(&runtimeID); err != nil {
-		t.Fatalf("fetch runtime: %v", err)
-	}
-	var agentID string
-	if err := testPool.QueryRow(ctx, `
-		SELECT id FROM agent WHERE workspace_id = $1 LIMIT 1
-	`, testWorkspaceID).Scan(&agentID); err != nil {
-		t.Fatalf("fetch agent: %v", err)
-	}
-
-	// Create an issue for the tasks to reference.
-	var issueID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO issue (workspace_id, title, creator_id, creator_type)
-		VALUES ($1, 'runtime usage test', $2, 'member')
-		RETURNING id
-	`, testWorkspaceID, testUserID).Scan(&issueID); err != nil {
-		t.Fatalf("create issue: %v", err)
-	}
-	t.Cleanup(func() {
-		testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
-	})
+	runtimeID, agentID := runtimeUsageFixture(t)
+	issueID := dbfx.Issue(t, "runtime usage test")
 
 	// enqueued yesterday 23:58 UTC, finished today 00:05 UTC — tokens belong to today.
 	now := time.Now().UTC()
@@ -138,54 +123,27 @@ func TestGetRuntimeUsage_BucketsByUsageTime(t *testing.T) {
 	// ?days cutoff isn't clipping yesterday's morning.
 	yesterdayMorning := today.Add(-19 * time.Hour)
 
-	insertTaskWithUsage := func(enqueueAt, usageAt time.Time, inputTokens int64) string {
-		var taskID string
-		if err := testPool.QueryRow(ctx, `
-			INSERT INTO agent_task_queue (agent_id, issue_id, runtime_id, status, created_at)
-			VALUES ($1, $2, $3, 'completed', $4)
-			RETURNING id
-		`, agentID, issueID, runtimeID, enqueueAt).Scan(&taskID); err != nil {
-			t.Fatalf("insert task: %v", err)
-		}
-		if _, err := testPool.Exec(ctx, `
-			INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, created_at)
-			VALUES ($1, 'claude', 'claude-3-5-sonnet', $2, 0, $3)
-		`, taskID, inputTokens, usageAt); err != nil {
-			t.Fatalf("insert task_usage: %v", err)
-		}
-		t.Cleanup(func() {
-			testPool.Exec(ctx, testutil.DeleteTaskByID, taskID)
+	insertTaskWithUsage := func(enqueueAt, usageAt time.Time, inputTokens int64) {
+		t.Helper()
+		taskID := dbfx.Task(t, agentID, testutil.Cols{
+			"issue_id": issueID, "runtime_id": runtimeID, "status": "completed", "created_at": enqueueAt,
 		})
-		return taskID
+		dbfx.Insert(t, "task_usage", testutil.Cols{
+			"task_id": taskID, "provider": "claude", "model": "claude-3-5-sonnet",
+			"input_tokens": inputTokens, "output_tokens": 0, "created_at": usageAt, "updated_at": usageAt,
+		})
 	}
 
 	insertTaskWithUsage(yesterdayLate, todayEarly, 1000)          // cross-midnight
 	insertTaskWithUsage(yesterdayMorning, yesterdayMorning, 2000) // full-day yesterday
 
-	// ListRuntimeUsage reads from task_usage_hourly,
-	// aggregated to per-(date, provider, model) at query time. The
-	// window function is idempotent, so re-running this test rewrites
-	// the same totals.
-	if _, err := testPool.Exec(ctx, `
-		SELECT rollup_task_usage_hourly_window('-infinity'::timestamptz, 'infinity'::timestamptz)
-	`); err != nil {
-		t.Fatalf("rollup window: %v", err)
-	}
-	t.Cleanup(func() {
-		// Hourly buckets touched by this test cover the two calendar
-		// days in fixture data (today and yesterday in UTC, which is
-		// what the test uses for `today` / `yesterday` mocks).
-		testPool.Exec(ctx, `
-			DELETE FROM task_usage_hourly
-			 WHERE runtime_id = $1
-			   AND DATE(bucket_hour AT TIME ZONE 'UTC') IN ($2::date, $3::date)
-		`, runtimeID, today, today.Add(-24*time.Hour))
-	})
+	// Cover both usage timestamps without rolling up the entire database.
+	dbfx.Exec(t, `SELECT rollup_task_usage_hourly_window($1, $2)`, yesterdayMorning, todayEarly.Add(time.Minute))
 
 	// Call the handler with ?days=1 at whatever "now" is. That should include
 	// both today and yesterday in full.
 	w := httptest.NewRecorder()
-	req := newRequest("GET", "/api/runtimes/"+runtimeID+"/usage?days=1", nil)
+	req := newRequest("GET", "/api/runtimes/"+runtimeID+"/usage?days=1&tz=UTC", nil)
 	req = withURLParam(req, "runtimeId", runtimeID)
 	testHandler.GetRuntimeUsage(w, req)
 	if w.Code != http.StatusOK {
@@ -227,47 +185,21 @@ func TestListRuntimeUsageByAgent_MergesMixedCaseProvider(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	var runtimeID, agentID string
-	if err := testPool.QueryRow(ctx, `
-		SELECT id FROM agent_runtime WHERE workspace_id = $1 LIMIT 1
-	`, testWorkspaceID).Scan(&runtimeID); err != nil {
-		t.Fatalf("fetch runtime: %v", err)
-	}
-	if err := testPool.QueryRow(ctx, `
-		SELECT id FROM agent WHERE workspace_id = $1 LIMIT 1
-	`, testWorkspaceID).Scan(&agentID); err != nil {
-		t.Fatalf("fetch agent: %v", err)
-	}
-
-	var issueID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO issue (workspace_id, title, creator_id, creator_type)
-		VALUES ($1, 'mixed-case provider test', $2, 'member')
-		RETURNING id
-	`, testWorkspaceID, testUserID).Scan(&issueID); err != nil {
-		t.Fatalf("create issue: %v", err)
-	}
-	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
+	runtimeID, agentID := runtimeUsageFixture(t)
+	issueID := dbfx.Issue(t, "mixed-case provider test")
 
 	now := time.Now().UTC()
 	// Two tasks for the same agent/model under this runtime, reporting the
 	// same provider in different casing — 'Cursor' (legacy) and 'cursor' (new).
 	insert := func(provider string, input int64) {
-		var taskID string
-		if err := testPool.QueryRow(ctx, `
-			INSERT INTO agent_task_queue (agent_id, issue_id, runtime_id, status, created_at)
-			VALUES ($1, $2, $3, 'completed', $4)
-			RETURNING id
-		`, agentID, issueID, runtimeID, now).Scan(&taskID); err != nil {
-			t.Fatalf("insert task: %v", err)
-		}
-		if _, err := testPool.Exec(ctx, `
-			INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, created_at)
-			VALUES ($1, $2, 'mixed-case-model', $3, 0, $4)
-		`, taskID, provider, input, now); err != nil {
-			t.Fatalf("insert task_usage: %v", err)
-		}
-		t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
+		t.Helper()
+		taskID := dbfx.Task(t, agentID, testutil.Cols{
+			"issue_id": issueID, "runtime_id": runtimeID, "status": "completed", "created_at": now,
+		})
+		dbfx.Insert(t, "task_usage", testutil.Cols{
+			"task_id": taskID, "provider": provider, "model": "mixed-case-model",
+			"input_tokens": input, "output_tokens": 0, "created_at": now,
+		})
 	}
 	insert("Cursor", 1000)
 	insert("cursor", 500)
@@ -306,49 +238,20 @@ func TestGetRuntimeUsageByAgentUsesExactWindow(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	ctx := context.Background()
-
-	var runtimeID, agentID string
-	if err := testPool.QueryRow(ctx, `
-		SELECT id FROM agent_runtime WHERE workspace_id = $1 LIMIT 1
-	`, testWorkspaceID).Scan(&runtimeID); err != nil {
-		t.Fatalf("fetch runtime: %v", err)
-	}
-	if err := testPool.QueryRow(ctx, `
-		SELECT id FROM agent WHERE workspace_id = $1 LIMIT 1
-	`, testWorkspaceID).Scan(&agentID); err != nil {
-		t.Fatalf("fetch agent: %v", err)
-	}
-
-	var issueID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO issue (workspace_id, title, creator_id, creator_type)
-		VALUES ($1, 'runtime by-agent window test', $2, 'member')
-		RETURNING id
-	`, testWorkspaceID, testUserID).Scan(&issueID); err != nil {
-		t.Fatalf("create issue: %v", err)
-	}
-	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
+	runtimeID, agentID := runtimeUsageFixture(t)
+	issueID := dbfx.Issue(t, "runtime by-agent window test")
 
 	// Usage at noon yesterday (UTC), under a model no other fixture uses.
 	// Noon keeps it clear of the midnight edge in either direction.
 	const windowModel = "runtime-exact-window-model"
-	var taskID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO agent_task_queue (agent_id, issue_id, runtime_id, status, created_at)
-		VALUES ($1, $2, $3, 'completed', now())
-		RETURNING id
-	`, agentID, issueID, runtimeID).Scan(&taskID); err != nil {
-		t.Fatalf("insert task: %v", err)
-	}
-	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
-	if _, err := testPool.Exec(ctx, `
-		INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, created_at)
-		VALUES ($1, 'anthropic', $2, 7777, 0,
-		        (((now() AT TIME ZONE 'UTC')::date - 1)::timestamp + interval '12 hours') AT TIME ZONE 'UTC')
-	`, taskID, windowModel); err != nil {
-		t.Fatalf("insert task_usage: %v", err)
-	}
+	taskID := dbfx.Task(t, agentID, testutil.Cols{
+		"issue_id": issueID, "runtime_id": runtimeID, "status": "completed",
+	})
+	dbfx.Insert(t, "task_usage", testutil.Cols{
+		"task_id": taskID, "provider": "anthropic", "model": windowModel,
+		"input_tokens": 7777, "output_tokens": 0,
+		"created_at": testutil.Raw(`(((now() AT TIME ZONE 'UTC')::date - 1)::timestamp + interval '12 hours') AT TIME ZONE 'UTC'`),
+	})
 
 	seededTokens := func(days string) int64 {
 		w := httptest.NewRecorder()
@@ -390,7 +293,7 @@ func TestListRuntimeUsageBucketsByViewerTimezone(t *testing.T) {
 		t.Skip("database not available")
 	}
 	ctx := context.Background()
-	runtimeID := handlerTestRuntimeID(t)
+	runtimeID, agentID := runtimeUsageFixture(t)
 
 	loc, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
@@ -400,19 +303,9 @@ func TestListRuntimeUsageBucketsByViewerTimezone(t *testing.T) {
 	cutoffDate := cutoff.Format("2006-01-02")
 	extraDate := cutoff.AddDate(0, 0, -1).Format("2006-01-02")
 
-	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM task_usage_hourly WHERE runtime_id = $1 AND provider = 'cutoff-test'`, runtimeID)
-	})
-
 	// Seed task_usage_hourly directly with one bucket per Shanghai calendar
 	// day. Pick 04:00 local (= 20:00 UTC the previous day) to catch
 	// off-by-one tz-cutoff bugs.
-	var agentID pgtype.UUID
-	if err := testPool.QueryRow(ctx, `
-		SELECT id FROM agent WHERE workspace_id = $1 ORDER BY id LIMIT 1
-	`, testWorkspaceID).Scan(&agentID); err != nil {
-		t.Fatalf("pick fixture agent: %v", err)
-	}
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO task_usage_hourly (
 			bucket_hour, workspace_id, runtime_id, agent_id, project_id,
@@ -543,7 +436,7 @@ func TestRuntimeHeatmapEndpointsUseViewerTZ(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	runtimeID := handlerTestRuntimeID(t)
+	runtimeID := dbfx.Runtime(t, "heatmap runtime")
 
 	cases := []struct {
 		name   string

@@ -572,7 +572,17 @@ describe("ProjectsSection", () => {
       fireEvent.pointerDown(row, pointer);
       fireEvent.pointerMove(document, { ...pointer, clientY: fromY + 10 });
       fireEvent.pointerMove(document, { ...pointer, clientY: toY });
-      fireEvent.pointerUp(document, { ...pointer, clientY: toY });
+      // dnd-kit temporarily swallows document clicks after pointerup. Finish
+      // its release timers before the next action, including a dialog click.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        fireEvent.pointerUp(document, { ...pointer, clientY: toY });
+        act(() => {
+          vi.runOnlyPendingTimers();
+        });
+      } finally {
+        vi.useRealTimers();
+      }
       await act(async () => {});
     };
 
