@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The main entry runs in every process the OS starts for a multica:// link.
@@ -83,7 +84,7 @@ describe("desktop main entry", () => {
 
     expect(ctx.calls).toEqual([
       "setName:Multica Canary wt2",
-      "setPath:userData:/fake/appData/Multica Canary wt2",
+      `setPath:userData:${join("/fake/appData", "Multica Canary wt2")}`,
       "requestSingleInstanceLock",
     ]);
     expect(ctx.mainAppLoaded).toBe(true);
