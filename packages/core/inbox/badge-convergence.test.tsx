@@ -17,6 +17,7 @@ import {
   useInboxUnreadCount,
 } from "./queries";
 import {
+  INBOX_REFRESH_DEBOUNCE_MS,
   onInboxInvalidate,
   onInboxNew,
   onInboxSummaryInvalidate,
@@ -38,7 +39,10 @@ import {
  */
 
 vi.mock("../hooks", () => ({ useWorkspaceId: () => "ws-1" }));
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const WS = "ws-1";
 // Deterministic, so this is a fixed set of interleavings. Seeds 242, 244 and
@@ -118,9 +122,9 @@ class FakeServer {
   }
 }
 
-async function tick() {
+async function tick(ms = 1) {
   await act(async () => {
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.advanceTimersByTimeAsync(ms);
   });
 }
 
@@ -128,9 +132,15 @@ function unreadIn(list: InboxItem[] | undefined) {
   return deduplicateInboxItems(list ?? []).filter((r) => r.read !== true);
 }
 
-it.each(SEEDS)(
-  "badge converges on the listed unread rows (seed %i)",
-  async (seed) => {
+// Exercise both a burst inside the write debounce and a slower sequence in
+// which it expires while earlier responses are still on the wire.
+it.each([
+  ...SEEDS.map((seed) => ({ seed, stepMs: 1 })),
+  ...[242, 244, 343].map((seed) => ({ seed, stepMs: INBOX_REFRESH_DEBOUNCE_MS / 4 })),
+])(
+  "badge converges on the listed unread rows (seed $seed, $stepMs ms per step)",
+  async ({ seed, stepMs }) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const rand = mulberry32(seed);
     const server = new FakeServer();
     for (const issue of ["i1", "i2", "i3"]) server.notify(issue);
@@ -214,7 +224,7 @@ it.each(SEEDS)(
         }
         // The coalescing window of a new notification closes now and then.
         if (step % 10 === 9) void flushCoalescedRefresh(qc, WS);
-        await tick();
+        await tick(stepMs);
       }
 
       // Drain: every event and response is eventually delivered, and the user
@@ -230,11 +240,17 @@ it.each(SEEDS)(
         for (let i = 0; i < 4; i++) await tick();
       }
       void flushCoalescedRefresh(qc, WS);
-      await tick();
+      // A write can schedule a list and badge refresh after the last event.
+      // Let that timer fire before draining the final responses.
+      await tick(INBOX_REFRESH_DEBOUNCE_MS);
       while (pending.length) await act(async () => pending.shift()!());
       for (let i = 0; i < 6; i++) await tick();
 
       const truth = server.unread();
+      expect(events).toHaveLength(0);
+      expect(pending).toHaveLength(0);
+      expect(qc.isMutating()).toBe(0);
+      expect(qc.isFetching()).toBe(0);
       expect({
         badge: shell.result.current.badge,
         listed: unreadIn(page.result.current).length,
