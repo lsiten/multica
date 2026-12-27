@@ -324,6 +324,14 @@ Cancellation preserves chat history and stores draft/attachment recovery data on
 
 The Jev configuration is fixed when a task enters the queue. Changes apply to future tasks. On iPhone, select up to 1,000 environments per operation. The inventory and archive list refresh after an operation ends, including after a failure or interruption.
 
+### Jev decision models [#jev-models]
+
+In workspace settings, an owner or administrator can choose the current agent, a local model or a remote endpoint under **Jev decision model**. The default uses the agent’s own assessment. For local text decisions, choose Mapika decider-2b v12 to use less memory or decider-4b v3 for more complex comparisons. Both use decider-ai 1.10.0. Confirm the download on the desktop host that will run the model. Choosing a model does not download it or replace an existing installation.
+
+On the web, you can save a model and revision. Check installation status, add a repository or manage downloads in the desktop app on the host. Returning to a saved local source restores its pinned revision.
+
+During a project check, Jev can compare eligible actions or evaluate evidence against the requirement. Its yes/no scores are uncalibrated. Review the evidence in **Jev decision logs**. A recommendation cannot expand the supervisor’s scope or approve delivery on a member’s behalf.
+
 ### Remove a built-in local runtime [#remove-a-runtime]
 
 On the runtime detail page, open the actions menu and choose **Delete runtime**. When it is the machine's only runtime, the machine page's actions menu offers the same action. If agents are still bound, review the list and confirm that you want to unbind them. Their instructions, chats, and run history are preserved. Queued and in-progress runs are canceled. Multica pauses active autopilots assigned to those agents or to squads they lead. Bind the agents to another runtime before assigning new work. After rebinding, manually resume the paused autopilots. A daemon that still detects the tool can register it again.
@@ -331,7 +339,9 @@ On the runtime detail page, open the actions menu and choose **Delete runtime**.
 
 ## Runtime screen mirror
 
-Select a physical or system display to watch it live. On Web and Desktop, use **Request control** to send mouse and keyboard input when control is granted.
+Select a physical or system display to watch it live. On Web and Desktop, **Request control** becomes available after Multica verifies the selected display and shows the first frame. Wait for approval before using your mouse or keyboard. If control expires or is revoked, Multica discards unsent input. You can still release control if the video stops.
+
+If a pointer move or scroll goes unacknowledged for four seconds, or too many actions are waiting, Multica discards unsent input and requests an end to control. Check the screen before requesting control again.
 
 In full screen, use the floating toolbar to open the inspector. The inspector overlays the picture and can be closed to uncover the display. While you have control, click the display to send keyboard input to the remote computer. Some system shortcuts are reserved by your device or browser. Press **Esc** or select **Stop control** to release control.
 
@@ -365,17 +375,19 @@ Screen Recording is required to view a physical or system display. Accessibility
 
 On mobile, open the full-screen desktop from a runtime or a running task preview. Pinch to zoom while viewing. Select **Request control** and wait for approval. On the trackpad, tap to click, tap with two fingers to right-click, or slide two fingers to scroll. In direct touch mode, press and hold before moving, then release to submit the drag. Click a text field on the remote Mac and type directly. If the device cannot detect the field or the browser keeps the keyboard closed, tap **Keyboard**. Only committed text is forwarded, with no separate message box or Send step. Pinch or use Ctrl/⌘ and the wheel to zoom around the pointer. **Stop control** keeps the preview open. After a disconnect, request control again.
 
-Slide two fingers vertically or horizontally on the trackpad to scroll. **Natural scrolling** is on by default. Turn it off in **Options** to reverse both axes. In landscape mouse mode, two fingers scroll the remote app at fit size and pan the preview when zoomed in. Pinch the video to zoom the preview. Double-tap the trackpad with two fingers to zoom around the pointer or restore the original size.
+In portrait, use **Trackpad** to move the pointer or **Keyboard** to type once you have control. **Agent** appears when you can send a message to an agent. **More** opens one panel for tools, shortcuts and, when controlling a Mac, **Launcher**. Choose **All windows** or **Show desktop** there.
 
-On a Mac, pinch the separate trackpad to zoom a supported app. Tap with three fingers to look up a word. For Back or Forward, select **Gestures** and swipe horizontally with two fingers. These actions use Mac shortcuts and depend on the active app. When the connection slows, the local pointer still moves immediately and flicks stop without extra momentum.
+Slide two fingers vertically or horizontally on the trackpad to scroll. **Natural scrolling** is on by default. Turn it off in **More** → **Tools** to reverse both axes. In landscape mouse mode, two fingers scroll the remote app at fit size and pan the preview when zoomed in. Pinch the video to zoom the preview. Double-tap the trackpad with two fingers to zoom around the pointer or restore the original size.
+
+On a Mac, pinch the separate trackpad to zoom a supported app. Tap with three fingers to look up a word. For Back or Forward, tap **Gestures** beside the mouse buttons and swipe horizontally with two fingers. These actions use Mac shortcuts and depend on the active app. When the connection slows, the local pointer still moves immediately and flicks stop without extra momentum.
 
 On iPhone, the runtime owner or a workspace administrator can review a control request, approve or deny it, and take back control from another member. Check the member’s name before acting. An expired or replaced request needs a new review.
 
 Control actions apply to the specific request or session displayed. If control has changed hands, refresh before taking action. Switching teams in the mirror keeps the selected project. If the team cannot use it, choose a compatible project before sending.
 
-In **More**, choose Fit, Fill or 100%, check the link statistics and customize shortcuts. Changing quality reconnects in view-only mode. On Mac, drag with three fingers or swipe with four. **Gestures** maps a single swipe to window and desktop shortcuts. System settings determine which shortcuts work. With control and a compatible runtime, confirm a photo or file up to 100 MB to save it in a new folder under `~/Downloads` on the host. In a linked conversation, **Agent** sends a message to that agent. On iOS you can select and preview part of the video before attaching it. Sending a message does not approve a pending request.
+Use **More** → **Tools** for Fit, Fill, 100% and connection details. Customize keys under **More** → **Shortcuts**. Changing quality reconnects in view-only mode. On Mac, drag with three fingers or swipe with four. **Gestures** maps a single swipe to window and desktop shortcuts. System settings determine which shortcuts work. With control and a compatible runtime, confirm a photo or file up to 100 MB to save it in a new folder under `~/Downloads` on the host. In a linked conversation, **Agent** sends a message to that agent. On iOS you can select and preview part of the video before attaching it. Sending a message does not approve a pending request.
 
-On the web, expand the live task preview to use the same layout. In portrait, the shortcuts and trackpad sit below the video. In landscape, shortcuts are on the left and tools on the right. You can also use a physical mouse and keyboard.
+On the web, expand the live task preview to use the same layout. In landscape, shortcuts sit on the left and tools on the right. Select **Hide tools** to make room for the screen. **Stop control** stays available. Use the arrow at the right edge to **Show tools** again. A physical mouse, trackpad or keyboard also works.
 
 Desktop and CLI releases install `agent-desktop` v1.3.1 under `~/.multica/tools/agent-desktop/1.3.1/`. Managed installations include `VERSION`, `SHA256SUMS`, the Apache-2.0 license, and the platform helper. Each start verifies the exact version and checksums; Multica does not resolve an arbitrary `PATH` installation.
 

@@ -173,11 +173,14 @@ Choose **Requirement** in the create form and assign an agent to prepare the rev
 
 After confirmation, editing the document creates a draft while the approved version remains the delivery baseline. A change review shows the document diff and affected tasks. Confirm the selected action after checking its consequences. If the draft or affected tasks changed, submit a new review.
 
-When the delivery tasks finish, choose **Request acceptance** to review the results and deliverables. Acceptance is recorded for the approved version.
+After approval, choose **Request breakdown** to plan the first delivery tasks. The agent proposes owners, deliverables, acceptance conditions and prerequisites. Select the tasks to create and edit their titles, deliverables or acceptance conditions before confirming. The card links to existing tasks with matching titles and to the tasks you create. Only the agent-owned tasks you select to start can run once their prerequisites are delivered. If work is already underway, use **Request additional tasks** for any gaps.
 
-From an approved requirement, choose **Request breakdown**. The agent prepares a card with the proposed tasks, owners, deliverables, acceptance conditions, and prerequisites. Select the tasks to create and edit their titles, deliverables, or acceptance conditions before confirming. Existing same-title tasks are linked for review. Start only selected agent-owned tasks. Dependencies from the plan require delivered results. The card links to the created tasks.
+Choose **Request acceptance** once the approved document has no pending changes and the entire delivery tree meets both conditions below.
 
-Acceptance applies to the reviewed requirement and the current delivery evidence. If a delivery task is reopened, changed, or receives new output, request acceptance again. The new card marks checks whose evidence changed.
+- Every sub-issue, at every depth, belongs to the same project as the requirement and is done or cancelled. At least one direct sub-issue is done.
+- No sub-issue has a queued, deferred or active run. The requirement and all completed sub-issues have no unresolved blockers.
+
+The designated member reviews the results and accepts delivery on the card. Acceptance applies to that approved version and its delivery evidence. A change to a nested task’s status, description, acceptance criteria, latest run or result, attachments or parent can require another review. The new card flags the checks affected under the corresponding direct sub-issue.
 
 ## Views and display settings [#switch-views]
 

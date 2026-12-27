@@ -324,6 +324,14 @@ O cancelamento preserva o histórico do chat e armazena dados de recuperação d
 
 A configuração do Jev é registrada quando a tarefa entra na fila. Mudanças valem para novas tarefas. No iPhone, selecione até 1.000 ambientes por operação. A lista de ambientes e o arquivo são atualizados ao fim da operação, inclusive em caso de falha ou interrupção.
 
+### Modelos de decisão Jev [#jev-models]
+
+O proprietário ou um administrador do espaço de trabalho pode escolher o agente atual, um modelo local ou um serviço remoto nas configurações do Jev. Por padrão, o agente faz uma autoavaliação. Para decisões locais sobre texto, o Mapika decider-2b v12 usa menos memória e o decider-4b v3 serve para comparações mais complexas. Ambos usam o decider-ai 1.10.0. Confirme o download no aplicativo de desktop da máquina que executará o modelo. Selecionar um modelo não inicia o download nem substitui versões instaladas.
+
+Na Web, você pode salvar o modelo e a revisão. Para verificar a instalação, adicionar um repositório ou gerenciar downloads, use o aplicativo de desktop na máquina que executa o modelo. Ao voltar à origem local salva, a revisão fixada continua selecionada.
+
+Ao verificar o projeto, o Jev pode comparar ações permitidas e avaliar as evidências de cada requisito. As pontuações de sim ou não não são calibradas. Confira as evidências no registro de decisões do Jev. Uma recomendação não amplia o escopo da supervisão nem aprova a entrega em nome de um membro.
+
 ### Remover um runtime local nativo [#remove-a-runtime]
 
 Na página de detalhes do runtime, abra o menu de ações e escolha **Excluir runtime**. Quando ele é o único runtime da máquina, o menu de ações da página da máquina oferece a mesma ação. Se ainda houver agentes vinculados, revise a lista e confirme que deseja desvinculá-los. Suas instruções, chats e histórico de execuções são preservados. Execuções na fila e em andamento são canceladas. O Multica pausa automações ativas atribuídas a esses agentes ou a squads liderados por eles. Vincule os agentes a outro runtime antes de atribuir novo trabalho. Após revincular, retome manualmente as automações pausadas. Um daemon que ainda detecte a ferramenta poderá registrá-la novamente.
@@ -479,6 +487,12 @@ Verifique nesta ordem:
 
 Se o problema persistir, veja [Solução de problemas](/troubleshooting).
 
+## Espelhamento da tela do runtime
+
+Selecione uma tela física ou do sistema para assistir ao vivo. Na Web e no Desktop, o botão **Request control** fica disponível depois que o Multica verifica a tela selecionada e exibe a primeira imagem. Aguarde a aprovação antes de usar o mouse e o teclado. Se a autorização expirar ou for revogada, o Multica descarta as entradas ainda não enviadas. Você pode liberar o controle mesmo se o vídeo parar.
+
+Se não houver resposta a um movimento do ponteiro ou à rolagem em quatro segundos, ou se houver muitas ações na fila, o Multica descarta as entradas ainda não enviadas e solicita o fim do controle. Confira a tela antes de solicitar o controle novamente.
+
 ## Controle da área de trabalho no celular
 
 No celular e na Web, um pequeno círculo mostra imediatamente a posição indicada pelo trackpad. Em uma conexão lenta, o ponteiro remoto no vídeo pode levar um instante para acompanhar o movimento.
@@ -487,17 +501,19 @@ Ao espelhar a tela de um runtime na Web em uma tela pequena, feche o inspetor pa
 
 No celular, abra a área de trabalho em tela cheia pelo runtime ou pela prévia de uma tarefa em execução. Use a pinça para ampliar. Solicite o controle e aguarde a autorização. No trackpad, toque para clicar, toque com dois dedos para clicar com o botão direito ou deslize dois dedos para rolar. No toque direto, mantenha pressionado, mova e solte para arrastar. Clique no campo do Mac remoto e digite diretamente. Se o teclado não abrir, toque no botão do teclado. Só o texto confirmado aparece no dispositivo remoto. Use a pinça ou Ctrl / ⌘ com a roda do mouse na Web para ampliar ao redor do ponteiro. Ao encerrar o controle, você ainda pode assistir. Após uma reconexão, solicite o controle novamente.
 
-Deslize dois dedos no trackpad para rolar na horizontal ou na vertical. A **Rolagem natural** vem ativada. Desative-a nas opções para inverter o sentido. No modo mouse em paisagem, dois dedos rolam o app remoto quando a imagem está ajustada à tela e movem a prévia quando ela está ampliada. Use a pinça no vídeo para ajustar o zoom. Toque duas vezes com dois dedos no trackpad para ampliar a prévia em torno do ponteiro ou restaurar o tamanho.
+Na vertical, após receber o controle, use **Trackpad** para mover o ponteiro e **Teclado** para digitar. O botão **Agente** aparece quando é possível enviar uma mensagem a um agente. **Mais** reúne as ferramentas e os atalhos em um único painel. Ao controlar um Mac, abra **Mais** → **Inicializador** para escolher **Todas as janelas** ou **Mostrar mesa**.
 
-No Mac, use a pinça no trackpad abaixo do vídeo para ajustar o zoom em apps compatíveis. Toque com três dedos para consultar uma palavra. Ative os gestos e deslize dois dedos para os lados para voltar ou avançar. Os atalhos dependem do app ativo. Em uma conexão lenta, o ponteiro local continua respondendo de imediato e a rolagem por inércia é suspensa.
+Deslize dois dedos no trackpad para rolar na horizontal ou na vertical. A **Rolagem natural** vem ativada. Desative-a em **Mais** → **Ferramentas** para inverter o sentido. No modo mouse em paisagem, dois dedos rolam o app remoto quando a imagem está ajustada à tela e movem a prévia quando ela está ampliada. Use a pinça no vídeo para ajustar o zoom. Toque duas vezes com dois dedos no trackpad para ampliar a prévia em torno do ponteiro ou restaurar o tamanho.
+
+No Mac, use a pinça no trackpad abaixo do vídeo para ajustar o zoom em apps compatíveis. Toque com três dedos para consultar uma palavra. Toque em **Gestos** ao lado dos botões do mouse e deslize dois dedos para os lados para voltar ou avançar. Os atalhos dependem do app ativo. Em uma conexão lenta, o ponteiro local continua respondendo de imediato e a rolagem por inércia é suspensa.
 
 No iPhone, o proprietário do runtime ou um administrador do espaço pode aprovar ou recusar um pedido de controle e retomar o controle de outro membro. Confira o nome antes de agir. Se o pedido expirar ou mudar, confira o novo pedido.
 
 O cancelamento de solicitações e a liberação ou retomada do controle se aplicam à solicitação ou sessão exibida. Atualize a tela após uma transferência. Trocar de equipe no espelhamento preserva o projeto selecionado. Se a equipe não tiver acesso, escolha outro projeto antes de enviar.
 
-Nas opções, ajuste a escala, consulte as estatísticas e edite os atalhos. Ao alterar a qualidade, a conexão volta apenas para visualização. No Mac, arraste com três dedos ou deslize quatro dedos conforme os atalhos do sistema. Com controle e um runtime compatível, confirme uma foto ou arquivo de até 100 MB para salvá-lo em uma nova pasta em `~/Downloads`. Na conversa vinculada, envie instruções ao agente. No iOS, selecione e confira a região do vídeo antes de anexá-la. Uma mensagem não aprova solicitações pendentes.
+Em **Mais** → **Ferramentas**, ajuste a escala e consulte os dados da conexão. Edite os atalhos em **Mais** → **Atalhos**. Ao alterar a qualidade, a conexão volta apenas para visualização. No Mac, arraste com três dedos ou deslize quatro dedos conforme os atalhos do sistema. Com controle e um runtime compatível, confirme uma foto ou arquivo de até 100 MB para salvá-lo em uma nova pasta em `~/Downloads`. Na conversa vinculada, envie instruções ao agente. No iOS, selecione e confira a região do vídeo antes de anexá-la. Uma mensagem não aprova solicitações pendentes.
 
-Na Web, amplie a prévia da tarefa. Na vertical, os atalhos e o trackpad ficam abaixo do vídeo. Na horizontal, os atalhos ficam à esquerda e as ferramentas à direita. O mouse e o teclado físicos também funcionam.
+Na Web, amplie a prévia ao vivo da tarefa para usar a mesma disposição. Na horizontal, os atalhos ficam à esquerda e as ferramentas à direita. Selecione **Ocultar ferramentas** para liberar espaço dos dois lados. Ainda é possível interromper o controle. Use a seta à direita para **Mostrar ferramentas**. Você também pode usar mouse, trackpad e teclado físicos.
 
 **Configurações → Ambientes de execução → Transcrição de voz**
 

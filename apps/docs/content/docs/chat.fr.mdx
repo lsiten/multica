@@ -72,6 +72,24 @@ Sur la page de discussion des applications web et de bureau, les fichiers Markdo
 
 <ChatDemo />
 
+## Mettre un brouillon de côté ou rappeler un message [#drafts-and-history]
+
+Sur le Web et dans l’application de bureau, placez le curseur dans le champ de discussion et appuyez sur `⌘S` (`Ctrl+S` sous Windows et Linux), ou choisissez **+ → Mettre le brouillon de côté**. Le texte, les pièces jointes déjà téléversées, les citations et les références sont conservés sans envoyer le message. Le champ se vide après l’enregistrement.
+
+Dans le champ vide, le même raccourci restaure le seul brouillon disponible ou affiche une liste si vous en avez plusieurs. Ouvrez **+ → Brouillons de côté** pour les consulter ou les supprimer. La restauration déplace le brouillon de la liste vers le champ, sans écraser un autre texte.
+
+Chaque conversation peut conserver jusqu’à 100 brouillons pour le même compte et le même espace de travail. Ils restent dans ce navigateur ou cette application de bureau et ne sont pas synchronisés entre appareils. À la limite, supprimez un brouillon pour libérer une place. Les brouillons locaux concernés sont effacés lorsque vous vous déconnectez, quittez l’espace ou le supprimez.
+
+Avant de changer de brouillon, terminez les téléversements et la dictée, puis retirez le contexte de page et les annotations. Traitez les réponses liées à une demande ou à une approbation dans la demande d’origine.
+
+Dans le champ vide, appuyez sur `↑`, puis utilisez `↑` et `↓` pour parcourir vos messages ordinaires de cette conversation. Toute modification crée un brouillon. Les messages des autres membres, les réponses formelles et les rappels programmés sont exclus.
+
+## Modifier une tâche depuis la discussion [#edit-an-issue-from-chat]
+
+Sur la page de discussion complète, ouvrez **Fichiers → Tâches**. Choisissez **Modifier la tâche à plusieurs** à côté de la tâche ou dans son aperçu. Terminez d’abord les modifications du document en cours. Le panneau des fichiers se ferme et la tâche s’affiche à côté de la discussion ou par-dessus sur un écran étroit. Le brouillon et l’onglet du document sont conservés.
+
+Vous modifiez la description de la tâche. Les personnes ayant accès à la tâche peuvent lire les modifications enregistrées. L’ouverture ne change aucune autorisation, ne publie pas la discussion et ne copie pas votre brouillon privé.
+
 ## Discuter depuis n'importe quelle page
 
 Inutile de quitter la page en cours pour discuter. Les pages de l'espace de travail peuvent ouvrir une discussion dans une fenêtre flottante. Cette fenêtre et la page **Discussion** partagent les mêmes conversations : une discussion commencée d'un côté se poursuit de l'autre.
@@ -142,7 +160,9 @@ Sur mobile, ouvrez **More**, touchez votre profil et réglez **Preferences → W
 
 Les messages contenant un lien de skill, envoyés avant le début de la réponse ou destinés à un runtime incompatible sont verrouillés sur **File**. Un message non transmis avant la fin de la réponse rejoint automatiquement la file ; inutile de le renvoyer. Si vous arrêtez pendant la transmission, Chat attend son résultat avant de mettre les messages non transmis en file. En cas de nouvelle tentative automatique, les instructions supplémentaires restent associées à la demande initiale pour être traitées ensemble. Lors de la reprise de la même session, les instructions déjà transmises ne sont pas renvoyées.
 
-Les messages en file apparaissent directement à la fin de la conversation et suivent leur ordre d’envoi. Chaque message propose des actions directes **Monter / Descendre** (avec plusieurs messages en file), **Envoyer maintenant**, **Modifier** (édition sur place sans toucher à votre brouillon en cours) et **Supprimer**, et **Tout effacer** permet de retirer plusieurs messages en attente d’un coup. **Envoyer maintenant (arrête la réponse)** place le message en tête et arrête la réponse en cours. Cette action nécessite une réponse démarrée et le droit d’exécuter l’agent. Utilisez **Placer en tête sans interrompre la réponse** pour modifier l’ordre tout en laissant la réponse en cours se poursuivre.
+Les messages en file apparaissent directement à la fin de la conversation et suivent leur ordre d’envoi. Chaque message ordinaire propose des actions directes **Monter / Descendre** (avec plusieurs messages en file), **Envoyer maintenant**, **Modifier** (édition sur place sans toucher à votre brouillon en cours) et **Supprimer**, et **Tout effacer** permet de retirer plusieurs messages en attente d’un coup. **Envoyer maintenant (arrête la réponse)** place le message en tête et arrête la réponse en cours. Cette action nécessite une réponse démarrée et le droit d’exécuter l’agent. Utilisez **Placer en tête sans interrompre la réponse** pour modifier l’ordre tout en laissant la réponse en cours se poursuivre.
+
+Sur le Web et dans l’application de bureau, placez le curseur au début du champ de discussion, sans sélection. Appuyez sur `⌥↑` (`Alt+↑` sous Windows et Linux) pour modifier sur place le dernier message modifiable de la file. Le brouillon reste intact. Les rappels programmés et les réponses formelles sont ignorés.
 
 Sur iPhone, touchez l’horloge pour mettre en file un message qui pourrait compléter la réponse en cours. Si le message exige déjà un nouveau tour, la flèche d’envoi le met en file. Les nouveaux messages respectent l’ordre choisi.
 

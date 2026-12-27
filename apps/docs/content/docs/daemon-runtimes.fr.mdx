@@ -324,6 +324,14 @@ L'annulation conserve l'historique de discussion et enregistre sur le serveur le
 
 La configuration Jev est enregistrée à la mise en file de la tâche. Les modifications s’appliquent aux nouvelles tâches. Sur iPhone, sélectionnez jusqu’à 1 000 environnements par opération. L’inventaire et les archives sont actualisés à la fin de l’opération, même en cas d’échec ou d’interruption.
 
+### Modèles de décision Jev [#jev-models]
+
+Dans les paramètres de l’espace, un propriétaire ou un administrateur peut choisir l’agent actuel, un modèle local ou un service distant dans **Modèle de décision Jev**. Par défaut, l’agent s’autoévalue. Pour les décisions locales sur du texte, Mapika decider-2b v12 consomme moins de mémoire et decider-4b v3 convient aux comparaisons complexes. Les deux utilisent decider-ai 1.10.0. Confirmez le téléchargement dans l’application de bureau sur la machine qui exécutera le modèle. Le simple choix du modèle ne lance aucun téléchargement et ne remplace aucune installation.
+
+Sur le Web, vous pouvez enregistrer un modèle et sa révision. Pour vérifier son installation, ajouter un dépôt ou gérer les téléchargements, ouvrez l’application de bureau sur la machine qui exécute le modèle. Si vous revenez à la source locale enregistrée, sa révision reste épinglée.
+
+Pendant le suivi du projet, Jev peut comparer les actions autorisées et vérifier les preuves de chaque exigence. Les scores oui/non ne sont pas étalonnés. Consultez les preuves dans les **Journaux de décision Jev**. Un avis n’élargit pas le périmètre de la supervision et ne vaut pas acceptation de la livraison par un membre.
+
 ### Supprimer un runtime local intégré [#remove-a-runtime]
 
 Sur la page de détail du runtime, ouvrez le menu d’actions et choisissez la suppression du runtime. Si c’est le seul runtime de la machine, le menu d’actions de la page de la machine propose la même action. Si des agents y sont encore liés, vérifiez la liste et confirmez leur dissociation. Leurs instructions, conversations et historiques d’exécution sont conservés. Les exécutions en attente ou en cours sont annulées. Multica met en pause les automatisations actives assignées à ces agents ou aux squads qu’ils dirigent. Liez les agents à un autre runtime avant de leur attribuer de nouvelles tâches. Une fois les agents liés au nouveau runtime, reprenez manuellement les automatisations en pause. Un daemon qui détecte encore l’outil peut l’enregistrer de nouveau.
@@ -331,7 +339,9 @@ Sur la page de détail du runtime, ouvrez le menu d’actions et choisissez la s
 
 ## Miroir d’écran du runtime
 
-Sélectionnez un écran physique ou système pour le regarder en direct. Sur le Web et dans Desktop, demandez la prise en main pour envoyer des entrées à la souris et au clavier après autorisation.
+Sélectionnez un écran physique ou système pour le regarder en direct. Sur le Web et dans Desktop, le bouton **Demander le contrôle** devient disponible une fois que Multica a vérifié l’écran sélectionné et affiché la première image. Attendez l’autorisation avant d’utiliser la souris et le clavier. Si le contrôle expire ou est révoqué, Multica supprime les entrées en attente d’envoi. Vous pouvez toujours libérer le contrôle si la vidéo s’interrompt.
+
+Si un déplacement du pointeur ou un défilement reste sans réponse pendant quatre secondes, ou si trop d’actions sont en attente, Multica supprime les entrées non envoyées et demande la fin du contrôle. Vérifiez l’écran avant de redemander le contrôle.
 
 En plein écran, ouvrez l’inspecteur depuis la barre flottante. L’inspecteur se superpose à l’image à droite et peut être fermé à tout moment. Une fois la prise en main autorisée, cliquez sur l’écran pour envoyer les touches à l’ordinateur distant. Certains raccourcis restent réservés à votre appareil ou navigateur. Appuyez sur **Échap** ou arrêtez la prise en main pour libérer le contrôle.
 
@@ -365,17 +375,19 @@ L’enregistrement de l’écran est nécessaire pour afficher un écran physiqu
 
 Sur mobile, ouvrez le bureau en plein écran depuis un runtime ou l’aperçu d’une tâche en cours. Pincez pour zoomer. Demandez le contrôle et attendez l’autorisation. Sur le pavé tactile, touchez pour cliquer, touchez à deux doigts pour le clic droit et faites glisser deux doigts pour défiler. En mode tactile direct, maintenez le doigt appuyé, déplacez-le et relâchez pour envoyer le déplacement. Cliquez dans un champ du Mac distant pour saisir directement le texte. Si le clavier ne s’ouvre pas, touchez le bouton du clavier. Seul le texte validé apparaît à distance. Pincez ou utilisez Ctrl / ⌘ avec la molette sur le Web pour zoomer autour du pointeur. Vous pouvez continuer à regarder après avoir rendu le contrôle. Une reconnexion nécessite une nouvelle demande.
 
-Faites glisser deux doigts pour défiler sur les deux axes. Le **Défilement naturel** est activé par défaut. Désactivez-le dans les options pour inverser le sens. En mode souris paysage, le geste fait défiler l’app distante si la vidéo est ajustée à l’écran et déplace l’aperçu si celui-ci est agrandi. Pincez la vidéo pour zoomer. Touchez deux fois le pavé tactile avec deux doigts pour agrandir l’aperçu autour du pointeur ou rétablir sa taille.
+En mode portrait, une fois le contrôle accordé, utilisez **Pavé tactile** pour déplacer le pointeur et **Clavier** pour saisir du texte. Le bouton **Agent** apparaît quand vous pouvez envoyer un message à un agent. **Plus** regroupe les outils et les raccourcis dans un même panneau. Si vous contrôlez un Mac, ouvrez **Plus** → **Lanceur** pour choisir **Toutes les fenêtres** ou **Afficher le bureau**.
 
-Sur Mac, pincez le pavé tactile sous la vidéo pour zoomer dans les apps compatibles. Touchez avec trois doigts pour rechercher un mot. Activez les gestes puis balayez avec deux doigts à l’horizontale pour revenir ou avancer. Ces raccourcis dépendent de l’app active. Sur un réseau lent, le pointeur local répond immédiatement et le défilement par inertie est suspendu.
+Faites glisser deux doigts pour défiler sur les deux axes. Le **Défilement naturel** est activé par défaut. Désactivez-le dans **Plus** → **Outils** pour inverser le sens. En mode souris paysage, le geste fait défiler l’app distante si la vidéo est ajustée à l’écran et déplace l’aperçu si celui-ci est agrandi. Pincez la vidéo pour zoomer. Touchez deux fois le pavé tactile avec deux doigts pour agrandir l’aperçu autour du pointeur ou rétablir sa taille.
+
+Sur Mac, pincez le pavé tactile sous la vidéo pour zoomer dans les apps compatibles. Touchez avec trois doigts pour rechercher un mot. Touchez **Gestes** à côté des boutons de la souris, puis balayez horizontalement avec deux doigts pour revenir ou avancer. Ces raccourcis dépendent de l’app active. Sur un réseau lent, le pointeur local répond immédiatement et le défilement par inertie est suspendu.
 
 Sur iPhone, le propriétaire du runtime ou un administrateur de l’espace peut approuver ou refuser une demande de contrôle et reprendre la main à un autre membre. Vérifiez le nom du membre avant d’agir. Toute demande expirée ou remplacée doit être réexaminée.
 
 Le retrait d’une demande, la libération et la reprise du contrôle concernent uniquement la demande ou la session affichée. Actualisez après un transfert. Changer d’équipe dans la recopie conserve le projet sélectionné. S’il est inaccessible, choisissez un projet autorisé avant l’envoi.
 
-Dans les options, ajustez l’affichage, consultez les statistiques et modifiez les raccourcis. Changer la qualité rétablit la connexion en lecture seule. Sur Mac, faites glisser trois doigts ou balayez avec quatre doigts selon les raccourcis système. Avec le contrôle et un runtime compatible, confirmez une photo ou un fichier de 100 Mo maximum pour l’enregistrer dans un nouveau dossier de `~/Downloads`. Dans une conversation liée, vous pouvez envoyer un message à l’agent et, sur iOS, sélectionner puis prévisualiser une région de la vidéo avant de la joindre. Un message ne valide aucune demande en attente.
+Dans **Plus** → **Outils**, ajustez l’affichage et consultez les statistiques de connexion. Modifiez les raccourcis dans **Plus** → **Raccourcis**. Changer la qualité rétablit la connexion en lecture seule. Sur Mac, faites glisser trois doigts ou balayez avec quatre doigts selon les raccourcis système. Avec le contrôle et un runtime compatible, confirmez une photo ou un fichier de 100 Mo maximum pour l’enregistrer dans un nouveau dossier de `~/Downloads`. Dans une conversation liée, vous pouvez envoyer un message à l’agent et, sur iOS, sélectionner puis prévisualiser une région de la vidéo avant de la joindre. Un message ne valide aucune demande en attente.
 
-Sur le Web, agrandissez l’aperçu de la tâche. En mode portrait, les raccourcis et le pavé tactile se trouvent sous la vidéo. En mode paysage, les raccourcis sont à gauche et les outils à droite. La souris et le clavier physiques restent disponibles.
+Sur le Web, agrandissez l’aperçu de la tâche pour retrouver la même disposition. En mode paysage, les raccourcis sont à gauche et les outils à droite. Choisissez **Masquer les outils** pour dégager les deux côtés. Vous pouvez toujours arrêter le contrôle. La flèche à droite permet d’**Afficher les outils**. Vous pouvez aussi utiliser une souris, un pavé tactile ou un clavier physique.
 
 Les versions Desktop et CLI installent `agent-desktop` v1.3.1 dans `~/.multica/tools/agent-desktop/1.3.1/`. L’installation gérée contient `VERSION`, `SHA256SUMS`, la licence Apache-2.0 et l’assistant de plateforme. Chaque démarrage vérifie la version exacte et les sommes de contrôle ; Multica n’utilise pas une installation arbitraire trouvée dans `PATH`.
 

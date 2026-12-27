@@ -72,6 +72,24 @@ Na página de chat na Web e no aplicativo para computador, os arquivos Markdown 
 
 <ChatDemo />
 
+## Guardar um rascunho ou recuperar uma mensagem [#drafts-and-history]
+
+Na web e no aplicativo para desktop, coloque o cursor no campo do chat e pressione `⌘S` (`Ctrl+S` no Windows e no Linux), ou escolha **+ → Guardar rascunho**. O texto, os anexos já carregados, as citações e as referências são guardados sem enviar a mensagem. O campo só é limpo depois que o rascunho é salvo.
+
+No campo vazio, use o mesmo atalho para restaurar um rascunho único ou escolher um entre vários. Abra **+ → Rascunhos guardados** para revisar ou excluir entradas. Restaurar move o rascunho da lista para o campo sem sobrescrever o texto atual.
+
+Cada conversa comporta até 100 rascunhos para a mesma conta e o mesmo espaço de trabalho. Eles ficam no navegador ou no aplicativo para desktop em uso, sem sincronização entre dispositivos. Ao atingir o limite, exclua um rascunho para abrir espaço. Encerrar a sessão, sair do espaço de trabalho ou excluí-lo remove os rascunhos locais correspondentes.
+
+Antes de trocar de rascunho, conclua os uploads e o ditado e remova o contexto da página e as anotações. As respostas vinculadas a pedidos ou aprovações precisam ser tratadas na solicitação original.
+
+No campo vazio, pressione `↑` e use `↑` e `↓` para percorrer suas mensagens comuns nesta conversa. Ao editar a mensagem recuperada, você cria um rascunho. Mensagens de outros membros, respostas formais e lembretes agendados ficam de fora.
+
+## Editar uma tarefa pelo chat [#edit-an-issue-from-chat]
+
+Na página completa do chat, abra **Arquivos → Tarefas** e escolha **Editar a tarefa em conjunto** ao lado da tarefa ou na prévia. Conclua primeiro as edições pendentes do documento. O painel de arquivos fecha e a tarefa se abre ao lado da conversa ou sobre ela em telas estreitas. O rascunho da mensagem e a aba do documento são preservados.
+
+Você edita a própria descrição da tarefa. Quem tem acesso à tarefa pode ler as alterações salvas. Abrir a tarefa não muda permissões, não publica o chat e não copia seu rascunho privado.
+
 ## Converse de qualquer página [#chat-from-any-page]
 
 Você não precisa sair da página em que está para conversar. Páginas do espaço de trabalho podem abrir um chat em uma janela flutuante. A janela e a página **Chat** compartilham as mesmas conversas, então você pode continuar um chat em qualquer uma delas.
@@ -142,7 +160,9 @@ No celular, abra **More**, toque no seu perfil e configure **Preferences → Whe
 
 Mensagens com links de skill, e mensagens enviadas antes de uma resposta começar ou para um runtime sem suporte a direcionamento, ficam travadas em **Fila**. Se uma orientação não for entregue antes de a resposta terminar, ela automaticamente se torna uma mensagem na fila; você não precisa reenviar. Se você parar enquanto a entrega está em andamento, o Chat aguarda o resultado dela antes de enfileirar orientações não entregues. Se a resposta for tentada novamente de forma automática, a orientação permanece com a solicitação original para que ambas sejam processadas juntas. Ao retomar a mesma sessão, orientações já entregues ali não são enviadas novamente.
 
-Mensagens na fila aparecem inline ao final da conversa e são executadas em ordem. Cada mensagem traz ações diretas de **Mover para cima / Mover para baixo** (com várias mensagens na fila), **Enviar agora**, **Editar mensagem na fila** (edita no local sem mexer no seu rascunho atual) e **Remover**, e quando há várias mensagens na fila você pode usar **Limpar tudo** para retirá-las. **Enviar agora (para a resposta atual)** move uma mensagem da fila para a frente e interrompe a resposta atual. Isso exige uma resposta ativa e permissão para executar o agente. Use **Mover para o início sem interromper a resposta** para alterar a ordem e manter a execução atual.
+Mensagens na fila aparecem inline ao final da conversa e são executadas em ordem. Cada mensagem comum traz ações diretas de **Mover para cima / Mover para baixo** (com várias mensagens na fila), **Enviar agora**, **Editar mensagem na fila** (edita no local sem mexer no seu rascunho atual) e **Remover**, e quando há várias mensagens na fila você pode usar **Limpar tudo** para retirá-las. **Enviar agora (para a resposta atual)** move uma mensagem da fila para a frente e interrompe a resposta atual. Isso exige uma resposta ativa e permissão para executar o agente. Use **Mover para o início sem interromper a resposta** para alterar a ordem e manter a execução atual.
+
+Na web e no aplicativo para desktop, coloque o cursor no início do campo do chat, sem selecionar texto. Pressione `⌥↑` (`Alt+↑` no Windows e no Linux) para editar a última mensagem editável da fila no próprio lugar. O rascunho continua no campo. Lembretes agendados e respostas formais são ignorados.
 
 No iPhone, toque no relógio para enfileirar uma mensagem que poderia entrar na resposta atual. Se a mensagem já exigir um novo turno, a seta de envio a coloca na fila. Novas mensagens mantêm a ordem escolhida.
 

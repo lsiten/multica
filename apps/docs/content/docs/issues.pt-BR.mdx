@@ -165,6 +165,21 @@ Subtarefas podem receber uma **etapa** para avançar em lotes — 1, 2, 3. Uma e
 
 Ao criar ou editar uma subtarefa, abra **Etapa** e escolha de 1 a 10 ou digite um número inteiro de 1 a 2147483647 e pressione Enter. A lista se expande conforme as etapas usadas e pula grandes intervalos. Em ações em lote, só é possível escolher entre as opções da lista.
 
+### Revisar um requisito
+
+Ao criar a tarefa, escolha **Requisito** e atribua um agente para preparar a revisão. Na página do requisito, escolha **Enviar para revisão**. O cartão identifica a versão em análise e o membro que pode decidir.
+
+Após a aprovação, as edições ficam em um rascunho e a versão aprovada continua sendo a referência para a entrega. A revisão mostra as diferenças e as tarefas afetadas. Confira as consequências antes de confirmar a ação. Se o rascunho ou as tarefas afetadas mudarem, solicite uma nova revisão.
+
+Escolha **Solicitar divisão em tarefas** para planejar as primeiras tarefas de entrega. Confira os responsáveis e pré-requisitos, selecione as tarefas e ajuste os títulos, os entregáveis e os critérios de aceite antes de confirmar. O cartão contém links para tarefas com o mesmo título e para as tarefas criadas. Somente as tarefas de agentes selecionadas para início serão executadas após a entrega de seus pré-requisitos. Se já houver tarefas, use **Solicitar tarefas adicionais** para cobrir o que falta.
+
+Escolha **Solicitar aceite** quando o documento aprovado não tiver alterações pendentes e toda a hierarquia de entrega atender às duas condições abaixo.
+
+- Em todos os níveis, as subtarefas pertencem ao mesmo projeto do requisito e foram concluídas ou canceladas. Pelo menos uma subtarefa direta foi concluída.
+- Nenhuma subtarefa tem execuções na fila, adiadas ou em andamento. Todos os bloqueios do requisito e das subtarefas concluídas foram resolvidos.
+
+O membro designado confere os resultados e confirma o aceite no cartão. O aceite vale para a versão aprovada e as evidências da entrega. Alterações no status, na descrição, nos critérios de aceite, na última execução e em seu resultado, nos anexos ou na tarefa pai em qualquer nível podem exigir novo aceite. O novo cartão destaca o que deve ser verificado de novo em cada subtarefa direta.
+
 ## Visualizações e configurações de exibição [#switch-views]
 
 A página Tarefas oferece cinco layouts — lista, quadro, tabela, Gantt e raias — filtráveis por status, responsável, projeto e outras propriedades. Todos exibem as mesmas tarefas.
