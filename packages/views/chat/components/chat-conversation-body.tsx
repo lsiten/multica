@@ -16,6 +16,7 @@ import { useAppShell } from "../../layout/app-shell-context";
 import { AgentAccessRevokedBanner } from "./agent-access-revoked-banner";
 import { ArchivedAgentBanner } from "./archived-agent-banner";
 import { ChatInput } from "./chat-input";
+import { EditPromptContext } from "./use-chat-input-history";
 import { ChatQuoteContext, useChatQuote } from "./chat-quote";
 import {
   ChatMessageList,
@@ -377,10 +378,19 @@ export function ChatConversationBody({
     };
   }
   const messageListKey = stableListKeyRef.current.key;
+  const userId = conversation.user?.id;
+  const inputRef = conversation.inputRef;
+  const canQuote = !!quote?.onQuote;
+  const promptEditing = useMemo(() => {
+    if (!userId || !sessionId || !isActive || inputHidden || !canSend ||
+        conversation.inputDisabled || conversation.inputNoAgent) return null;
+    return { userId, sessionId, canQuote, edit: (id: string) => inputRef.current?.editPrompt(id) };
+  }, [userId, sessionId, canQuote, isActive, inputHidden, canSend, conversation.inputDisabled, conversation.inputNoAgent, inputRef]);
 
   return (
     <ChatQuoteContext value={quote}>
     <ImageReplyContext value={imageReplyValue}>
+    <EditPromptContext value={promptEditing}>
       <div ref={stageRef} className="relative flex min-h-0 flex-1 flex-col">
         {unmountMessagesWhenInactive ? (
           <AnimatePresence initial={false}>
@@ -533,6 +543,7 @@ export function ChatConversationBody({
           />
         </ReplyComposer>
       </div>
+    </EditPromptContext>
     </ImageReplyContext>
     </ChatQuoteContext>
   );

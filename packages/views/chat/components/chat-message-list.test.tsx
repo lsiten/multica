@@ -4,7 +4,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { chatKeys } from "@multica/core/chat/queries";
+import { WorkspaceSlugProvider } from "@multica/core/paths";
+import { workspaceKeys } from "@multica/core/workspace/queries";
 import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
+import { EditPromptContext } from "./use-chat-input-history";
+import { signInForTest, signOutForTest } from "../../test/session";
 import type { Attachment, ChatMessage, ChatQuickAction, TaskMessagePayload } from "@multica/core/types";
 import type { ReactElement } from "react";
 import enChat from "../../locales/en/chat.json";
@@ -2634,6 +2638,53 @@ describe("ChatMessageList FailureBubble Retry task matching (U4)", () => {
     );
 
     expect(screen.queryByRole("button", { name: enChat.message_list.retry_report })).toBeNull();
+  });
+
+  it("only offers draft editing on the member's own ordinary prompts and never resends a decision", () => {
+    const edit = vi.fn();
+    const resend = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    client.setQueryData(workspaceKeys.list(), [{ id: "ws", slug: "team" }]);
+    client.setQueryData(workspaceKeys.members("ws"), []);
+    client.setQueryData(workspaceKeys.agents("ws"), []);
+    client.setQueryData(workspaceKeys.squads("ws"), []);
+    const own: ChatMessage = {
+      id: "own", chat_session_id: "s1", role: "user", task_id: null,
+      author_type: "member", author_id: "member", content: "My notes", created_at: "2026-12-21T00:00:05Z",
+    };
+    signInForTest({ userId: "member", workspaceId: "ws", slug: "team" });
+    try {
+      render(
+        <TooltipProvider>
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <QueryClientProvider client={client}>
+              <WorkspaceSlugProvider slug="team">
+                <EditPromptContext value={{ edit, userId: "member", sessionId: "s1", canQuote: true }}>
+                  <ChatMessageList
+                    messages={[
+                      own,
+                      { ...own, id: "someone", author_id: "another", content: "Shared notes" },
+                      { ...own, id: "decision", content: "Approved result", is_human_reply: true },
+                    ]}
+                    pendingTask={null}
+                    availability="online"
+                    onResendMessage={resend}
+                  />
+                </EditPromptContext>
+              </WorkspaceSlugProvider>
+            </QueryClientProvider>
+          </I18nProvider>
+        </TooltipProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Edit as draft" }));
+      expect(edit).toHaveBeenCalledExactlyOnceWith("own");
+      expect(resend).not.toHaveBeenCalled();
+      const decision = screen.getByText("Approved result").closest('[data-turn-anchor="decision"]');
+      expect(decision).toBeInTheDocument();
+      expect(within(decision as HTMLElement).queryByRole("button", { name: "Resend" })).toBeNull();
+    } finally {
+      signOutForTest();
+    }
   });
 
   it("offers Retry in fresh context with project-context guidance when Project main chat hits context overflow (MUL-11898)", async () => {

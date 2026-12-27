@@ -47,6 +47,7 @@ function Harness({
 function makeHandle(overrides: Partial<ChatInputHandle> = {}): ChatInputHandle {
   return {
     hasDraft: vi.fn(() => false),
+    editPrompt: vi.fn(),
     focus: vi.fn(),
     focusAndInsertText: vi.fn(),
     uploadFiles: vi.fn(),

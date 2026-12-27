@@ -1,5 +1,5 @@
 import { cancelVoice, connectVoiceRuntime, useVoiceSettingsStore } from "@multica/core/voice";
-import { cloneElement, forwardRef, useEffect, useRef, useImperativeHandle } from "react";
+import { cloneElement, createRef, forwardRef, useEffect, useRef, useImperativeHandle } from "react";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -331,7 +331,7 @@ vi.mock("@multica/core/chat", async (importOriginal) => {
   };
 });
 
-import { ChatInput } from "./chat-input";
+import { ChatInput, type ChatInputHandle } from "./chat-input";
 import { useChatStore, DRAFT_NEW_SESSION } from "@multica/core/chat";
 import { useChatContextItems } from "./use-chat-context-items";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
@@ -560,6 +560,30 @@ describe("ChatInput history integration", () => {
     act(() => { handled = handler(direction, empty); });
     return handled;
   }
+
+  it("edits a specific sent prompt without sending it, replacing a draft or copying a decision", () => {
+    const ref = createRef<ChatInputHandle>();
+    const store = useChatStore.getState();
+    store.activeSessionId = "session";
+    const { onSend } = renderInput({
+      ref, historyWorkspaceId: "ws-1",
+      historyMessages: [
+        ...messages,
+        { ...messages[0]!, id: "other-session", chat_session_id: "other" },
+        { ...messages[0]!, id: "other-person", author_id: "another", author_type: "member" },
+        { ...messages[0]!, id: "answer", is_human_reply: true },
+      ],
+    });
+    for (const id of ["other-session", "other-person", "answer", "missing"]) {
+      act(() => ref.current!.editPrompt(id));
+      expect(store.inputDrafts.session).toBeFalsy();
+    }
+    act(() => ref.current!.editPrompt("older"));
+    expect(store.inputDrafts.session).toBe("older");
+    act(() => ref.current!.editPrompt("latest"));
+    expect(store.inputDrafts.session).toBe("older");
+    expect(onSend).not.toHaveBeenCalled();
+  });
 
   it("keeps the recalled content and navigation after a rejected send", async () => {
     useChatStore.getState().activeSessionId = "session";

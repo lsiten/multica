@@ -272,6 +272,7 @@
     "worked_for_steps": "已處理 {{elapsed}} · {{steps}}",
     "worklog_group_calls_other": "{{count}} 次",
     "retry_action": "重試",
+    "edit_as_draft": "編輯為草稿",
     "resend_action": "重發",
     "expand_message": "展開全部",
     "collapse_message": "收合",

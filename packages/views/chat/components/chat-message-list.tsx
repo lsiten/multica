@@ -17,6 +17,7 @@ import { AnimatePresence } from "motion/react";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { ChatVirtualList, type ChatListHandle } from "./chat-virtual-list";
+import { EditPromptContext, isDecisionReply, isHistoryPrompt } from "./use-chat-input-history";
 import { cn } from "@multica/ui/lib/utils";
 import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
@@ -41,10 +42,12 @@ import {
   CircleSlash,
   CornerDownRight,
   MessageSquarePlus,
+  Pencil,
   RotateCw,
   Settings,
 } from "@multica/ui/icons";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
+import { IconButton } from "@multica/ui/components/common/icon-button";
 import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import { useReducedMotion } from "@multica/core/appearance";
 import { isTaskMessageTaskId, taskMessagesOptions } from "@multica/core/chat/queries";
@@ -606,7 +609,7 @@ export function ChatMessageList({
         const input =
           userMessageByTaskId.get(ownerTaskId) ??
           (msg.task_id ? userMessageByTaskId.get(msg.task_id) : undefined);
-        if (input?.content.trim()) {
+        if (input?.content.trim() && !isDecisionReply(input)) {
           retryTargets.set(i, { kind: "user", message: input });
           continue;
         }
@@ -1147,7 +1150,7 @@ const MessageBubble = memo(function MessageBubble({
         nextIsUser={nextIsUser}
         isSteerPending={isSteerPending}
         onResend={
-          onResendMessage && !quickActionsDisabled
+          onResendMessage && !quickActionsDisabled && !isDecisionReply(message)
             ? () => onResendMessage(message)
             : undefined
         }
@@ -1313,6 +1316,7 @@ function UserMessageBubble({
     remainingContent.length > USER_FOLD_CHAR_THRESHOLD ||
     remainingContent.split("\n").length > USER_FOLD_LINE_THRESHOLD;
   const isSteered = isSteeredMessageId(message.id) || isSteeredMessageId(sentRowId(message.id));
+  const editing = use(EditPromptContext);
   const timeLabel = formatMessageTime(message.created_at, locale);
 
   const handleCopy = async () => {
@@ -1352,6 +1356,17 @@ function UserMessageBubble({
         <TooltipContent side="top">{t(($) => $.message_list.copy_action)}</TooltipContent>
       </Tooltip>
       <QuoteReplyButton message={message} className="size-6" />
+      {editing && (editing.canQuote || !message.quoted_message) && isHistoryPrompt(message, editing.userId, editing.sessionId) && (
+        <IconButton
+          type="button"
+          size="icon-xs"
+          className="size-6 text-faint-foreground hover:text-foreground"
+          label={t($ => $.message_list.edit_as_draft)}
+          onClick={() => editing.edit(message.id)}
+        >
+          <Pencil className="size-3" />
+        </IconButton>
+      )}
       {onResend && (
         <Tooltip>
           <TooltipTrigger

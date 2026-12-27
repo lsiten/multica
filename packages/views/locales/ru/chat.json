@@ -290,6 +290,7 @@
     "worklog_group_calls_many": "{{count}} вызовов",
     "worklog_group_calls_other": "{{count}} вызова",
     "retry_action": "Повторить",
+    "edit_as_draft": "Редактировать как черновик",
     "resend_action": "Отправить снова",
     "expand_message": "Показать полностью",
     "collapse_message": "Свернуть",

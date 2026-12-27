@@ -33,6 +33,7 @@ import {
 import { SubmitButton } from "@multica/ui/components/common/submit-button";
 import { ChatAddMenu } from "./chat-add-menu";
 import { useChatPromptStash } from "./chat-prompt-stash";
+import type { PromptStashEntry } from "@multica/core/chat/prompt-stash";
 import { ChatVoiceInput, type ChatVoiceInputRef } from "./chat-voice-input";
 import { MeetingRecorder } from "./meeting-recorder";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
@@ -123,6 +124,8 @@ function isAttachmentReferenced(content: string, attachment: Attachment): boolea
 export interface ChatInputHandle {
   /** Include local edits still inside the editor debounce before starting a queue edit. */
   hasDraft: () => boolean;
+  /** Copy a sent prompt into an empty composer without sending it. */
+  editPrompt: (messageId: string) => void;
   /** Focus the composer editor directly. */
   focus: () => void;
   /** Reply to a message: replaces the draft's quote, keeps its text, takes focus. */
@@ -749,41 +752,6 @@ export function ChatInput({
     onStop?.();
   }, [onStop]);
 
-  useImperativeHandle(ref, () => ({
-    // A focus change can commit DOM text before the editor processes its
-    // mutation. Only the preflight may veto on this non-reactive signal.
-    hasDraft: () => hasDraft() ||
-      !!editorAreaRef.current?.querySelector('[contenteditable="true"]')?.textContent?.trim(),
-    focus: () => {
-      editorRef.current?.focus("end");
-    },
-    quote: (message) => {
-      setInputDraftQuote(draftKey, message);
-      editorRef.current?.focus("end");
-    },
-    focusAndInsertText: (text: string) => {
-      editorRef.current?.focus("end");
-      if (!text) return;
-      const inserted = editorRef.current?.insertText(text);
-      if (inserted) {
-        setIsEmpty(false);
-        return;
-      }
-      // Fallback if the editor had not finished mounting yet.
-      const current = useChatStore.getState().inputDrafts[editorDraftKeyRef.current] ?? "";
-      const next = `${current}${text}`;
-      commitDraft(editorDraftKeyRef.current, next);
-      editorRef.current?.adoptContent(next);
-      setIsEmpty(!next.trim());
-    },
-    uploadFiles: (files: File[]) => {
-      for (const file of files) {
-        editorRef.current?.uploadFile(file);
-      }
-    },
-    containsNode: (node: Node) => Boolean(composerRef.current?.contains(node)),
-  }), [commitDraft, draftKey, hasDraft, setInputDraftQuote]);
-
   useEffect(() => {
     if (!restoreDraftRequest) {
       appliedRestoreIdRef.current = null;
@@ -1345,16 +1313,76 @@ export function ChatInput({
     disabled: !!agentId || !!disabled || !!noAgent,
   });
 
+  const draftChangeBlocked = () => !!(
+    !editorRef.current || hidden || disabled || noAgent || voiceActive || voiceRef.current?.isActive() ||
+    submitting || isProjectUpdating || humanReply.bound || humanReply.requiresSubmission ||
+    loadedDraftKey !== draftKey || editorDraftKeyRef.current !== draftKey || gate.isBlocked() ||
+    attachedPage || annotations.length || (references.length && (!onRestoreReferences || !onReferencesConsumed))
+  );
+  const restorePrompt = (entry: Omit<PromptStashEntry, "id" | "createdAt">) => {
+    const editor = editorRef.current;
+    if (!editor || hasDraft() || references.length || editor.getMarkdown().trim() ||
+      (entry.quotedMessage && !canQuote) || (entry.references.length && !onRestoreReferences)) return false;
+    history.reset();
+    editor.adoptContent(entry.content);
+    setInputDraft(draftKey, entry.content);
+    setInputDraftAttachments(draftKey, entry.attachments.map(attachmentToDraftUpload));
+    if (entry.quotedMessage) setInputDraftQuote(draftKey, entry.quotedMessage);
+    if (entry.references.length) onRestoreReferences?.(entry.references);
+    setIsEmpty(!entry.content.trim());
+    editor.focus("end");
+    return true;
+  };
+
+  useImperativeHandle(ref, () => ({
+    // A focus change can commit DOM text before the editor processes its
+    // mutation. Only the preflight may veto on this non-reactive signal.
+    hasDraft: () => hasDraft() ||
+      !!editorAreaRef.current?.querySelector('[contenteditable="true"]')?.textContent?.trim(),
+    focus: () => {
+      editorRef.current?.focus("end");
+    },
+    quote: (message) => {
+      setInputDraftQuote(draftKey, message);
+      editorRef.current?.focus("end");
+    },
+    focusAndInsertText: (text: string) => {
+      editorRef.current?.focus("end");
+      if (!text) return;
+      const inserted = editorRef.current?.insertText(text);
+      if (inserted) {
+        setIsEmpty(false);
+        return;
+      }
+      // Fallback if the editor had not finished mounting yet.
+      const current = useChatStore.getState().inputDrafts[editorDraftKeyRef.current] ?? "";
+      const next = `${current}${text}`;
+      commitDraft(editorDraftKeyRef.current, next);
+      editorRef.current?.adoptContent(next);
+      setIsEmpty(!next.trim());
+    },
+    uploadFiles: (files: File[]) => {
+      for (const file of files) {
+        editorRef.current?.uploadFile(file);
+      }
+    },
+    containsNode: (node: Node) => Boolean(composerRef.current?.contains(node)),
+    editPrompt: (messageId: string) => {
+      if (!historyWorkspaceId || getCurrentWsId() !== historyWorkspaceId || draftChangeBlocked()) {
+        toast.info(t($ => $.stash.busy));
+        return;
+      }
+      const entry = history.recall(messageId);
+      if (!entry) return;
+      if (!restorePrompt({ ...entry, references: [] })) toast.info(t($ => $.stash.occupied));
+    },
+  }));
+
   const stash = useChatPromptStash({
     workspaceId: historyWorkspaceId,
     draftKey: activeSessionId ?? draftKey,
     hasDraft: !hasNothingToSend || !!draftQuote || draftUploads.length > 0,
-    blocked: () => !!(
-      !editorRef.current || hidden || disabled || noAgent || voiceActive || voiceRef.current?.isActive() ||
-      submitting || isProjectUpdating || humanReply.bound || humanReply.requiresSubmission ||
-      loadedDraftKey !== draftKey || editorDraftKeyRef.current !== draftKey || gate.isBlocked() ||
-      attachedPage || annotations.length || (references.length && (!onRestoreReferences || !onReferencesConsumed))
-    ),
+    blocked: draftChangeBlocked,
     read: () => {
       // Flush the live editor before reading staged files. This also prunes
       // any uploaded attachment removed inside the debounce interval.
@@ -1376,20 +1404,7 @@ export function ChatInput({
       setIsEmpty(true);
       editorRef.current?.focus("end");
     },
-    restore: (entry) => {
-      const editor = editorRef.current;
-      if (!editor || hasDraft() || references.length || editor.getMarkdown().trim() ||
-        (entry.quotedMessage && !canQuote) || (entry.references.length && !onRestoreReferences)) return false;
-      history.reset();
-      editor.adoptContent(entry.content);
-      setInputDraft(draftKey, entry.content);
-      setInputDraftAttachments(draftKey, entry.attachments.map(attachmentToDraftUpload));
-      if (entry.quotedMessage) setInputDraftQuote(draftKey, entry.quotedMessage);
-      if (entry.references.length) onRestoreReferences?.(entry.references);
-      setIsEmpty(!entry.content.trim());
-      editor.focus("end");
-      return true;
-    },
+    restore: restorePrompt,
   });
 
   return (

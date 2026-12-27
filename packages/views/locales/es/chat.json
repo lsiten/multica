@@ -278,6 +278,7 @@
     "worklog_group_calls_one": "{{count}} llamada",
     "worklog_group_calls_other": "{{count}} llamadas",
     "retry_action": "Reintentar",
+    "edit_as_draft": "Editar como borrador",
     "resend_action": "Reenviar",
     "expand_message": "Ver mensaje completo",
     "collapse_message": "Mostrar menos",

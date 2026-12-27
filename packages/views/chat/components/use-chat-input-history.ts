@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { createContext, useCallback, useLayoutEffect, useRef } from "react";
 import { useAuthStore } from "@multica/core/auth";
 import { toUploadResult } from "@multica/core/hooks/use-file-upload";
 import type { DraftUpload } from "@multica/core/drafts";
@@ -17,6 +17,56 @@ interface HistoryCursor {
   readonly messageId: string;
   readonly markdown: string;
   readonly attachmentIds: readonly string[];
+}
+
+export const EditPromptContext = createContext<{
+  sessionId: string;
+  userId: string;
+  canQuote: boolean;
+  edit: (messageId: string) => void;
+} | null>(null);
+
+export function isDecisionReply(message: ChatMessage) {
+  return !!(message.is_human_reply || message.human_response || message.human_request_id);
+}
+
+// Direct chats omit authors. A group participant's words and formal
+// decisions must never be offered as the current member's next prompt.
+export function isHistoryPrompt(message: ChatMessage, userId: string, sessionId: string) {
+  return message.chat_session_id === sessionId && message.role === "user" &&
+    ((message.author_type == null && message.author_id == null) ||
+      (message.author_type === "member" && message.author_id === userId)) &&
+    !isDecisionReply(message) && !message.wakeup_id && !message.id.startsWith("optimistic:") &&
+    (!message.message_kind || message.message_kind === "message") &&
+    (message.content.trim().length > 0 || (message.attachments?.length ?? 0) > 0);
+}
+
+function historyDraft(message: ChatMessage): HistoryDraft {
+  // Historical attachments remain owned by their original message. Their
+  // stable links can be reused, but their IDs must never be rebound on send.
+  const attachments = (message.attachments ?? []).map((attachment) => ({
+    ...attachment,
+    chat_message_id: message.id,
+  }));
+  let content = message.content;
+  for (const attachment of attachments) {
+    const stableLink = toUploadResult(attachment).markdownLink;
+    for (const url of [attachment.download_url, attachment.url]) {
+      if (url && url !== stableLink) {
+        content = content
+          .replaceAll(`](${url})`, `](${stableLink})`)
+          .replaceAll(`<${url}>`, `<${stableLink}>`);
+      }
+    }
+    if (!content.includes(stableLink)) {
+      const link = attachmentMarkdown({
+        ...attachment,
+        filename: escapeMarkdownLabel(attachment.filename),
+      });
+      content = [content, link].filter(Boolean).join("\n\n");
+    }
+  }
+  return { content, attachments };
 }
 
 export function useChatInputHistory(options: {
@@ -60,17 +110,7 @@ export function useChatInputHistory(options: {
       return false;
     }
 
-    // Direct chats omit authors. A group participant's words and formal
-    // decisions must never be offered as the current member's next prompt.
-    const messages = options.messages.filter((message) =>
-      message.chat_session_id === options.sessionId && message.role === "user" &&
-      ((message.author_type == null && message.author_id == null) ||
-        (message.author_type === "member" && message.author_id === userId)) &&
-      !message.is_human_reply && !message.human_response && !message.human_request_id && !message.wakeup_id &&
-      !message.id.startsWith("optimistic:") &&
-      (!message.message_kind || message.message_kind === "message") &&
-      (message.content.trim().length > 0 || (message.attachments?.length ?? 0) > 0),
-    );
+    const messages = options.messages.filter(message => isHistoryPrompt(message, userId, options.sessionId));
     const index = previous
       ? messages.findIndex((message) => message.id === previous.messageId)
       : messages.length;
@@ -88,30 +128,7 @@ export function useChatInputHistory(options: {
     }
     const message = messages[nextIndex];
     if (!message) return false;
-    // Historical attachments remain owned by their original message. Their
-    // stable links can be reused, but their IDs must never be rebound on send.
-    const attachments = (message.attachments ?? []).map((attachment) => ({
-      ...attachment,
-      chat_message_id: message.id,
-    }));
-    let content = message.content;
-    for (const attachment of attachments) {
-      const stableLink = toUploadResult(attachment).markdownLink;
-      for (const url of [attachment.download_url, attachment.url]) {
-        if (url && url !== stableLink) {
-          content = content
-            .replaceAll(`](${url})`, `](${stableLink})`)
-            .replaceAll(`<${url}>`, `<${stableLink}>`);
-        }
-      }
-      if (!content.includes(stableLink)) {
-        const link = attachmentMarkdown({
-          ...attachment,
-          filename: escapeMarkdownLabel(attachment.filename),
-        });
-        content = [content, link].filter(Boolean).join("\n\n");
-      }
-    }
+    const { content, attachments } = historyDraft(message);
     const markdown = apply({ content, attachments });
     cursor.current = {
       userId,
@@ -122,5 +139,13 @@ export function useChatInputHistory(options: {
     return true;
   };
 
-  return { navigate, reset };
+  // Read from the currently mounted conversation again at activation time.
+  const recall = (id: string) => {
+    const userId = useAuthStore.getState?.().user?.id;
+    const message = options.messages.find(item => item.id === id);
+    if (!userId || !message || !isHistoryPrompt(message, userId, options.sessionId)) return;
+    return { ...historyDraft(message), quotedMessage: message.quoted_message };
+  };
+
+  return { navigate, recall, reset };
 }

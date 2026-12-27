@@ -272,6 +272,7 @@
     "worked_for_steps": "{{elapsed}} 処理 · {{steps}}",
     "worklog_group_calls_other": "{{count}}回",
     "retry_action": "再試行",
+    "edit_as_draft": "下書きとして編集",
     "resend_action": "再送信",
     "expand_message": "すべて表示",
     "collapse_message": "折りたたむ",

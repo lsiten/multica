@@ -418,6 +418,7 @@ describe("useChatConversation shared engine", () => {
     const inputRef = {
       current: {
         hasDraft: () => hasDraft,
+        editPrompt: vi.fn(),
         focus: () => {},
         focusAndInsertText: () => {},
         uploadFiles: () => {},
@@ -664,6 +665,7 @@ describe("useChatConversation shared engine", () => {
         containsNode: () => false,
         quote: () => {},
         hasDraft: () => true,
+        editPrompt: vi.fn(),
       },
     };
 
