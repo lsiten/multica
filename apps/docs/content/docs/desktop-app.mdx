@@ -113,7 +113,8 @@ Desktop asks before quitting. On Windows and Linux this includes closing the las
 
 Open **Settings → Storage** to inspect disk space used by local workspaces on this device and the automatic cleanup quota. Click **Free up space** to preview what the [daemon cleanup rules](/daemon-runtimes#cleanup) would remove. Active runs are skipped, but expired directories can still contain uncommitted changes or unpushed commits. Save that work before confirming.
 
-Under **Local workspaces**, switch between **All** and **Cleanable** to inspect directories, reveal them in your file manager, or delete them individually. Deleting a directory with pending changes or unknown Git state requires extra confirmation. When the local daemon is stopped, the panel still shows read-only usage and asks you to start the daemon before cleaning.
+Under **Local workspaces**, **Cleanable** shows directories that passed the safety checks. Switch to **All** to see why a directory is protected and open it in your file manager. You can't delete a directory while a check, delivery or run completion is pending, or when Multica can't verify its status or ownership. Uncommitted changes and unpushed commits require extra confirmation. When the local daemon is stopped, storage is read-only.
+
 ## Desktop network
 
 In **Settings → Network**, enable **Bypass system proxy globally** to override the desktop app, the local runtime daemon, its AI, mirror, application, environment, and gateway services, and the mirror control connection. Turn it off to restore the saved settings for each scope.

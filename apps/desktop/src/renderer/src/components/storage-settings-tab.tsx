@@ -38,7 +38,6 @@ import {
   formatStorageBytes,
   type StorageCleanResponse,
   type StorageErrorCode,
-  type StorageGitState,
   type StorageReport,
   type StorageTaskItem,
 } from "../../../shared/daemon-types";
@@ -57,8 +56,30 @@ function formatAge(seconds: number): string {
   return `${days}d`;
 }
 
-function isDirtyState(state?: StorageGitState): boolean {
-  return state === "dirty" || state === "unpushed";
+function workspaceStatus(item: StorageTaskItem, inspection: "checking" | "unverified" | "ready") {
+  const reason = item.protection_reason;
+  if (item.is_active || item.git_state === "running") return "running";
+  if (reason === "pending_delivery" || reason === "pending_finish") return reason;
+  if (inspection !== "ready") return inspection;
+
+  // Older daemons can omit the reason. Never let a protective reason or
+  // incomplete Git state turn into permission to force-delete a workspace.
+  if (item.git_state === "dirty" && (!reason || reason === "uncommitted_changes")) return "dirty";
+  if (item.git_state === "unpushed" && (!reason || reason === "unpushed_commits")) return "unpushed";
+  if (!reason && item.safe_to_delete === true) {
+    switch (item.git_state) {
+      case "merged":
+      case "unchanged":
+      case "pushed_unmerged":
+      case "no_repo":
+        return "cleanable";
+    }
+  }
+  return "unverified";
+}
+
+function canDeleteWorkspace(status: ReturnType<typeof workspaceStatus> | null) {
+  return status === "cleanable" || status === "dirty" || status === "unpushed";
 }
 
 function KindIcon({ item }: { item: StorageTaskItem }) {
@@ -107,6 +128,7 @@ export function StorageSettingsTab() {
           if (fastRes.source === "cli") {
             return;
           }
+          setRefreshing(true);
         }
       }
 
@@ -140,17 +162,14 @@ export function StorageSettingsTab() {
     [tasks],
   );
 
-  const cleanableCount = useMemo(
-    () => sortedTasks.filter((item) => item.safe_to_delete === true && !item.is_active).length,
-    [sortedTasks],
+  const inspection = loading || refreshing ? "checking" : source === "daemon" && !error ? "ready" : "unverified";
+  const cleanableTasks = useMemo(
+    () => sortedTasks.filter((item) => workspaceStatus(item, inspection) === "cleanable"),
+    [sortedTasks, inspection],
   );
-
-  const visibleTasks = useMemo(() => {
-    if (filter === "cleanable") {
-      return sortedTasks.filter((item) => item.safe_to_delete === true && !item.is_active);
-    }
-    return sortedTasks;
-  }, [sortedTasks, filter]);
+  const visibleTasks = filter === "cleanable" ? cleanableTasks : sortedTasks;
+  const deleteStatus = deleteTarget && tasks.includes(deleteTarget) ? workspaceStatus(deleteTarget, inspection) : null;
+  const deleteTargetRisky = deleteStatus === "dirty" || deleteStatus === "unpushed";
 
   // Expected failures arrive with a code and get localized copy; anything else
   // (daemon, CLI, OS errors) keeps its raw detail under a translated title.
@@ -226,12 +245,12 @@ export function StorageSettingsTab() {
   }, [describeError, loadStorage, reportCleanOutcome, t]);
 
   const handleConfirmDelete = useCallback(async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || !canDeleteWorkspace(deleteStatus) || cleaning) return;
     setCleaning(true);
     const res = await window.daemonAPI.cleanStorage({
       mode: "delete",
       target_paths: [deleteTarget.path],
-      force: !deleteTarget.safe_to_delete,
+      force: deleteTargetRisky,
     });
     setCleaning(false);
     setDeleteTarget(null);
@@ -241,7 +260,7 @@ export function StorageSettingsTab() {
     } else {
       toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: describeError(res) }));
     }
-  }, [deleteTarget, describeError, loadStorage, reportCleanOutcome, t]);
+  }, [cleaning, deleteStatus, deleteTarget, deleteTargetRisky, describeError, loadStorage, reportCleanOutcome, t]);
 
   const handleRevealPath = useCallback(async (targetPath: string) => {
     const res = await window.daemonAPI.revealStoragePath(targetPath);
@@ -260,7 +279,14 @@ export function StorageSettingsTab() {
   const barBase = Math.max(quotaBytes, totalOccupied, 1);
 
   const isDaemonOffline = source === "cli";
-  const deleteTargetRisky = deleteTarget !== null && !deleteTarget.safe_to_delete;
+  const warningLabels = {
+    dirty: t(($) => $.desktop.storage.status_dirty),
+    unpushed: t(($) => $.desktop.storage.status_unpushed),
+    pending_delivery: t(($) => $.desktop.storage.status_pending_delivery),
+    pending_finish: t(($) => $.desktop.storage.status_pending_finish),
+    unverified: t(($) => $.desktop.storage.status_unverified),
+    checking: t(($) => $.desktop.storage.status_checking),
+  };
 
   return (
     <SettingsTab
@@ -366,7 +392,7 @@ export function StorageSettingsTab() {
                   size="sm"
                   variant={safeReclaimable > 0 ? "default" : "outline"}
                   onClick={() => void handleOpenCleanupDialog()}
-                  disabled={loading || cleaning || isDaemonOffline}
+                  disabled={cleaning || inspection !== "ready"}
                 >
                   <Trash2 className="mr-1.5 size-3.5" />
                   {safeReclaimable > 0
@@ -428,7 +454,7 @@ export function StorageSettingsTab() {
                 onChange={setFilter}
                 items={[
                   { value: "all", label: t(($) => $.desktop.storage.filter_all), count: sortedTasks.length },
-                  { value: "cleanable", label: t(($) => $.desktop.storage.filter_cleanable), count: cleanableCount },
+                  { value: "cleanable", label: t(($) => $.desktop.storage.filter_cleanable), count: cleanableTasks.length },
                 ]}
               />
             }
@@ -448,12 +474,9 @@ export function StorageSettingsTab() {
               <SettingsCard>
                 <div className="divide-y divide-surface-border">
                   {visibleTasks.map((item) => {
-                    const isRunning = item.is_active === true || item.git_state === "running";
-                    const hasWarning = !isRunning && isDirtyState(item.git_state);
-                    const warningLabel =
-                      item.git_state === "unpushed"
-                        ? t(($) => $.desktop.storage.status_unpushed)
-                        : t(($) => $.desktop.storage.status_dirty);
+                    const status = workspaceStatus(item, inspection);
+                    const isRunning = status === "running";
+                    const warningLabel = status !== "running" && status !== "cleanable" ? warningLabels[status] : null;
 
                     return (
                       <div
@@ -469,7 +492,7 @@ export function StorageSettingsTab() {
                               <span className="truncate text-body font-medium text-foreground">
                                 {item.display_label || item.task_short}
                               </span>
-                              {hasWarning && (
+                              {warningLabel && (
                                 <span className="inline-flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground">
                                   <span
                                     className="size-1.5 rounded-full bg-warning"
@@ -512,17 +535,19 @@ export function StorageSettingsTab() {
                                 >
                                   <FolderOpen className="size-3.5" />
                                 </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="icon-xs"
-                                  className="hover:text-destructive"
-                                  aria-label={t(($) => $.desktop.storage.action_delete)}
-                                  title={t(($) => $.desktop.storage.action_delete)}
-                                  disabled={cleaning || isDaemonOffline}
-                                  onClick={() => setDeleteTarget(item)}
-                                >
-                                  <Trash2 className="size-3.5" />
-                                </Button>
+                                {canDeleteWorkspace(status) && (
+                                  <Button
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    className="hover:text-destructive"
+                                    aria-label={t(($) => $.desktop.storage.action_delete)}
+                                    title={t(($) => $.desktop.storage.action_delete)}
+                                    disabled={cleaning}
+                                    onClick={() => setDeleteTarget(item)}
+                                  >
+                                    <Trash2 className="size-3.5" />
+                                  </Button>
+                                )}
                               </>
                             )}
                           </div>
@@ -608,7 +633,7 @@ export function StorageSettingsTab() {
             </AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              disabled={cleaning}
+              disabled={cleaning || !canDeleteWorkspace(deleteStatus)}
               onClick={(e) => {
                 e.preventDefault();
                 void handleConfirmDelete();

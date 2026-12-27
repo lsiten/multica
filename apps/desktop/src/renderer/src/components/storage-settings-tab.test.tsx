@@ -179,14 +179,70 @@ describe("StorageSettingsTab", () => {
     expect(screen.queryByText(/ws-1\/mul-10841/)).toBeNull();
   });
 
-  it("warns explicitly before force-deleting a dirty workspace", async () => {
+  it.each(["dirty", "unpushed"] as const)("requires explicit confirmation for %s work", async (state) => {
+    const task = {
+      ...sampleReport.tasks[2]!,
+      git_state: state,
+      protection_reason: state === "dirty" ? "uncommitted_changes" : "unpushed_commits",
+    };
+    getStorage.mockResolvedValue({ ok: true, report: { ...sampleReport, tasks: [task] }, source: "daemon" });
     render(<StorageSettingsTab />);
-    await waitFor(() => expect(screen.getByText("chat-33333333")).toBeTruthy());
 
-    const deleteButtons = screen.getAllByRole("button", { name: "desktop.storage.action_delete" });
-    fireEvent.click(deleteButtons[1]!);
-
+    fireEvent.click(await screen.findByRole("button", { name: "desktop.storage.action_delete" }));
     expect(await screen.findByText("desktop.storage.delete_dirty_warning")).toBeTruthy();
+    expect(cleanStorage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "desktop.storage.confirm_force_delete" }));
+    expect(cleanStorage).toHaveBeenCalledWith({ mode: "delete", target_paths: [task.path], force: true });
+  });
+
+  it.each([
+    ["pending_delivery", "status_pending_delivery"],
+    ["pending_finish", "status_pending_finish"],
+    ["unowned_directory", "status_unverified"],
+    ["shared_state_unavailable", "status_unverified"],
+    ["git_state_unknown", "status_unverified"],
+    ["future_protection", "status_unverified"],
+  ])("keeps %s folders inspectable and out of cleanup", async (reason, label) => {
+    // A protection reason must win even if an older report also says safe.
+    const task = { ...sampleReport.tasks[1]!, protection_reason: reason };
+    getStorage.mockResolvedValue({ ok: true, report: { ...sampleReport, tasks: [task] }, source: "daemon" });
+    render(<StorageSettingsTab />);
+
+    expect(await screen.findByText("desktop.storage." + label)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "desktop.storage.action_delete" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "desktop.storage.action_reveal" }));
+    expect(revealStoragePath).toHaveBeenCalledWith(task.path);
+    fireEvent.click(screen.getByRole("tab", { name: /desktop\.storage\.filter_cleanable/ }));
+    expect(screen.queryByText("MUL-10841")).toBeNull();
+    expect(cleanStorage).not.toHaveBeenCalled();
+  });
+
+  it("waits for the full scan and refuses incomplete Git states even without a reason", async () => {
+    const summary = { ...sampleReport, tasks: [sampleReport.tasks[1]!] };
+    let finish!: () => void;
+    getStorage
+      .mockResolvedValueOnce({ ok: true, report: summary, source: "daemon" })
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        finish = () => resolve({
+          ok: true,
+          source: "daemon",
+          report: {
+            ...sampleReport,
+            tasks: [
+              { ...sampleReport.tasks[1]!, git_state: "unknown" },
+              { ...sampleReport.tasks[2]!, git_state: undefined, protection_reason: undefined },
+            ],
+          },
+        });
+      }));
+    render(<StorageSettingsTab />);
+    expect(await screen.findByText("desktop.storage.status_checking")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "desktop.storage.action_delete" })).toBeNull();
+    expect(screen.getByRole("button", { name: /desktop\.storage\.clean_space/ })).toBeDisabled();
+    finish();
+    expect(await screen.findAllByText("desktop.storage.status_unverified")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "desktop.storage.action_delete" })).toBeNull();
+    expect(cleanStorage).not.toHaveBeenCalled();
   });
 
   it("shows error toast instead of success toast when deletion fails with zero items cleaned", async () => {
@@ -211,6 +267,11 @@ describe("StorageSettingsTab", () => {
     const confirmBtn = await screen.findByRole("button", { name: "desktop.storage.confirm_delete" });
     fireEvent.click(confirmBtn);
 
+    expect(cleanStorage).toHaveBeenCalledWith({
+      mode: "delete",
+      target_paths: [sampleReport.tasks[1]!.path],
+      force: false,
+    });
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
     expect(toast.success).not.toHaveBeenCalled();
   });
@@ -305,5 +366,7 @@ describe("StorageSettingsTab", () => {
     await waitFor(() => expect(screen.getByText("MUL-10841")).toBeTruthy());
 
     expect(getStorage).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "desktop.storage.action_delete" })).toBeNull();
+    expect(screen.getByRole("button", { name: /desktop\.storage\.clean_space/ })).toBeDisabled();
   });
 });

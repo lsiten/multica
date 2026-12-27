@@ -113,7 +113,7 @@ O Desktop pede confirmação antes de sair, inclusive ao fechar a última janela
 
 Abra **Configurações → Armazenamento** para inspecionar o espaço em disco usado pelos workspaces locais neste dispositivo e o limite de limpeza automática. Clique em **Free up space** para ver o que as [regras de limpeza do daemon](/daemon-runtimes#cleanup) vão remover. A limpeza ignora execuções ativas, mas os diretórios expirados ainda podem conter alterações sem commit ou commits não enviados. Faça um backup antes de confirmar.
 
-Em **Local workspaces**, alterne entre **Tudo** e **Limpável** para inspecionar diretórios, abri-los no gerenciador de arquivos ou excluí-los individualmente. A exclusão individual exige confirmação extra se houver alterações sem commit, commits não enviados ou se o estado do Git for desconhecido. Quando o daemon local está parado, o painel continua exibindo o uso em modo somente leitura e pede para iniciar o daemon antes de limpar.
+Em **Local workspaces**, o filtro **Limpável** mostra os diretórios que passaram pelas verificações de segurança. Selecione **Tudo** para ver os motivos da proteção e abrir um diretório no gerenciador de arquivos. A exclusão fica bloqueada enquanto houver uma verificação, uma entrega ou a conclusão de uma execução pendente, ou se o Multica não conseguir verificar o status ou o proprietário do diretório. Alterações sem commit e commits não enviados exigem uma confirmação extra. Quando o daemon local está parado, o painel fica disponível apenas para leitura.
 
 ## Atualizando o Desktop
 
