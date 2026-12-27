@@ -1,6 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { TestApiClient } from "./fixtures";
-import { waitForPageText } from "./helpers";
+import { openOnboarding, waitForPageText } from "./helpers";
 
 // Smoke test for the onboarding flow: welcome → About you (role +
 // use case on ONE screen) → workspace → runtime. The source question
@@ -14,14 +13,7 @@ const EMAIL = `onboarding-v3-${Date.now()}@localhost`;
 test.use({ viewport: { width: 1440, height: 900 } });
 
 test("onboarding — welcome → about you (answer path)", async ({ page }, testInfo) => {
-  const api = new TestApiClient();
-  await api.login(EMAIL, "OBv3 Tester");
-  const token = api.getToken();
-
-  await page.addInitScript((t) => {
-    localStorage.setItem("multica_token", t);
-  }, token);
-  await page.goto("/onboarding", { waitUntil: "domcontentloaded" });
+  await openOnboarding(page, EMAIL, "OBv3 Tester");
   await waitForPageText(page, "Continue on web");
 
   // 1. Welcome screen
@@ -75,12 +67,7 @@ test("onboarding — welcome → about you (answer path)", async ({ page }, test
 });
 
 test("onboarding — one skip clears the whole questionnaire step", async ({ page }, testInfo) => {
-  const api = new TestApiClient();
-  await api.login(`skip-${Date.now()}@localhost`, "Skipper");
-  const token = api.getToken();
-
-  await page.addInitScript((t) => localStorage.setItem("multica_token", t), token);
-  await page.goto("/onboarding", { waitUntil: "domcontentloaded" });
+  await openOnboarding(page, `skip-${Date.now()}@localhost`, "Skipper");
   await waitForPageText(page, "Continue on web");
 
   await page.getByRole("button", { name: "Continue on web" }).click();
@@ -101,12 +88,7 @@ test("onboarding — zh-Hans renders Chinese labels", async ({ page, context, ba
       url: baseURL ?? "http://localhost:3000",
     },
   ]);
-  const api = new TestApiClient();
-  await api.login(`zh-${Date.now()}@localhost`, "中文用户");
-  const token = api.getToken();
-
-  await page.addInitScript((t) => localStorage.setItem("multica_token", t), token);
-  await page.goto("/onboarding", { waitUntil: "domcontentloaded" });
+  await openOnboarding(page, `zh-${Date.now()}@localhost`, "中文用户");
   await waitForPageText(page, "在网页端继续");
 
   // Click the CTA by name. `getByRole("button").first()` used to stand in for

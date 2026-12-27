@@ -1,6 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { TestApiClient } from "./fixtures";
-import { waitForPageText } from "./helpers";
+import { openOnboarding, waitForPageText } from "./helpers";
 
 // The onboarding column is one measure and everything structural inside it
 // runs that full width. This caught a real regression: the workspace form
@@ -51,12 +50,7 @@ async function expectFullWidthBlocks(
 test("onboarding — structural blocks match the column width on every step", async ({
   page,
 }) => {
-  const api = new TestApiClient();
-  await api.login(`widths-${Date.now()}@localhost`, "Width Guard");
-  const token = api.getToken();
-
-  await page.addInitScript((t) => localStorage.setItem("multica_token", t), token);
-  await page.goto("/onboarding", { waitUntil: "domcontentloaded" });
+  await openOnboarding(page, `widths-${Date.now()}@localhost`, "Width Guard");
   await waitForPageText(page, "Continue on web");
   await page.getByRole("button", { name: "Continue on web" }).click();
 
@@ -87,14 +81,7 @@ test("onboarding — structural blocks match the column width on every step", as
 test("onboarding — the shell survives step changes instead of re-mounting", async ({
   page,
 }) => {
-  const api = new TestApiClient();
-  await api.login(`shell-${Date.now()}@localhost`, "Shell Guard");
-
-  await page.addInitScript(
-    (t) => localStorage.setItem("multica_token", t),
-    api.getToken(),
-  );
-  await page.goto("/onboarding", { waitUntil: "domcontentloaded" });
+  await openOnboarding(page, `shell-${Date.now()}@localhost`, "Shell Guard");
   await waitForPageText(page, "Continue on web");
   await page.getByRole("button", { name: "Continue on web" }).click();
   await page.getByText("Tell us a bit about you.").waitFor();

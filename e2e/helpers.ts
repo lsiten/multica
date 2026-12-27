@@ -22,6 +22,16 @@ export async function waitForPageText(page: Page, text: string, timeout = 30000)
   );
 }
 
+/** Sign in a fresh account without marking onboarding complete. */
+export async function openOnboarding(page: Page, email: string, name: string) {
+  const api = new TestApiClient();
+  await api.login(email, name);
+  const token = api.getToken();
+  if (!token) throw new Error("E2E login did not return an auth token");
+  await page.addInitScript((value) => localStorage.setItem("multica_token", value), token);
+  await page.goto("/onboarding", { waitUntil: "domcontentloaded" });
+}
+
 export async function reloadAppPage(page: Page) {
   await page.reload({ waitUntil: "domcontentloaded" });
   await waitForIssuesPage(page);
