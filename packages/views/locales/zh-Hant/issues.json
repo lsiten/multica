@@ -2631,8 +2631,6 @@
     "top_level": "頂級任務",
     "top_level_short": "頂"
   },
-  "view_bar": null,
-  "view_selector": null,
   "worktree_lifecycle": {
     "actions": {
       "active": "執行中",

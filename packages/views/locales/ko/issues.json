@@ -2631,8 +2631,6 @@
     "top_level": "Top-level task",
     "top_level_short": "T"
   },
-  "view_bar": null,
-  "view_selector": null,
   "worktree_lifecycle": {
     "actions": {
       "active": "Running",

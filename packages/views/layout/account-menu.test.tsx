@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_APPEARANCE, useAppearanceStore, useInstalledThemesStore } from "@multica/core/appearance";
@@ -158,6 +158,8 @@ describe("AccountMenu language submenu", () => {
   async function select(name: string, trigger = /Language/) {
     fireEvent.click(screen.getByRole("menuitem", { name: trigger }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name }));
+    // Wait for the locale chunk while leaving any pending account write in flight.
+    await act(() => vi.dynamicImportSettled());
   }
 
   it("switches in place, keeps focus and clears the scenery after one pass", async () => {

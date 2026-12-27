@@ -2631,8 +2631,6 @@
     "top_level": "顶级任务",
     "top_level_short": "顶"
   },
-  "view_bar": null,
-  "view_selector": null,
   "worktree_lifecycle": {
     "actions": {
       "active": "运行中",

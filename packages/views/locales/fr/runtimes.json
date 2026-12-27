@@ -2162,8 +2162,6 @@
     "gantt": "Gantt",
     "swimlane": "Swimlane"
   },
-  "view_bar": null,
-  "view_selector": null,
   "views": {
     "builtin": {
       "my_issues": "My Issues",
