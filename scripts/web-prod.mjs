@@ -19,7 +19,7 @@
  * environment's web port, not a free one, because the API accepts realtime
  * WebSockets only from FRONTEND_ORIGIN; on any other port /ws is refused
  * with 403. So the dev web server is stopped for the duration and started
- * again afterwards, also on Ctrl-C and when the command fails.
+ * again afterwards, including on Ctrl-C, terminal hangup and command failure.
  *
  * With a command after `--`, the command runs once the server answers, with
  * WEB_PROD_URL set to it, and its exit code becomes this script's. Without
@@ -148,7 +148,8 @@ async function main() {
   };
   let interrupted = 0;
   let wakeHold = () => {};
-  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+  // The detached web server does not receive its terminal's hangup.
+  for (const [signal, code] of [["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]]) {
     process.on(signal, () => {
       interrupted = code;
       process.exitCode = code;
@@ -168,6 +169,7 @@ async function main() {
       if (!devEnvRun("down", "--components", "web")) throw new Error("could not stop the dev web server");
     }
     for (let i = 0; i < 40 && listenerPid(webPort); i++) await sleep(250);
+    if (interrupted) return;
     if (listenerPid(webPort)) throw new Error(`port ${webPort} is still in use`);
 
     const serverLog = join(before.logs, "web-prod.log");
@@ -194,6 +196,8 @@ async function main() {
         await sleep(250);
       }
     }
+    // A signal during the readiness fetch arrived before the hold was armed.
+    if (interrupted) return;
     log(`production build on ${webUrl} (pid ${server.pid}, log ${serverLog})`);
 
     if (command.length === 0) {
