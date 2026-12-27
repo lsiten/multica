@@ -29,7 +29,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ${{ vars.MULTICA_MACOS_RUNNER || 'macos-15' }}
+          - os: ${{ vars.MULTICA_MACOS_RUNNER || 'macos-26-intel' }}
             target: mac
           - os: windows-latest
             target: win
@@ -125,7 +125,7 @@ jobs:
 
   cli:
     if: github.repository == 'lsiten/multica' && inputs.accepted_sha == github.sha && github.ref_type == 'tag' && inputs.tag == github.ref_name
-    runs-on: ${{ vars.MULTICA_MACOS_RUNNER || 'macos-15' }}
+    runs-on: ${{ vars.MULTICA_MACOS_RUNNER || 'macos-26-intel' }}
     permissions:
       contents: read
     timeout-minutes: 60
@@ -177,7 +177,7 @@ jobs:
 
   iphone:
     if: github.repository == 'lsiten/multica' && inputs.accepted_sha == github.sha && github.ref_type == 'tag' && inputs.tag == github.ref_name
-    runs-on: macos-latest
+    runs-on: ${{ vars.MULTICA_MACOS_RUNNER || 'macos-26-intel' }}
     permissions:
       contents: read
     timeout-minutes: 100

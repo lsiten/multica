@@ -32,7 +32,7 @@ test("fork releases require the same full CI result for every selected channel",
   }
 });
 
-test("native macOS checks and both desktop build paths share a configurable runner", () => {
+test("native macOS checks and Apple release builds share a configurable runner", () => {
   const ci = readWorkflow("ci").jobs;
   const desktop = readWorkflow("fork-desktop").jobs;
   const runner = ci["macos-runtime"]["runs-on"];
@@ -41,6 +41,7 @@ test("native macOS checks and both desktop build paths share a configurable runn
   assert.ok(ci.installer.strategy.matrix.os.includes(runner));
   assert.equal(desktop.build.strategy.matrix.include.find((job) => job.target === "mac").os, runner);
   assert.equal(desktop.cli["runs-on"], runner);
+  assert.equal(desktop.iphone["runs-on"], runner);
 });
 
 test("images build both architectures before publication", () => {

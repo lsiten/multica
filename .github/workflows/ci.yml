@@ -1469,7 +1469,7 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.full == 'true' }}
     # Keep native macOS coverage when a hosted runner pool runs out of capacity.
-    runs-on: ${{ vars.MULTICA_MACOS_RUNNER || 'macos-15' }}
+    runs-on: ${{ vars.MULTICA_MACOS_RUNNER || 'macos-26-intel' }}
     steps:
       - uses: actions/checkout@v6.1.0
         with:
@@ -1529,7 +1529,7 @@ jobs:
   macos-processtree:
     needs: changes
     if: ${{ needs.changes.outputs.processtree == 'true' }}
-    runs-on: ${{ vars.MULTICA_MACOS_RUNNER || 'macos-15' }}
+    runs-on: ${{ vars.MULTICA_MACOS_RUNNER || 'macos-26-intel' }}
     steps:
       - uses: actions/checkout@v6.1.0
         with:
@@ -1582,7 +1582,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, "${{ vars.MULTICA_MACOS_RUNNER || 'macos-15' }}", windows-latest]
+        os: [ubuntu-latest, "${{ vars.MULTICA_MACOS_RUNNER || 'macos-26-intel' }}", windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
