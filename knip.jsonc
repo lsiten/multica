@@ -35,11 +35,15 @@
     },
 
     "apps/desktop": {
+      // Electron Builder loads afterSign from YAML. The opt-in Go/Chromium
+      // interop check receives its fixture on stdin outside the app graph.
       // bundle-cli.node-test.mjs runs by hand with node --test.
       // test/electron-guard.ts is an alias target in vitest.config.ts.
       "entry": [
         "eslint.config.mjs",
         "scripts/*.node-test.mjs",
+        "scripts/after-sign.mjs",
+        "scripts/vscreen-performance-go-interop.verify.mjs",
         "test/electron-guard.ts"
       ],
       // Consumed by `extends` in tsconfig.node.json / tsconfig.web.json.
