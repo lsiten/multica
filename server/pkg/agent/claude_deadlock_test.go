@@ -70,7 +70,7 @@ func TestMain(m *testing.M) {
 		// -race the runtime sleeps atexit_sleep_ms (1s by default) before every
 		// exit, which each of those fake CLIs would otherwise add to its test.
 		os.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
-		os.Exit(m.Run())
+		os.Exit(runAgentTests(m))
 	case "usage_fixture":
 		runFakeClaudeUsageFixture()
 		os.Exit(0)
@@ -111,6 +111,25 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "unknown CLAUDE_FAKE_MODE: %q\n", mode)
 		os.Exit(2)
 	}
+}
+
+// A fixture can finish without a usage event. Its fallback lookup must
+// never search the developer's session history.
+func runAgentTests(m *testing.M) int {
+	if os.Getenv("MULTICA_RUN_REAL_AGENT_SMOKE") == "1" {
+		return m.Run()
+	}
+	home, err := os.MkdirTemp("", "multica-agent-test-codex-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(home)
+	if err := os.Setenv("CODEX_HOME", home); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return m.Run()
 }
 
 // runFakeClaudeStartupStdoutBurst writes ~256 KiB to stdout BEFORE

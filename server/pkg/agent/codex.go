@@ -2075,34 +2075,18 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		finalOutput := codexDeliverableOutput(output)
 		outputMu.Unlock()
 
-		// Codex sometimes omits usage from JSON-RPC notifications, and can also
-		// omit the configured model when the agent relies on Codex's default.
-		// Scan the per-task session JSONL for either missing value. Session usage
-		// is only a fallback, so it must never replace a JSON-RPC usage sample.
-		taskCodexHome := strings.TrimSpace(b.cfg.Env["CODEX_HOME"])
-		usageMap := codexResultUsageMap(startTime, taskCodexHome, threadID, resumed, opts.Model, u)
+		// An unconfirmed interruption has no reliable rollout boundary. Keep
+		// any usage already received over RPC without reading an older turn.
+		usageThreadID := threadID
+		if finalStatus == "aborted" && !turnCompletionObserved.Load() {
+			usageThreadID = ""
+		}
+		usageMap := codexResultUsageMap(startTime, b.cfg.Env["CODEX_HOME"], usageThreadID, resumed, opts.Model, u)
 		var quotaRefusedModel string
 		if attempt == 1 && finalStatus == "failed" && len(usageMap) == 0 && finalOutput == "" && c.quotaRefusedBeforeWork.Load() {
 			quotaRefusedModel = opts.Model
 			if quotaRefusedModel == "" {
 				quotaRefusedModel = "unknown"
-			}
-		}
-
-		if finalStatus != "aborted" || turnCompletionObserved.Load() {
-			// Codex sometimes omits usage from JSON-RPC notifications, and can also
-			// omit the configured model when the agent relies on Codex's default.
-			// Scan the per-task session JSONL for either missing value. Session usage
-			// is only a fallback, so it must never replace a JSON-RPC usage sample.
-			taskCodexHome := strings.TrimSpace(b.cfg.Env["CODEX_HOME"])
-			usageMap = codexResultUsageMap(startTime, taskCodexHome, threadID, resumed, opts.Model, u)
-		} else {
-			if u.InputTokens > 0 || u.OutputTokens > 0 || u.CacheReadTokens > 0 || u.CacheWriteTokens > 0 {
-				model := opts.Model
-				if model == "" {
-					model = "unknown"
-				}
-				usageMap = map[string]TokenUsage{model: u}
 			}
 		}
 
@@ -4897,37 +4881,15 @@ type codexSessionUsage struct {
 // to this task. A resumed rollout keeps its original date directory, so both flat
 // and YYYY/MM/DD layouts are searched.
 func scanCodexSessionUsage(startTime time.Time, codexHome, threadID string, resumed bool) *codexSessionUsage {
-	root := codexSessionRoot(codexHome)
-	if root == "" || strings.TrimSpace(threadID) == "" {
+	threadID = strings.TrimSpace(threadID)
+	if threadID == "" {
 		return nil
 	}
-
-	type candidate struct {
-		path    string
-		modTime time.Time
-	}
-	var files []candidate
-	for _, path := range findCodexSessionRollouts(root, threadID) {
-		info, err := os.Stat(path)
-		if err != nil || info.ModTime().Before(startTime) {
-			continue
-		}
-		files = append(files, candidate{path: path, modTime: info.ModTime()})
-	}
-	if len(files) == 0 {
+	path := findCodexSessionRollout(codexSessionRoot(codexHome), threadID, startTime)
+	if path == "" {
 		return nil
 	}
-	sort.Slice(files, func(i, j int) bool {
-		if files[i].modTime.Equal(files[j].modTime) {
-			return files[i].path < files[j].path
-		}
-		return files[i].modTime.Before(files[j].modTime)
-	})
-
-	// Multiple paths for one thread can transiently exist during layout migration.
-	// They have the same owner, so prefer the latest deterministically without ever
-	// crossing into a different thread's rollout.
-	result := parseCodexSessionFileSince(files[len(files)-1].path, startTime, resumed)
+	result := parseCodexSessionFileSince(path, startTime, resumed)
 	if result == nil || (result.usage.InputTokens == 0 && result.usage.OutputTokens == 0 &&
 		result.usage.CacheReadTokens == 0 && result.usage.CacheWriteTokens == 0 && result.model == "") {
 		return nil
@@ -4962,65 +4924,50 @@ func codexResultUsageMap(startTime time.Time, codexHome, threadID string, resume
 	return map[string]TokenUsage{model: usage}
 }
 
-// findCodexSessionRollouts returns uncompressed rollout files owned by threadID
-// in the two layouts supported by Codex 0.14x. filepath.Glob traverses a linked
-// sessions root, unlike WalkDir, which treats a symlink root as a single file and
-// never visits its children. The normal path uses Codex's filename contract and
-// validates session_meta.id when present. If a future Codex version changes the
-// filename, the metadata pass preserves exact ownership instead of silently
-// dropping usage. Filtering after globbing also keeps a provider-supplied thread
-// ID out of the glob expression.
-func findCodexSessionRollouts(root, threadID string) []string {
-	threadID = strings.TrimSpace(threadID)
+// findCodexSessionRollout follows a linked sessions root and searches both
+// flat and dated layouts. Filter by time before opening any file: a missing
+// thread must not cause a metadata read of every historical conversation.
+func findCodexSessionRollout(root, threadID string, startTime time.Time) string {
 	if root == "" || threadID == "" {
-		return nil
+		return ""
+	}
+	var candidates []string
+	for _, pattern := range []string{"rollout-*.jsonl", "*/*/*/rollout-*.jsonl"} {
+		paths, err := filepath.Glob(filepath.Join(root, pattern))
+		if err == nil {
+			candidates = append(candidates, paths...)
+		}
 	}
 
-	patterns := []string{
-		filepath.Join(root, "rollout-*.jsonl"),
-		filepath.Join(root, "*", "*", "*", "rollout-*.jsonl"),
-	}
-	seen := make(map[string]bool)
-	var candidates []string
-	for _, pattern := range patterns {
-		paths, err := filepath.Glob(pattern)
-		if err != nil {
-			continue
-		}
-		for _, path := range paths {
-			if seen[path] {
+	// Prefer the current filename contract. Only fall back to matching the
+	// canonical session_meta when no current file matches by name. Keep the
+	// thread ID out of the glob, and break timestamp ties by path.
+	suffix := "-" + threadID + ".jsonl"
+	for _, byName := range []bool{true, false} {
+		newest, modified := "", startTime
+		for _, path := range candidates {
+			if strings.HasSuffix(filepath.Base(path), suffix) != byName {
 				continue
 			}
-			seen[path] = true
-			candidates = append(candidates, path)
+			info, err := os.Stat(path)
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			when := info.ModTime()
+			if when.Before(modified) || (when.Equal(modified) && path <= newest) {
+				continue
+			}
+			owner, known := readCodexRolloutThreadID(path)
+			if (known && owner != threadID) || (!known && !byName) {
+				continue
+			}
+			newest, modified = path, when
+		}
+		if newest != "" {
+			return newest
 		}
 	}
-
-	// Fast path for the current Codex contract. Reject a filename match if its
-	// canonical session_meta explicitly names a different thread.
-	suffix := "-" + threadID + ".jsonl"
-	var matches []string
-	for _, path := range candidates {
-		if !strings.HasSuffix(filepath.Base(path), suffix) {
-			continue
-		}
-		if metadataID, ok := readCodexRolloutThreadID(path); ok && metadataID != threadID {
-			continue
-		}
-		matches = append(matches, path)
-	}
-	if len(matches) > 0 {
-		return matches
-	}
-
-	// Compatibility path for a future filename format: the first session_meta
-	// remains the canonical owner of a rollout in Codex's own resume reader.
-	for _, path := range candidates {
-		if metadataID, ok := readCodexRolloutThreadID(path); ok && metadataID == threadID {
-			matches = append(matches, path)
-		}
-	}
-	return matches
+	return ""
 }
 
 // readCodexRolloutThreadID reads only the head of a rollout. Codex writes the
@@ -5053,27 +5000,21 @@ func readCodexRolloutThreadID(path string) (string, bool) {
 	return "", false
 }
 
-// codexSessionRoot returns the Codex sessions directory. It prefers the
-// explicit per-task codexHome the backend is running with (so usage is read
-// from the same task-local sessions Codex actually wrote to), then the ambient
-// CODEX_HOME, then ~/.codex.
+// A configured home owns its sessions even when it has no rollout yet.
+// Only a client with no configured home can use the user's default folder.
 func codexSessionRoot(codexHome string) string {
-	if codexHome = strings.TrimSpace(codexHome); codexHome == "" {
-		codexHome = os.Getenv("CODEX_HOME")
+	codexHome = strings.TrimSpace(codexHome)
+	if codexHome == "" {
+		codexHome = strings.TrimSpace(os.Getenv("CODEX_HOME"))
 	}
-	if codexHome != "" {
-		dir := filepath.Join(codexHome, "sessions")
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			return dir
+	if codexHome == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
 		}
+		codexHome = filepath.Join(home, ".codex")
 	}
-
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-
-	dir := filepath.Join(home, ".codex", "sessions")
+	dir := filepath.Join(codexHome, "sessions")
 	if info, err := os.Stat(dir); err == nil && info.IsDir() {
 		return dir
 	}

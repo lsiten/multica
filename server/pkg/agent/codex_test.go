@@ -1159,6 +1159,28 @@ func TestCodexSessionRootPrefersExplicitTaskHome(t *testing.T) {
 	}
 }
 
+func TestCodexSessionRootDoesNotCrossConfiguredHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	ambient := filepath.Join(home, ".codex", "sessions")
+	if err := os.MkdirAll(ambient, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", "")
+	if got := codexSessionRoot(""); got != ambient {
+		t.Fatalf("default sessions root = %q, want %q", got, ambient)
+	}
+	missing := t.TempDir()
+	if got := codexSessionRoot(missing); got != "" {
+		t.Fatalf("an empty task home fell through to %q", got)
+	}
+	t.Setenv("CODEX_HOME", missing)
+	if got := codexSessionRoot(""); got != "" {
+		t.Fatalf("an empty configured home fell through to %q", got)
+	}
+}
+
 func TestScanCodexSessionUsageReadsPerTaskHome(t *testing.T) {
 	t.Parallel()
 	taskHome := t.TempDir()
@@ -1534,6 +1556,12 @@ func TestScanCodexSessionUsageUsesSessionMetadataWhenFilenameDrifts(t *testing.T
 	want := TokenUsage{InputTokens: 60}
 	if got.usage != want {
 		t.Fatalf("usage = %+v, want metadata-owned thread %+v", got.usage, want)
+	}
+
+	// An old file with the expected name cannot hide the current rollout.
+	writeRollout("current-thread", "current-thread", 900, startTime.Add(-time.Hour))
+	if current := scanCodexSessionUsage(startTime, taskHome, "current-thread", false); current == nil || current.usage != want {
+		t.Fatalf("stale filename hid current usage: %+v", current)
 	}
 }
 
@@ -4678,6 +4706,11 @@ func TestCodexCancellationBeforeTurnStartedStopsProcessImmediately(t *testing.T)
 	t.Cleanup(func() { codexGracefulShutdownTimeoutNanos.Store(0) })
 
 	marker := filepath.Join(t.TempDir(), "turn-start-read")
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	if err := os.Mkdir(filepath.Join(home, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	fakePath := writeFakeCodexAppServer(t, ""+
 		`read line`+"\n"+
 		`echo '{"jsonrpc":"2.0","id":1,"result":{}}'`+"\n"+
@@ -4685,6 +4718,7 @@ func TestCodexCancellationBeforeTurnStartedStopsProcessImmediately(t *testing.T)
 		`read line`+"\n"+
 		`echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thr-race"}}}'`+"\n"+
 		`read line`+"\n"+
+		`echo '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":300}}}}' > "$CODEX_HOME/sessions/rollout-previous-thr-race.jsonl"`+"\n"+
 		`echo ready > `+marker+"\n"+
 		`sleep 30`+"\n")
 
@@ -4694,6 +4728,9 @@ func TestCodexCancellationBeforeTurnStartedStopsProcessImmediately(t *testing.T)
 	}
 	if elapsed > time.Second {
 		t.Fatalf("pre-turn/started cancellation took %s; process cleanup should be immediate", elapsed)
+	}
+	if len(result.Usage) != 0 {
+		t.Fatalf("cancelled turn inherited another turn's usage: %+v", result.Usage)
 	}
 }
 
