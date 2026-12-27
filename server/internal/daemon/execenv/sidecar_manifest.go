@@ -279,21 +279,6 @@ func sidecarsWithinWorkdir(m *sidecarManifest, workdir string) *sidecarManifest 
 	return filtered
 }
 
-func cleanupReusedCodeSidecars(root, workdir string) error {
-	data, err := os.ReadFile(filepath.Join(root, sidecarManifestFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	var manifest sidecarManifest
-	if err := json.Unmarshal(data, &manifest); err != nil {
-		return err
-	}
-	return rollBackManifest(*sidecarsWithinWorkdir(&manifest, workdir), filepath.Join(root, sidecarManifestFile), nil)
-}
-
 // CleanupSidecars removes manifest-owned files, then directories deepest first.
 // Missing paths are already clean; nonempty directories belong to the user and
 // remain. Surface real I/O and parse errors while continuing other cleanup.
@@ -309,6 +294,10 @@ func CleanupSidecars(envRoot string) error {
 // A skills parent identifies a managed reuse. In-place teardown deliberately
 // has a separate scope: the user's workdir is outside the scratch directory.
 func cleanupSidecars(envRoot, skillsParent, workspacesRoot string) error {
+	return cleanupSidecarsInScope(envRoot, skillsParent, workspacesRoot, "")
+}
+
+func cleanupSidecarsInScope(envRoot, skillsParent, workspacesRoot, onlyWorkdir string) error {
 	if envRoot == "" {
 		return nil
 	}
@@ -371,26 +360,80 @@ func cleanupSidecars(envRoot, skillsParent, workspacesRoot string) error {
 		}
 	}
 
+	var workdir string
+	if onlyWorkdir != "" {
+		workdir, err = filepath.Rel(envRoot, onlyWorkdir)
+		if err != nil || !filepath.IsLocal(workdir) || workdir == "." {
+			return fmt.Errorf("invalid reused code directory %q", onlyWorkdir)
+		}
+	}
+	localPath := func(path string) (string, error) {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+			return "", fmt.Errorf("invalid sidecar path %q", path)
+		}
+		for _, prefix := range prefixes {
+			rel, err := filepath.Rel(prefix, path)
+			if err != nil || !filepath.IsLocal(rel) || rel == "." {
+				continue
+			}
+			if workdir != "" {
+				within, err := filepath.Rel(workdir, rel)
+				if err != nil || !filepath.IsLocal(within) || within == "." {
+					continue
+				}
+			}
+			return rel, nil
+		}
+		return "", nil
+	}
 	for _, paths := range []*[]string{&m.Files, &m.Dirs} {
 		local := (*paths)[:0]
 		for _, path := range *paths {
-			if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-				return fmt.Errorf("invalid sidecar path %q", path)
+			rel, err := localPath(path)
+			if err != nil {
+				return err
 			}
-			for _, prefix := range prefixes {
-				rel, err := filepath.Rel(prefix, path)
-				if err == nil && filepath.IsLocal(rel) && rel != "." {
-					local = append(local, rel)
-					break
-				}
+			if rel != "" {
+				local = append(local, rel)
 			}
 		}
 		*paths = local
 	}
+	replaced := m.ReplacedProviderFiles[:0]
+	for _, file := range m.ReplacedProviderFiles {
+		rel, err := localPath(file.Path)
+		if err != nil {
+			return err
+		}
+		if rel != "" {
+			file.Path = rel
+			replaced = append(replaced, file)
+		}
+	}
+	m.ReplacedProviderFiles = replaced
 
-	// A recorded directory replaced with a link is no longer ours to remove.
-	// Check before the first deletion and keep all removals rooted as well.
+	// Even a pre-existing parent of a generated file may have been replaced
+	// by a link into another run's private settings. Validate before removal.
+	dirs := make(map[string]struct{})
+	addParents := func(dir string) {
+		for dir != "." {
+			if _, seen := dirs[dir]; seen {
+				break
+			}
+			dirs[dir] = struct{}{}
+			dir = filepath.Dir(dir)
+		}
+	}
 	for _, dir := range m.Dirs {
+		addParents(dir)
+	}
+	for _, file := range m.Files {
+		addParents(filepath.Dir(file))
+	}
+	for _, file := range m.ReplacedProviderFiles {
+		addParents(filepath.Dir(file.Path))
+	}
+	for dir := range dirs {
 		info, err := root.Lstat(dir)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -400,6 +443,18 @@ func cleanupSidecars(envRoot, skillsParent, workspacesRoot string) error {
 		}
 		if !info.IsDir() || info.Mode()&os.ModeIrregular != 0 {
 			return fmt.Errorf("managed directory %s was replaced", dir)
+		}
+	}
+	for _, file := range m.ReplacedProviderFiles {
+		info, err := root.Lstat(file.Path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("inspect managed provider settings %s: %w", file.Path, err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("managed provider settings %s were replaced", file.Path)
 		}
 	}
 
@@ -491,14 +546,7 @@ func rollBackManifest(m sidecarManifest, manifestPath string, root *os.Root) err
 		if root == nil {
 			err = writeFileAtomic(file.Path, file.Content, os.FileMode(file.Mode))
 		} else {
-			var rel string
-			rel, err = filepath.Rel(root.Name(), file.Path)
-			if err == nil && (!filepath.IsLocal(rel) || rel == ".") {
-				err = fmt.Errorf("provider config path outside managed environment: %s", file.Path)
-			}
-			if err == nil {
-				err = root.WriteFile(rel, file.Content, os.FileMode(file.Mode))
-			}
+			err = root.WriteFile(file.Path, file.Content, os.FileMode(file.Mode))
 		}
 		if err != nil {
 			captureErr(fmt.Errorf("restore private provider config: %w", err))
@@ -529,70 +577,6 @@ func rollBackManifest(m sidecarManifest, manifestPath string, root *os.Root) err
 // There is no manifest file to remove, so manifestPath is empty.
 func rollBackPreparedSidecars(m sidecarManifest) error {
 	return rollBackManifest(m, "", nil)
-}
-
-// removeReusedManagedSkillDirs force-removes the skill directories the prior
-// dispatch recorded under skillsParent in its sidecar manifest at envRoot,
-// even when they are now non-empty. It is the reuse-path companion to
-// CleanupSidecars and runs just before it.
-//
-// CleanupSidecars deliberately preserves a recorded directory once it has
-// become non-empty — the agent may have dropped a file inside a dir we
-// created, and on the local_directory teardown path that content must
-// survive. But that same preservation reopens #3684 on the reuse path: if a
-// prior-run agent wrote into .claude/skills/issue-review/, CleanupSidecars
-// deletes the recorded SKILL.md yet keeps the directory, so the canonical
-// slug stays occupied and the refreshed skill dodges to
-// issue-review-multica. A managed skill directory is platform-owned — the
-// manifest is proof we created it — so on reuse we reclaim the whole
-// directory (dropping any scratch the agent left inside it, exactly as the
-// Codex path's os.RemoveAll(skillsDir) already does) and let the refresh
-// re-create it at its natural slug.
-//
-// Only directories whose immediate parent is skillsParent are removed, so
-// the blast radius is exactly the platform's own skill roots: sibling skills
-// the agent installed under the same parent, checked-out repos, and the rest
-// of the workdir are untouched. The reuse path only ever runs on cloud
-// workdirs (the daemon skips Reuse for local_directory tasks), so there is no
-// user-owned skills tree to protect here in the first place.
-//
-// envRoot or skillsParent empty, a missing manifest, or a parse failure are
-// all no-ops — the refresh simply proceeds. The manifest file is left in
-// place; CleanupSidecars, which runs next, owns deleting it.
-func removeReusedManagedSkillDirs(envRoot, skillsParent string) error {
-	if envRoot == "" || skillsParent == "" {
-		return nil
-	}
-	data, err := os.ReadFile(filepath.Join(envRoot, sidecarManifestFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read sidecar manifest for reuse skill rollback: %w", err)
-	}
-	var m sidecarManifest
-	if err := json.Unmarshal(data, &m); err != nil {
-		return fmt.Errorf("parse sidecar manifest for reuse skill rollback: %w", err)
-	}
-
-	cleanParent := filepath.Clean(skillsParent)
-	if resolved, err := filepath.EvalSymlinks(cleanParent); err == nil {
-		cleanParent = resolved
-	}
-	var firstErr error
-	for _, d := range m.Dirs {
-		parent := filepath.Dir(filepath.Clean(d))
-		if resolved, err := filepath.EvalSymlinks(parent); err == nil {
-			parent = resolved
-		}
-		if parent != cleanParent {
-			continue
-		}
-		if err := os.RemoveAll(d); err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("remove managed skill dir %s: %w", d, err)
-		}
-	}
-	return firstErr
 }
 
 // dirHasEntries inspects dir and reports whether it currently contains

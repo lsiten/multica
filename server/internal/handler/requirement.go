@@ -22,6 +22,7 @@ type RequirementResponse struct {
 	ConfirmedBy       *string                   `json:"confirmed_by,omitempty"`
 	ConfirmedAt       *string                   `json:"confirmed_at,omitempty"`
 	UnconfirmedChange bool                      `json:"unconfirmed_change"`
+	DeliveryReady     bool                      `json:"delivery_ready"`
 	ActiveReview      *requirementReviewSummary `json:"active_review,omitempty"`
 	AcceptedRevision  int64                     `json:"accepted_revision,omitempty"`
 }
@@ -89,6 +90,15 @@ func (h *Handler) GetRequirement(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out.UnconfirmedChange = errors.Is(err, pgx.ErrNoRows) || version.Content.String != issue.Description.String
+		if !out.UnconfirmedChange {
+			out.DeliveryReady, err = h.Queries.RequirementDeliveryReady(r.Context(), db.RequirementDeliveryReadyParams{
+				WorkspaceID: issue.WorkspaceID, IssueID: issue.ID,
+			})
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to load delivery status")
+				return
+			}
+		}
 	}
 	if out.ConfirmedRevision > 0 {
 		accepted, err := h.Queries.RequirementRevisionAccepted(r.Context(), db.RequirementRevisionAcceptedParams{
@@ -120,7 +130,20 @@ func (h *Handler) GetRequirement(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to load review document")
 			return
 		}
-		if row.RequestKey == service.RequirementAcceptanceKey {
+		switch row.RequestKey {
+		case service.RequirementChangeReviewKey:
+			current, err := service.RequirementChangeCurrent(r.Context(), h.Queries, issue, input)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to load change review targets")
+				return
+			}
+			if !current {
+				continue
+			}
+		case service.RequirementAcceptanceKey:
+			if !out.DeliveryReady || out.AcceptedRevision != 0 {
+				continue
+			}
 			fingerprint, err := h.Queries.RequirementDeliveryFingerprint(r.Context(), db.RequirementDeliveryFingerprintParams{
 				WorkspaceID: issue.WorkspaceID, IssueID: issue.ID,
 			})
@@ -128,7 +151,7 @@ func (h *Handler) GetRequirement(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "failed to load delivery evidence")
 				return
 			}
-			if fingerprint != input.RequirementReview.DeliveryFingerprint {
+			if fingerprint == "" || fingerprint != input.RequirementReview.DeliveryFingerprint {
 				continue
 			}
 		}

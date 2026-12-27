@@ -349,6 +349,8 @@ SELECT i.id, i.number, i.title, i.status, i.priority, i.revision,
     i.created_at, i.updated_at, i.due_date, i.kind,
     COALESCE(req.confirmed_revision,0)::bigint AS requirement_revision,
     (req.confirmed_revision IS NOT NULL AND (baseline.revision IS NULL OR COALESCE(baseline.content,'') <> COALESCE(i.description,'')))::boolean AS requirement_has_draft,
+    (CASE WHEN i.kind='requirement' AND req.confirmed_revision IS NOT NULL
+      THEN requirement_delivery_ready(i.workspace_id,i.id) ELSE false END)::boolean AS requirement_delivery_ready,
     EXISTS(SELECT 1 FROM human_request receipt WHERE receipt.workspace_id = i.workspace_id AND receipt.issue_id = i.id
       AND receipt.request_key='requirement-acceptance' AND receipt.status='answered'
       AND receipt.payload->'requirement_review'->>'revision'=req.confirmed_revision::text
@@ -395,45 +397,46 @@ type ListProgressIssuesParams struct {
 }
 
 type ListProgressIssuesRow struct {
-	ID                  pgtype.UUID        `json:"id"`
-	Number              int32              `json:"number"`
-	Title               string             `json:"title"`
-	Status              string             `json:"status"`
-	Priority            string             `json:"priority"`
-	Revision            int64              `json:"revision"`
-	AssigneeType        pgtype.Text        `json:"assignee_type"`
-	AssigneeID          pgtype.UUID        `json:"assignee_id"`
-	ParentIssueID       pgtype.UUID        `json:"parent_issue_id"`
-	ProjectID           pgtype.UUID        `json:"project_id"`
-	Stage               pgtype.Int4        `json:"stage"`
-	DecisionOwnerID     pgtype.UUID        `json:"decision_owner_id"`
-	CreatedAt           pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
-	DueDate             pgtype.Date        `json:"due_date"`
-	Kind                string             `json:"kind"`
-	RequirementRevision int64              `json:"requirement_revision"`
-	RequirementHasDraft bool               `json:"requirement_has_draft"`
-	RequirementAccepted bool               `json:"requirement_accepted"`
-	StatusCategory      string             `json:"status_category"`
-	StatusName          string             `json:"status_name"`
-	ProjectTitle        string             `json:"project_title"`
-	InScope             bool               `json:"in_scope"`
-	LatestRunID         pgtype.UUID        `json:"latest_run_id"`
-	LatestRunStatus     string             `json:"latest_run_status"`
-	LatestRunContext    []byte             `json:"latest_run_context"`
-	LatestRunResult     []byte             `json:"latest_run_result"`
-	NextStepScope       string             `json:"next_step_scope"`
-	LatestHandoff       string             `json:"latest_handoff"`
-	LatestRunAgentID    pgtype.UUID        `json:"latest_run_agent_id"`
-	LatestRunAt         pgtype.Timestamptz `json:"latest_run_at"`
-	ActiveRunID         pgtype.UUID        `json:"active_run_id"`
-	ActiveRunStatus     string             `json:"active_run_status"`
-	ActiveRunAt         pgtype.Timestamptz `json:"active_run_at"`
-	AssigneeArchived    bool               `json:"assignee_archived"`
-	AssigneeMissing     bool               `json:"assignee_missing"`
-	RuntimeMissing      bool               `json:"runtime_missing"`
-	RuntimeStatus       string             `json:"runtime_status"`
-	StatusChangedAt     pgtype.Timestamptz `json:"status_changed_at"`
+	ID                       pgtype.UUID        `json:"id"`
+	Number                   int32              `json:"number"`
+	Title                    string             `json:"title"`
+	Status                   string             `json:"status"`
+	Priority                 string             `json:"priority"`
+	Revision                 int64              `json:"revision"`
+	AssigneeType             pgtype.Text        `json:"assignee_type"`
+	AssigneeID               pgtype.UUID        `json:"assignee_id"`
+	ParentIssueID            pgtype.UUID        `json:"parent_issue_id"`
+	ProjectID                pgtype.UUID        `json:"project_id"`
+	Stage                    pgtype.Int4        `json:"stage"`
+	DecisionOwnerID          pgtype.UUID        `json:"decision_owner_id"`
+	CreatedAt                pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt                pgtype.Timestamptz `json:"updated_at"`
+	DueDate                  pgtype.Date        `json:"due_date"`
+	Kind                     string             `json:"kind"`
+	RequirementRevision      int64              `json:"requirement_revision"`
+	RequirementHasDraft      bool               `json:"requirement_has_draft"`
+	RequirementDeliveryReady bool               `json:"requirement_delivery_ready"`
+	RequirementAccepted      bool               `json:"requirement_accepted"`
+	StatusCategory           string             `json:"status_category"`
+	StatusName               string             `json:"status_name"`
+	ProjectTitle             string             `json:"project_title"`
+	InScope                  bool               `json:"in_scope"`
+	LatestRunID              pgtype.UUID        `json:"latest_run_id"`
+	LatestRunStatus          string             `json:"latest_run_status"`
+	LatestRunContext         []byte             `json:"latest_run_context"`
+	LatestRunResult          []byte             `json:"latest_run_result"`
+	NextStepScope            string             `json:"next_step_scope"`
+	LatestHandoff            string             `json:"latest_handoff"`
+	LatestRunAgentID         pgtype.UUID        `json:"latest_run_agent_id"`
+	LatestRunAt              pgtype.Timestamptz `json:"latest_run_at"`
+	ActiveRunID              pgtype.UUID        `json:"active_run_id"`
+	ActiveRunStatus          string             `json:"active_run_status"`
+	ActiveRunAt              pgtype.Timestamptz `json:"active_run_at"`
+	AssigneeArchived         bool               `json:"assignee_archived"`
+	AssigneeMissing          bool               `json:"assignee_missing"`
+	RuntimeMissing           bool               `json:"runtime_missing"`
+	RuntimeStatus            string             `json:"runtime_status"`
+	StatusChangedAt          pgtype.Timestamptz `json:"status_changed_at"`
 }
 
 func (q *Queries) ListProgressIssues(ctx context.Context, arg ListProgressIssuesParams) ([]ListProgressIssuesRow, error) {
@@ -464,6 +467,7 @@ func (q *Queries) ListProgressIssues(ctx context.Context, arg ListProgressIssues
 			&i.Kind,
 			&i.RequirementRevision,
 			&i.RequirementHasDraft,
+			&i.RequirementDeliveryReady,
 			&i.RequirementAccepted,
 			&i.StatusCategory,
 			&i.StatusName,

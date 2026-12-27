@@ -53,18 +53,24 @@ func (h *Handler) GetChatRetryInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ids := make([]pgtype.UUID, 0, len(messages))
+	var quotedIDs []pgtype.UUID
 	for _, m := range messages {
 		ids = append(ids, m.ID)
+		if m.QuotedMessageID.Valid {
+			quotedIDs = append(quotedIDs, m.QuotedMessageID)
+		}
 	}
 	attachments := h.groupChatMessageAttachments(r.Context(), uuidToString(session.WorkspaceID), ids)
 	if attachments == nil {
 		writeError(w, http.StatusInternalServerError, "failed to load chat attachments")
 		return
 	}
+	quotes := h.chatQuotePreviews(r.Context(), session.ID, session.WorkspaceID, quotedIDs)
 	response := make([]ChatMessageResponse, 0, len(messages))
 	for _, m := range messages {
 		item := chatMessageToResponse(m, attachments[uuidToString(m.ID)])
 		item.InputTaskID = uuidToPtr(input)
+		item.QuotedMessage = quotes[m.QuotedMessageID]
 		response = append(response, item)
 	}
 	writeJSON(w, http.StatusOK, response)

@@ -326,7 +326,7 @@ func (q *Queries) ListProjectDeliveryHistory(ctx context.Context, arg ListProjec
 }
 
 const listProjectDeliveryRequirements = `-- name: ListProjectDeliveryRequirements :many
-SELECT i.id, i.number, i.title, i.status,
+SELECT i.id, i.number, i.title, i.status, i.assignee_type, i.assignee_id, i.due_date,
  COALESCE(r.confirmed_revision,0)::bigint AS confirmed_revision,
  (r.confirmed_revision IS NOT NULL AND (approved.revision IS NULL OR COALESCE(approved.content,'') <> COALESCE(i.description,'')))::boolean AS has_draft,
  EXISTS (SELECT 1 FROM human_request receipt
@@ -339,22 +339,19 @@ SELECT i.id, i.number, i.title, i.status,
  delivery.unfinished::int AS unfinished,
  COALESCE(delivery.has_delivery,false)::boolean AS has_delivery,
  COALESCE(delivery.same_project,true)::boolean AS same_project,
- COALESCE(s.category,'')::text AS status_category, COALESCE(pending.id::text,'')::text AS review_id, COALESCE(pending.recipient_id::text,'')::text AS reviewer_id
+ COALESCE(s.category,'')::text AS status_category, COALESCE(pending.id::text,'')::text AS review_id, COALESCE(pending.recipient_id::text,'')::text AS reviewer_id,
+ COALESCE(pending.request_key='requirement-acceptance',false)::boolean AS acceptance_requested
 FROM issue i
 JOIN requirement r ON r.workspace_id=i.workspace_id AND r.issue_id=i.id
 LEFT JOIN document_content_version approved ON approved.workspace_id=i.workspace_id AND approved.owner_type='issue'
   AND approved.owner_id=i.id AND approved.revision=r.confirmed_revision
 LEFT JOIN issue_status s ON s.workspace_id=i.workspace_id AND s.key=i.status
+CROSS JOIN LATERAL requirement_delivery_state(i.workspace_id,i.id) delivery
 LEFT JOIN LATERAL (
- SELECT count(*) AS children,
-  count(*) FILTER (WHERE issue_blocker_is_open(i.workspace_id,child.status,false)) AS unfinished,
-  bool_or(NOT issue_blocker_is_open(i.workspace_id,child.status,true)) AS has_delivery,
-  bool_and(child.project_id IS NOT DISTINCT FROM i.project_id) AS same_project
- FROM issue child WHERE child.workspace_id=i.workspace_id AND child.parent_issue_id=i.id
-) delivery ON true
-LEFT JOIN LATERAL (
- SELECT h.id, h.recipient_id
+ SELECT h.id, h.recipient_id, h.request_key
  FROM human_request h
+ JOIN agent_task_queue source ON source.id=h.source_task_id AND source.issue_id=i.id
+  AND source.agent_id=h.agent_id AND source.status NOT IN ('cancelled','failed')
  JOIN document_content_version v ON v.workspace_id=i.workspace_id AND v.owner_type='issue' AND v.owner_id=i.id
   AND v.revision::text=h.payload->'requirement_review'->>'revision' AND COALESCE(v.content,'')=COALESCE(i.description,'')
  JOIN member m ON m.workspace_id=i.workspace_id AND m.user_id=h.recipient_id AND m.role IN ('owner','admin','member')
@@ -365,7 +362,7 @@ LEFT JOIN LATERAL (
     OR h.request_key='requirement-change-review' AND r.confirmed_revision IS NOT NULL AND i.description IS DISTINCT FROM approved.content
     OR h.request_key='requirement-acceptance' AND v.revision=r.confirmed_revision
       AND h.payload->'requirement_review'->>'delivery_fingerprint'=requirement_delivery_fingerprint(i.workspace_id,i.id))
- ORDER BY h.updated_at DESC,h.id DESC LIMIT 1
+ ORDER BY (h.request_key='requirement-acceptance') DESC,h.updated_at DESC,h.id DESC LIMIT 1
 ) pending ON true
 WHERE i.workspace_id = $1::uuid AND i.project_id = $2::uuid
 ORDER BY i.number, i.id
@@ -377,20 +374,24 @@ type ListProjectDeliveryRequirementsParams struct {
 }
 
 type ListProjectDeliveryRequirementsRow struct {
-	ID                pgtype.UUID `json:"id"`
-	Number            int32       `json:"number"`
-	Title             string      `json:"title"`
-	Status            string      `json:"status"`
-	ConfirmedRevision int64       `json:"confirmed_revision"`
-	HasDraft          bool        `json:"has_draft"`
-	Accepted          bool        `json:"accepted"`
-	Children          int32       `json:"children"`
-	Unfinished        int32       `json:"unfinished"`
-	HasDelivery       bool        `json:"has_delivery"`
-	SameProject       bool        `json:"same_project"`
-	StatusCategory    string      `json:"status_category"`
-	ReviewID          string      `json:"review_id"`
-	ReviewerID        string      `json:"reviewer_id"`
+	ID                  pgtype.UUID `json:"id"`
+	Number              int32       `json:"number"`
+	Title               string      `json:"title"`
+	Status              string      `json:"status"`
+	AssigneeType        pgtype.Text `json:"assignee_type"`
+	AssigneeID          pgtype.UUID `json:"assignee_id"`
+	DueDate             pgtype.Date `json:"due_date"`
+	ConfirmedRevision   int64       `json:"confirmed_revision"`
+	HasDraft            bool        `json:"has_draft"`
+	Accepted            bool        `json:"accepted"`
+	Children            int32       `json:"children"`
+	Unfinished          int32       `json:"unfinished"`
+	HasDelivery         bool        `json:"has_delivery"`
+	SameProject         bool        `json:"same_project"`
+	StatusCategory      string      `json:"status_category"`
+	ReviewID            string      `json:"review_id"`
+	ReviewerID          string      `json:"reviewer_id"`
+	AcceptanceRequested bool        `json:"acceptance_requested"`
 }
 
 func (q *Queries) ListProjectDeliveryRequirements(ctx context.Context, arg ListProjectDeliveryRequirementsParams) ([]ListProjectDeliveryRequirementsRow, error) {
@@ -407,6 +408,9 @@ func (q *Queries) ListProjectDeliveryRequirements(ctx context.Context, arg ListP
 			&i.Number,
 			&i.Title,
 			&i.Status,
+			&i.AssigneeType,
+			&i.AssigneeID,
+			&i.DueDate,
 			&i.ConfirmedRevision,
 			&i.HasDraft,
 			&i.Accepted,
@@ -417,6 +421,7 @@ func (q *Queries) ListProjectDeliveryRequirements(ctx context.Context, arg ListP
 			&i.StatusCategory,
 			&i.ReviewID,
 			&i.ReviewerID,
+			&i.AcceptanceRequested,
 		); err != nil {
 			return nil, err
 		}

@@ -112,11 +112,17 @@ func (s *llm2jevMCPServer) selfExample(completion bool) map[string]any {
 
 func (s *llm2jevMCPServer) selfGoalBound(goal string) bool {
 	for _, anchor := range append([]string{s.taskID}, s.goalAnchors...) {
-		if anchor != "" && regexp.MustCompile("(?i)(^|[^a-z0-9_-])"+regexp.QuoteMeta(anchor)+"($|[^a-z0-9_-])").MatchString(goal) {
+		if goalContainsAnchor(goal, anchor) {
 			return true
 		}
 	}
 	return false
+}
+
+// Match the identity, including its boundaries, so a decision about MUL-42
+// cannot be used to finish MUL-4. Accept punctuation and unspaced CJK text.
+func goalContainsAnchor(goal, anchor string) bool {
+	return anchor != "" && regexp.MustCompile("(?i)(^|[^a-z0-9_-])"+regexp.QuoteMeta(anchor)+"($|[^a-z0-9_-])").MatchString(goal)
 }
 
 func (s *llm2jevMCPServer) recordSelfAssessment(ctx context.Context, raw json.RawMessage, completion bool) ([]byte, error) {

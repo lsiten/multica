@@ -308,10 +308,13 @@ func (s *TaskService) publishHumanRequest(request db.HumanRequest) {
 
 func (s *TaskService) publishHumanChatMessage(request db.HumanRequest, message db.ChatMessage) {
 	if s.Bus != nil {
+		isReply := message.Role == "user" && message.TaskID.Valid && message.TaskID == request.ResponseTaskID &&
+			message.ChatSessionID == request.ChatSessionID && (request.Status == "answered" || request.Status == "declined")
 		s.Bus.Publish(events.Event{Type: protocol.EventChatMessage, WorkspaceID: util.UUIDToString(request.WorkspaceID), ActorType: "agent", ActorID: util.UUIDToString(request.AgentID), ChatSessionID: util.UUIDToString(request.ChatSessionID), Payload: map[string]any{"chat_session_id": util.UUIDToString(request.ChatSessionID), "message": struct {
 			db.ChatMessage
 			HumanResponse *HumanResponseReceipt `json:"human_response,omitempty"`
-		}{message, ResponseReceipt(request)}, "creator_id": util.UUIDToString(request.RecipientID)}})
+			IsHumanReply  bool                  `json:"is_human_reply,omitempty"`
+		}{message, ResponseReceipt(request), isReply}, "creator_id": util.UUIDToString(request.RecipientID)}})
 	}
 }
 

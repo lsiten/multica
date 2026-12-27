@@ -10,7 +10,7 @@ import (
 
 func TestPersistedInstallRecoveryDoesNotResumeOrOverwriteRevision(t *testing.T) {
 	root := t.TempDir()
-	raw, _ := json.Marshal(Status{ModelID: ModelID, Revision: Revision, State: "verifying"})
+	raw, _ := json.Marshal(Status{ModelID: ModelID, Revision: LegacyRevision, State: "verifying"})
 	if err := os.WriteFile(filepath.Join(root, "install-state.json"), raw, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestShutdownReceiptRetainsCacheOwnership(t *testing.T) {
 }
 func TestMissingInstalledFilesAreNeverReportedInstalled(t *testing.T) {
 	root := t.TempDir()
-	raw, _ := json.Marshal(Status{ModelID: ModelID, Revision: Revision, State: "installed"})
+	raw, _ := json.Marshal(Status{ModelID: ModelID, Revision: LegacyRevision, State: "installed"})
 	if err := os.WriteFile(filepath.Join(root, "install-state.json"), raw, 0600); err != nil {
 		t.Fatal(err)
 	}

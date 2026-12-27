@@ -1,11 +1,63 @@
 package execenv
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestPendingSharedWorktreeDeliveriesSkipsBusyDirectory(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	namespace := t.TempDir()
+	var busyDir string
+	for _, task := range []string{turnOneTask, turnTwoTask} {
+		receipt := SharedWorktreeDelivery{TaskID: task, Namespace: namespace, WorkDir: t.TempDir(), Commit: "commit"}
+		dir, err := sharedDirectoryStateDir(receipt.WorkDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err = preserveSharedWorktreeReceipt(dir, receipt); err != nil {
+			t.Fatal(err)
+		}
+		if task == turnOneTask {
+			busyDir = dir
+		}
+	}
+
+	// The physical owner holds this lock across the finish handshake.
+	unlock, err := lockSharedDirectoryState(t.Context(), busyDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	ready, err := PendingSharedWorktreeDeliveries(ctx, namespace)
+	unlock()
+	if err != nil || len(ready) != 1 || ready[0].TaskID != turnTwoTask {
+		t.Fatalf("busy directory blocked an independent receipt: %+v %v", ready, err)
+	}
+	if err := AcknowledgeSharedWorktreeDelivery(t.Context(), ready[0]); err != nil {
+		t.Fatal(err)
+	}
+	ready, err = PendingSharedWorktreeDeliveries(t.Context(), namespace)
+	if err != nil || len(ready) != 1 || ready[0].TaskID != turnOneTask {
+		t.Fatalf("skipped receipt did not resume: %+v %v", ready, err)
+	}
+	// Encounter the damaged record before the valid one in directory order.
+	writeFile(t, filepath.Join(busyDir, sharedDeliveryPrefix(namespace)+".json"), "{")
+	ready, err = PendingSharedWorktreeDeliveries(t.Context(), namespace)
+	if err == nil || len(ready) != 1 || ready[0].TaskID != turnOneTask {
+		t.Fatalf("expected both the scan error and the valid receipt: %+v %v", ready, err)
+	}
+}
 
 func TestSharedWorktreeDefersCommitAndKeepsEachRunsContext(t *testing.T) {
 	params := PrepareParams{WorkspacesRoot: t.TempDir(), WorkspaceID: "ws", TaskID: turnOneTask, AgentName: "J", IssueIdentifier: "LSIT-1", Provider: "claude", IsolateLocalContext: true, LocalWorktree: &LocalWorktreeParams{LocalPath: newTestRepo(t), RetainCheckout: true}, Task: TaskContextForEnv{IssueID: "issue", AgentID: "agent", AgentSkills: []SkillContextForEnv{{Name: "Task skill", Content: "first skill"}}}}

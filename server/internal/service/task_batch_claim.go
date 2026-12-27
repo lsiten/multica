@@ -131,6 +131,9 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 		}
 		for i := range recovered {
 			s.trackTaskForReclaim(recovered[i], recoverCheckAfter)
+			if !s.allowSupervisionRedelivery(ctx, recovered[i]) {
+				continue
+			}
 			claimed = append(claimed, recovered[i])
 			s.recordClaimDecision(recovered[i].AgentID, recovered[i].RuntimeID, "reclaimed_dispatched", claimScope{claimPath: claimPathBatch}, claimDecisionDetail{})
 			slog.Info("undelivered dispatched task recovered (batch)",
@@ -192,6 +195,9 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 	}
 	for i := range reclaimed {
 		s.trackTaskForReclaim(reclaimed[i], reclaimCheckAfter)
+		if !s.allowSupervisionRedelivery(ctx, reclaimed[i]) {
+			continue
+		}
 		claimed = append(claimed, reclaimed[i])
 		s.recordClaimDecision(reclaimed[i].AgentID, reclaimed[i].RuntimeID, claimOutcomeReclaimedDispatched, claimScope{claimPath: claimPathBatch}, claimDecisionDetail{})
 		slog.Info("stale dispatched task reclaimed (batch)",

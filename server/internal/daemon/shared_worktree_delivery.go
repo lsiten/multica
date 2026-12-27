@@ -30,14 +30,20 @@ func (d *Daemon) replayPendingWorktreeDeliveries(parent context.Context, retry *
 	}
 	if err != nil {
 		d.logger.Warn("read shared worktree delivery receipts", "error", err)
-		return 1, 0
+		pending++
+	} else {
+		keys := make(map[string]struct{}, len(receipts))
+		for _, receipt := range receipts {
+			keys["worktree/"+receipt.TaskID] = struct{}{}
+		}
+		retry.retain("worktree/", keys)
 	}
-	keys := make(map[string]struct{}, len(receipts))
-	for _, receipt := range receipts {
-		keys["worktree/"+receipt.TaskID] = struct{}{}
-	}
-	retry.retain("worktree/", keys)
-	for _, receipt := range receipts {
+	for i, receipt := range receipts {
+		if ctx.Err() != nil {
+			// Unattempted receipts stay eligible on the next pass.
+			pending += len(receipts) - i
+			break
+		}
 		body := map[string]any{"branch_name": receipt.Branch, "worktree_commit": receipt.Commit, "work_dir": receipt.WorkDir, "no_work": receipt.NoWork}
 		key := "worktree/" + receipt.TaskID
 		payload, err := json.Marshal(body)
@@ -50,7 +56,7 @@ func (d *Daemon) replayPendingWorktreeDeliveries(parent context.Context, retry *
 			pending++
 			continue
 		}
-		if err := d.client.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/worktree-delivery", receipt.TaskID), body, nil, skillBundleResolveRetrySchedule); err != nil {
+		if err := d.client.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/worktree-delivery", receipt.TaskID), body, nil); err != nil {
 			retry.record(key, payload, true)
 			pending++
 			d.logger.Warn("shared worktree delivery remains queued", "task", receipt.TaskID, "error", err)

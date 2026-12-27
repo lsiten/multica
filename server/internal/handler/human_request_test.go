@@ -192,6 +192,15 @@ func TestHumanRequestChatContinuationOwnsItsInput(t *testing.T) {
 	if task.ChatSessionID != parseUUID(chat) || task.AgentID != source.AgentID || task.ChatInputTaskID != task.ID {
 		t.Fatalf("response did not own a fresh input batch: %+v", task)
 	}
+	var pending PendingChatTaskResponse
+	testutil.Call(t, testHandler.GetPendingChatTask, withChatTestWorkspaceCtx(t, withURLParam(newRequest(http.MethodGet, "/", nil), "sessionId", chat))).Want(http.StatusOK).JSON(&pending)
+	if len(pending.QueuedTasks) != 1 || !pending.QueuedTasks[0].IsHumanReply || pending.QueuedTasks[0].HumanResponse != nil {
+		t.Fatalf("card answer must be protected without adding a text receipt: %+v", pending.QueuedTasks)
+	}
+	// Unlike text replies, a card answer binds its input by response task ID.
+	edit := withURLParams(newRequest(http.MethodPatch, "/", UpdateQueuedChatTaskRequest{Content: "Changed answer"}),
+		"sessionId", chat, "taskId", uuidToString(task.ID))
+	testutil.Call(t, testHandler.UpdateQueuedChatTask, withChatTestWorkspaceCtx(t, edit)).Want(http.StatusConflict)
 	messages, err := testHandler.Queries.ListChatInputMessages(context.Background(), task.ChatInputTaskID)
 	if err != nil {
 		t.Fatal(err)
@@ -200,9 +209,40 @@ func TestHumanRequestChatContinuationOwnsItsInput(t *testing.T) {
 	for _, message := range messages {
 		if message.TaskID == task.ID && message.Role == "user" {
 			found = true
+			if message.Content == "Changed answer" {
+				t.Fatal("queued edit replaced a recorded card answer")
+			}
 		}
 	}
 	if !found {
 		t.Fatal("queued chat continuation had no bound member response")
+	}
+
+	// A supplement may be delivered to the same turn, on a different history
+	// page. Its task ID alone must not cause it to be labelled as a decision.
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", task.ID)
+	supplement := dbfx.Insert(t, "chat_message", testutil.Cols{
+		"chat_session_id": chat, "role": "user", "content": "Additional information", "task_id": task.ID,
+	})
+	var history []ChatMessageResponse
+	testutil.Call(t, testHandler.ListChatMessages, withChatTestWorkspaceCtx(t, withURLParam(newRequest(http.MethodGet, "/", nil), "sessionId", chat))).Want(http.StatusOK).JSON(&history)
+	found = false
+	for _, message := range history {
+		if message.ID == pending.QueuedTasks[0].MessageID {
+			found = true
+			if !message.IsHumanReply || message.HumanResponse != nil || message.HumanRequestID != nil {
+				t.Fatalf("wrong card answer projection: %+v", message)
+			}
+		} else if message.IsHumanReply {
+			t.Fatalf("non-answer marked as a formal reply: %+v", message)
+		}
+	}
+	if !found {
+		t.Fatal("missing card answer in chat history")
+	}
+	var page ChatMessagesPageResponse
+	testutil.Call(t, testHandler.ListChatMessagesPage, withChatTestWorkspaceCtx(t, withURLParam(newRequest(http.MethodGet, "/?limit=1", nil), "sessionId", chat))).Want(http.StatusOK).JSON(&page)
+	if len(page.Messages) != 1 || page.Messages[0].ID != supplement || page.Messages[0].IsHumanReply {
+		t.Fatalf("expected only the unmarked supplement on the final page: %+v", page.Messages)
 	}
 }

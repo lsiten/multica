@@ -22,9 +22,9 @@ func TestTaskContextDaemonLifecycle(t *testing.T) {
 		t.Run(tc.contextType+"/"+tc.outcome, func(t *testing.T) {
 			runtimeID := dbfx.Runtime(t, "coordination lifecycle", testutil.Cols{"daemon_id": "coordination"})
 			agentID := dbfx.Agent(t, "coordination lead", runtimeID)
-			projectID := dbfx.Project(t, "coordination lifecycle", testutil.Cols{"lead_type": "agent", "lead_id": agentID})
+			projectID := dbfx.Project(t, "coordination lifecycle", testutil.Cols{"lead_type": "agent", "lead_id": agentID, "status": "in_progress"})
 			var taskContext any = service.ProjectCoordinationContext{
-				Type: service.ProjectSupervisionContextType, WorkspaceID: testWorkspaceID, ProjectID: projectID,
+				Type: service.ProjectSupervisionContextType, WorkspaceID: testWorkspaceID, ProjectID: projectID, RequesterID: testUserID, PolicyRevision: 1, CheckedVersion: 1,
 			}
 			if tc.contextType == service.HumanFollowupContextType {
 				sourceTaskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "status": "completed"})
@@ -36,7 +36,11 @@ func TestTaskContextDaemonLifecycle(t *testing.T) {
 			}
 			taskID := dbfx.Task(t, agentID, testutil.Cols{
 				"runtime_id": runtimeID, "status": "dispatched", "context": contextBytes,
+				"originator_user_id": testUserID, "accountable_user_id": testUserID, "dispatched_at": testutil.Raw("now()"),
 			})
+			if tc.contextType == service.ProjectSupervisionContextType {
+				dbfx.InsertNoID(t, "project_supervision", testutil.Cols{"project_id": projectID, "workspace_id": testWorkspaceID, "configured_by": testUserID, "enabled": true, "last_task_id": taskID}, "project_id=$1", projectID)
+			}
 			request := func(method, action, workspaceID string, body any) *http.Request {
 				return withURLParam(newDaemonTokenRequest(method, "/api/daemon/tasks/"+taskID+"/"+action, body, workspaceID, "coordination"), "taskId", taskID)
 			}

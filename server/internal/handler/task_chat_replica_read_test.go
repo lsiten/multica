@@ -328,4 +328,22 @@ func TestTaskTranscriptsReadFromReplica(t *testing.T) {
 	if n := len(slices.DeleteFunc(ran, func(name string) bool { return name != "ListTaskMessages" })); n != 2 {
 		t.Errorf("ListTaskMessages ran on the replica %d times, want once each for web and daemon", n)
 	}
+
+	finishTask(t, taskID)
+	if response := purgeTranscript(t, taskID, testUserID); response.Code != http.StatusOK {
+		t.Fatalf("purge transcript: %d %s", response.Code, response.Body.String())
+	}
+	for _, reader := range readers {
+		if !reader.replica {
+			continue
+		}
+		t.Run("purged/"+reader.name, func(t *testing.T) {
+			h := *testHandler
+			routes := &readRouteRecorder{}
+			h.ReadSelector = dbreader.New(h.Queries, recording, routes)
+			if n := reader.read(t, &h); n != 0 || len(routes.routes) != 0 {
+				t.Fatalf("purged transcript returned %d messages via %v", n, routes.routes)
+			}
+		})
+	}
 }

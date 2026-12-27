@@ -22,6 +22,20 @@ type modelSpec struct {
 
 func modelKey(id, revision string) string { return id + "@" + revision }
 
+// A newly curated revision may already have been registered in this profile.
+// Use the pinned files while retaining the engine that owns that installation.
+func (m *Manager) preferredSpec(key string) (modelSpec, bool) {
+	for _, spec := range preferredModels {
+		if modelKey(spec.Model.ID, spec.Model.Revision) == key {
+			if existing, ok := m.registered[key]; ok {
+				spec.Model.EngineVersion = existing.Model.EngineVersion
+			}
+			return spec, true
+		}
+	}
+	return modelSpec{}, false
+}
+
 func (m *Manager) matches(id string, revisions []string) bool {
 	return id == m.model.ID && (len(revisions) == 0 || revisions[0] == "" || revisions[0] == m.model.Revision)
 }
@@ -47,7 +61,10 @@ func (m *Manager) child(id string, revisions []string) (*Manager, error) {
 			}
 		}
 	}
-	spec, ok := m.registered[key]
+	spec, ok := m.preferredSpec(key)
+	if !ok {
+		spec, ok = m.registered[key]
+	}
 	if !ok {
 		return nil, ErrUnknownModel
 	}
@@ -73,14 +90,25 @@ func (m *Manager) child(id string, revisions []string) (*Manager, error) {
 func (m *Manager) Catalog() []Model {
 	m.catalogMu.Lock()
 	defer m.catalogMu.Unlock()
-	models := []Model{m.model}
-	for _, spec := range m.registered {
-		models = append(models, spec.Model)
+	if m.cfg.modelSpec != nil {
+		return []Model{m.model.clone()}
 	}
-	sort.Slice(models, func(i, j int) bool {
-		return modelKey(models[i].ID, models[i].Revision) < modelKey(models[j].ID, models[j].Revision)
+	models := Catalog()
+	for i, model := range models {
+		if spec, ok := m.preferredSpec(modelKey(model.ID, model.Revision)); ok {
+			models[i].EngineVersion = spec.Model.EngineVersion
+		}
+	}
+	custom := make([]Model, 0, len(m.registered))
+	for key, spec := range m.registered {
+		if _, curated := m.preferredSpec(key); !curated && key != modelKey(m.model.ID, m.model.Revision) {
+			custom = append(custom, spec.Model.clone())
+		}
+	}
+	sort.Slice(custom, func(i, j int) bool {
+		return modelKey(custom[i].ID, custom[i].Revision) < modelKey(custom[j].ID, custom[j].Revision)
 	})
-	return models
+	return append(models, custom...)
 }
 
 // Register resolves Hub metadata only. Weight download remains an explicit action.
@@ -96,7 +124,13 @@ func (m *Manager) Register(ctx context.Context, id, revision string, client *htt
 	}
 	key := modelKey(spec.Model.ID, spec.Model.Revision)
 	if m.matches(spec.Model.ID, []string{spec.Model.Revision}) {
-		return m.model, nil
+		return m.model.clone(), nil
+	}
+	if curated, ok := m.preferredSpec(key); ok {
+		return curated.Model.clone(), nil
+	}
+	if existing, ok := m.registered[key]; ok {
+		return existing.Model.clone(), nil
 	}
 	next := make(map[string]modelSpec, len(m.registered)+1)
 	for k, v := range m.registered {
@@ -131,7 +165,7 @@ func (m *Manager) Register(ctx context.Context, id, revision string, client *htt
 		return Model{}, err
 	}
 	m.registered = next
-	return spec.Model, nil
+	return spec.Model.clone(), nil
 }
 
 func (m *Manager) loadCatalog() error {
@@ -152,7 +186,8 @@ func (m *Manager) loadCatalog() error {
 		return errors.New("local model catalog is too large")
 	}
 	for key, spec := range m.registered {
-		if key != modelKey(spec.Model.ID, spec.Model.Revision) || !protocol.ValidLocalJevModel(spec.Model.ID, spec.Model.Revision) || spec.Model.EngineVersion != EngineVersion {
+		_, supported := engineWheel(spec.Model.EngineVersion)
+		if key != modelKey(spec.Model.ID, spec.Model.Revision) || !protocol.ValidLocalJevModel(spec.Model.ID, spec.Model.Revision) || !supported {
 			return errors.New("invalid local model catalog")
 		}
 		if err := validateModelFiles(spec.Files); err != nil {

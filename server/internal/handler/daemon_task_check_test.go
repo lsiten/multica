@@ -100,7 +100,7 @@ func TestDaemonRPCTaskCheck_AuthorizesLikeGetTaskStatus(t *testing.T) {
 		want     []string
 	}{
 		"runtime owner": {
-			identity: daemonws.ClientIdentity{UserID: testUserID},
+			identity: daemonws.ClientIdentity{UserID: testUserID, DaemonID: daemonID},
 			request:  owner,
 			want:     []string{mine, unbound},
 		},
@@ -113,12 +113,12 @@ func TestDaemonRPCTaskCheck_AuthorizesLikeGetTaskStatus(t *testing.T) {
 			request:  withBoundPAT(newOwnerDaemonRequest(http.MethodGet, "/status", nil), boundPATWorkspaceID),
 		},
 		"daemon token": {
-			identity: daemonws.ClientIdentity{DaemonID: daemonID, WorkspaceID: testWorkspaceID, DaemonTokenOwnerID: testUserID},
+			identity: daemonws.ClientIdentity{DaemonID: daemonID, WorkspaceID: testWorkspaceID, DaemonTokenHash: "fixture-token", DaemonTokenOwnerID: testUserID},
 			request:  newDaemonTokenRequest(http.MethodGet, "/status", nil, testWorkspaceID, daemonID),
 			want:     []string{mine, unbound},
 		},
 		"daemon token of another workspace": {
-			identity: daemonws.ClientIdentity{DaemonID: daemonID, WorkspaceID: boundPATWorkspaceID, DaemonTokenOwnerID: testUserID},
+			identity: daemonws.ClientIdentity{DaemonID: daemonID, WorkspaceID: boundPATWorkspaceID, DaemonTokenHash: "fixture-token", DaemonTokenOwnerID: testUserID},
 			request:  newDaemonTokenRequest(http.MethodGet, "/status", nil, boundPATWorkspaceID, daemonID),
 		},
 	} {

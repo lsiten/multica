@@ -545,7 +545,12 @@ func (s *environmentProcessService) read(ctx context.Context, request runtimepro
 		}
 		receipts, err := execenv.PendingSharedWorktreeDeliveries(ctx, input.Namespace)
 		if err != nil {
-			return environmentOperationResult(nil, err)
+			if len(receipts) == 0 {
+				return environmentOperationResult(nil, err)
+			}
+			// Read RPCs discard the payload on error. Surface the incomplete
+			// scan locally so the caller can still retire valid receipts.
+			s.daemon.logger.Warn("incomplete shared worktree receipt scan", "error", err)
 		}
 		return environmentOperationResult(receipts, nil)
 	}

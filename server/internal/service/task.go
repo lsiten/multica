@@ -3548,6 +3548,9 @@ type CancelTaskOptions struct {
 	// unstarted dispatch generation a claim handler is settling; otherwise the
 	// cancel fails with ErrClaimGenerationSuperseded and changes nothing.
 	ClaimGeneration *ClaimGenerationFence
+	// A rejected queue claim rolled its dispatch back. If another claim
+	// won since, this cancellation no longer owns the task.
+	beforeDispatchOnly bool
 	// UserInitiated distinguishes the issue UI/API cancel action from automatic
 	// server repairs. An explicit user cancellation terminally acknowledges any
 	// delegated-failure recovery signal planned into the task; automatic
@@ -3683,6 +3686,15 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 		err = s.runInTx(ctx, func(qtx *db.Queries) error {
 			if err := lockChatSessionForTaskWrite(ctx, qtx, taskID); err != nil {
 				return err
+			}
+			if opts.beforeDispatchOnly {
+				current, err := qtx.LockTaskForExecution(ctx, taskID)
+				if err != nil {
+					return err
+				}
+				if current.Status != "queued" {
+					return ErrClaimGenerationSuperseded
+				}
 			}
 			if err := lockClaimGeneration(ctx, qtx, taskID, opts.ClaimGeneration); err != nil {
 				return err
@@ -4468,6 +4480,9 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 			PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
 			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
 		})
+		if err == nil && !s.allowSupervisionRedelivery(ctx, stale) {
+			err = pgx.ErrNoRows
+		}
 		if err == nil {
 			s.ReclaimCheck.MarkChecked(
 				ctx,
@@ -4623,6 +4638,8 @@ var ErrClaimGenerationSuperseded = errors.New("task claim generation superseded"
 type ClaimGenerationFence struct {
 	RuntimeID    pgtype.UUID
 	DispatchedAt pgtype.Timestamptz
+	// A pre-launch refusal also covers a claim waiting for its directory.
+	includeWaiting bool
 }
 
 func claimGenerationOf(task db.AgentTaskQueue) *ClaimGenerationFence {
@@ -4635,6 +4652,19 @@ func claimGenerationOf(task db.AgentTaskQueue) *ClaimGenerationFence {
 // is a no-op.
 func lockClaimGeneration(ctx context.Context, qtx *db.Queries, taskID pgtype.UUID, fence *ClaimGenerationFence) error {
 	if fence == nil {
+		return nil
+	}
+	if fence.includeWaiting {
+		current, err := qtx.LockAgentTaskStartClaim(ctx, db.LockAgentTaskStartClaimParams{ID: taskID, RuntimeID: fence.RuntimeID, DispatchedAt: fence.DispatchedAt})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrClaimGenerationSuperseded
+		}
+		if err != nil {
+			return fmt.Errorf("lock unstarted claim: %w", err)
+		}
+		if current.Status == "running" || current.StartedAt.Valid {
+			return ErrClaimGenerationSuperseded
+		}
 		return nil
 	}
 	if _, err := qtx.LockTaskClaimGeneration(ctx, db.LockTaskClaimGenerationParams{
@@ -4926,6 +4956,12 @@ func (s *TaskService) StartTask(ctx context.Context, taskID pgtype.UUID, capabil
 		if err := checkChatTaskStartScope(ctx, q, candidate); err != nil {
 			return err
 		}
+		if candidate.Status == "dispatched" || candidate.Status == "waiting_local_directory" {
+			if err := s.checkProjectTask(ctx, q, candidate, supervisionSourceOf(candidate), false); err != nil {
+				task = candidate
+				return err
+			}
+		}
 		task, err = q.StartAgentTaskWithSupplement(ctx, db.StartAgentTaskWithSupplementParams{TaskID: taskID, EnableTaskSupplement: offered.Supplement, EnableProcessCleanup: offered.ProcessCleanup})
 		if err != nil {
 			return err
@@ -4937,6 +4973,9 @@ func (s *TaskService) StartTask(ctx context.Context, taskID pgtype.UUID, capabil
 		change, err = syncQoderIssue(ctx, q, task, false)
 		return err
 	})
+	if errors.Is(err, ErrProjectSupervisionForbidden) {
+		return nil, s.rejectSupervisionStart(ctx, task)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("start task: %w", err)
 	}
@@ -4973,6 +5012,16 @@ func (s *TaskService) StartTaskForClaim(ctx context.Context, claim db.LockAgentT
 	if !replay {
 		if err := checkChatTaskStartScope(ctx, qtx, task); err != nil {
 			return nil, err
+		}
+		if err := s.checkProjectTask(ctx, qtx, task, supervisionSourceOf(task), false); err != nil {
+			if !errors.Is(err, ErrProjectSupervisionForbidden) {
+				return nil, err
+			}
+			// The terminal path takes its own generation-fenced task lock.
+			if rollbackErr := tx.Rollback(ctx); rollbackErr != nil {
+				return nil, fmt.Errorf("release rejected supervision claim: %w", rollbackErr)
+			}
+			return nil, s.rejectSupervisionStart(ctx, task)
 		}
 		var offered TaskStartCapabilities
 		if len(capabilities) > 0 {

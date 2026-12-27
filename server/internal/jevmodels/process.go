@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/multica-ai/multica/server/internal/daemon/processtree"
 	"io"
 	"net"
 	"net/http"
@@ -16,6 +15,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/daemon/processtree"
 )
 
 type modelProcess struct {
@@ -65,7 +66,12 @@ func (m *Manager) start(ctx context.Context, s Selection) (*modelProcess, error)
 		return nil, err
 	}
 	cmd := exec.Command(m.python(), "-I", worker)
-	cmd.Env = append(cleanEnvironment(), "DECIDER_MODEL="+m.modelDir(), "DECIDER_DEVICE="+s.Device, "DECIDER_WARMUP=0", "DECIDER_COMPILE=0", "DECIDER_FP8=0", "HF_HUB_OFFLINE=1", "TRANSFORMERS_OFFLINE=1", "MULTICA_JEV_TOKEN="+p.token, "MULTICA_JEV_PORT="+strconv.Itoa(port))
+	cmd.Env = append(cleanEnvironment(),
+		"DECIDER_MODEL="+m.modelDir(), "DECIDER_DEVICE="+s.Device, "DECIDER_IMAGES=0",
+		"DECIDER_WARMUP=0", "DECIDER_COMPILE=0", "DECIDER_FP8=0",
+		"HF_HUB_OFFLINE=1", "TRANSFORMERS_OFFLINE=1",
+		"MULTICA_JEV_ENGINE_VERSION="+m.model.EngineVersion,
+		"MULTICA_JEV_TOKEN="+p.token, "MULTICA_JEV_PORT="+strconv.Itoa(port))
 	cmd.Stdout = log
 	cmd.Stderr = log
 	stdin, err := cmd.StdinPipe()

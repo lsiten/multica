@@ -121,7 +121,14 @@ func TestListIssueBlockersGenericPlanLooksUpEachIssue(t *testing.T) {
 		}
 		return strings.Join(lines, "\n")
 	}
-	if plan := explainGeneric(legacyListIssueBlockers); !strings.Contains(plan, "idx_issue_workspace_position") {
+	// PostgreSQL can also scan every parented row through the parent index
+	// and apply the requested IDs as a heap filter instead of an index key.
+	scansWorkspace := func(plan string) bool {
+		return strings.Contains(plan, "idx_issue_workspace_position") ||
+			strings.Contains(plan, "Seq Scan on issue ") ||
+			strings.Contains(plan, "Filter: (id = ANY ($2))")
+	}
+	if plan := explainGeneric(legacyListIssueBlockers); !scansWorkspace(plan) {
 		t.Fatalf("fixture no longer leads the old query to the workspace scan:\n%s", plan)
 	}
 
@@ -202,7 +209,7 @@ func TestListIssueBlockersGenericPlanLooksUpEachIssue(t *testing.T) {
 	// planner's honest choice; only reads of issue have to be by key.
 	for name, sql := range map[string]string{"ids": capture.sql, "one issue": scalarSQL} {
 		plan := explainGeneric(sql)
-		if strings.Contains(plan, "idx_issue_workspace_position") || strings.Contains(plan, "Seq Scan on issue ") {
+		if scansWorkspace(plan) {
 			t.Errorf("%s: generic plan scans a workspace instead of looking up each issue:\n%s", name, plan)
 		}
 	}

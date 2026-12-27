@@ -22,9 +22,14 @@ func repositoryScopeForTask(task Task) (string, error) {
 	return execenv.RepositoryScopeFingerprint(convertReposForEnv(task.Repos), convertProjectResourcesForEnv(task.ProjectResources), task.ProjectUnavailable || task.coordinatesChatWork())
 }
 
+func hasManagedWorkline(task Task) bool {
+	return task.AgentID != "" && task.RuntimeID != "" &&
+		(task.IssueID != "" || task.ChatSessionID != "" || task.AutopilotID != "" || task.DocID != "")
+}
+
 func managedScopeForTask(task Task) (execenv.ManagedEnvProvenance, error) {
 	fingerprint, err := repositoryScopeForTask(task)
-	return execenv.ManagedEnvProvenance{CodeWorkspaceIssueID: task.CodeWorkspaceIssueID, WorkspaceID: task.WorkspaceID, RuntimeID: task.RuntimeID, AgentID: task.AgentID, IssueID: task.IssueID, ChatSessionID: task.ChatSessionID, AutopilotID: task.AutopilotID, ProjectID: task.ProjectID, SquadID: task.SquadID, RepositoryScope: fingerprint}, err
+	return execenv.ManagedEnvProvenance{CodeWorkspaceIssueID: task.CodeWorkspaceIssueID, WorkspaceID: task.WorkspaceID, RuntimeID: task.RuntimeID, AgentID: task.AgentID, IssueID: task.IssueID, ChatSessionID: task.ChatSessionID, AutopilotID: task.AutopilotID, DocID: task.DocID, ProjectID: task.ProjectID, SquadID: task.SquadID, RepositoryScope: fingerprint}, err
 }
 
 // Directory discovery is a recovery path for absent/stale PriorWorkDir, not an

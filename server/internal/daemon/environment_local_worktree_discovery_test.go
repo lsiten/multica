@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 )
 
 func TestRunTaskFindsSharedLocalBranchWithoutUsablePriorWorkdir(t *testing.T) {
@@ -121,6 +123,7 @@ func TestConcurrentRunsShareLocalWorktreeAndBranch(t *testing.T) {
 	d.localPathLocks = NewLocalPathLocker()
 	d.cfg.DaemonID = "concurrent-worktree-daemon"
 	d.cfg.AgentTimeout = 10 * time.Second
+	d.terminalReports = newTerminalReportStore(d.cfg)
 	signals := t.TempDir()
 	quotedSignals := "'" + strings.ReplaceAll(signals, "'", "'\\''") + "'"
 	script := fmt.Sprintf(`#!/bin/sh
@@ -219,5 +222,21 @@ printf '{"type":"result","subtype":"success","is_error":false,"session_id":"sess
 		if got := worktreeTestGit(t, next.WorkDir, "show", commit+":"+id+".txt"); got != id {
 			t.Fatalf("shared branch lost %s's edits: %q", id, got)
 		}
+	}
+
+	// Neither task owns uploads. A successor must be able to deliver both
+	// receipts even if the daemon stopped before its uploader ran.
+	restarted := &Daemon{client: d.client, logger: d.logger, terminalReports: newTerminalReportStore(d.cfg)}
+	receipts, err := execenv.PendingSharedWorktreeDeliveries(t.Context(), restarted.sharedWorktreeReportNamespace())
+	if err != nil || len(receipts) != 2 {
+		t.Fatalf("expected both receipts to survive until replay: %+v %v", receipts, err)
+	}
+	for _, receipt := range receipts {
+		if receipt.Commit != commit {
+			t.Fatalf("unexpected shared delivery: %+v", receipt)
+		}
+	}
+	if pending, delivered := restarted.replayPendingWorktreeDeliveries(t.Context(), nil); pending != 0 || delivered != 2 {
+		t.Fatalf("replay after restart: pending=%d delivered=%d", pending, delivered)
 	}
 }

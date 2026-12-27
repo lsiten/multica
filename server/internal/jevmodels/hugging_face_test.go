@@ -51,7 +51,7 @@ func TestRegisterPinsMetadataWithoutDownloadingAndSurvivesRestart(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if model.Revision != revision || len(m.Catalog()) != 2 {
+	if model.Revision != revision || len(m.Catalog()) != len(Catalog())+1 || model.EngineVersion != EngineVersion {
 		t.Fatal(model, m.Catalog())
 	}
 	for _, address := range calls {
@@ -77,7 +77,7 @@ func TestRegisterPinsMetadataWithoutDownloadingAndSurvivesRestart(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer reopened.Close()
-	if len(reopened.Catalog()) != 2 {
+	if len(reopened.Catalog()) != len(Catalog())+1 {
 		t.Fatal("custom catalog was not restored")
 	}
 }

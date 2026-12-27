@@ -57,6 +57,26 @@ func TestIssueProgressCountsEveryDescendantAndSeparatesParentWork(t *testing.T) 
 	}
 }
 
+func TestIssueProgressRequiresDeliveryEvidenceBeforeOfferingAcceptance(t *testing.T) {
+	root, child := progressTestRow("in_progress"), progressTestRow("done")
+	root.Kind, root.RequirementRevision = "requirement", 2
+	child.ParentIssueID = root.ID
+	for _, step := range []struct {
+		ready, accepted, want bool
+	}{
+		{false, false, false},
+		{true, false, true},
+		{true, true, false},
+	} {
+		root.RequirementDeliveryReady, root.RequirementAccepted = step.ready, step.accepted
+		view := progressTestBuild(t, []db.ListProgressIssuesRow{root, child}, nil, ProgressScope{Type: "project", ID: "project"})
+		entry := progressTestEntry(t, view, root.ID)
+		if slices.Contains(entry.Reasons, "requirement_acceptance") != step.want {
+			t.Fatalf("ready=%t accepted=%t reasons=%v", step.ready, step.accepted, entry.Reasons)
+		}
+	}
+}
+
 func TestIssueProgressFollowsBothDependencyDirectionsAndDeduplicatesImpact(t *testing.T) {
 	a, b, c := progressTestRow("todo"), progressTestRow("todo"), progressTestRow("todo")
 	dependencies := []db.IssueDependency{{IssueID: a.ID, DependsOnIssueID: b.ID, Type: "blocked_by"}, {IssueID: c.ID, DependsOnIssueID: b.ID, Type: "blocks"}, {IssueID: b.ID, DependsOnIssueID: a.ID, Type: "blocks"}, {IssueID: a.ID, DependsOnIssueID: c.ID, Type: "related"}}
@@ -172,6 +192,94 @@ func TestIssueProgressStageHintsDoNotBlockAlreadyStartedWork(t *testing.T) {
 	if entry := progressTestEntry(t, view, later.ID); !slices.Contains(entry.Reasons, "cancelled_stage") {
 		t.Fatalf("cancelled stage: %+v", entry)
 	}
+}
+
+func TestIssueProgressStagesAreScopedAndOnlyEarlierStagesCount(t *testing.T) {
+	parent, other := progressTestRow("in_progress"), progressTestRow("in_progress")
+	staged := func(status string, stage int32) db.ListProgressIssuesRow {
+		row := progressTestRow(status)
+		row.ParentIssueID = parent.ID
+		row.Stage = pgtype.Int4{Int32: stage, Valid: true}
+		return row
+	}
+	first, ready := staged("done", 1), staged("backlog", 2)
+	cancelled, waiting := staged("cancelled", 2), staged("backlog", 3)
+	foreign, unstaged := staged("todo", 0), staged("todo", 0)
+	foreign.ParentIssueID = other.ID
+	unstaged.Stage.Valid = false
+	rows := []db.ListProgressIssuesRow{waiting, ready, cancelled, other, first, parent, foreign, unstaged}
+	graph := newProgressGraph(rows, nil, nil, "MUL", "member")
+	if got := graph.stageReason(util.UUIDToString(ready.ID)); got != "stage_ready" {
+		t.Fatalf("same-stage cancellation or unrelated work affected readiness: %q", got)
+	}
+	if got := graph.stageReason(util.UUIDToString(waiting.ID)); got != "stage_waiting" {
+		t.Fatalf("open earlier work must take precedence over cancellation: %q", got)
+	}
+}
+
+func TestIssueProgressCombinesManualAndRecordedBlockers(t *testing.T) {
+	issue, a, b := progressTestRow("todo"), progressTestRow("cancelled"), progressTestRow("todo")
+	rows := []db.ListProgressIssuesRow{issue, a, b}
+	deps := []db.IssueDependency{
+		{IssueID: issue.ID, DependsOnIssueID: a.ID, Type: "blocked_by"},
+		{IssueID: b.ID, DependsOnIssueID: issue.ID, Type: "blocks"},
+	}
+	graph := newProgressGraph(rows, deps, nil, "MUL", "member")
+	graph.addManualBlockers([]db.IssueBlocker{
+		{IssueID: issue.ID, BlockerIssueID: b.ID},
+		{IssueID: issue.ID, BlockerIssueID: a.ID, RequiresDelivery: false},
+	})
+	id := util.UUIDToString(issue.ID)
+	if len(graph.dependencies[id]) != 2 || !slices.IsSorted(graph.dependencies[id]) {
+		t.Fatalf("blockers must be ordered and unique: %v", graph.dependencies[id])
+	}
+	direct, _, _, cancelled := graph.blockers(id)
+	if len(direct) != 1 || direct[0].ID != util.UUIDToString(b.ID) || cancelled {
+		t.Fatalf("manual delivery policy lost: %+v, cancelled=%v", direct, cancelled)
+	}
+	if ids := graph.dependents[util.UUIDToString(b.ID)]; !slices.Equal(ids, []string{id}) {
+		t.Fatalf("reverse edges were duplicated: %v", ids)
+	}
+}
+
+func BenchmarkIssueProgressWideProject(b *testing.B) {
+	const count = 2000
+	parent := progressTestRow("in_progress")
+	rows := []db.ListProgressIssuesRow{parent}
+	blockers := make([]db.IssueBlocker, 0, count)
+	for range count {
+		row := progressTestRow("backlog")
+		row.ParentIssueID = parent.ID
+		row.Stage = pgtype.Int4{Int32: 1, Valid: true}
+		rows = append(rows, row)
+		blockers = append(blockers, db.IssueBlocker{IssueID: parent.ID, BlockerIssueID: row.ID})
+	}
+	b.Run("stages", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			graph := newProgressGraph(rows, nil, nil, "MUL", "member")
+			for id := range graph.nodes {
+				graph.stageReason(id)
+			}
+		}
+	})
+	b.Run("blockers", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			graph := newProgressGraph(rows, nil, nil, "MUL", "member")
+			graph.addManualBlockers(blockers)
+		}
+	})
+	b.Run("page", func(b *testing.B) {
+		view := IssueProgressView{Items: make([]ProgressEntry, count)}
+		options := ProgressOptions{Scope: ProgressScope{Type: "issue"}, Limit: 1}
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := paginateIssueProgress(view, options); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
 
 func TestIssueProgressPagingUsesFullSummaryAndRejectsChangedSnapshots(t *testing.T) {

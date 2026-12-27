@@ -7880,45 +7880,52 @@ func taskMessageCreatedAts(messages []TaskMessageRequest, serverNow time.Time) [
 	return createdAts
 }
 
-// listTaskMessages reads a task's full transcript. It may briefly lag a
-// commit: callers have already checked access to the task on primary, and the
-// web transcript merges this read with the live task:message stream by seq.
-func (h *Handler) listTaskMessages(ctx context.Context, taskID pgtype.UUID) ([]db.TaskMessage, error) {
-	return dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessTaskMessages, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) ([]db.TaskMessage, error) {
-			return q.ListTaskMessages(ctx, taskID)
+// Both readers load the authorized task on primary. A replica can still
+// contain the previous transcript after a successful purge.
+func (h *Handler) listTaskMessages(w http.ResponseWriter, r *http.Request, task db.AgentTaskQueue) ([]db.TaskMessage, bool) {
+	since := r.URL.Query().Get("since")
+	var seq int
+	var err error
+	if since != "" {
+		seq, err = strconv.Atoi(since)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid since parameter")
+			return nil, false
+		}
+	}
+	if task.TranscriptPurgedAt.Valid {
+		writeJSON(w, http.StatusOK, []protocol.TaskMessagePayload{})
+		return nil, false
+	}
+
+	var messages []db.TaskMessage
+	if since != "" {
+		messages, err = h.Queries.ListTaskMessagesSince(r.Context(), db.ListTaskMessagesSinceParams{
+			TaskID: task.ID,
+			Seq:    int32(seq),
 		})
+	} else {
+		messages, err = dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessTaskMessages, dbreader.EventualConsistency,
+			func(ctx context.Context, q *db.Queries) ([]db.TaskMessage, error) {
+				return q.ListTaskMessages(ctx, task.ID)
+			})
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list task messages")
+		return nil, false
+	}
+	return messages, true
 }
 
 // ListTaskMessages returns the persisted messages for a task (for catch-up after reconnect).
 func (h *Handler) ListTaskMessages(w http.ResponseWriter, r *http.Request) {
 	taskID := chi.URLParam(r, "taskId")
-
-	// Verify the caller owns this task's workspace.
 	task, ok := h.requireDaemonTaskAccess(w, r, taskID)
 	if !ok {
 		return
 	}
-
-	var (
-		messages []db.TaskMessage
-		err      error
-	)
-	if sinceStr := r.URL.Query().Get("since"); sinceStr != "" {
-		sinceSeq, parseErr := strconv.Atoi(sinceStr)
-		if parseErr != nil {
-			writeError(w, http.StatusBadRequest, "invalid since parameter")
-			return
-		}
-		messages, err = h.Queries.ListTaskMessagesSince(r.Context(), db.ListTaskMessagesSinceParams{
-			TaskID: parseUUID(taskID),
-			Seq:    int32(sinceSeq),
-		})
-	} else {
-		messages, err = h.listTaskMessages(r.Context(), task.ID)
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list task messages")
+	messages, ok := h.listTaskMessages(w, r, task)
+	if !ok {
 		return
 	}
 
@@ -8493,27 +8500,8 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	taskID := chi.URLParam(r, "taskId")
-	taskUUID := task.ID
-
-	var (
-		messages []db.TaskMessage
-		queryErr error
-	)
-	if sinceStr := r.URL.Query().Get("since"); sinceStr != "" {
-		sinceSeq, parseErr := strconv.Atoi(sinceStr)
-		if parseErr != nil {
-			writeError(w, http.StatusBadRequest, "invalid since parameter")
-			return
-		}
-		messages, queryErr = h.Queries.ListTaskMessagesSince(r.Context(), db.ListTaskMessagesSinceParams{
-			TaskID: taskUUID,
-			Seq:    int32(sinceSeq),
-		})
-	} else {
-		messages, queryErr = h.listTaskMessages(r.Context(), taskUUID)
-	}
-	if queryErr != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list task messages")
+	messages, ok := h.listTaskMessages(w, r, task)
+	if !ok {
 		return
 	}
 	// Someone is reading this run: its daemon reports it at the live interval

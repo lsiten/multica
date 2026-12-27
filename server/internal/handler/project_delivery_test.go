@@ -59,6 +59,14 @@ func TestProjectDeliveryRevisionAndAtomicMove(t *testing.T) {
 
 	var view service.ProjectDeliveryView
 	testutil.Call(t, testHandler.GetProjectDelivery, request("GET", path, nil)).Want(http.StatusOK).JSON(&view)
+	if view.WorkspaceID != testWorkspaceID || view.ProjectID != project || len(view.Requirements) != 2 {
+		t.Fatalf("expected the two requirements in the requested project and workspace, got %+v", view)
+	}
+	for _, requirement := range view.Requirements {
+		if requirement.ChildCount == nil || *requirement.ChildCount != 0 {
+			t.Fatalf("visible empty requirement must expose a zero child count, got %+v", requirement)
+		}
+	}
 	if len(view.Batches) != 2 || view.Batches[0].Baseline.DueDate != a.DueDate ||
 		len(view.Batches[0].Baseline.Scope) != 1 || len(view.Batches[1].Risks) != 2 {
 		t.Fatalf("expected independent baseline and live review risks, got %+v", view)
@@ -178,6 +186,9 @@ func TestProjectDeliveryShowsLegacyBlockerAndMasksMovedChild(t *testing.T) {
 	testutil.Call(t, testHandler.GetProjectDelivery, withURLParam(newRequest("GET", path, nil), "id", project)).Want(http.StatusOK).JSON(&view)
 	if len(view.Batches) != 1 || view.AcceptanceWaiting != 0 {
 		t.Fatalf("moved delivery cannot await acceptance: %+v", view)
+	}
+	if len(view.Requirements) != 1 || view.Requirements[0].ID != req.ID || view.Requirements[0].ChildCount != nil {
+		t.Fatalf("the visible requirement must not expose an out-of-scope child count: %+v", view.Requirements)
 	}
 	batchRisks := view.Batches[0].Risks
 	if len(batchRisks) != 2 || batchRisks[0].Kind != "scope_moved" || batchRisks[0].IssueID != req.ID ||

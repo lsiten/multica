@@ -40,7 +40,9 @@ func (q *Queries) AddGroupParticipant(ctx context.Context, arg AddGroupParticipa
 
 const createGroupChatSession = `-- name: CreateGroupChatSession :one
 INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, squad_id, kind, is_project_default, id, explicitly_created_at)
-VALUES ($1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, $7, $8, 'group', $6, COALESCE($9::uuid, gen_random_uuid()), now())
+SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, $7, $8, 'group', $6, COALESCE($9::uuid, gen_random_uuid()), now()
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 AND agent.workspace_id = $1 FOR KEY SHARE)
 RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, rolling_summary, rolling_summary_cursor_at, rolling_summary_cursor_id, rolling_summary_updated_at, session_rollover_at, is_project_channel, squad_id, kind, is_project_default, selected_project_id
 `
 

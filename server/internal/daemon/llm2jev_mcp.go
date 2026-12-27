@@ -245,6 +245,9 @@ func startTaskLLM2JevMCPAtWithLimitsAndBroker(lifetimeCtx context.Context, taskI
 }
 
 func completionGoalAnchors(task Task) []string {
+	if task.ProjectSupervisionPrompt != "" && strings.TrimSpace(task.ProjectID) != "" {
+		return []string{strings.TrimSpace(task.ProjectID)}
+	}
 	anchors := make([]string, 0, 2)
 	for _, value := range []string{task.IssueID, task.IssueIdentifier} {
 		value = strings.TrimSpace(value)
@@ -271,7 +274,7 @@ func (s *llm2jevMCPServer) completionGoalBound(goal string) bool {
 	}
 	goal = strings.TrimSpace(goal)
 	for _, anchor := range s.goalAnchors {
-		if strings.Contains(strings.ToLower(goal), strings.ToLower(anchor)) {
+		if goalContainsAnchor(goal, anchor) {
 			return true
 		}
 	}

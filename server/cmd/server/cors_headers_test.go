@@ -23,7 +23,8 @@ func TestRouterCORSContract(t *testing.T) {
 		req := httptest.NewRequest(http.MethodOptions, "/api/config", nil)
 		req.Header.Set("Origin", origin)
 		req.Header.Set("Access-Control-Request-Method", http.MethodPost)
-		req.Header.Set("Access-Control-Request-Headers", "X-Client-Capabilities, Idempotency-Key")
+		headers := []string{"X-Client-Capabilities", "Idempotency-Key", "X-Mirror-Control-ID", "X-Mirror-Viewer"}
+		req.Header.Set("Access-Control-Request-Headers", strings.Join(headers, ", "))
 		rec := httptest.NewRecorder()
 
 		router.ServeHTTP(rec, req)
@@ -31,7 +32,7 @@ func TestRouterCORSContract(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("preflight status = %d, want %d", rec.Code, http.StatusOK)
 		}
-		for _, want := range []string{"X-Client-Capabilities", "Idempotency-Key"} {
+		for _, want := range headers {
 			if !headerListContains(rec.Header().Get("Access-Control-Allow-Headers"), want) {
 				t.Errorf("Access-Control-Allow-Headers = %q, missing %q", rec.Header().Get("Access-Control-Allow-Headers"), want)
 			}

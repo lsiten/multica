@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -39,9 +40,10 @@ func TestEnvironmentServiceReadsAndRetiresSharedDelivery(t *testing.T) {
 	}
 	svc := &environmentProcessService{physical: owner, daemon: d}
 
-	raw, rerr := svc.read(t.Context(), runtimeproc.Request{Operation: "worktree-delivery.receipts", Payload: marshalRaw(struct {
+	read := runtimeproc.Request{Operation: "worktree-delivery.receipts", Payload: marshalRaw(struct {
 		Namespace string `json:"namespace"`
-	}{namespace})})
+	}{namespace})}
+	raw, rerr := svc.read(t.Context(), read)
 	if rerr != nil {
 		t.Fatalf("read receipts: %v", rerr)
 	}
@@ -56,6 +58,27 @@ func TestEnvironmentServiceReadsAndRetiresSharedDelivery(t *testing.T) {
 		t.Fatalf("child read did not carry the settled commit and path: %+v", receipts[0])
 	}
 
+	// A partial or malformed receipt must remain on disk for inspection
+	// without preventing delivery of an independently settled task.
+	broken := receipts[0].FilePath + ".broken"
+	writeLifecycleFile(t, broken, "{")
+	raw, rerr = svc.read(t.Context(), read)
+	var healthy []execenv.SharedWorktreeDelivery
+	if rerr != nil || json.Unmarshal(raw, &healthy) != nil || len(healthy) != 1 || healthy[0] != receipts[0] {
+		t.Errorf("one broken receipt prevented replay of a valid receipt: %s %v", raw, rerr)
+	}
+	if data, err := os.ReadFile(broken); err != nil || string(data) != "{" {
+		t.Fatalf("broken receipt was altered: %q %v", data, err)
+	}
+	if err := os.Remove(broken); err != nil {
+		t.Fatal(err)
+	}
+
+	stale := receipts[0]
+	stale.Branch += "-stale"
+	if _, ackErr := svc.mutate(t.Context(), runtimeproc.Request{Operation: "worktree-delivery.ack", Payload: marshalRaw(stale)}); ackErr == nil {
+		t.Fatal("acknowledging a different branch retired the current receipt")
+	}
 	if _, ackErr := svc.mutate(t.Context(), runtimeproc.Request{Operation: "worktree-delivery.ack", Payload: marshalRaw(receipts[0])}); ackErr != nil {
 		t.Fatalf("ack receipt: %v", ackErr)
 	}

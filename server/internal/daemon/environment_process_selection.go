@@ -22,7 +22,7 @@ type environmentPhysicalSelection struct {
 
 func physicalTaskForSelection(input environmentPhysicalSelection) Task {
 	p := input.Physical
-	return Task{CodeWorkspaceIssueID: p.CodeWorkspaceIssueID, CodeWorkspaceIssueIdentifier: p.CodeWorkspaceIssueIdentifier, CodeWorkspaceWorkDir: p.CodeWorkspaceWorkDir, ID: p.TaskID, WorkspaceID: p.WorkspaceID, WorkspaceSlug: p.WorkspaceSlug, RuntimeID: p.RuntimeID, AgentID: p.AgentID, IssueID: p.IssueID, IssueIdentifier: p.IssueIdentifier, ChatSessionID: p.ChatSessionID, AutopilotID: p.AutopilotID, ProjectID: p.ProjectID, SquadID: p.SquadID, Agent: &AgentData{Name: p.AgentName}, PriorWorkDir: input.PriorWorkDir, DispatchedAt: input.Consumer.DispatchedAt, physicalRepositoryScope: p.RepositoryScope}
+	return Task{CodeWorkspaceIssueID: p.CodeWorkspaceIssueID, CodeWorkspaceIssueIdentifier: p.CodeWorkspaceIssueIdentifier, CodeWorkspaceWorkDir: p.CodeWorkspaceWorkDir, ID: p.TaskID, WorkspaceID: p.WorkspaceID, WorkspaceSlug: p.WorkspaceSlug, RuntimeID: p.RuntimeID, AgentID: p.AgentID, IssueID: p.IssueID, IssueIdentifier: p.IssueIdentifier, ChatSessionID: p.ChatSessionID, AutopilotID: p.AutopilotID, DocID: p.DocID, ProjectID: p.ProjectID, SquadID: p.SquadID, Agent: &AgentData{Name: p.AgentName}, PriorWorkDir: input.PriorWorkDir, DispatchedAt: input.Consumer.DispatchedAt, physicalRepositoryScope: p.RepositoryScope}
 }
 
 func (o *environmentPhysicalOwner) claimRoot(reservation execenv.PhysicalRootReservation) error {
@@ -82,7 +82,7 @@ func (s *environmentProcessService) selectPhysical(ctx context.Context, input en
 	if cache, ok := s.daemon.repoCache.(*repocache.Cache); ok {
 		cache.CancelMaintenance()
 	}
-	if (local == nil || local.UsesWorktree()) && task.AgentID != "" && task.RuntimeID != "" && (task.IssueID != "" || task.ChatSessionID != "" || task.AutopilotID != "") && !input.Physical.PrivateCheckoutRequired {
+	if (local == nil || local.UsesWorktree()) && hasManagedWorkline(task) && !input.Physical.PrivateCheckoutRequired {
 		release, err := execenv.LockWorklinePreparation(ctx, s.daemon.cfg.WorkspacesRoot, scope)
 		if err != nil {
 			return environmentPhysicalResult{}, err

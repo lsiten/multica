@@ -118,6 +118,28 @@ RETURNING *;
 SELECT * FROM human_request WHERE workspace_id = @workspace_id AND status = 'answered'
 AND response->'origin'->>'reply_id' = ANY(@reply_ids::text[]);
 
+-- name: ListChatHumanResponses :many
+-- Text replies carry a message ID. A card answer owns a fresh input batch,
+-- so only the first user input is the answer, even if a later supplement
+-- shares that task and is the only message on the current page.
+WITH inputs AS (
+    SELECT m.id, m.task_id FROM chat_message m
+    WHERE m.chat_session_id = @chat_session_id AND m.role = 'user'
+      AND m.id = ANY(@message_ids::uuid[])
+)
+SELECT sqlc.embed(r), COALESCE(
+    r.response->'origin'->>'reply_id',
+    (SELECT original.id::text FROM chat_message original
+     WHERE original.chat_session_id = @chat_session_id AND original.role = 'user'
+       AND original.task_id = r.response_task_id
+     ORDER BY original.created_at, original.id LIMIT 1)
+)::text AS reply_id
+FROM human_request r
+WHERE r.workspace_id = @workspace_id AND r.chat_session_id = @chat_session_id
+  AND r.status IN ('answered', 'declined')
+  AND (r.response->'origin'->>'reply_id' IN (SELECT inputs.id::text FROM inputs)
+       OR r.response_task_id IN (SELECT inputs.task_id FROM inputs));
+
 -- name: ListPendingRequirementReviews :many
 SELECT * FROM human_request
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id

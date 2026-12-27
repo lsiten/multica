@@ -10,7 +10,8 @@ import (
 func TestChatRetryInputAndMessageSource(t *testing.T) {
 	requireDB(t)
 	sessionID, taskID, _ := newChatSupplementFixture(t, true)
-	sent := sendChatGuidance(t, sessionID, map[string]any{"steer": true, "content": "Do not publish", "autonomy_policy": nil})
+	history := seedQuoteHistory(t, sessionID)
+	sent := sendChatGuidance(t, sessionID, map[string]any{"steer": true, "content": "Do not publish", "autonomy_policy": nil, "quoted_message_id": history.planA})
 	if !sent.Steered || sent.TaskID != taskID {
 		t.Fatal("not steered")
 	}
@@ -37,6 +38,15 @@ func TestChatRetryInputAndMessageSource(t *testing.T) {
 	testutil.Call(t, testHandler.GetChatRetryInput, request(sessionID, "taskId", taskID)).Want(200).JSON(&input)
 	if len(input) != 2 || input[1].ID != sent.MessageID || input[1].Content != "Do not publish" || input[0].ID == pending.MessageID {
 		t.Fatalf("expected only the original and delivered supplement: %+v", input)
+	}
+	if quote := input[1].QuotedMessage; input[0].QuotedMessage != nil || quote == nil || quote.ID != history.planA || quote.Role != "assistant" || quote.Content != "Plan A: headline is Welcome back" {
+		t.Fatalf("retry lost or misplaced the quote: %+v", input)
+	}
+	dbfx.Exec(t, `DELETE FROM chat_message WHERE id=$1`, history.planA)
+	var afterDelete []ChatMessageResponse
+	testutil.Call(t, testHandler.GetChatRetryInput, request(sessionID, "taskId", taskID)).Want(200).JSON(&afterDelete)
+	if len(afterDelete) != 2 || afterDelete[1].QuotedMessage == nil || !afterDelete[1].QuotedMessage.Unavailable || afterDelete[1].QuotedMessage.Content != "" {
+		t.Fatalf("expected an unavailable quote after deletion: %+v", afterDelete)
 	}
 	var ref struct {
 		ID        string `json:"message_id"`

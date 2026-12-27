@@ -24,7 +24,7 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 	var getAgentMs, countRunningMs, claimAgentMs, reanchorMs, updateStatusMs, dispatchMs int64
 	var decisionDetail claimDecisionDetail
 	var claimed *db.AgentTaskQueue
-	var rejectedCoordination *db.AgentTaskQueue
+	var rejectedSupervision *db.AgentTaskQueue
 	var reclaimCheckAfter time.Time
 	defer func() {
 		s.maybeLogClaimSlow(agentID, outcome, start, getAgentMs, countRunningMs, claimAgentMs, reanchorMs, updateStatusMs, dispatchMs)
@@ -137,7 +137,7 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 
 		if err = s.checkProjectAdmission(ctx, qtx, task); err != nil {
 			if errors.Is(err, ErrProjectSupervisionForbidden) {
-				rejectedCoordination = &task
+				rejectedSupervision = &task
 			}
 			return err
 		}
@@ -168,11 +168,8 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 		return nil
 	})
 	if err != nil {
-		if rejectedCoordination != nil {
-			if _, cancelErr := s.CancelTaskWithReason(ctx, rejectedCoordination.ID, "project coordination authority changed", "scope_changed"); cancelErr != nil {
-				return nil, cancelErr
-			}
-			return nil, nil
+		if rejectedSupervision != nil {
+			return nil, s.cancelRejectedSupervision(ctx, rejectedSupervision.ID, nil)
 		}
 		if errors.Is(err, ErrProjectExecutionCapacity) {
 			return nil, nil

@@ -2019,11 +2019,12 @@ type PendingChatTaskResponse struct {
 	// the last hold's text, which would read as a live explanation for a task
 	// that is running fine. Absent on older servers, which the client renders
 	// as today's bare "Waiting for local directory".
-	WaitReason        string                   `json:"wait_reason,omitempty"`
-	GroupContinuation bool                     `json:"group_continuation,omitempty"`
-	SupportsQueue     bool                     `json:"supports_queue"`
-	CanSupplement     bool                     `json:"can_supplement"`
-	QueuedTasks       []QueuedChatTaskResponse `json:"queued_tasks,omitempty"`
+	WaitReason                  string                   `json:"wait_reason,omitempty"`
+	GroupContinuation           bool                     `json:"group_continuation,omitempty"`
+	SupportsQueue               bool                     `json:"supports_queue"`
+	CanSupplement               bool                     `json:"can_supplement"`
+	SupplementUnavailableReason string                   `json:"supplement_unavailable_reason,omitempty"`
+	QueuedTasks                 []QueuedChatTaskResponse `json:"queued_tasks,omitempty"`
 }
 
 // waitReasonForStatus gates the stored hold text on the status it describes.
@@ -2052,6 +2053,7 @@ type QueuedChatTaskResponse struct {
 	// QuotedMessage previews the earlier message this one replies to.
 	QuotedMessage *protocol.ChatQuotedMessage   `json:"quoted_message,omitempty"`
 	HumanResponse *service.HumanResponseReceipt `json:"human_response,omitempty"`
+	IsHumanReply  bool                          `json:"is_human_reply,omitempty"`
 }
 
 type PrioritizeQueuedChatTaskResponse struct {
@@ -2459,40 +2461,51 @@ func (h *Handler) GetPendingChatTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	canSupplement, unavailableReason := h.chatSupplementAvailability(r, session, activeRunningTaskID)
 	writeJSON(w, http.StatusOK, PendingChatTaskResponse{
-		TaskID:            uuidToString(head.ID),
-		Status:            head.Status,
-		CreatedAt:         timestampToString(head.CreatedAt),
-		WaitReason:        waitReasonForStatus(head.Status, head.WaitReason),
-		SupportsQueue:     true,
-		CanSupplement:     activeRunningTaskID.Valid && h.canSupplementChatTask(r, session, activeRunningTaskID, "running"),
-		QueuedTasks:       queued,
-		GroupContinuation: service.IsGroupContinuationPhase(head.GroupPhase),
+		TaskID:                      uuidToString(head.ID),
+		Status:                      head.Status,
+		CreatedAt:                   timestampToString(head.CreatedAt),
+		WaitReason:                  waitReasonForStatus(head.Status, head.WaitReason),
+		SupportsQueue:               true,
+		CanSupplement:               canSupplement,
+		SupplementUnavailableReason: unavailableReason,
+		QueuedTasks:                 queued,
+		GroupContinuation:           service.IsGroupContinuationPhase(head.GroupPhase),
 	})
 }
 
-func (h *Handler) canSupplementChatTask(r *http.Request, session db.ChatSession, taskID pgtype.UUID, status string) bool {
-	if status != "running" || session.Status != "active" || session.Kind == "group" {
-		return false
+func (h *Handler) chatSupplementAvailability(r *http.Request, session db.ChatSession, taskID pgtype.UUID) (bool, string) {
+	if !taskID.Valid || session.Status != "active" || session.Kind == "group" {
+		return false, ""
 	}
 	if _, err := h.Queries.GetChannelChatSessionBindingBySessionAny(r.Context(), session.ID); !errors.Is(err, pgx.ErrNoRows) {
-		return false
+		return false, ""
 	}
 	capability, err := h.Queries.GetTaskSupplementCapability(r.Context(), taskID)
 	if err != nil || capability.Capability != protocol.DaemonCapabilityTaskSupplementV1 {
-		return false
+		return false, ""
 	}
 	userID := requestUserID(r)
 	actorType, actorID := h.resolveActor(r, userID, uuidToString(session.WorkspaceID))
 	if actorType != "member" {
-		return false
+		return false, ""
 	}
 	agent, err := h.Queries.GetAgent(r.Context(), session.AgentID)
 	if err != nil || !h.canInvokeAgent(r.Context(), agent, actorType, actorID, userID, uuidToString(session.WorkspaceID)) {
-		return false
+		return false, ""
 	}
 	task, err := h.Queries.GetAgentTask(r.Context(), taskID)
-	return err == nil && service.ChatTaskUsesNormalPolicy(task, agent)
+	if err != nil || task.Status != "running" || task.ChatSessionID != session.ID || task.AgentID != session.AgentID {
+		return false, ""
+	}
+	// Match the supplement bind and claim predicates. A legacy turn can
+	// finish without a recorded project, but can't receive new guidance
+	// after its session has been bound to one.
+	if !service.ChatTaskExecutionScopeMatches(task, session, false) {
+		return false, "scope_changed"
+	}
+	return service.ChatTaskUsesNormalPolicy(task, agent), ""
 }
 
 // System kickoff and automated project check-in turns are never user-editable
@@ -2542,9 +2555,9 @@ func (h *Handler) queuedChatResponses(ctx context.Context, session db.ChatSessio
 		quotedIDs = append(quotedIDs, task.QuotedMessageID)
 	}
 	quotes := h.chatQuotePreviews(ctx, session.ID, session.WorkspaceID, quotedIDs)
-	receipts := h.humanResponseReceipts(ctx, session.WorkspaceID, messageIDs)
+	receipts := h.chatHumanResponses(ctx, session.WorkspaceID, session.ID, messageIDs)
 	for i := range queued {
-		queued[i].HumanResponse = receipts[uuidToString(messageByTask[queued[i].TaskID])]
+		queued[i].HumanResponse, queued[i].IsHumanReply = receipts[uuidToString(messageByTask[queued[i].TaskID])]
 		queued[i].QuotedMessage = quotes[quotedByTask[queued[i].TaskID]]
 	}
 	return queued
@@ -2890,6 +2903,7 @@ func (h *Handler) UpdateQueuedChatTask(w http.ResponseWriter, r *http.Request) {
 	updatedMsg, err := qtx.UpdateQueuedChatMessageContent(r.Context(), db.UpdateQueuedChatMessageContentParams{
 		ID:            target.MessageID,
 		ChatSessionID: session.ID,
+		WorkspaceID:   session.WorkspaceID,
 		Content:       req.Content,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -3286,6 +3300,7 @@ func buildChatLastMessage(at pgtype.Timestamptz, content, role string, failure p
 }
 
 type ChatMessageResponse struct {
+	IsHumanReply   bool                          `json:"is_human_reply,omitempty"`
 	AuthorID       *string                       `json:"author_id,omitempty"`
 	AuthorType     *string                       `json:"author_type,omitempty"`
 	HumanResponse  *service.HumanResponseReceipt `json:"human_response,omitempty"`
@@ -3398,16 +3413,17 @@ func (h *Handler) buildChatMessageResponses(ctx context.Context, workspaceID str
 	groupedAtt := h.groupChatMessageAttachments(ctx, workspaceID, messageIDs)
 	inputOwners := h.groupChatMessageInputTaskIDs(ctx, assistantTaskIDs)
 	var quotes map[pgtype.UUID]*protocol.ChatQuotedMessage
+	var receipts map[string]*service.HumanResponseReceipt
 	if len(messages) > 0 {
 		quotes = h.chatQuotePreviews(ctx, messages[0].ChatSessionID, parseUUID(workspaceID), quotedIDs)
+		receipts = h.chatHumanResponses(ctx, parseUUID(workspaceID), messages[0].ChatSessionID, messageIDs)
 	}
 
-	receipts := h.humanResponseReceipts(ctx, parseUUID(workspaceID), messageIDs)
 	resp := make([]ChatMessageResponse, len(messages))
 	for i, m := range messages {
 		item := chatMessageToResponse(m, groupedAtt[uuidToString(m.ID)])
 		item.QuotedMessage = quotes[m.QuotedMessageID]
-		item.HumanResponse = receipts[uuidToString(m.ID)]
+		item.HumanResponse, item.IsHumanReply = receipts[uuidToString(m.ID)]
 		if m.Role == "assistant" && m.TaskID.Valid {
 			taskKey := uuidToString(m.TaskID)
 			if ownerID, ok := inputOwners[taskKey]; ok && ownerID != "" && ownerID != taskKey {

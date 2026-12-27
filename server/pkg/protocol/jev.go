@@ -10,10 +10,12 @@ import (
 )
 
 const (
-	DaemonCapabilityJevV1   = "jev-models-v1"
-	MapikaDecider2BRevision = "533964dae8be954c5b5e19fa4948e48408094c1e"
-	EventJevOperation       = "jev:operation"
-	EventJevResult          = "jev:result"
+	DaemonCapabilityJevV1         = "jev-models-v1"
+	MapikaDecider2BRevision       = "7614a6c7ea5a047aa7d7bcfb1a0015469381c3e3"
+	MapikaDecider4BRevision       = "585473dec4fa93f0325c2bf02dda7273b61f44c1"
+	MapikaDecider2BLegacyRevision = "533964dae8be954c5b5e19fa4948e48408094c1e"
+	EventJevOperation             = "jev:operation"
+	EventJevResult                = "jev:result"
 )
 
 var huggingFaceModelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$`)

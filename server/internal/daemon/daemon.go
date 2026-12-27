@@ -8763,18 +8763,12 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 	if task.AgentID == "" || (task.IssueID == "" && task.ChatSessionID == "" && task.AutopilotID == "" && task.DocID == "") {
 		return "", false
 	}
-	// Managed-env provenance is written only for non-local resumable envs, so
-	// its presence (plus the workspace/scope/agent match) proves this is a
-	// safe daemon-managed reuse target and not a residual local_directory path.
+	// Scope matching checks the agent for private worklines and the server's
+	// root issue for shared ones. The creating agent can differ for descendants.
 	physicalRoot := filepath.Join(root, parts[0], parts[1])
 	prov, err := execenv.ReadManagedEnvProvenance(physicalRoot)
-	if err != nil || prov.ManagedBy != execenv.ManagedEnvProvenanceManagedBy ||
-		prov.WorkspaceID != task.WorkspaceID ||
-		prov.AgentID != task.AgentID ||
+	if err != nil || !managedReuseScopeMatches(task, prov) || prov.AgentID == "" ||
 		(localAssignment == nil && prov.LocalWorktreeSource != "") {
-		return "", false
-	}
-	if !managedReuseScopeMatches(task, prov) {
 		return "", false
 	}
 	if localAssignment != nil {
@@ -10871,6 +10865,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			} else {
 				taskCtx.AgentInstructions += llm2jevExecutionInstructions
 			}
+			if task.ProjectSupervisionPrompt != "" {
+				taskCtx.AgentInstructions += projectDecisionInstructions
+			}
 			if autonomyPolicy != nil && autonomyPolicy.Mode == autonomyModeAutonomous {
 				taskCtx.AgentInstructions += llm2jevAutonomousCompletionInstructions
 			}
@@ -11076,7 +11073,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		phaseRecorder.Mark(taskPhaseEnvironmentReady)
 		defer func() { taskResult.CodeRoot = env.CodeRootDir }()
 	} else {
-		if (localAssignment == nil || localAssignment.UsesWorktree()) && task.AgentID != "" && task.RuntimeID != "" && (task.IssueID != "" || task.ChatSessionID != "" || task.AutopilotID != "") && !(localAssignment != nil && execenv.NeedsPrivateProviderCheckout(provider, effectiveMcpConfig)) {
+		if (localAssignment == nil || localAssignment.UsesWorktree()) && hasManagedWorkline(task) && !(localAssignment != nil && execenv.NeedsPrivateProviderCheckout(provider, effectiveMcpConfig)) {
 			scope, err := managedScopeForTask(task)
 			if err != nil {
 				return TaskResult{}, asEnvironmentSetupFailure(err)
@@ -11433,9 +11430,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			if outcome.DeliveryPending {
 				taskResult.Comment += "\n\nChanges remain in the shared worktree. Branch delivery will be recorded after the other active runs finish."
 			} else if finalizeErr == nil {
-				if pending, _ := d.replayPendingWorktreeDeliveries(ctx, nil); pending > 0 {
-					d.signalTerminalReportReplay()
-				}
+				// Finalize persisted every writer's receipt. Only the outbox
+				// owner uploads them, without holding a task slot for network I/O.
+				d.signalTerminalReportReplay()
 			}
 			if outcome.Branch != "" {
 				taskResult.BranchName = outcome.Branch
@@ -12039,17 +12036,30 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			priorContextUsed = true
 		}
 	}
-	prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
-	if len(task.FirstTurnIssue) > 0 && !firstTurnIssueFitsCommandLine(runtime.GOOS, provider, runtimeBrief, prompt) {
+	// A shared checkout has no per-run rule files. Include its private brief
+	// in both the plain and native skill forms on every prompt rebuild.
+	buildTurn := func(options []PromptOption) (string, *agent.SkillInvocation) {
+		prompt, invocation := buildRuntimePrompt(task, provider, env.SkillDirectories, options...)
+		if env.ContextDir != "" {
+			prompt = prependRuntimeBrief(prompt, invocation, runtimeBrief)
+		}
+		return prompt, invocation
+	}
+	prompt, skillInvocation := buildTurn(promptOptions)
+	inlineBrief := runtimeBrief
+	if env.ContextDir != "" {
+		inlineBrief = ""
+	}
+	if len(task.FirstTurnIssue) > 0 && !firstTurnIssueFitsCommandLine(runtime.GOOS, provider, inlineBrief, prompt) {
 		// Too long for this runtime's command line: open with the reads instead.
 		taskLog.Info("first-turn issue record dropped: turn too long for the command line", "bytes", len(prompt))
 		task.FirstTurnIssue = nil
-		prompt, skillInvocation = buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
+		prompt, skillInvocation = buildTurn(promptOptions)
 	}
 	var freshFallbackPrompt string
 	if priorContextUsed || task.PriorSessionID != "" {
 		freshFallbackOpts := append(append([]PromptOption(nil), basePromptOptions...), WithFreshFallbackContext())
-		freshFallbackPrompt, _ = buildRuntimePrompt(task, provider, env.SkillDirectories, freshFallbackOpts...)
+		freshFallbackPrompt, _ = buildTurn(freshFallbackOpts)
 	}
 	// The overlay is authoritative once built, so nothing on the command line
 	// may re-point HERMES_HOME out of it. Both argv regions are stripped
@@ -12125,10 +12135,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			return TaskResult{WorkDir: env.WorkDir, EnvRoot: env.RootDir}, err
 		}
 		runtimeBriefWritten = true
-		prompt, skillInvocation = buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
-		if env.ContextDir != "" {
-			prompt = prependRuntimeBrief(prompt, skillInvocation, runtimeBrief)
-		}
+		prompt, skillInvocation = buildTurn(promptOptions)
 		freshFallbackPrompt = ""
 	}
 
@@ -12576,10 +12583,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if providerNeedsInlineSystemPrompt(provider) && env.ContextDir == "" {
 			execOpts.SystemPrompt = runtimeBrief
 		}
-		freshPrompt, freshSkills := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
-		if env.ContextDir != "" {
-			freshPrompt = prependRuntimeBrief(freshPrompt, freshSkills, runtimeBrief)
-		}
+		freshPrompt, freshSkills := buildTurn(promptOptions)
 		execOpts.SkillInvocation = freshSkills
 		execOpts.WarmPoolBriefHash = agent.HashWarmBrief(runtimeBrief)
 

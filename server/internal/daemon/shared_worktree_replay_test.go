@@ -9,12 +9,12 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 )
 
 func TestSharedWorktreeDeliveryRemainsDurableUntilServerAccepts(t *testing.T) {
-	defer noSleepRetry(t)()
 	var recovered atomic.Bool
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -40,16 +40,23 @@ func TestSharedWorktreeDeliveryRemainsDurableUntilServerAccepts(t *testing.T) {
 	if err != nil || outcome.Commit == "" {
 		t.Fatalf("worktree did not finalize: %+v %v", outcome, err)
 	}
-	pending, delivered := d.replayPendingWorktreeDeliveries(context.Background(), nil)
-	if pending != 1 || delivered != 0 {
-		t.Fatalf("failed delivery was dropped: pending=%d delivered=%d", pending, delivered)
+	now := time.Now()
+	retry := &reportRetrySchedule{entries: make(map[string]reportRetryState), now: func() time.Time { return now }}
+	pending, delivered := d.replayPendingWorktreeDeliveries(t.Context(), retry)
+	if pending != 1 || delivered != 0 || calls.Load() != 1 {
+		t.Fatalf("expected one attempt before backoff: pending=%d delivered=%d calls=%d", pending, delivered, calls.Load())
 	}
 	receipts, err := execenv.PendingSharedWorktreeDeliveries(t.Context(), d.sharedWorktreeReportNamespace())
 	if err != nil || len(receipts) != 1 || receipts[0].Commit != outcome.Commit {
 		t.Fatalf("retry lost immutable receipt: %+v %v", receipts, err)
 	}
 	recovered.Store(true)
-	pending, delivered = d.replayPendingWorktreeDeliveries(context.Background(), nil)
+	d.replayPendingWorktreeDeliveries(t.Context(), retry)
+	if calls.Load() != 1 {
+		t.Fatal("a wakeup bypassed the failed receipt's backoff")
+	}
+	now = now.Add(terminalReportReplayInitialBackoff)
+	pending, delivered = d.replayPendingWorktreeDeliveries(t.Context(), retry)
 	if pending != 0 || delivered != 1 {
 		t.Fatalf("healthy server did not settle receipt: %d/%d", pending, delivered)
 	}
@@ -57,6 +64,45 @@ func TestSharedWorktreeDeliveryRemainsDurableUntilServerAccepts(t *testing.T) {
 	d.replayPendingWorktreeDeliveries(context.Background(), nil)
 	if calls.Load() != before {
 		t.Fatal("accepted delivery was replayed again")
+	}
+}
+
+func TestInterruptedWorktreeReplayKeepsUnsentReceiptsEligible(t *testing.T) {
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			stop()
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	d := &Daemon{client: NewClient(server.URL), logger: slog.Default(), terminalReports: &terminalReportStore{dir: t.TempDir()}}
+	for _, id := range []string{"first", "second"} {
+		path := t.TempDir()
+		receipt := execenv.SharedWorktreeDelivery{TaskID: id, Namespace: d.sharedWorktreeReportNamespace(), WorkDir: path, NoWork: true}
+		lease, err := execenv.UseSharedDirectoryForTask(t.Context(), path, receipt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := lease.Finish(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	retry := &reportRetrySchedule{entries: make(map[string]reportRetryState), now: func() time.Time { return now }}
+	if pending, delivered := d.replayPendingWorktreeDeliveries(ctx, retry); pending != 2 || delivered != 0 || calls.Load() != 1 {
+		t.Fatalf("interruption lost receipts: pending=%d delivered=%d calls=%d", pending, delivered, calls.Load())
+	}
+	if pending, delivered := d.replayPendingWorktreeDeliveries(t.Context(), retry); pending != 1 || delivered != 1 {
+		t.Fatalf("unsent receipt was deferred: pending=%d delivered=%d", pending, delivered)
+	}
+	now = now.Add(terminalReportReplayInitialBackoff)
+	if pending, delivered := d.replayPendingWorktreeDeliveries(t.Context(), retry); pending != 0 || delivered != 1 || calls.Load() != 3 {
+		t.Fatalf("interrupted receipt did not resume: pending=%d delivered=%d calls=%d", pending, delivered, calls.Load())
 	}
 }
 

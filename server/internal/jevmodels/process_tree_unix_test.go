@@ -4,6 +4,8 @@ package jevmodels
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,6 +15,51 @@ import (
 	"testing"
 	"time"
 )
+
+func TestWorkerUsesPinnedOfflineTextEngine(t *testing.T) {
+	m := newTestManager(t)
+	latest, err := m.child(ModelID, []string{Revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The fake interpreter records only the non-secret launch contract.
+	// It exits before a server is created and never imports an installed model.
+	const interpreter = `#!/bin/sh
+set -eu
+test "$1" = "-I"
+test -f "$2"
+test "$HF_HUB_OFFLINE" = "1"
+test "$TRANSFORMERS_OFFLINE" = "1"
+test "$DECIDER_IMAGES" = "0"
+test -n "$MULTICA_JEV_TOKEN"
+printf '%s\n' "$DECIDER_MODEL" "$MULTICA_JEV_ENGINE_VERSION" "$DECIDER_DEVICE"
+exit 1
+`
+	for _, manager := range []*Manager{m, latest} {
+		if err := os.MkdirAll(filepath.Dir(manager.python()), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(manager.python(), []byte(interpreter), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(manager.modelDir(), 0700); err != nil {
+			t.Fatal(err)
+		}
+		body := []byte("fixture")
+		hash := sha256.Sum256(body)
+		manager.files = []modelFile{{Name: "model.safetensors", Size: int64(len(body)), SHA256: hex.EncodeToString(hash[:])}}
+		if err := os.WriteFile(filepath.Join(manager.modelDir(), "model.safetensors"), body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := manager.start(t.Context(), Selection{Device: "cpu"}); err == nil {
+			t.Fatal("a stopped interpreter was reported ready")
+		}
+		log, err := os.ReadFile(filepath.Join(manager.cfg.RootDir, "service.log"))
+		if err != nil || string(log) != manager.modelDir()+"\n"+manager.model.EngineVersion+"\ncpu\n" {
+			t.Fatalf("unexpected worker environment for %s: %q, %v", manager.model.Revision, log, err)
+		}
+	}
+}
 
 func TestModelEngineCancellationReapsGrandchildHoldingOutput(t *testing.T) {
 	root := t.TempDir()

@@ -23,8 +23,10 @@ func managedReuseScopeMatches(task Task, scope *execenv.ManagedEnvProvenance) bo
 	if err != nil || scope.RepositoryScope != fingerprint {
 		return false
 	}
-	if task.CodeWorkspaceIssueID != "" && task.ChatSessionID == "" {
-		return scope.CodeWorkspaceIssueID == task.CodeWorkspaceIssueID && scope.ChatSessionID == ""
+	if task.CodeWorkspaceIssueID != "" {
+		return task.IssueID != "" && scope.IssueID != "" &&
+			task.ChatSessionID == "" && scope.ChatSessionID == "" && task.DocID == "" && scope.DocID == "" &&
+			scope.CodeWorkspaceIssueID == task.CodeWorkspaceIssueID
 	}
 	if scope.AgentID != task.AgentID || scope.SquadID != task.SquadID || scope.CodeWorkspaceIssueID != "" {
 		return false

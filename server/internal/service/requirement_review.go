@@ -2,13 +2,15 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -111,7 +113,10 @@ func prepareRequirementReview(ctx context.Context, q *db.Queries, source db.Agen
 		if err != nil {
 			return err
 		}
-		review.Targets = reviewTargets(children)
+		review.Targets, err = changeReviewTargets(children)
+		if err != nil {
+			return err
+		}
 	case RequirementBreakdownKey:
 		if !requirement.ConfirmedRevision.Valid {
 			return ErrHumanRequestConflict
@@ -136,20 +141,8 @@ func prepareRequirementReview(ctx context.Context, q *db.Queries, source db.Agen
 		if baseline.Content.String != issue.Description.String {
 			return ErrHumanRequestConflict
 		}
-		children, err := q.ListRequirementSubIssues(ctx, db.ListRequirementSubIssuesParams{WorkspaceID: workspaceID, RequirementIssueID: issue.ID})
-		if err != nil {
-			return err
-		}
-		if !requirementDeliveryReady(ctx, q, children) || !visibleRequirementTargets(issue, children) {
-			return ErrHumanRequestConflict
-		}
 		review.Revision = review.BaseRevision
-		review.Targets = reviewTargets(children)
-		review.DeliveryFingerprint, err = q.RequirementDeliveryFingerprint(ctx, db.RequirementDeliveryFingerprintParams{WorkspaceID: workspaceID, IssueID: issue.ID})
-		if err != nil {
-			return err
-		}
-		return prepareRequirementAcceptanceChecks(ctx, q, issue, input)
+		return prepareRequirementAcceptanceChecks(ctx, q, issue, source, input)
 	}
 
 	latest, err := q.GetLatestDocumentContentVersion(ctx, db.GetLatestDocumentContentVersionParams{
@@ -229,10 +222,21 @@ func visibleRequirementTargets(issue db.Issue, children []db.Issue) bool {
 	return true
 }
 
-func reviewTargets(children []db.Issue) []RequirementReviewTarget {
+func changeReviewTargets(children []db.Issue) ([]RequirementReviewTarget, error) {
 	targets := make([]RequirementReviewTarget, 0, len(children))
 	for _, child := range children {
-		targets = append(targets, RequirementReviewTarget{ID: util.UUIDToString(child.ID), Number: child.Number, Title: child.Title, Status: child.Status})
+		// A member's decision to cancel or restart work binds its objective
+		// and owner, but comments and changes to list order are immaterial.
+		raw, err := json.Marshal([]any{child.DescriptionRevision, child.Description.String,
+			child.AcceptanceCriteria, child.AssigneeType, child.AssigneeID, child.Stage})
+		if err != nil {
+			return nil, err
+		}
+		digest := sha256.Sum256(raw)
+		targets = append(targets, RequirementReviewTarget{
+			ID: util.UUIDToString(child.ID), Number: child.Number, Title: child.Title, Status: child.Status,
+			EvidenceFingerprint: hex.EncodeToString(digest[:]),
+		})
 	}
 	slices.SortFunc(targets, func(a, b RequirementReviewTarget) int {
 		if a.ID < b.ID {
@@ -243,19 +247,19 @@ func reviewTargets(children []db.Issue) []RequirementReviewTarget {
 		}
 		return 0
 	})
-	return targets
+	return targets, nil
 }
 
-func requirementDeliveryReady(ctx context.Context, q *db.Queries, children []db.Issue) bool {
-	done := false
-	for _, child := range children {
-		switch issuestatus.Effective(ctx, q, child.WorkspaceID, child.Status) {
-		case issuestatus.Done:
-			done = true
-		case issuestatus.Cancelled:
-		default:
-			return false
-		}
+// RequirementChangeCurrent excludes stale decisions from the pending review.
+// The write path repeats this check with row locks held.
+func RequirementChangeCurrent(ctx context.Context, q *db.Queries, issue db.Issue, input HumanRequestInput) (bool, error) {
+	children, err := requirementTargets(ctx, q, issue, input)
+	if errors.Is(err, ErrHumanRequestConflict) || errors.Is(err, ErrHumanRequestForbidden) || errors.Is(err, ErrHumanRequestInput) {
+		return false, nil
 	}
-	return done
+	if err != nil {
+		return false, err
+	}
+	targets, err := changeReviewTargets(children)
+	return input.RequirementReview != nil && slices.Equal(input.RequirementReview.Targets, targets), err
 }

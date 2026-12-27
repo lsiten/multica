@@ -41,6 +41,8 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	agentCtx, agentCancel := context.WithCancel(ctx)
 	defer agentCancel()
 
+	// Catalog refreshes can outlive a turn, but must stop with the daemon.
+	agentCtx = agent.WithModelDiscoveryLifecycle(agentCtx, d.daemonLifecycleCtx())
 	session, err := backend.Execute(agentCtx, prompt, opts)
 	if err != nil {
 		// One provider-agnostic boundary for launches: every backend's

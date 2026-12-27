@@ -125,15 +125,11 @@ func (q *Queries) GetRequirementByIssue(ctx context.Context, arg GetRequirementB
 }
 
 const listRequirementDeliveryEvidence = `-- name: ListRequirementDeliveryEvidence :many
-SELECT i.id AS issue_id, latest.id AS run_id, COALESCE(latest.status,'')::text AS status,
- (SELECT count(*) FROM attachment a WHERE a.workspace_id=i.workspace_id AND a.issue_id=i.id)::int AS attachments,
- encode(sha256(convert_to(jsonb_build_array(i.project_id,i.status,i.description_revision,i.acceptance_criteria,
-   latest.id,latest.status,latest.result,
-   COALESCE((SELECT jsonb_agg(a.id ORDER BY a.id) FROM attachment a WHERE a.workspace_id=i.workspace_id AND a.issue_id=i.id),'[]'::jsonb))::text,'UTF8')),'hex')::text AS fingerprint
-FROM issue i
-LEFT JOIN LATERAL (SELECT r.id,r.status,r.result FROM agent_task_queue r WHERE r.issue_id=i.id
- ORDER BY r.created_at DESC,r.id DESC LIMIT 1) latest ON true
-WHERE i.workspace_id = $1::uuid AND i.parent_issue_id = $2::uuid
+SELECT i.id AS issue_id, i.number, i.title, i.status AS issue_status,
+ s.run_id::uuid AS run_id, s.run_status::text AS status, s.attachments::int AS attachments,
+ s.fingerprint::text AS fingerprint, s.delivery_fingerprint::text AS delivery_fingerprint
+FROM requirement_delivery_snapshot($1::uuid,$2::uuid) s
+JOIN issue i ON i.workspace_id=$1::uuid AND i.id=s.issue_id
 ORDER BY i.id
 `
 
@@ -143,11 +139,15 @@ type ListRequirementDeliveryEvidenceParams struct {
 }
 
 type ListRequirementDeliveryEvidenceRow struct {
-	IssueID     pgtype.UUID `json:"issue_id"`
-	RunID       pgtype.UUID `json:"run_id"`
-	Status      string      `json:"status"`
-	Attachments int32       `json:"attachments"`
-	Fingerprint string      `json:"fingerprint"`
+	IssueID             pgtype.UUID `json:"issue_id"`
+	Number              int32       `json:"number"`
+	Title               string      `json:"title"`
+	IssueStatus         string      `json:"issue_status"`
+	RunID               pgtype.UUID `json:"run_id"`
+	Status              string      `json:"status"`
+	Attachments         int32       `json:"attachments"`
+	Fingerprint         string      `json:"fingerprint"`
+	DeliveryFingerprint string      `json:"delivery_fingerprint"`
 }
 
 func (q *Queries) ListRequirementDeliveryEvidence(ctx context.Context, arg ListRequirementDeliveryEvidenceParams) ([]ListRequirementDeliveryEvidenceRow, error) {
@@ -161,10 +161,14 @@ func (q *Queries) ListRequirementDeliveryEvidence(ctx context.Context, arg ListR
 		var i ListRequirementDeliveryEvidenceRow
 		if err := rows.Scan(
 			&i.IssueID,
+			&i.Number,
+			&i.Title,
+			&i.IssueStatus,
 			&i.RunID,
 			&i.Status,
 			&i.Attachments,
 			&i.Fingerprint,
+			&i.DeliveryFingerprint,
 		); err != nil {
 			return nil, err
 		}
@@ -249,7 +253,7 @@ WITH RECURSIVE ancestors AS (
     SELECT issue.id, issue.parent_issue_id
     FROM issue
     WHERE issue.id = $2 AND issue.workspace_id = $1
-    UNION ALL
+    UNION
     SELECT parent.id, parent.parent_issue_id
     FROM issue parent
     JOIN ancestors child ON child.parent_issue_id = parent.id
@@ -287,8 +291,29 @@ func (q *Queries) LockRequirementAncestor(ctx context.Context, arg LockRequireme
 	return i, err
 }
 
+const lockRequirementDeliveryTree = `-- name: LockRequirementDeliveryTree :exec
+SELECT child.id
+FROM requirement_delivery_tree($1::uuid,$2::uuid) t
+JOIN issue child ON child.workspace_id=$1::uuid AND child.id=t.issue_id
+JOIN issue parent ON parent.workspace_id=child.workspace_id AND parent.id=$2::uuid
+WHERE child.project_id IS NOT DISTINCT FROM parent.project_id
+ORDER BY child.id FOR UPDATE OF child
+`
+
+type LockRequirementDeliveryTreeParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+// Lock the same-project descendants in stable order before re-reading the
+// snapshot. A moved branch invalidates readiness and is never an edit target.
+func (q *Queries) LockRequirementDeliveryTree(ctx context.Context, arg LockRequirementDeliveryTreeParams) error {
+	_, err := q.db.Exec(ctx, lockRequirementDeliveryTree, arg.WorkspaceID, arg.IssueID)
+	return err
+}
+
 const requirementDeliveryFingerprint = `-- name: RequirementDeliveryFingerprint :one
-SELECT requirement_delivery_fingerprint($1::uuid,$2::uuid)::text
+SELECT COALESCE(requirement_delivery_fingerprint($1::uuid,$2::uuid),'')::text AS fingerprint
 `
 
 type RequirementDeliveryFingerprintParams struct {
@@ -298,9 +323,25 @@ type RequirementDeliveryFingerprintParams struct {
 
 func (q *Queries) RequirementDeliveryFingerprint(ctx context.Context, arg RequirementDeliveryFingerprintParams) (string, error) {
 	row := q.db.QueryRow(ctx, requirementDeliveryFingerprint, arg.WorkspaceID, arg.IssueID)
-	var column_1 string
-	err := row.Scan(&column_1)
-	return column_1, err
+	var fingerprint string
+	err := row.Scan(&fingerprint)
+	return fingerprint, err
+}
+
+const requirementDeliveryReady = `-- name: RequirementDeliveryReady :one
+SELECT requirement_delivery_ready($1::uuid,$2::uuid)::boolean AS ready
+`
+
+type RequirementDeliveryReadyParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+func (q *Queries) RequirementDeliveryReady(ctx context.Context, arg RequirementDeliveryReadyParams) (bool, error) {
+	row := q.db.QueryRow(ctx, requirementDeliveryReady, arg.WorkspaceID, arg.IssueID)
+	var ready bool
+	err := row.Scan(&ready)
+	return ready, err
 }
 
 const setRequirementLifecycle = `-- name: SetRequirementLifecycle :one

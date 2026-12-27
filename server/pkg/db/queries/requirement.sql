@@ -10,7 +10,7 @@ WITH RECURSIVE ancestors AS (
     SELECT issue.id, issue.parent_issue_id
     FROM issue
     WHERE issue.id = @issue_id AND issue.workspace_id = @workspace_id
-    UNION ALL
+    UNION
     SELECT parent.id, parent.parent_issue_id
     FROM issue parent
     JOIN ancestors child ON child.parent_issue_id = parent.id
@@ -50,16 +50,25 @@ WHERE parent_issue_id = @requirement_issue_id AND workspace_id = @workspace_id
 ORDER BY position, created_at;
 
 -- name: RequirementDeliveryFingerprint :one
-SELECT requirement_delivery_fingerprint(sqlc.arg('workspace_id')::uuid,sqlc.arg('issue_id')::uuid)::text;
+SELECT COALESCE(requirement_delivery_fingerprint(sqlc.arg('workspace_id')::uuid,sqlc.arg('issue_id')::uuid),'')::text AS fingerprint;
+
+-- name: RequirementDeliveryReady :one
+SELECT requirement_delivery_ready(sqlc.arg('workspace_id')::uuid,sqlc.arg('issue_id')::uuid)::boolean AS ready;
+
+-- name: LockRequirementDeliveryTree :exec
+-- Lock the same-project descendants in stable order before re-reading the
+-- snapshot. A moved branch invalidates readiness and is never an edit target.
+SELECT child.id
+FROM requirement_delivery_tree(sqlc.arg('workspace_id')::uuid,sqlc.arg('issue_id')::uuid) t
+JOIN issue child ON child.workspace_id=sqlc.arg('workspace_id')::uuid AND child.id=t.issue_id
+JOIN issue parent ON parent.workspace_id=child.workspace_id AND parent.id=sqlc.arg('issue_id')::uuid
+WHERE child.project_id IS NOT DISTINCT FROM parent.project_id
+ORDER BY child.id FOR UPDATE OF child;
 
 -- name: ListRequirementDeliveryEvidence :many
-SELECT i.id AS issue_id, latest.id AS run_id, COALESCE(latest.status,'')::text AS status,
- (SELECT count(*) FROM attachment a WHERE a.workspace_id=i.workspace_id AND a.issue_id=i.id)::int AS attachments,
- encode(sha256(convert_to(jsonb_build_array(i.project_id,i.status,i.description_revision,i.acceptance_criteria,
-   latest.id,latest.status,latest.result,
-   COALESCE((SELECT jsonb_agg(a.id ORDER BY a.id) FROM attachment a WHERE a.workspace_id=i.workspace_id AND a.issue_id=i.id),'[]'::jsonb))::text,'UTF8')),'hex')::text AS fingerprint
-FROM issue i
-LEFT JOIN LATERAL (SELECT r.id,r.status,r.result FROM agent_task_queue r WHERE r.issue_id=i.id
- ORDER BY r.created_at DESC,r.id DESC LIMIT 1) latest ON true
-WHERE i.workspace_id = sqlc.arg('workspace_id')::uuid AND i.parent_issue_id = sqlc.arg('issue_id')::uuid
+SELECT i.id AS issue_id, i.number, i.title, i.status AS issue_status,
+ s.run_id::uuid AS run_id, s.run_status::text AS status, s.attachments::int AS attachments,
+ s.fingerprint::text AS fingerprint, s.delivery_fingerprint::text AS delivery_fingerprint
+FROM requirement_delivery_snapshot(sqlc.arg('workspace_id')::uuid,sqlc.arg('issue_id')::uuid) s
+JOIN issue i ON i.workspace_id=sqlc.arg('workspace_id')::uuid AND i.id=s.issue_id
 ORDER BY i.id;

@@ -238,6 +238,27 @@ func TestLLM2JevMCPRejectsUnboundCompletionGoal(t *testing.T) {
 	}
 }
 
+func TestJevCompletionRequiresTheExactIssueOrSupervisionProject(t *testing.T) {
+	task := Task{ID: "run-1", ProjectID: "project-1", IssueIdentifier: "MUL-4", IssueID: "issue-4"}
+	s := &llm2jevMCPServer{taskID: task.ID, goalAnchors: completionGoalAnchors(task)}
+	for _, goal := range []string{"finish MUL-42", "xMUL-4", "MUL-4_other", "issue-4-copy", "project-1"} {
+		if s.completionGoalBound(goal) || s.selfGoalBound(goal) {
+			t.Errorf("accepted a goal about another issue: %q", goal)
+		}
+	}
+	for _, goal := range []string{"finish (mul-4)", "验证MUL-4的交付", "review issue-4."} {
+		if !s.completionGoalBound(goal) || !s.selfGoalBound(goal) {
+			t.Errorf("rejected a goal containing the issue identifier: %q", goal)
+		}
+	}
+	coordination := Task{ID: "run-2", ProjectID: "project-1", ProjectSupervisionPrompt: "Review outstanding deliveries"}
+	s = &llm2jevMCPServer{taskID: coordination.ID, goalAnchors: completionGoalAnchors(coordination)}
+	if s.completionGoalBound("project-10") || s.selfGoalBound("project-10") ||
+		!s.completionGoalBound(s.defaultCompletionGoal()) || !s.selfGoalBound("Check project-1") {
+		t.Fatalf("coordination goal was not bound to the active project: %v", s.goalAnchors)
+	}
+}
+
 func TestJevCompletionUsesAdvertisedTaskBinding(t *testing.T) {
 	for _, native := range []bool{false, true} {
 		t.Run(map[bool]string{false: "semantic", true: "systemone"}[native], func(t *testing.T) {

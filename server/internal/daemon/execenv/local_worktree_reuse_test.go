@@ -1,6 +1,7 @@
 package execenv
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -35,6 +36,15 @@ func TestRetainedLocalWorktreeReusesPhysicalCheckoutAndReplaysUserChanges(t *tes
 	if err != nil || published.userState != second.userState || published.BaseCommit != second.BaseCommit {
 		t.Fatalf("concurrent readers would inherit a stale replay baseline: %+v %v", published, err)
 	}
+	if published.taskID != turnTwoTask || published.SourcePath != first.SourcePath || published.SourcePath == "" {
+		t.Fatalf("retained checkout lost the current run or source: %+v", published)
+	}
+	shared := params
+	shared.TaskID, shared.SharedCheckout = "another-run", true
+	borrowed, err := ReuseLocalWorktree(published, shared, worktreeTestLogger())
+	if err != nil || borrowed.taskID != shared.TaskID || borrowed.SourcePath != first.SourcePath {
+		t.Fatalf("shared checkout inherited an older run identity: %+v %v", borrowed, err)
+	}
 	after, err := os.Stat(second.Path)
 	if err != nil || !os.SameFile(before, after) {
 		t.Fatal("physical checkout was rebuilt")
@@ -59,8 +69,8 @@ func TestRetainedLocalWorktreeReusesPhysicalCheckoutAndReplaysUserChanges(t *tes
 	}
 	params.AgentID = "agent"
 	writeFile(t, filepath.Join(second.Path, "unsaved.txt"), "preserve unsaved changes")
-	if _, err := ReuseLocalWorktree(second, params, worktreeTestLogger()); err == nil {
-		t.Fatal("dirty retained checkout silently reused")
+	if _, err := ReuseLocalWorktree(second, params, worktreeTestLogger()); !errors.Is(err, ErrLocalWorktreeNotReusable) {
+		t.Fatalf("dirty retained checkout should allow an isolated fallback, got %v", err)
 	}
 	if data, err := os.ReadFile(filepath.Join(second.Path, "unsaved.txt")); err != nil || string(data) != "preserve unsaved changes" {
 		t.Fatal("declined reuse lost unsaved work")

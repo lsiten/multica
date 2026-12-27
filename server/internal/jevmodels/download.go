@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"os"
@@ -23,6 +24,17 @@ func (p progressWriter) Write(b []byte) (int, error) {
 	n, err := p.writer.Write(b)
 	p.update(int64(n))
 	return n, err
+}
+
+// LFS files and curated files use SHA-256. Only Git-backed metadata needs
+// the blob header and SHA-1, so don't hash multi-gigabyte weights twice.
+func (f modelFile) checksum() (hash.Hash, string) {
+	if f.SHA256 != "" {
+		return sha256.New(), f.SHA256
+	}
+	h := sha1.New()
+	fmt.Fprintf(h, "blob %d\x00", f.Size)
+	return h, f.GitSHA1
 }
 
 func downloadFile(ctx context.Context, client *http.Client, target string, model Model, f modelFile, update func(int64)) (err error) {
@@ -44,15 +56,12 @@ func downloadFile(ctx context.Context, client *http.Client, target string, model
 		return err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
-	h := sha256.New()
-	gitHash := sha1.New()
-	fmt.Fprintf(gitHash, "blob %d\x00", f.Size)
-	n, err := io.Copy(progressWriter{writer: io.MultiWriter(file, h, gitHash), update: update}, io.LimitReader(res.Body, f.Size+1))
+	h, want := f.checksum()
+	n, err := io.Copy(progressWriter{writer: io.MultiWriter(file, h), update: update}, io.LimitReader(res.Body, f.Size+1))
 	if err != nil {
 		return err
 	}
-	validHash := f.SHA256 != "" && hex.EncodeToString(h.Sum(nil)) == f.SHA256 || f.SHA256 == "" && f.GitSHA1 != "" && hex.EncodeToString(gitHash.Sum(nil)) == f.GitSHA1
-	if n != f.Size || !validHash {
+	if n != f.Size || hex.EncodeToString(h.Sum(nil)) != want {
 		return fmt.Errorf("model integrity verification failed: %s", f.Name)
 	}
 	return file.Sync()
@@ -75,16 +84,13 @@ func verifyFiles(ctx context.Context, dir string, files []modelFile) error {
 		if err != nil {
 			return err
 		}
-		h := sha256.New()
-		gitHash := sha1.New()
-		fmt.Fprintf(gitHash, "blob %d\x00", f.Size)
-		_, copyErr := io.Copy(io.MultiWriter(h, gitHash), &contextReader{ctx: ctx, reader: file})
+		h, want := f.checksum()
+		_, copyErr := io.Copy(h, &contextReader{ctx: ctx, reader: file})
 		closeErr := file.Close()
 		if err = errors.Join(copyErr, closeErr); err != nil {
 			return err
 		}
-		validHash := f.SHA256 != "" && hex.EncodeToString(h.Sum(nil)) == f.SHA256 || f.SHA256 == "" && f.GitSHA1 != "" && hex.EncodeToString(gitHash.Sum(nil)) == f.GitSHA1
-		if !validHash {
+		if hex.EncodeToString(h.Sum(nil)) != want {
 			return fmt.Errorf("model checksum mismatch: %s", f.Name)
 		}
 	}
@@ -155,7 +161,7 @@ func (m *Manager) installBody(ctx context.Context, generation uint64) (err error
 	if err = verifyFiles(ctx, stage, m.files); err != nil {
 		return err
 	}
-	if err = os.WriteFile(filepath.Join(stage, "installed.json"), []byte(`{"revision":"`+m.model.Revision+`","engine_version":"`+EngineVersion+`"}`), 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(stage, "installed.json"), []byte(`{"revision":"`+m.model.Revision+`","engine_version":"`+m.model.EngineVersion+`"}`), 0600); err != nil {
 		return err
 	}
 	if err = os.RemoveAll(m.modelDir()); err != nil {

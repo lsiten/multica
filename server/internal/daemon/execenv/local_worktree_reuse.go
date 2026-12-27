@@ -62,7 +62,7 @@ func FindRetainedLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) 
 	if err != nil {
 		return "", err
 	}
-	unlock, err := lockGitRoot(gitRoot, gitSection{Op: "reuse"}, logger)
+	unlock, err := lockGitRoot(gitRoot, gitSection{TaskID: params.TaskID, Op: "reuse"}, logger)
 	if err != nil {
 		return "", err
 	}
@@ -127,7 +127,7 @@ func ReuseLocalWorktree(previous *LocalWorktree, params LocalWorktreeParams, log
 	if err != nil || common != originCommon {
 		return nil, ErrLocalWorktreeNotReusable
 	}
-	unlock, err := lockGitRoot(gitRoot, gitSection{Op: "reuse"}, logger)
+	unlock, err := lockGitRoot(gitRoot, gitSection{TaskID: params.TaskID, Op: "reuse"}, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -151,12 +151,16 @@ func ReuseLocalWorktree(previous *LocalWorktree, params LocalWorktreeParams, log
 			return nil, err
 		}
 		next := *previous
+		next.taskID = params.TaskID
 		next.executionLease = nil
 		next.BaseCommit, next.Continued, next.createdBranch = tip, true, false
 		return &next, nil
 	}
 	if dirty {
-		return nil, errors.New("retained local worktree has uncommitted changes")
+		// An earlier failed delivery may have left the only copy of these
+		// edits here. Decline reuse before touching the checkout so the caller
+		// can prepare an isolated branch for the new run.
+		return nil, fmt.Errorf("%w: retained local worktree has uncommitted changes", ErrLocalWorktreeNotReusable)
 	}
 	head, err := runGitTrimmed(gitRoot, "rev-parse", "--verify", "HEAD")
 	if err != nil {
@@ -182,6 +186,7 @@ func ReuseLocalWorktree(previous *LocalWorktree, params LocalWorktreeParams, log
 		return nil, err
 	}
 	next := &LocalWorktree{GitRoot: gitRoot, Path: previous.Path, WorkDir: previous.WorkDir, Branch: previous.Branch, BaseCommit: plan.base, Continued: true, RetainCheckout: true, ReplayConflicts: replay.conflicts,
+		taskID: params.TaskID, SourcePath: previous.SourcePath,
 		userState: state, priorState: plan.priorState, owner: plan.owner, tracksState: true, snapshotPending: len(replay.conflicts) > 0}
 	if len(replay.conflicts) == 0 {
 		if dirty, err := worktreeIsDirty(next.Path); err != nil {

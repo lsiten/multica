@@ -35,27 +35,19 @@ func (s *failNthBeginTxStarter) Begin(ctx context.Context) (pgx.Tx, error) {
 	return s.inner.Begin(ctx)
 }
 
-// candidateFailTxStarter passes every statement through EXCEPT the batch
-// candidate SELECT, which it fails — simulating a candidate query error after
-// step-2 reclaims have already committed. The SELECT runs in a transaction of
-// its own, so the failure is injected there.
-type candidateFailTxStarter struct{ inner TxStarter }
-
-func (s candidateFailTxStarter) Begin(ctx context.Context) (pgx.Tx, error) {
-	tx, err := s.inner.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return candidateFailTx{Tx: tx}, nil
+// The candidate scan runs against the pool, after reclaim has committed.
+// Fail only that SELECT, leaving the real reclaim and its result intact.
+type candidateFailDB struct {
+	db.DBTX
+	injected bool
 }
 
-type candidateFailTx struct{ pgx.Tx }
-
-func (tx candidateFailTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if strings.Contains(sql, "ListClaimCandidateAgents") {
+func (store *candidateFailDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if strings.HasPrefix(sql, "-- name: ListQueuedClaimCandidatesByRuntimes ") {
+		store.injected = true
 		return nil, fmt.Errorf("injected candidate query failure")
 	}
-	return tx.Tx.Query(ctx, sql, args...)
+	return store.DBTX.Query(ctx, sql, args...)
 }
 
 // TestClaimTasksForRuntimes_PartialSuccessOnSecondAgentClaimFailure is the
@@ -99,7 +91,8 @@ func TestClaimTasksForRuntimes_PartialSuccessOnSecondAgentClaimFailure(t *testin
 func TestClaimTasksForRuntimes_PartialSuccessOnCandidateQueryFailureAfterReclaim(t *testing.T) {
 	ctx := context.Background()
 	pool := newTaskClaimRacePool(t)
-	svc := NewTaskService(db.New(pool), candidateFailTxStarter{inner: pool}, nil, events.New())
+	store := &candidateFailDB{DBTX: pool}
+	svc := NewTaskService(db.New(store), pool, nil, events.New())
 
 	rt1, rt2 := batchClaimFixture(t, ctx, pool)
 
@@ -136,6 +129,9 @@ func TestClaimTasksForRuntimes_PartialSuccessOnCandidateQueryFailureAfterReclaim
 	claimed, _, err := svc.ClaimTasksForRuntimes(ctx, ids, 5)
 	if err != nil {
 		t.Fatalf("expected partial success (nil error) despite candidate query failure, got %v", err)
+	}
+	if !store.injected {
+		t.Fatal("candidate query did not reach the failure injection")
 	}
 	if len(claimed) != 1 {
 		t.Fatalf("claimed %d tasks, want 1 (the reclaimed task, not dropped)", len(claimed))

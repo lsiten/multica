@@ -2673,12 +2673,23 @@ WHERE id = sqlc.arg('id')
 -- name: UpdateQueuedChatMessageContent :one
 -- Edits the user prompt of a still-queued follow-up in place without
 -- cancelling the task or touching the caller's active composer draft.
+-- An answered request's input is a receipt, even when its follow-up is
+-- still queued. Text replies identify the message, card answers the task.
 UPDATE chat_message
 SET content = sqlc.arg('content')
-WHERE id = sqlc.arg('id')
-  AND chat_session_id = sqlc.arg('chat_session_id')
-  AND role = 'user'
-  AND message_kind = 'message'
+WHERE chat_message.id = sqlc.arg('id')
+  AND chat_message.chat_session_id = sqlc.arg('chat_session_id')
+  AND chat_message.role = 'user'
+  AND chat_message.message_kind = 'message'
+  AND NOT EXISTS (
+    SELECT 1
+    FROM human_request AS request
+    WHERE request.workspace_id = sqlc.arg('workspace_id')
+      AND request.chat_session_id = chat_message.chat_session_id
+      AND request.status IN ('answered', 'declined')
+      AND (request.response->'origin'->>'reply_id' = chat_message.id::text
+           OR request.response_task_id = chat_message.task_id)
+  )
 RETURNING id, content, created_at;
 
 -- name: ListPendingChatTasksByCreator :many

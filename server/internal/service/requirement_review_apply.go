@@ -72,7 +72,11 @@ func applyRequirementReview(ctx context.Context, q *db.Queries, row db.HumanRequ
 		if err != nil {
 			return effects, err
 		}
-		if !slices.Equal(review.Targets, reviewTargets(children)) {
+		targets, err := changeReviewTargets(children)
+		if err != nil {
+			return effects, err
+		}
+		if !slices.Equal(review.Targets, targets) {
 			return effects, ErrHumanRequestConflict
 		}
 		if input.AffectedScope != "none" {
@@ -82,16 +86,10 @@ func applyRequirementReview(ctx context.Context, q *db.Queries, row db.HumanRequ
 			}
 		}
 	case RequirementAcceptanceKey:
-		children, err := q.ListRequirementSubIssues(ctx, db.ListRequirementSubIssuesParams{WorkspaceID: issue.WorkspaceID, RequirementIssueID: issue.ID})
-		if err != nil {
+		if err := q.LockRequirementDeliveryTree(ctx, db.LockRequirementDeliveryTreeParams{
+			WorkspaceID: issue.WorkspaceID, IssueID: issue.ID,
+		}); err != nil {
 			return effects, err
-		}
-		children, err = lockRequirementDelivery(ctx, q, issue, children)
-		if err != nil {
-			return effects, err
-		}
-		if !requirementDeliveryReady(ctx, q, children) {
-			return effects, ErrHumanRequestConflict
 		}
 		fingerprint, err := q.RequirementDeliveryFingerprint(ctx, db.RequirementDeliveryFingerprintParams{
 			WorkspaceID: issue.WorkspaceID, IssueID: issue.ID,
@@ -99,7 +97,18 @@ func applyRequirementReview(ctx context.Context, q *db.Queries, row db.HumanRequ
 		if err != nil {
 			return effects, err
 		}
-		if fingerprint != review.DeliveryFingerprint {
+		if fingerprint == "" || fingerprint != review.DeliveryFingerprint {
+			return effects, ErrHumanRequestConflict
+		}
+		// Separate runs can ask for the same receipt. An exact replay of
+		// the original answer is handled before this transaction step.
+		accepted, err := q.RequirementRevisionAccepted(ctx, db.RequirementRevisionAcceptedParams{
+			WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, Revision: review.Revision,
+		})
+		if err != nil {
+			return effects, err
+		}
+		if accepted {
 			return effects, ErrHumanRequestConflict
 		}
 		return effects, nil

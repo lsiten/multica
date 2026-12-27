@@ -544,6 +544,7 @@ SELECT o.workspace_id,
 FROM application_operation o
 WHERE o.id = $1
   AND o.workspace_id = $2
+  AND EXISTS (SELECT 1 FROM workspace WHERE workspace.id = o.workspace_id FOR KEY SHARE)
   AND o.state IN ('completed', 'partial', 'failed', 'cancelled')
   AND NOT EXISTS (
       SELECT 1 FROM inbox_item i

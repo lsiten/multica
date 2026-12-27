@@ -82,15 +82,6 @@ func (s *ProjectSupervisionService) Save(ctx context.Context, project db.Project
 			return errors.New("ready statuses must be active unstarted statuses")
 		}
 	}
-	if enabled && project.LeadType.String == "agent" {
-		agent, err := s.Tasks.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: project.LeadID, WorkspaceID: project.WorkspaceID})
-		if err != nil {
-			return err
-		}
-		if !CanMemberInvokeAgent(ctx, s.Tasks.Queries, agent, user, project.WorkspaceID) {
-			return ErrProjectSupervisionForbidden
-		}
-	}
 	tx, err := s.Tasks.TxStarter.Begin(ctx)
 	if err != nil {
 		return err
@@ -108,6 +99,36 @@ func (s *ProjectSupervisionService) Save(ctx context.Context, project db.Project
 		return err
 	}
 	project = fresh
+	if enabled && project.LeadType.String == "agent" {
+		agent, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: project.LeadID, WorkspaceID: project.WorkspaceID})
+		if err != nil {
+			return err
+		}
+		reason, err := supervisionAuthority(ctx, q, project, agent, user)
+		if err != nil {
+			return err
+		}
+		if reason != "" {
+			return ErrProjectSupervisionForbidden
+		}
+	}
+	if config.GoalMode == "" {
+		config.GoalMode = SupervisionGoalProject
+		if revision != 0 {
+			current, err := q.LockProjectSupervision(ctx, db.LockProjectSupervisionParams{ProjectID: project.ID, WorkspaceID: project.WorkspaceID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrProjectSupervisionConflict
+			}
+			if err != nil {
+				return err
+			}
+			existing, err := supervisionConfig(current.Config)
+			if err != nil {
+				return err
+			}
+			config.GoalMode = existing.GoalMode
+		}
+	}
 	raw, err := json.Marshal(config)
 	if err != nil {
 		return err
@@ -319,6 +340,17 @@ func (s *ProjectSupervisionService) check(ctx context.Context, previous db.Proje
 		s.publish(project)
 		return nil
 	}
+	var queued []db.AgentTaskQueue
+	finish := func() error {
+		if err := store(); err != nil {
+			return err
+		}
+		for _, run := range queued {
+			s.Tasks.NotifyTaskEnqueued(ctx, run)
+		}
+		s.publishIssueChanges(ctx, snapshot, queued, nil)
+		return nil
+	}
 	if project.Status == "completed" || project.Status == "cancelled" || project.Status == "paused" || project.Status == "planned" {
 		reason = "project_ended"
 		return store()
@@ -328,6 +360,24 @@ func (s *ProjectSupervisionService) check(ctx context.Context, previous db.Proje
 		if err != nil {
 			return err
 		}
+	}
+	if config.GoalMode == SupervisionGoalDelivery && snapshot.deliveryStopped() {
+		// Retire a pending reminder as soon as its goal disappears. Running
+		// coordinators keep their frozen context, and Apply checks live scope.
+		cancelled, err := q.CancelQueuedProjectCoordination(ctx, util.UUIDToString(project.ID))
+		if err != nil {
+			return err
+		}
+		for _, task := range cancelled {
+			if task.ID == taskID {
+				taskID = pgtype.UUID{}
+			}
+		}
+		reason = snapshot.GoalState
+		if _, err = q.StoreProjectSupervisionResult(ctx, db.StoreProjectSupervisionResultParams{ProjectID: row.ProjectID, WorkspaceID: row.WorkspaceID, HandledVersion: row.DirtyVersion, LastResult: row.LastResult, NoProgressCount: row.NoProgressCount, LastReason: reason}); err != nil {
+			return err
+		}
+		return store()
 	}
 	if taskID.Valid {
 		task, e := q.GetAgentTask(ctx, taskID)
@@ -342,11 +392,19 @@ func (s *ProjectSupervisionService) check(ctx context.Context, previous db.Proje
 				}
 				task.Status = "cancelled"
 			} else {
+				// A coordinator occupies only its own slot. Other agents can
+				// keep working even when its daemon is offline.
+				if project.LeadType.String == "agent" && project.LeadID == task.AgentID && coord.PolicyRevision == row.Revision && snapshot.Counts.Ready > 0 {
+					queued, err = s.releaseReady(ctx, q, project, row, config, snapshot, pgtype.UUID{})
+					if err != nil {
+						return err
+					}
+				}
 				if task.Status == "queued" || task.Status == "deferred" {
 					runtime, err := q.GetSupervisionAgentRuntime(ctx, db.GetSupervisionAgentRuntimeParams{ID: task.RuntimeID, WorkspaceID: project.WorkspaceID})
 					if errors.Is(err, pgx.ErrNoRows) {
 						reason = "runtime_offline"
-						return store()
+						return finish()
 					}
 					if err != nil {
 						return err
@@ -357,7 +415,7 @@ func (s *ProjectSupervisionService) check(ctx context.Context, previous db.Proje
 					}
 					if runtime.Status != "online" || !seen.Valid || time.Since(seen.Time) > time.Duration(RuntimeClaimFreshnessSeconds)*time.Second {
 						reason = "runtime_offline"
-						return store()
+						return finish()
 					}
 					var metadata struct {
 						Capabilities []string `json:"capabilities"`
@@ -373,7 +431,7 @@ func (s *ProjectSupervisionService) check(ctx context.Context, previous db.Proje
 					}
 					if !supported {
 						reason = "runtime_upgrade_required"
-						return store()
+						return finish()
 					}
 				}
 				if task.Status == "queued" && coord.CheckedVersion < row.DirtyVersion {
@@ -389,7 +447,7 @@ func (s *ProjectSupervisionService) check(ctx context.Context, previous db.Proje
 					}
 				}
 				reason = "coordination_active"
-				return store()
+				return finish()
 			}
 		}
 		if e == nil {
@@ -410,7 +468,7 @@ func (s *ProjectSupervisionService) check(ctx context.Context, previous db.Proje
 			}
 		}
 	}
-	if snapshot.Actionable == 0 {
+	if snapshot.Actionable == 0 && len(snapshot.AcceptanceIssueIDs) == 0 {
 		reason = "no_actionable_work"
 		if snapshot.Counts.Blocked > 0 {
 			reason = "dependency_wait"
@@ -420,6 +478,9 @@ func (s *ProjectSupervisionService) check(ctx context.Context, previous db.Proje
 					break
 				}
 			}
+		}
+		if snapshot.AcceptanceWaiting > 0 {
+			reason = "awaiting_acceptance"
 		}
 		_, err = q.StoreProjectSupervisionResult(ctx, db.StoreProjectSupervisionResultParams{ProjectID: row.ProjectID, WorkspaceID: row.WorkspaceID, HandledVersion: row.DirtyVersion, LastResult: row.LastResult, NoProgressCount: row.NoProgressCount, LastReason: reason})
 		if err != nil {
@@ -436,19 +497,9 @@ func (s *ProjectSupervisionService) check(ctx context.Context, previous db.Proje
 		return err
 	}
 	// Release deterministic work before competing for a coordinator slot.
-	queued, err := s.releaseReady(ctx, q, project, row, config, snapshot, pgtype.UUID{})
+	queued, err = s.releaseReady(ctx, q, project, row, config, snapshot, pgtype.UUID{})
 	if err != nil {
 		return err
-	}
-	finish := func() error {
-		if err := store(); err != nil {
-			return err
-		}
-		for _, run := range queued {
-			s.Tasks.NotifyTaskEnqueued(ctx, run)
-		}
-		s.publishIssueChanges(ctx, snapshot, queued, nil)
-		return nil
 	}
 	if row.NoProgressCount >= int32(config.NoProgressLimit) && row.LastFingerprint == snapshot.Fingerprint {
 		reason = "needs_human"
@@ -457,7 +508,7 @@ func (s *ProjectSupervisionService) check(ctx context.Context, previous db.Proje
 		}
 		return finish()
 	}
-	if snapshot.Counts.Unassigned == 0 && snapshot.Counts.Review == 0 && snapshot.Counts.Stalled == 0 && snapshot.Actionable <= snapshot.Counts.Ready {
+	if len(snapshot.AcceptanceIssueIDs) == 0 && snapshot.Counts.Unassigned == 0 && snapshot.Counts.Review == 0 && snapshot.Counts.Stalled == 0 && snapshot.Actionable <= snapshot.Counts.Ready {
 		reason = "capacity_wait"
 		if len(queued) > 0 {
 			reason = "work_released"
@@ -498,15 +549,10 @@ func (s *ProjectSupervisionService) check(ctx context.Context, previous db.Proje
 	}
 	taskID = task.ID
 	reason = "coordination_queued"
-	if err = store(); err != nil {
+	if err = finish(); err != nil {
 		return err
 	}
-	for _, run := range queued {
-		s.Tasks.NotifyTaskEnqueued(ctx, run)
-	}
-	s.publishIssueChanges(ctx, snapshot, queued, nil)
 	s.Tasks.NotifyTaskEnqueued(ctx, task)
-	s.publish(project)
 	return nil
 }
 
@@ -519,10 +565,13 @@ func supervisionTaskActive(status string) bool {
 }
 func supervisionPrompt(project db.Project, snapshot ProjectSupervisionSnapshot, config ProjectSupervisionConfig, version int64) string {
 	brief, _ := json.Marshal(struct {
-		Counts            SupervisionCounts `json:"counts"`
-		AcceptanceWaiting int               `json:"acceptance_waiting"`
-	}{snapshot.Counts, snapshot.AcceptanceWaiting})
-	return fmt.Sprintf("Project %s (%s). Inspect this project's supervision snapshot. Prioritize work that unlocks required delivery batches. When required deliverables wait for acceptance, surface that decision before treating more work as necessary. For other work, prioritize stalled or repeatedly failing work and issues blocking downstream tasks. Resolve missing assignments, review and stalls using project supervision actions only. For the same unresolved human decision, keep the same request key based on the affected issue and decision so later checks update the card. For failed or blocked work, inspect the latest execution error and issue discussion, diagnose the cause with the responsible agent, and give concrete repair instructions before retrying. Continue independent ready work while the affected task is repaired; a task failure is not project completion. Do not repeat an unchanged failing attempt. Request human help only for a concrete permission, credential, resource, or unresolved decision, with evidence and a specific next action. Do not create a patrol issue or modify another project. Make at most %d actions, report action/wait/blocked/needs_human with checked_version %d and current task ID, then end this short coordination run. Never sleep or poll. Pending facts are retained by the server. Snapshot: %s", project.Title, util.UUIDToString(project.ID), config.BatchSize, version, brief)
+		GoalMode           string            `json:"goal_mode"`
+		GoalState          string            `json:"goal_state"`
+		Counts             SupervisionCounts `json:"counts"`
+		AcceptanceWaiting  int               `json:"acceptance_waiting"`
+		AcceptanceIssueIDs []string          `json:"acceptance_issue_ids,omitempty"`
+	}{config.GoalMode, snapshot.GoalState, snapshot.Counts, snapshot.AcceptanceWaiting, snapshot.AcceptanceIssueIDs})
+	return fmt.Sprintf("Project %s (%s). Inspect this project's supervision snapshot. In delivery mode, act only on the current required items in open batches, their delivery descendants and their in-project prerequisites. Prioritize work that unlocks required delivery batches. For acceptance_issue_ids, inspect the delivery evidence and tell the designated member which requirement needs acceptance, what to verify, and the exact next action. Reuse any pending review. Only a member can accept delivery. Never substitute a completed task or an ordinary reply for acceptance. For other work, prioritize stalled or repeatedly failing work and issues blocking downstream tasks. Resolve missing assignments, review and stalls using project supervision actions only. For the same unresolved human decision, keep the same request key based on the affected issue and decision so later checks update the card. For failed or blocked work, inspect the latest execution error and issue discussion, diagnose the cause with the responsible agent, and give concrete repair instructions before retrying. Continue independent ready work while the affected task is repaired; a task failure is not project completion. Do not repeat an unchanged failing attempt. Request human help only for a concrete permission, credential, resource, or unresolved decision, with evidence and a specific next action. Do not create a patrol issue or modify another project. Make at most %d actions, report action/wait/blocked/needs_human with checked_version %d and current task ID, then end this short coordination run. Never sleep or poll. Pending facts are retained by the server. Snapshot: %s", project.Title, util.UUIDToString(project.ID), config.BatchSize, version, brief)
 }
 func (s *ProjectSupervisionService) publish(project db.Project) {
 	if s.Tasks.Bus != nil {

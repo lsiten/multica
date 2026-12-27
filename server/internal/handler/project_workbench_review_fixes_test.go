@@ -89,6 +89,23 @@ func withMemberEvalCtx(t *testing.T, r *http.Request, userID string) *http.Reque
 	return r.WithContext(middleware.SetMemberContext(r.Context(), testWorkspaceID, member))
 }
 
+// Use the ordinary send path so the task carries its immutable project,
+// squad, input owner and attribution. Only the daemon dispatch is simulated.
+func dispatchWorkbenchTurn(t *testing.T, h *Handler, sessionID, agentID, runtimeID, prompt string) string {
+	t.Helper()
+	var sent SendChatMessageResponse
+	req := withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
+		"content": prompt,
+	}), testUserID), "sessionId", sessionID)
+	testutil.Call(t, h.SendChatMessage, req).Want(http.StatusCreated).JSON(&sent)
+	task, err := h.Queries.GetAgentTask(t.Context(), parseUUID(sent.TaskID))
+	if err != nil || task.AgentID != parseUUID(agentID) || task.RuntimeID != parseUUID(runtimeID) || task.ChatInputTaskID != task.ID || task.ChatSessionID != parseUUID(sessionID) {
+		t.Fatalf("workbench turn did not bind its expected owner: task=%s err=%v", sent.TaskID, err)
+	}
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status='dispatched' WHERE id=$1 AND status='queued'`, sent.TaskID)
+	return sent.TaskID
+}
+
 // TestProjectWorkbench_FeatureFlagGate verifies Must-fix #4 on HTTP write routes:
 // when multica_v1 is disabled, classic project routes keep working
 // while workbench-only fields and endpoints return 403 feature_disabled.
@@ -744,16 +761,7 @@ func TestProjectWorkbench_LeadSwap_UndeliveredSupplementHandedOffAndDeliveredNot
 	sessionID := *proj.ChatSessionID
 
 	startSteerableTurn := func(agentID, runtimeID, prompt string) string {
-		taskID := dbfx.Task(t, agentID, testutil.Cols{
-			"runtime_id":      runtimeID,
-			"chat_session_id": sessionID,
-			"issue_id":        nil,
-			"status":          "dispatched",
-		})
-		dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id WHERE id=$1`, taskID)
-		dbfx.Insert(t, "chat_message", testutil.Cols{
-			"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": prompt,
-		})
+		taskID := dispatchWorkbenchTurn(t, h, sessionID, agentID, runtimeID, prompt)
 		req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
 			"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
 		}), "taskId", taskID)
@@ -1176,16 +1184,7 @@ func TestProjectWorkbench_ClearLead_BidirectionalLateAckAndRebind(t *testing.T) 
 			cleanupCreatedProject(t, proj.ID, proj.ChatSessionID)
 			sessionID := *proj.ChatSessionID
 
-			taskID := dbfx.Task(t, agentA, testutil.Cols{
-				"runtime_id":      rtA,
-				"chat_session_id": sessionID,
-				"issue_id":        nil,
-				"status":          "dispatched",
-			})
-			dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id WHERE id=$1`, taskID)
-			dbfx.Insert(t, "chat_message", testutil.Cols{
-				"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": "Original turn",
-			})
+			taskID := dispatchWorkbenchTurn(t, h, sessionID, agentA, rtA, "Original turn")
 			testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
 				"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
 			}), "taskId", taskID)).Want(http.StatusOK)
@@ -1323,19 +1322,8 @@ func TestProjectWorkbench_NetworkRetryInterleavedWithLeadSwap_Bidirectional(t *t
 		cleanupCreatedProject(t, proj.ID, proj.ChatSessionID)
 		sessionID := *proj.ChatSessionID
 
-		taskID := dbfx.Task(t, agentA, testutil.Cols{
-			"runtime_id":        rtA,
-			"chat_session_id":   sessionID,
-			"issue_id":          nil,
-			"status":            "dispatched",
-			"attempt":           attempt,
-			"max_attempts":      int32(3),
-			"initiator_user_id": testUserID,
-		})
-		dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id WHERE id=$1`, taskID)
-		dbfx.Insert(t, "chat_message", testutil.Cols{
-			"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": "Root prompt " + name,
-		})
+		taskID := dispatchWorkbenchTurn(t, h, sessionID, agentA, rtA, "Root prompt "+name)
+		dbfx.Exec(t, "UPDATE agent_task_queue SET attempt=$2, max_attempts=3 WHERE id=$1", taskID, attempt)
 		testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
 			"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
 		}), "taskId", taskID)).Want(http.StatusOK)
@@ -1624,13 +1612,7 @@ func TestProjectWorkbench_GetPendingChatTask_CanSupplementGatedOnActiveLead(t *t
 	sessionID := *proj.ChatSessionID
 
 	startSteerable := func(agentID, rtID, prompt string) string {
-		taskID := dbfx.Task(t, agentID, testutil.Cols{
-			"runtime_id": rtID, "chat_session_id": sessionID, "issue_id": nil, "status": "dispatched",
-		})
-		dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id WHERE id=$1`, taskID)
-		dbfx.Insert(t, "chat_message", testutil.Cols{
-			"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": prompt,
-		})
+		taskID := dispatchWorkbenchTurn(t, h, sessionID, agentID, rtID, prompt)
 		testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
 			"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
 		}), "taskId", taskID)).Want(http.StatusOK)
@@ -1721,13 +1703,7 @@ func TestProjectWorkbench_StopBeforeClearLead_BidirectionalLateReceiptsAndRebind
 
 			// Start a steerable running turn on A with an existing task_message
 			// so Stop keeps P0 in history and defers only supplement settlement.
-			taskID := dbfx.Task(t, agentA, testutil.Cols{
-				"runtime_id": rtA, "chat_session_id": sessionID, "issue_id": nil, "status": "dispatched",
-			})
-			dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id WHERE id=$1`, taskID)
-			dbfx.Insert(t, "chat_message", testutil.Cols{
-				"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": "Root prompt " + c.name,
-			})
+			taskID := dispatchWorkbenchTurn(t, h, sessionID, agentA, rtA, "Root prompt "+c.name)
 			dbfx.Insert(t, "task_message", testutil.Cols{
 				"task_id": taskID, "seq": 1, "type": "assistant", "content": "working...",
 			})
@@ -1910,14 +1886,7 @@ func TestProjectWorkbench_DisconnectRetryAndLeadSwap_ConfirmedSupplementInHandof
 		s1Text = "Confirmed supplement S1 " + suffix
 		s2Text = "Unclaimed supplement S2 " + suffix
 
-		taskRoot = dbfx.Task(t, agentA, testutil.Cols{
-			"runtime_id": rtA, "chat_session_id": sessionID, "issue_id": nil, "status": "dispatched",
-			"attempt": 1, "max_attempts": 2,
-		})
-		dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id, originator_user_id=$2, accountable_user_id=$2, initiator_user_id=$2, originator_source='direct_human' WHERE id=$1`, taskRoot, testUserID)
-		dbfx.Insert(t, "chat_message", testutil.Cols{
-			"chat_session_id": sessionID, "task_id": taskRoot, "role": "user", "content": rootText,
-		})
+		taskRoot = dispatchWorkbenchTurn(t, h, sessionID, agentA, rtA, rootText)
 		testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
 			"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
 		}), "taskId", taskRoot)).Want(http.StatusOK)
@@ -2103,14 +2072,7 @@ func TestProjectWorkbench_DaemonRestartRecovery_ClearAndRebindSameLeadSuppresses
 			rootText := "Original prompt " + c.name
 			supText := "Confirmed guidance " + c.name
 
-			taskID := dbfx.Task(t, agentA, testutil.Cols{
-				"runtime_id": rtA, "chat_session_id": sessionID, "issue_id": nil, "status": "dispatched",
-				"attempt": 1, "max_attempts": 2,
-			})
-			dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id, originator_user_id=$2, accountable_user_id=$2, initiator_user_id=$2, originator_source='direct_human' WHERE id=$1`, taskID, testUserID)
-			dbfx.Insert(t, "chat_message", testutil.Cols{
-				"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": rootText,
-			})
+			taskID := dispatchWorkbenchTurn(t, h, sessionID, agentA, rtA, rootText)
 			testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
 				"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
 			}), "taskId", taskID)).Want(http.StatusOK)

@@ -93,6 +93,9 @@ func resolveHubModel(ctx context.Context, client *http.Client, id, revision stri
 	if !protocol.ValidLocalJevModel(id, metadata.SHA) {
 		return empty, errors.New("Hugging Face did not return a fixed commit")
 	}
+	if protocol.ValidLocalJevModel(id, revision) && metadata.SHA != revision {
+		return empty, errors.New("Hugging Face returned a different revision")
+	}
 	files := []modelFile{}
 	names := map[string]bool{}
 	for _, entry := range metadata.Siblings {

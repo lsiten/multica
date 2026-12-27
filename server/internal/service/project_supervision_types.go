@@ -13,13 +13,18 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-const ProjectSupervisionContextType = "project_supervision"
+const (
+	ProjectSupervisionContextType = "project_supervision"
+	SupervisionGoalProject        = "project"
+	SupervisionGoalDelivery       = "delivery"
+)
 
 var ErrProjectSupervisionConflict = errors.New("project supervision changed; reload and retry")
 var ErrProjectSupervisionForbidden = errors.New("project supervision authority is unavailable")
 var ErrProjectExecutionCapacity = errors.New("project execution capacity is full")
 
 type ProjectSupervisionConfig struct {
+	GoalMode            string   `json:"goal_mode"`
 	AutoAdvance         bool     `json:"auto_advance"`
 	MaxInFlight         int      `json:"max_in_flight"`
 	BatchSize           int      `json:"batch_size"`
@@ -30,9 +35,12 @@ type ProjectSupervisionConfig struct {
 }
 
 func DefaultProjectSupervisionConfig() ProjectSupervisionConfig {
-	return ProjectSupervisionConfig{MaxInFlight: 3, BatchSize: 3, ScanIntervalSeconds: 300, StaleAfterSeconds: 900, NoProgressLimit: 3, ReadyStatuses: []string{"todo"}}
+	return ProjectSupervisionConfig{GoalMode: SupervisionGoalProject, MaxInFlight: 3, BatchSize: 3, ScanIntervalSeconds: 300, StaleAfterSeconds: 900, NoProgressLimit: 3, ReadyStatuses: []string{"todo"}}
 }
 func (c ProjectSupervisionConfig) Validate() error {
+	if c.GoalMode != "" && c.GoalMode != SupervisionGoalProject && c.GoalMode != SupervisionGoalDelivery {
+		return errors.New("goal_mode must be project or delivery")
+	}
 	if c.MaxInFlight < 1 || c.MaxInFlight > 100 || c.BatchSize < 1 || c.BatchSize > c.MaxInFlight || c.ScanIntervalSeconds < 60 || c.ScanIntervalSeconds > 3600 || c.StaleAfterSeconds < 60 || c.StaleAfterSeconds > 86400 || c.NoProgressLimit < 1 || c.NoProgressLimit > 10 || len(c.ReadyStatuses) == 0 || len(c.ReadyStatuses) > 20 {
 		return errors.New("invalid project supervision policy")
 	}
@@ -54,6 +62,9 @@ func supervisionConfig(raw []byte) (ProjectSupervisionConfig, error) {
 		if err := json.Unmarshal(raw, &c); err != nil {
 			return c, err
 		}
+	}
+	if c.GoalMode == "" {
+		c.GoalMode = SupervisionGoalProject
 	}
 	return c, c.Validate()
 }
@@ -102,7 +113,15 @@ type SupervisionCounts struct {
 	Stalled    int `json:"stalled"`
 }
 type ProjectSupervisionSnapshot struct {
-	AcceptanceWaiting  int                `json:"acceptance_waiting,omitempty"`
+	GoalState           string `json:"goal_state"`
+	RequiredTotal       int    `json:"required_total"`
+	RequiredRemaining   int    `json:"required_remaining"`
+	ExcludedIssues      int    `json:"excluded_issues"`
+	AcceptanceRequested int    `json:"acceptance_requested"`
+	AcceptanceWaiting   int    `json:"acceptance_waiting"`
+	// Only these requirements need a new acceptance request. Existing live
+	// requests already identify their reviewer and must not be duplicated.
+	AcceptanceIssueIDs []string           `json:"acceptance_issue_ids,omitempty"`
 	Counts             SupervisionCounts  `json:"counts"`
 	Issues             []SupervisionIssue `json:"issues"`
 	Fingerprint        string             `json:"fingerprint"`
@@ -110,29 +129,62 @@ type ProjectSupervisionSnapshot struct {
 	Actionable         int                `json:"actionable"`
 }
 
-func buildSupervisionSnapshot(rows []db.ListSupervisionIssuesRow, c ProjectSupervisionConfig, prefix string, now time.Time) ProjectSupervisionSnapshot {
-	result := ProjectSupervisionSnapshot{Issues: []SupervisionIssue{}}
+func (snapshot ProjectSupervisionSnapshot) deliveryStopped() bool {
+	switch snapshot.GoalState {
+	case "no_required_delivery", "delivery_complete", "delivery_blocked":
+		return true
+	case "awaiting_acceptance":
+		return snapshot.Actionable == 0 && len(snapshot.AcceptanceIssueIDs) == 0
+	default:
+		return false
+	}
+}
+
+func buildSupervisionSnapshot(rows []db.ListSupervisionIssuesRow, c ProjectSupervisionConfig, prefix string, now time.Time, goals deliveryGoals) ProjectSupervisionSnapshot {
+	result := ProjectSupervisionSnapshot{GoalState: SupervisionGoalProject, Issues: []SupervisionIssue{}}
+	goals.describe(&result, c.GoalMode)
 	ready := map[string]bool{}
 	for _, status := range c.ReadyStatuses {
 		ready[status] = true
 	}
 	fingerprints := []string{}
 	for _, row := range rows {
-		fingerprints = append(fingerprints, util.UUIDToString(row.ID)+":"+row.Status+":"+row.AssigneeType.String+":"+util.UUIDToString(row.AssigneeID)+":"+util.UUIDToString(row.ParentIssueID)+":"+strconv.Itoa(int(row.Stage.Int32))+":"+strconv.FormatBool(row.DependencyBlocked)+":"+row.LastRunStatus+":"+strconv.Itoa(int(row.ConsecutiveFailures))+":"+strconv.Itoa(int(row.DownstreamCount)))
-		if row.Status == "done" || row.Status == "cancelled" || row.StatusCategory == "done" || row.StatusCategory == "closed" {
+		id := util.UUIDToString(row.ID)
+		terminal := row.Status == "done" || row.Status == "cancelled" || row.StatusCategory == "done" || row.StatusCategory == "closed"
+		priority := goals.priority(id)
+		if c.GoalMode == SupervisionGoalDelivery && priority.required == 0 {
+			if !terminal {
+				result.ExcludedIssues++
+			}
+			continue
+		}
+		fingerprints = append(fingerprints, util.UUIDToString(row.ID)+":"+row.Status+":"+row.AssigneeType.String+":"+util.UUIDToString(row.AssigneeID)+":"+util.UUIDToString(row.ParentIssueID)+":"+strconv.Itoa(int(row.Stage.Int32))+":"+strconv.FormatBool(row.DependencyBlocked)+":"+strconv.FormatBool(row.TriageState.Valid)+":"+strconv.FormatBool(row.ParksAgent)+":"+row.LastRunStatus+":"+strconv.Itoa(int(row.ConsecutiveFailures))+":"+strconv.Itoa(int(row.DownstreamCount)))
+		if terminal {
 			continue
 		}
 		age := int64(now.Sub(row.CreatedAt.Time).Seconds())
 		if age < 0 {
 			age = 0
 		}
-		item := SupervisionIssue{ID: util.UUIDToString(row.ID), Identifier: prefix + "-" + strconv.Itoa(int(row.Number)), Title: row.Title, Status: row.Status, Revision: row.Revision, AssigneeType: row.AssigneeType.String, AssigneeID: util.UUIDToPtr(row.AssigneeID), ActiveRuns: row.ActiveRuns, AgeSeconds: age}
+		item := SupervisionIssue{ID: id, RequiredDeliveries: priority.required, DeliveryDueDate: priority.due, Identifier: prefix + "-" + strconv.Itoa(int(row.Number)), Title: row.Title, Status: row.Status, Revision: row.Revision, AssigneeType: row.AssigneeType.String, AssigneeID: util.UUIDToPtr(row.AssigneeID), ActiveRuns: row.ActiveRuns, AgeSeconds: age}
 		item.DownstreamCount = row.DownstreamCount
 		item.ConsecutiveFailures = row.ConsecutiveFailures
 		switch {
 		case row.ActiveRuns > 0:
 			item.Category = "executing"
 			result.Counts.Executing++
+		case row.TriageState.Valid || row.Status == "triage":
+			item.Category = "paused"
+			item.Reason = "triage"
+			result.Counts.Paused++
+		case row.ParksAgent && row.Status != "backlog":
+			item.Category = "paused"
+			item.Reason = "status_not_ready"
+			result.Counts.Paused++
+		case goals.required[id].Phase == "acceptance":
+			item.Category = "paused"
+			item.Reason = "awaiting_acceptance"
+			result.Counts.Paused++
 		case row.Status == "in_review":
 			item.Category = "review"
 			result.Counts.Review++
@@ -146,7 +198,7 @@ func buildSupervisionSnapshot(rows []db.ListSupervisionIssuesRow, c ProjectSuper
 			item.Reason = "explicit_block"
 			result.Counts.Blocked++
 			result.Actionable++
-		case row.Status == "backlog" || row.Status == "triage":
+		case row.Status == "backlog":
 			item.Category = "paused"
 			item.Reason = "explicit_backlog"
 			result.Counts.Paused++
@@ -176,6 +228,12 @@ func buildSupervisionSnapshot(rows []db.ListSupervisionIssuesRow, c ProjectSuper
 	}
 	sort.SliceStable(result.Issues, func(i, j int) bool {
 		left, right := result.Issues[i], result.Issues[j]
+		if left.RequiredDeliveries != right.RequiredDeliveries {
+			return left.RequiredDeliveries > right.RequiredDeliveries
+		}
+		if left.DeliveryDueDate != right.DeliveryDueDate {
+			return left.DeliveryDueDate < right.DeliveryDueDate
+		}
 		if left.DownstreamCount != right.DownstreamCount {
 			return left.DownstreamCount > right.DownstreamCount
 		}

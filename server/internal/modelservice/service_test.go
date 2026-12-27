@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -232,12 +233,18 @@ func TestRealManagerChildCatalogCacheLockAndNoImplicitDownload(t *testing.T) {
 	t.Setenv("MULTICA_TOKEN", "must-not-reach-child")
 	client, b := fixture(t, false)
 	models, err := client.Catalog(t.Context())
-	if err != nil || len(models) == 0 {
+	if err != nil || !reflect.DeepEqual(models, jevmodels.Catalog()) {
 		t.Fatalf("catalog %v %v", models, err)
 	}
-	status, err := client.Status(t.Context(), jevmodels.ModelID, jevmodels.Revision)
-	if err != nil || status.Installed {
-		t.Fatalf("status %+v %v", status, err)
+	for _, model := range models {
+		status, err := client.Status(t.Context(), model.ID, model.Revision)
+		if err != nil || status.Installed || status.Revision != model.Revision {
+			t.Fatalf("status %+v %v", status, err)
+		}
+	}
+	legacy, err := client.Status(t.Context(), jevmodels.ModelID, "")
+	if err != nil || legacy.Revision != jevmodels.LegacyRevision || legacy.Installed {
+		t.Fatalf("implicit selection changed on upgrade: %+v %v", legacy, err)
 	}
 	if _, err = jevmodels.New(t.Context(), jevmodels.Config{RootDir: b.Root, PythonPath: "missing"}); !errors.Is(err, jevmodels.ErrBusy) {
 		t.Fatalf("second cache owner accepted %v", err)
@@ -362,7 +369,7 @@ func TestCatalogAndMutationsSurviveReceiptRetirement(t *testing.T) {
 		}
 	}
 	models, err := client.Catalog(t.Context())
-	if err != nil || len(models) != 1 {
+	if err != nil || !reflect.DeepEqual(models, jevmodels.Catalog()) {
 		t.Fatal("long-lived service exhausted receipts")
 	}
 }

@@ -3,11 +3,12 @@ package jevmodels
 import (
 	"context"
 	"errors"
-	"github.com/multica-ai/multica/server/internal/daemon/processtree"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/daemon/processtree"
 )
 
 type Config struct {
@@ -85,7 +86,9 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	model, files := Catalog()[0], modelFiles
+	// The profile root owns the original 2B install and the implicit
+	// selection used by older clients. New revisions use keyed child caches.
+	model, files := legacyModel.Model, legacyModel.Files
 	if cfg.modelSpec != nil {
 		model, files = cfg.modelSpec.Model, cfg.modelSpec.Files
 	}

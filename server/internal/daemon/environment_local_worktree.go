@@ -33,8 +33,22 @@ func managedCodeRoot(workspacesRoot, workdir string) string {
 	return filepath.Join(root, parts[0], parts[1])
 }
 
+func worktreeConversationForTask(task Task) (string, string) {
+	return execenv.LocalWorktreeConversation(execenv.PrepareParams{
+		IssueIdentifier: task.IssueIdentifier,
+		Task: execenv.TaskContextForEnv{
+			CodeWorkspaceIssueID:         task.CodeWorkspaceIssueID,
+			CodeWorkspaceIssueIdentifier: task.CodeWorkspaceIssueIdentifier,
+			IssueID:                      task.IssueID,
+			ChatSessionID:                task.ChatSessionID,
+			AutopilotID:                  task.AutopilotID,
+			DocID:                        task.DocID,
+		},
+	})
+}
+
 func localWorktreeParamsForTask(task Task, local *localDirectoryAssignment, root string) execenv.LocalWorktreeParams {
-	key, id := execenv.LocalWorktreeConversation(execenv.PrepareParams{IssueIdentifier: task.IssueIdentifier, Task: execenv.TaskContextForEnv{CodeWorkspaceIssueID: task.CodeWorkspaceIssueID, CodeWorkspaceIssueIdentifier: task.CodeWorkspaceIssueIdentifier, IssueID: task.IssueID, ChatSessionID: task.ChatSessionID, AutopilotID: task.AutopilotID}})
+	key, id := worktreeConversationForTask(task)
 	name := "agent"
 	if task.Agent != nil {
 		name = task.Agent.Name

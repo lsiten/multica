@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,7 +106,7 @@ func resolveSharedWorktreeReceipts(dir, commit string) error {
 }
 
 // PendingSharedWorktreeDeliveries returns settled receipts only from this
-// report namespace; other profiles and accounts remain untouched.
+// report namespace. A scan error can accompany valid, independent receipts.
 func PendingSharedWorktreeDeliveries(ctx context.Context, namespace string) ([]SharedWorktreeDelivery, error) {
 	if namespace == "" {
 		return nil, nil
@@ -122,19 +123,25 @@ func PendingSharedWorktreeDeliveries(ctx context.Context, namespace string) ([]S
 	if err != nil {
 		return nil, err
 	}
+	prefix := sharedDeliveryPrefix(namespace)
 	var receipts []SharedWorktreeDelivery
+	var scanErrors []error
 	for _, dir := range dirs {
+		if err := ctx.Err(); err != nil {
+			return receipts, err
+		}
 		if !dir.IsDir() {
 			continue
 		}
 		state := filepath.Join(root, dir.Name())
 		candidates, err := os.ReadDir(state)
 		if err != nil {
-			return receipts, err
+			scanErrors = append(scanErrors, err)
+			continue
 		}
 		owned := false
 		for _, candidate := range candidates {
-			if strings.HasPrefix(candidate.Name(), sharedDeliveryPrefix(namespace)) {
+			if strings.HasPrefix(candidate.Name(), prefix) {
 				owned = true
 				break
 			}
@@ -142,23 +149,30 @@ func PendingSharedWorktreeDeliveries(ctx context.Context, namespace string) ([]S
 		if !owned {
 			continue
 		}
-		unlock, err := lockSharedDirectoryState(ctx, state)
+		// A finish handshake can hold the lock across multiple process calls.
+		// Leave its receipts for the next scan while other checkouts progress.
+		unlock, acquired, err := tryLockSharedDirectoryState(state)
 		if err != nil {
-			return receipts, err
+			scanErrors = append(scanErrors, err)
+			continue
+		}
+		if !acquired {
+			continue
 		}
 		entries, err := os.ReadDir(state)
 		if err != nil {
 			unlock()
-			return receipts, err
+			scanErrors = append(scanErrors, err)
+			continue
 		}
 		for _, entry := range entries {
-			if !strings.HasPrefix(entry.Name(), sharedDeliveryPrefix(namespace)) {
+			if !strings.HasPrefix(entry.Name(), prefix) {
 				continue
 			}
 			receipt, err := readSharedDelivery(filepath.Join(state, entry.Name()))
 			if err != nil {
-				unlock()
-				return receipts, err
+				scanErrors = append(scanErrors, fmt.Errorf("read %s: %w", entry.Name(), err))
+				continue
 			}
 			if receipt.Namespace == namespace && (receipt.Commit != "" || receipt.NoWork) {
 				receipts = append(receipts, receipt)
@@ -166,7 +180,7 @@ func PendingSharedWorktreeDeliveries(ctx context.Context, namespace string) ([]S
 		}
 		unlock()
 	}
-	return receipts, nil
+	return receipts, errors.Join(scanErrors...)
 }
 
 // AcknowledgeSharedWorktreeDelivery retires the exact accepted generation.
@@ -192,7 +206,8 @@ func AcknowledgeSharedWorktreeDeliveryAt(ctx context.Context, path string, recei
 	if err != nil {
 		return err
 	}
-	if current.Commit != receipt.Commit || current.NoWork != receipt.NoWork || current.Namespace != receipt.Namespace || current.TaskID != receipt.TaskID {
+	receipt.FilePath = path
+	if current != receipt {
 		return errors.New("shared delivery receipt changed")
 	}
 	return os.Remove(path)

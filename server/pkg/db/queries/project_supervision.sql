@@ -57,6 +57,7 @@ DELETE FROM project_supervision WHERE workspace_id=$1;
 
 -- name: ListSupervisionIssues :many
 SELECT i.id,i.number,i.title,i.status,i.revision,i.assignee_type,i.assignee_id,i.parent_issue_id,i.stage,i.created_at,i.updated_at,COALESCE(s.category,'')::text AS status_category,
+ i.triage_state, COALESCE(s.parks_agent, i.status='backlog')::boolean AS parks_agent,
 	COALESCE((SELECT latest.status FROM agent_task_queue latest WHERE latest.issue_id=i.id ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1),'')::text AS last_run_status,
  (SELECT count(*) FROM issue_blocker dependency
   JOIN issue downstream ON downstream.id=dependency.issue_id AND downstream.workspace_id=dependency.workspace_id

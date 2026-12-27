@@ -64,6 +64,9 @@ func (h *Handler) SaveProjectSupervision(w http.ResponseWriter, r *http.Request)
 		Config   service.ProjectSupervisionConfig `json:"config"`
 	}
 	input.Config = service.DefaultProjectSupervisionConfig()
+	// Older clients cannot echo the saved goal. Save resolves an omitted
+	// value under the same fence as the policy revision check.
+	input.Config.GoalMode = ""
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&input); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid supervision policy")
 		return

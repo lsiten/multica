@@ -11,7 +11,7 @@ import (
 )
 
 func TestManagedWorkdirReuseRequiresSameProjectSquadRuntimeAndRepositoryScope(t *testing.T) {
-	for _, change := range []string{"same", "project", "squad", "runtime", "repository", "legacy"} {
+	for _, change := range []string{"same", "agent", "project", "squad", "runtime", "repository", "legacy"} {
 		t.Run(change, func(t *testing.T) {
 			root := t.TempDir()
 			workdir := filepath.Join(root, "ws-leader", "12345678", "workdir")
@@ -20,6 +20,8 @@ func TestManagedWorkdirReuseRequiresSameProjectSquadRuntimeAndRepositoryScope(t 
 			task := leaderReuseTestTask("followup")
 			task.PriorWorkDir = workdir
 			switch change {
+			case "agent":
+				task.AgentID = "other"
 			case "project":
 				task.ProjectID = "other"
 			case "squad":
@@ -104,5 +106,56 @@ func TestChatCoordinationDoesNotReuseFormerExecutionWorkdir(t *testing.T) {
 	next, err := d.runTask(t.Context(), task, "claude", 0, d.logger)
 	if err != nil || !sameDir(t, next.WorkDir, coordination.WorkDir) {
 		t.Fatalf("matching coordination workline did not continue: %+v %v", next, err)
+	}
+}
+
+func TestDocWorklineSurvivesPhysicalSelection(t *testing.T) {
+	task := leaderReuseTestTask("doc-run")
+	task.IssueID, task.IsLeaderTask, task.DocID = "", false, "discussion-doc"
+	input, err := physicalInputForTask(task, task.Agent.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := physicalTaskForSelection(environmentPhysicalSelection{Physical: input})
+	scope, err := managedScopeForTask(selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasManagedWorkline(selected) || input.DocID != task.DocID || selected.DocID != task.DocID || scope.DocID != task.DocID {
+		t.Fatal("document identity was lost between allocation, selection and discovery")
+	}
+	params := localWorktreeParamsForTask(selected, &localDirectoryAssignment{AbsPath: t.TempDir()}, t.TempDir())
+	if input.ConversationID != task.DocID || params.ConversationID != input.ConversationID || params.ConversationKey != input.ConversationKey || !strings.HasPrefix(params.ConversationKey, "doc-") {
+		t.Fatalf("physical selection and local reuse disagree on document branch: %+v", params)
+	}
+}
+
+func TestDocDiscussionLocalWorktreeIsScopedToTheDocument(t *testing.T) {
+	d, _, cleanup := newLeaderReuseTestDaemon(t)
+	defer cleanup()
+	d.cfg.DaemonID = "doc-worktree"
+	d.localPathLocks = NewLocalPathLocker()
+	repo := createWorktreeTestRepo(t)
+	task := makeLocalWorktreeTask(d.cfg.DaemonID, repo, "doc-first", "", "", "doc-agent", nil)
+	task.DocID = "doc-one"
+	first, err := d.runTask(t.Context(), task, "claude", 0, d.logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLifecycleFile(t, filepath.Join(first.WorkDir, "delivery.txt"), "first document")
+	worktreeTestGit(t, first.WorkDir, "add", "delivery.txt")
+	worktreeTestGit(t, first.WorkDir, "commit", "-m", "first delivery")
+	task.ID, task.PriorWorkDir = "doc-second", first.WorkDir
+	second, err := d.runTask(t.Context(), task, "claude", 0, d.logger)
+	if err != nil || !sameDir(t, first.WorkDir, second.WorkDir) || sameDir(t, first.EnvRoot, second.EnvRoot) {
+		t.Fatalf("document continuation lost the checkout or shared run config: %+v %v", second, err)
+	}
+	task.ID, task.DocID = "doc-third", "doc-two"
+	other, err := d.runTask(t.Context(), task, "claude", 0, d.logger)
+	if err != nil || sameDir(t, first.WorkDir, other.WorkDir) {
+		t.Fatalf("different documents shared a checkout: %+v %v", other, err)
+	}
+	if _, err := os.Stat(filepath.Join(other.WorkDir, "delivery.txt")); !os.IsNotExist(err) {
+		t.Fatalf("other document inherited the first delivery: %v", err)
 	}
 }

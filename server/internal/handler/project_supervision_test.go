@@ -37,6 +37,28 @@ func TestProjectSupervisionAPIContract(t *testing.T) {
 		t.Fatalf("save: %+v", saved)
 	}
 	testutil.Call(t, testHandler.SaveProjectSupervision, squadScopeReq("", http.MethodPut, url, input, params)).Want(http.StatusConflict)
+	if initial.Config.GoalMode != "project" || saved.Snapshot.GoalState != "project" {
+		t.Fatalf("legacy defaults: %+v %+v", initial, saved)
+	}
+	for _, tc := range []struct {
+		config map[string]any
+		want   string
+	}{
+		{map[string]any{"goal_mode": "delivery"}, "delivery"},
+		{map[string]any{"batch_size": 2}, "delivery"},
+		{map[string]any{"goal_mode": ""}, "delivery"},
+		{map[string]any{"goal_mode": "project"}, "project"},
+	} {
+		input["revision"], input["config"] = saved.Revision, tc.config
+		var next service.ProjectSupervisionView
+		testutil.Call(t, testHandler.SaveProjectSupervision, squadScopeReq("", http.MethodPut, url, input, params)).Want(http.StatusOK).JSON(&next)
+		if next.Revision != saved.Revision+1 || next.Config.GoalMode != tc.want || (tc.want == "delivery" && next.Snapshot.GoalState != "no_required_delivery") {
+			t.Fatalf("update %+v widened or lost the saved goal: %+v", tc.config, next)
+		}
+		saved = next
+	}
+	input["revision"], input["config"] = saved.Revision, map[string]any{"goal_mode": "unknown"}
+	testutil.Call(t, testHandler.SaveProjectSupervision, squadScopeReq("", http.MethodPut, url, input, params)).Want(http.StatusBadRequest)
 	config.MaxInFlight = 0
 	input["config"] = config
 	input["revision"] = saved.Revision

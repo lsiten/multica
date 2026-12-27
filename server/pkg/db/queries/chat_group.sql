@@ -29,5 +29,7 @@ SELECT EXISTS (SELECT 1 FROM chat_participant
 -- standalone group (false, project_id may be null). runtime_id is resolved
 -- from the agent like CreateChatSession.
 INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, squad_id, kind, is_project_default, id, explicitly_created_at)
-VALUES ($1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, sqlc.narg('project_id'), sqlc.narg('squad_id'), 'group', $6, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()), now())
+SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, sqlc.narg('project_id'), sqlc.narg('squad_id'), 'group', $6, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()), now()
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 AND agent.workspace_id = $1 FOR KEY SHARE)
 RETURNING *;

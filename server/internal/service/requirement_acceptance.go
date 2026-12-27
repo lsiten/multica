@@ -20,7 +20,7 @@ type RequirementAcceptanceCheck struct {
 	NeedsRecheck bool     `json:"needs_recheck,omitempty"`
 }
 
-func prepareRequirementAcceptanceChecks(ctx context.Context, q *db.Queries, issue db.Issue, input *HumanRequestInput) error {
+func prepareRequirementAcceptanceChecks(ctx context.Context, q *db.Queries, issue db.Issue, source db.AgentTaskQueue, input *HumanRequestInput) error {
 	if len(input.AcceptanceChecks) == 0 || len(input.AcceptanceChecks) > 20 {
 		return ErrHumanRequestInput
 	}
@@ -30,21 +30,25 @@ func prepareRequirementAcceptanceChecks(ctx context.Context, q *db.Queries, issu
 	if err != nil {
 		return err
 	}
-	byID := make(map[string]db.ListRequirementDeliveryEvidenceRow, len(evidence))
-	for _, row := range evidence {
-		byID[util.UUIDToString(row.IssueID)] = row
+	// The readiness check, visible branch list and both fingerprints must
+	// come from one database snapshot, including work nested below each branch.
+	if len(evidence) == 0 {
+		return ErrHumanRequestConflict
 	}
 	review := input.RequirementReview
-	for i := range review.Targets {
-		row := byID[review.Targets[i].ID]
-		if row.Fingerprint == "" {
-			return ErrHumanRequestConflict
+	review.DeliveryFingerprint = evidence[0].DeliveryFingerprint
+	review.Targets = make([]RequirementReviewTarget, 0, len(evidence))
+	byID := make(map[string]db.ListRequirementDeliveryEvidenceRow, len(evidence))
+	for _, row := range evidence {
+		target := RequirementReviewTarget{
+			ID: util.UUIDToString(row.IssueID), Number: row.Number, Title: row.Title, Status: row.IssueStatus,
+			EvidenceFingerprint: row.Fingerprint, Attachments: row.Attachments,
 		}
-		review.Targets[i].EvidenceFingerprint = row.Fingerprint
 		if row.Status == "completed" {
-			review.Targets[i].RunID = util.UUIDToString(row.RunID)
+			target.RunID = util.UUIDToString(row.RunID)
 		}
-		review.Targets[i].Attachments = row.Attachments
+		byID[target.ID] = row
+		review.Targets = append(review.Targets, target)
 	}
 
 	previous, err := q.FindPreviousRequirementAcceptance(ctx, db.FindPreviousRequirementAcceptanceParams{
@@ -58,6 +62,9 @@ func prepareRequirementAcceptanceChecks(ctx context.Context, q *db.Queries, issu
 	if err == nil {
 		var previousInput HumanRequestInput
 		if json.Unmarshal(previous.Payload, &previousInput) == nil && previousInput.RequirementReview != nil {
+			if previous.SourceTaskID != source.ID && previousInput.RequirementReview.DeliveryFingerprint == review.DeliveryFingerprint {
+				return ErrHumanRequestConflict
+			}
 			for _, previousCheck := range previousInput.AcceptanceChecks {
 				oldChecks[previousCheck.Label] = previousCheck
 			}

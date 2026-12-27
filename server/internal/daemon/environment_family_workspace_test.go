@@ -188,7 +188,7 @@ func TestFamilyWorkspaceRejectsOtherExecutionScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	scope.ManagedBy = execenv.ManagedEnvProvenanceManagedBy
-	for _, change := range []string{"same", "agent", "squad", "root", "workspace", "runtime", "project", "repository", "private-provider", "legacy-child"} {
+	for _, change := range []string{"same", "agent", "squad", "root", "workspace", "runtime", "project", "repository", "private-provider", "legacy-child", "missing-issue", "doc", "chat"} {
 		t.Run(change, func(t *testing.T) {
 			candidate := task
 			provenance := scope
@@ -211,12 +211,50 @@ func TestFamilyWorkspaceRejectsOtherExecutionScopes(t *testing.T) {
 				provenance.PrivateProviderCheckout = true
 			case "legacy-child":
 				provenance.CodeWorkspaceIssueID = ""
+			case "missing-issue":
+				provenance.IssueID = ""
+			case "doc":
+				candidate.DocID = "document"
+			case "chat":
+				candidate.ChatSessionID = "chat"
 			}
 			want := change == "same" || change == "agent" || change == "squad"
 			if got := managedReuseScopeMatches(candidate, &provenance); got != want {
 				t.Fatalf("reuse=%v want=%v", got, want)
 			}
 		})
+	}
+}
+
+func TestFamilyWorkdirRequiresIdentifiedCreatorAndMatchingOwner(t *testing.T) {
+	root := t.TempDir()
+	workdir := filepath.Join(root, "ws", "origin", "workdir")
+	if err := os.MkdirAll(workdir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	task := leaderReuseTestTask("child-run")
+	task.CodeWorkspaceIssueID, task.PriorWorkDir = "root", workdir
+	scope, err := managedScopeForTask(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.AgentID, task.IssueID = "child-agent", "child-issue"
+	for _, test := range []struct {
+		creator, owner string
+		allow          bool
+	}{
+		{"root-agent", "root", true},
+		{"", "root", false},
+		{"root-agent", "other-root", false},
+		{"root-agent", "", false},
+	} {
+		scope.AgentID, scope.CodeWorkspaceIssueID = test.creator, test.owner
+		if err := execenv.WriteManagedEnvProvenance(filepath.Dir(workdir), scope); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := shouldReusePriorWorkdir(task, nil, root); ok != test.allow {
+			t.Errorf("creator=%q owner=%q reuse=%v, want %v", test.creator, test.owner, ok, test.allow)
+		}
 	}
 }
 

@@ -15,6 +15,8 @@ import (
 	"time"
 )
 
+const projectDecisionInstructions = "\nFor a project check, read the current supervision snapshot first. Use Jev only to compare eligible next steps or check how evidence supports a requirement. Include the project ID, checked version and relevant issue IDs. Treat missing or conflicting evidence as unresolved. A score cannot authorize work, accept a delivery, replace a pending member decision or expand the goal. Report the specific next action, its owner and the supporting evidence."
+
 type configuredJevMCPSet struct {
 	inner            interface{ Close() }
 	lease            *modelservice.Lease

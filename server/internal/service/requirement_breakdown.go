@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/issueguard"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -58,7 +59,7 @@ func prepareRequirementPlan(ctx context.Context, q *db.Queries, issue db.Issue, 
 		item := &input.RequirementPlan[i]
 		item.Key = strings.TrimSpace(item.Key)
 		item.Title = strings.TrimSpace(item.Title)
-		titleKey := strings.ToLower(item.Title)
+		titleKey := issueguard.NormalizeTitle(item.Title)
 		if !shortText(item.Key, 40) || !shortText(item.Title, 180) || !shortText(item.Deliverable, 800) ||
 			!shortText(item.Acceptance, 800) || seen[item.Key] || titles[titleKey] {
 			return ErrHumanRequestInput
@@ -78,7 +79,7 @@ func prepareRequirementPlan(ctx context.Context, q *db.Queries, issue db.Issue, 
 
 		item.ExistingIssueID = ""
 		for _, child := range children {
-			if child.ProjectID == issue.ProjectID && strings.EqualFold(strings.TrimSpace(child.Title), item.Title) {
+			if child.ProjectID == issue.ProjectID && issueguard.NormalizeTitle(child.Title) == titleKey {
 				item.ExistingIssueID = util.UUIDToString(child.ID)
 				break
 			}
@@ -108,17 +109,31 @@ func (s *TaskService) createRequirementPlan(ctx context.Context, tx pgx.Tx, q *d
 	}
 	issueService := NewIssueService(s.Queries, s.TxStarter, s.Bus, s.Analytics, s)
 	createdByKey := make(map[string]pgtype.UUID, len(selection))
+	titles := make(map[string]bool, len(selection))
+	children, err := q.ListRequirementSubIssues(ctx, db.ListRequirementSubIssuesParams{WorkspaceID: root.WorkspaceID, RequirementIssueID: root.ID})
+	if err != nil {
+		return result, err
+	}
+	existing := make(map[string]bool, len(children))
+	for _, child := range children {
+		if child.ProjectID == root.ProjectID {
+			existing[issueguard.NormalizeTitle(child.Title)] = true
+		}
+	}
 	for _, item := range input.RequirementPlan {
 		if item.ExistingIssueID != "" {
 			id, err := util.ParseUUID(item.ExistingIssueID)
 			if err != nil {
 				return result, ErrHumanRequestConflict
 			}
-			current, err := q.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{WorkspaceID: root.WorkspaceID, ID: id})
+			current, err := q.LockIssueForDescriptionUpdate(ctx, db.LockIssueForDescriptionUpdateParams{WorkspaceID: root.WorkspaceID, ID: id})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return result, ErrHumanRequestConflict
+			}
 			if err != nil {
 				return result, err
 			}
-			if current.ParentIssueID != root.ID || current.ProjectID != root.ProjectID || !strings.EqualFold(strings.TrimSpace(current.Title), item.Title) {
+			if current.ParentIssueID != root.ID || current.ProjectID != root.ProjectID || issueguard.NormalizeTitle(current.Title) != issueguard.NormalizeTitle(item.Title) {
 				return result, ErrHumanRequestConflict
 			}
 			createdByKey[item.Key] = id
@@ -135,6 +150,14 @@ func (s *TaskService) createRequirementPlan(ctx context.Context, tx pgx.Tx, q *d
 		if title == "" {
 			title = item.Title
 		}
+		key := issueguard.NormalizeTitle(title)
+		if titles[key] {
+			return result, ErrHumanRequestInput
+		}
+		if existing[key] {
+			return result, ErrHumanRequestConflict
+		}
+		titles[key] = true
 		deliverable, acceptance := item.Deliverable, item.Acceptance
 		if decision.Deliverable != nil {
 			deliverable = strings.TrimSpace(*decision.Deliverable)
@@ -163,9 +186,9 @@ func (s *TaskService) createRequirementPlan(ctx context.Context, tx pgx.Tx, q *d
 		}
 		opts := IssueCreateOpts{SuppressAutoStart: !decision.Start}
 		created, err := issueService.createIssueInTx(ctx, tx, q, params, opts)
-		if errors.Is(err, ErrActiveDuplicate) && created.DuplicateIssue != nil {
-			createdByKey[item.Key] = created.DuplicateIssue.ID
-			continue
+		if errors.Is(err, ErrActiveDuplicate) {
+			// Never silently substitute an unreviewed task as a prerequisite.
+			return result, ErrHumanRequestConflict
 		}
 		if err != nil {
 			return result, err

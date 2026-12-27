@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"time"
@@ -14,6 +15,7 @@ import (
 type progressGraph struct {
 	nodes        map[string]db.ListProgressIssuesRow
 	children     map[string][]string
+	stages       map[string]progressStages
 	dependencies map[string][]string
 	manual       map[[2]string]bool
 	dependents   map[string][]string
@@ -23,16 +25,44 @@ type progressGraph struct {
 	memberID     string
 }
 
+// Only the earliest stage in each category matters when testing whether any
+// sibling in a strictly earlier stage is open, cancelled, or complete.
+type progressStages struct {
+	first, open, cancelled int32
+}
+
 func newProgressGraph(rows []db.ListProgressIssuesRow, dependencies []db.IssueDependency, requests []db.HumanRequest, prefix, memberID string) progressGraph {
-	g := progressGraph{nodes: map[string]db.ListProgressIssuesRow{}, children: map[string][]string{}, dependencies: map[string][]string{}, dependents: map[string][]string{}, requests: map[string][]ProgressRequest{}, prefix: prefix, coverage: map[string]bool{}}
-	g.memberID = memberID
-	g.manual = map[[2]string]bool{}
+	g := progressGraph{
+		nodes:        make(map[string]db.ListProgressIssuesRow, len(rows)),
+		children:     map[string][]string{},
+		stages:       map[string]progressStages{},
+		dependencies: map[string][]string{},
+		dependents:   map[string][]string{},
+		manual:       map[[2]string]bool{},
+		requests:     map[string][]ProgressRequest{},
+		coverage:     map[string]bool{},
+		prefix:       prefix,
+		memberID:     memberID,
+	}
 	for _, row := range rows {
 		id := util.UUIDToString(row.ID)
 		g.nodes[id] = row
 		if row.ParentIssueID.Valid {
 			parent := util.UUIDToString(row.ParentIssueID)
 			g.children[parent] = append(g.children[parent], id)
+			if row.Stage.Valid {
+				stages, seen := g.stages[parent]
+				if !seen {
+					stages = progressStages{first: math.MaxInt32, open: math.MaxInt32, cancelled: math.MaxInt32}
+				}
+				stages.first = min(stages.first, row.Stage.Int32)
+				if progressOpen(row) {
+					stages.open = min(stages.open, row.Stage.Int32)
+				} else if row.Status == "cancelled" {
+					stages.cancelled = min(stages.cancelled, row.Stage.Int32)
+				}
+				g.stages[parent] = stages
+			}
 		}
 	}
 	for _, dependency := range dependencies {
@@ -50,12 +80,7 @@ func newProgressGraph(rows []db.ListProgressIssuesRow, dependencies []db.IssueDe
 			g.coverage["missing_dependency"] = true
 			continue
 		}
-		if !slices.Contains(g.dependencies[issue], blocker) {
-			g.dependencies[issue] = append(g.dependencies[issue], blocker)
-		}
-		if !slices.Contains(g.dependents[blocker], issue) {
-			g.dependents[blocker] = append(g.dependents[blocker], issue)
-		}
+		g.addDependency(issue, blocker)
 	}
 	for _, request := range requests {
 		if !request.IssueID.Valid {
@@ -64,15 +89,28 @@ func newProgressGraph(rows []db.ListProgressIssuesRow, dependencies []db.IssueDe
 		id := util.UUIDToString(request.IssueID)
 		g.requests[id] = append(g.requests[id], progressRequestRef(request, memberID))
 	}
-	for _, relations := range []map[string][]string{g.children, g.dependencies, g.dependents} {
-		for id := range relations {
-			slices.Sort(relations[id])
-		}
-	}
+	g.sortDependencies()
 	return g
 }
 
+func (g *progressGraph) addDependency(issue, blocker string) {
+	g.dependencies[issue] = append(g.dependencies[issue], blocker)
+	g.dependents[blocker] = append(g.dependents[blocker], issue)
+}
+
+func (g *progressGraph) sortDependencies() {
+	for _, relations := range []map[string][]string{g.dependencies, g.dependents} {
+		for id, related := range relations {
+			slices.Sort(related)
+			relations[id] = slices.Compact(related)
+		}
+	}
+}
+
 func (g *progressGraph) addManualBlockers(rows []db.IssueBlocker) {
+	if len(rows) == 0 {
+		return
+	}
 	for _, row := range rows {
 		issue, blocker := util.UUIDToString(row.IssueID), util.UUIDToString(row.BlockerIssueID)
 		_, hasIssue := g.nodes[issue]
@@ -84,15 +122,9 @@ func (g *progressGraph) addManualBlockers(rows []db.IssueBlocker) {
 			continue
 		}
 		g.manual[[2]string{issue, blocker}] = row.RequiresDelivery
-		if !slices.Contains(g.dependencies[issue], blocker) {
-			g.dependencies[issue] = append(g.dependencies[issue], blocker)
-			slices.Sort(g.dependencies[issue])
-		}
-		if !slices.Contains(g.dependents[blocker], issue) {
-			g.dependents[blocker] = append(g.dependents[blocker], issue)
-			slices.Sort(g.dependents[blocker])
-		}
+		g.addDependency(issue, blocker)
 	}
+	g.sortDependencies()
 }
 
 func (g *progressGraph) blocks(issue, blocker string) bool {
@@ -288,24 +320,14 @@ func (g *progressGraph) stageReason(id string) string {
 	if !exists || !progressOpen(parentRow) || parentRow.Status == "backlog" || parentRow.Status == "triage" {
 		return ""
 	}
-	prior, cancelled := false, false
-	for _, sibling := range g.children[parent] {
-		previous := g.nodes[sibling]
-		if !previous.Stage.Valid || previous.Stage.Int32 >= row.Stage.Int32 {
-			continue
-		}
-		prior = true
-		if progressOpen(previous) {
-			return "stage_waiting"
-		}
-		if previous.Status == "cancelled" {
-			cancelled = true
-		}
+	stages := g.stages[parent]
+	if stages.open < row.Stage.Int32 {
+		return "stage_waiting"
 	}
-	if cancelled {
+	if stages.cancelled < row.Stage.Int32 {
 		return "cancelled_stage"
 	}
-	if prior {
+	if stages.first < row.Stage.Int32 {
 		return "stage_ready"
 	}
 	return ""
@@ -484,9 +506,7 @@ func (g *progressGraph) entry(id string, now time.Time, staleAfter time.Duration
 			entry.Reasons = append(entry.Reasons, "requirement_review")
 		case len(children) == 0:
 			entry.Reasons = append(entry.Reasons, "requirement_breakdown")
-		case waiting == 0 && !row.RequirementAccepted && slices.ContainsFunc(children, func(child string) bool {
-			return progressCategory(g.nodes[child]) == "done"
-		}):
+		case row.RequirementDeliveryReady && !row.RequirementAccepted:
 			entry.Reasons = append(entry.Reasons, "requirement_acceptance")
 		}
 	}

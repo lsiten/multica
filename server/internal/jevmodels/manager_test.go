@@ -27,7 +27,7 @@ func newTestManager(t *testing.T) *Manager {
 
 func TestSelectionDoesNotDownload(t *testing.T) {
 	m := newTestManager(t)
-	if len(Catalog()) != 1 || Catalog()[0].Revision == "main" {
+	if len(Catalog()) != 3 || Catalog()[0].Revision != Revision {
 		t.Fatal("curated revision missing")
 	}
 	if _, err := m.Acquire(t.Context(), Selection{ModelID: ModelID, Device: "cpu"}); !errors.Is(err, ErrNotInstalled) {

@@ -218,6 +218,28 @@ func TestRequirementReviewBindsDocumentAndAppliesOnlySelectedDelivery(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, update := range []string{
+		"UPDATE issue SET description='Updated delivery', description_revision=description_revision+1 WHERE id=$1",
+		"UPDATE issue SET assignee_type='member', assignee_id=creator_id WHERE id=$1",
+		"UPDATE issue SET acceptance_criteria='[{\"label\":\"Updated criterion\"}]' WHERE id=$1",
+	} {
+		dbfx.Exec(t, update, affected)
+		if result := lifecycle(); result.ActiveReview != nil {
+			t.Fatalf("stale target remained actionable: %+v", result)
+		}
+		respond(card, "choice", "redo", http.StatusConflict)
+		if n := dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE id=$1 AND status='running'", active); n != 1 {
+			t.Fatal("stale review cancelled the current run")
+		}
+		card, err = deliver(change)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	dbfx.Exec(t, "UPDATE issue SET description_revision=description_revision+1 WHERE id=$1", unaffected)
+	if result := lifecycle(); result.ActiveReview == nil || result.ActiveReview.ID != uuidToString(card.ID) {
+		t.Fatalf("unselected task invalidated change review: %+v", result)
+	}
 	respond(card, "choice", "redo", http.StatusOK)
 	respond(card, "choice", "redo", http.StatusOK)
 	for id, want := range map[string]string{affected: "todo", unaffected: "in_progress"} {
@@ -246,19 +268,52 @@ func TestRequirementReviewBindsDocumentAndAppliesOnlySelectedDelivery(t *testing
 		t.Fatalf("unfinished delivery was accepted for review: %v", err)
 	}
 	dbfx.Exec(t, "UPDATE issue SET status='done' WHERE id IN ($1, $2)", affected, unaffected)
+	nested := dbfx.Issue(t, "Nested delivery", testutil.Cols{"parent_issue_id": affected, "status": "done"})
+	leaf := dbfx.Issue(t, "Pending verification", testutil.Cols{"parent_issue_id": nested, "status": "todo"})
+	if _, err := deliver(accept); !errors.Is(err, service.ErrHumanRequestConflict) {
+		t.Fatalf("unfinished descendant was accepted for review: %v", err)
+	}
+	dbfx.Exec(t, "UPDATE issue SET status='done' WHERE id=$1", leaf)
+	older := dbfx.Task(t, agent, testutil.Cols{"issue_id": leaf, "runtime_id": testRuntimeID, "status": "completed", "created_at": testutil.Raw("now() - interval '1 day'")})
+	dbfx.Task(t, agent, testutil.Cols{"issue_id": leaf, "runtime_id": testRuntimeID, "status": "completed"})
+	stale, err := deliver(accept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"deferred", "queued", "dispatched", "waiting_local_directory", "running"} {
+		dbfx.Exec(t, "UPDATE agent_task_queue SET status=$2 WHERE id=$1", older, status)
+		if result := lifecycle(); result.DeliveryReady || result.ActiveReview != nil {
+			t.Fatalf("latest completed run masked a %s run: %+v", status, result)
+		}
+	}
+	respond(stale, "approve", "", http.StatusConflict)
+	if _, err := deliver(accept); !errors.Is(err, service.ErrHumanRequestConflict) {
+		t.Fatalf("active descendant was accepted for review: %v", err)
+	}
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed' WHERE id=$1", older)
 	acceptance, err := deliver(accept)
 	if err != nil {
 		t.Fatal(err)
 	}
+	source = startReview()
+	competing, err := deliver(accept)
+	if err != nil {
+		t.Fatal(err)
+	}
 	respond(acceptance, "approve", "", http.StatusOK)
-	if result := lifecycle(); result.AcceptedRevision != result.ConfirmedRevision || result.AcceptedRevision == 0 {
+	respond(acceptance, "approve", "", http.StatusOK)
+	respond(competing, "approve", "", http.StatusConflict)
+	if result := lifecycle(); result.AcceptedRevision != result.ConfirmedRevision || result.AcceptedRevision == 0 || !result.DeliveryReady || result.ActiveReview != nil {
 		t.Fatalf("missing acceptance receipt for approved revision: %+v", result)
 	}
-	dbfx.Exec(t, "UPDATE issue SET description_revision=description_revision+1 WHERE id=$1", affected)
+	source = startReview()
+	if _, err := deliver(accept); !errors.Is(err, service.ErrHumanRequestConflict) {
+		t.Fatalf("already accepted evidence prompted another review: %v", err)
+	}
+	dbfx.Exec(t, "UPDATE issue SET description_revision=description_revision+1 WHERE id=$1", leaf)
 	if result := lifecycle(); result.AcceptedRevision != 0 {
 		t.Fatalf("changed evidence was still covered by the previous receipt: %+v", result)
 	}
-	source = startReview()
 	recheck, err := deliver(accept)
 	if err != nil {
 		t.Fatal(err)
@@ -315,9 +370,16 @@ func TestRequirementBreakdownCreatesReviewedTasksOnce(t *testing.T) {
 		return out
 	}
 	respond(`[{"key":"ui","start":true}]`, http.StatusBadRequest)
+	respond(`[{"key":"api","title":"Merged task"},{"key":"ui","title":"MERGED    Task"}]`, http.StatusBadRequest)
 	if n := dbfx.Count(t, "SELECT count(*) FROM issue WHERE parent_issue_id=$1", root.ID); n != 0 {
 		t.Fatalf("incomplete plan created %d tasks", n)
 	}
+	intervening := blockerTestIssue(t, map[string]any{"parent_issue_id": root.ID, "title": "Another delivery"})
+	respond(`[{"key":"api","title":"Another delivery"},{"key":"ui","start":true}]`, http.StatusConflict)
+	if n := dbfx.Count(t, "SELECT count(*) FROM issue WHERE parent_issue_id=$1 AND id<>$2", root.ID, intervening.ID); n != 0 {
+		t.Fatalf("unreviewed prerequisite created %d tasks", n)
+	}
+	dbfx.Exec(t, "UPDATE issue SET parent_issue_id=NULL WHERE id=$1", intervening.ID)
 	selection := `[{"key":"api","title":"Deliver API","acceptance":"Endpoint rejects unauthorized requests"},{"key":"ui","start":true}]`
 	created := respond(selection, http.StatusOK)
 	replayed := respond(selection, http.StatusOK)
@@ -341,4 +403,81 @@ func TestRequirementBreakdownCreatesReviewedTasksOnce(t *testing.T) {
 			t.Fatalf("expected amended and parked API issue: %+v", child)
 		}
 	}
+}
+
+func TestRequirementDeliveryTreeReadiness(t *testing.T) {
+	ctx := t.Context()
+	project := dbfx.Project(t, "Delivery scope")
+	other := dbfx.Project(t, "Restricted scope", testutil.Cols{"visibility": "private"})
+	root := blockerTestIssue(t, map[string]any{"kind": "requirement", "project_id": project, "description": "Reviewed scope", "status": "todo"})
+	confirmRequirementFixture(t, root.ID, "Reviewed scope")
+	child := dbfx.Issue(t, "Delivery branch", testutil.Cols{"parent_issue_id": root.ID, "project_id": project, "status": "done"})
+	ws, id := parseUUID(testWorkspaceID), parseUUID(root.ID)
+	check := func(ready, sameProject bool) {
+		t.Helper()
+		var out RequirementResponse
+		request := withURLParam(newRequest("GET", "/", nil), "id", root.ID)
+		testutil.Call(t, testHandler.GetRequirement, request).Want(http.StatusOK).JSON(&out)
+		if out.DeliveryReady != ready {
+			t.Fatalf("delivery_ready = %t, want %t", out.DeliveryReady, ready)
+		}
+		rows, err := testHandler.Queries.ListProjectDeliveryRequirements(ctx, db.ListProjectDeliveryRequirementsParams{
+			WorkspaceID: ws, ProjectID: parseUUID(project),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0].ID != id || rows[0].SameProject != sameProject ||
+			(rows[0].SameProject && rows[0].Unfinished == 0 && rows[0].HasDelivery) != ready {
+			t.Fatalf("project delivery readiness disagrees with requirement: %+v", rows)
+		}
+		evidence, err := testHandler.Queries.ListRequirementDeliveryEvidence(ctx, db.ListRequirementDeliveryEvidenceParams{WorkspaceID: ws, IssueID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (!ready && len(evidence) != 0) || (ready && (len(evidence) != 1 || evidence[0].IssueID != parseUUID(child))) {
+			t.Fatalf("unexpected visible review evidence: %+v", evidence)
+		}
+	}
+
+	check(true, true)
+	var legacy, legacyBranch string
+	dbfx.QueryRow(t, `SELECT encode(sha256(convert_to(jsonb_build_array(item)::text,'UTF8')),'hex'),
+		encode(sha256(convert_to((item - 0)::text,'UTF8')),'hex')
+		FROM (SELECT jsonb_build_array(id,project_id,status,description_revision,acceptance_criteria,
+		null,null,null,'[]'::jsonb) AS item FROM issue WHERE id=$1) branch`, child).Scan(&legacy, &legacyBranch)
+	evidence, err := testHandler.Queries.ListRequirementDeliveryEvidence(ctx, db.ListRequirementDeliveryEvidenceParams{WorkspaceID: ws, IssueID: id})
+	if err != nil || len(evidence) != 1 || evidence[0].DeliveryFingerprint != legacy || evidence[0].Fingerprint != legacyBranch {
+		t.Fatalf("flat delivery lost its previous receipt: %+v, %v", evidence, err)
+	}
+	leaf := dbfx.Issue(t, "Nested task", testutil.Cols{"parent_issue_id": child, "project_id": project, "status": "todo"})
+	check(false, true)
+	dbfx.Exec(t, "UPDATE issue SET status='cancelled' WHERE id=$1", leaf)
+	check(true, true)
+	dbfx.Exec(t, "UPDATE issue SET status='cancelled' WHERE id=$1", child)
+	check(false, true)
+	dbfx.Exec(t, "UPDATE issue SET status='done' WHERE id IN ($1,$2)", child, leaf)
+	check(true, true)
+	dbfx.Exec(t, "UPDATE issue SET project_id=$1 WHERE id=$2", other, leaf)
+	check(false, false)
+	dbfx.Exec(t, "UPDATE issue SET project_id=$1 WHERE id=$2", project, leaf)
+	blocker := dbfx.Issue(t, "Delivery prerequisite", testutil.Cols{"status": "cancelled", "project_id": project})
+	if err := service.AddIssueBlocker(ctx, testHandler.Queries, ws, parseUUID(leaf), parseUUID(blocker), "member", parseUUID(testUserID)); err != nil {
+		t.Fatal(err)
+	}
+	check(true, true)
+	if err := service.AddIssueDeliveryBlocker(ctx, testHandler.Queries, ws, parseUUID(leaf), parseUUID(blocker), "member", parseUUID(testUserID)); err != nil {
+		t.Fatal(err)
+	}
+	check(false, true)
+	dbfx.Exec(t, "UPDATE issue SET status='done' WHERE id=$1", blocker)
+	check(true, true)
+	rootBlocker := dbfx.Issue(t, "Root prerequisite", testutil.Cols{"status": "todo", "project_id": project})
+	dbfx.Insert(t, "issue_dependency", testutil.Cols{"issue_id": rootBlocker, "depends_on_issue_id": root.ID, "type": "blocks"})
+	check(false, true)
+	dbfx.Exec(t, "UPDATE issue SET status='done' WHERE id=$1", rootBlocker)
+	check(true, true)
+	dbfx.Exec(t, "UPDATE issue SET parent_issue_id=$1 WHERE id=$2", leaf, root.ID)
+	check(false, false)
+	dbfx.Exec(t, "UPDATE issue SET parent_issue_id=NULL WHERE id=$1", root.ID)
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/attribution"
+	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -28,16 +30,18 @@ func (s *ProjectSupervisionService) snapshot(ctx context.Context, q *db.Queries,
 	if err != nil {
 		return ProjectSupervisionSnapshot{}, err
 	}
-	result := buildSupervisionSnapshot(rows, config, ws.IssuePrefix, time.Now())
+	goals, err := loadDeliveryGoals(ctx, q, project, rows)
+	if err != nil {
+		return ProjectSupervisionSnapshot{}, err
+	}
+	result := buildSupervisionSnapshot(rows, config, ws.IssuePrefix, time.Now(), goals)
 	if err := s.refineReadySnapshot(ctx, q, project, config, user, rows, &result); err != nil {
 		return result, err
 	}
-	batches, requirements, err := supervisorDeliveryBatches(ctx, q, project)
-	if err != nil {
-		return result, err
+	facts := []string{result.Fingerprint, project.Status, project.LeadType.String + ":" + util.UUIDToString(project.LeadID), result.GoalState}
+	for id, req := range goals.required {
+		facts = append(facts, id+":"+req.Phase+":"+req.ReviewID+":"+fmt.Sprint(req.AcceptanceRequested)+":"+goals.deadlines[id])
 	}
-	rankDeliveryWork(batches, requirements, rows, &result)
-	facts := []string{result.Fingerprint, project.Status, project.LeadType.String + ":" + util.UUIDToString(project.LeadID), fmt.Sprint(result.AcceptanceWaiting)}
 	for _, item := range result.Issues {
 		facts = append(facts, item.ID+":"+item.Category+":"+item.Reason+":"+fmt.Sprint(item.RequiredDeliveries)+":"+item.DeliveryDueDate)
 	}
@@ -64,7 +68,7 @@ func (s *ProjectSupervisionService) refineReadySnapshot(ctx context.Context, q *
 		for index := range result.Issues {
 			item := &result.Issues[index]
 			row := byID[item.ID]
-			if item.Category != "paused" || row.Status != "backlog" || !row.Stage.Valid || !row.ParentIssueID.Valid {
+			if item.Category != "paused" || item.Reason != "explicit_backlog" || row.Status != "backlog" || !row.Stage.Valid || !row.ParentIssueID.Valid {
 				continue
 			}
 			state := stageSnapshotState(row, byID, children)
@@ -140,7 +144,7 @@ func stageSnapshotState(issue db.ListSupervisionIssuesRow, byID map[string]db.Li
 	}
 	key := util.UUIDToString(issue.ParentIssueID)
 	parent, ok := byID[key]
-	if !ok || parent.Status == "backlog" || parent.Status == "triage" || parent.Status == "done" || parent.Status == "cancelled" || parent.StatusCategory == "done" || parent.StatusCategory == "closed" {
+	if !ok || parent.TriageState.Valid || parent.ParksAgent || parent.Status == "backlog" || parent.Status == "triage" || parent.Status == "done" || parent.Status == "cancelled" || parent.StatusCategory == "done" || parent.StatusCategory == "closed" {
 		return ""
 	}
 	cancelled := false
@@ -148,11 +152,11 @@ func stageSnapshotState(issue db.ListSupervisionIssuesRow, byID map[string]db.Li
 		if !child.Stage.Valid || child.Stage.Int32 >= issue.Stage.Int32 {
 			continue
 		}
-		if child.Status == "cancelled" {
+		if child.Status == "cancelled" || child.StatusCategory == "closed" {
 			cancelled = true
 			continue
 		}
-		if child.Status != "done" && child.StatusCategory != "done" && child.StatusCategory != "closed" {
+		if child.Status != "done" && child.StatusCategory != "done" {
 			return ""
 		}
 	}
@@ -178,8 +182,8 @@ func (s *ProjectSupervisionService) resolveAgent(ctx context.Context, q *db.Quer
 	return agent, squadID, err
 }
 
-func (s *ProjectSupervisionService) agentReady(ctx context.Context, q *db.Queries, project db.Project, agent db.Agent, user pgtype.UUID, reserved bool) (string, error) {
-	if agent.ArchivedAt.Valid || !agent.RuntimeID.Valid {
+func supervisionAuthority(ctx context.Context, q *db.Queries, project db.Project, agent db.Agent, user pgtype.UUID) (string, error) {
+	if agent.ArchivedAt.Valid {
 		return "agent_unavailable", nil
 	}
 	member, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: user, WorkspaceID: project.WorkspaceID})
@@ -189,8 +193,28 @@ func (s *ProjectSupervisionService) agentReady(ctx context.Context, q *db.Querie
 	if err != nil {
 		return "", err
 	}
-	if (member.Role != "owner" && member.Role != "admin") || !CanMemberInvokeAgent(ctx, q, agent, user, project.WorkspaceID) {
+	allowed, err := memberMayInvokeAgent(ctx, q, agent, user, project.WorkspaceID)
+	if err != nil {
+		return "", err
+	}
+	if (member.Role != "owner" && member.Role != "admin") || !allowed {
 		return "permission_denied", nil
+	}
+	if err := guardRunProjectsAccess(ctx, q, project.WorkspaceID, agent, user, user, project.ID); err != nil {
+		if errors.Is(err, ErrProjectAccessDenied) {
+			return "permission_denied", nil
+		}
+		return "", err
+	}
+	return "", nil
+}
+
+func (s *ProjectSupervisionService) agentReady(ctx context.Context, q *db.Queries, project db.Project, agent db.Agent, user pgtype.UUID, reserved bool) (string, error) {
+	if agent.ArchivedAt.Valid || !agent.RuntimeID.Valid {
+		return "agent_unavailable", nil
+	}
+	if reason, err := supervisionAuthority(ctx, q, project, agent, user); reason != "" || err != nil {
+		return reason, err
 	}
 	runtime, err := q.GetSupervisionAgentRuntime(ctx, db.GetSupervisionAgentRuntimeParams{ID: agent.RuntimeID, WorkspaceID: project.WorkspaceID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -272,14 +296,14 @@ func (s *ProjectSupervisionService) stageReady(ctx context.Context, q *db.Querie
 	if err != nil {
 		return false, err
 	}
-	if parent.ProjectID != project.ID || parent.Status == "backlog" || parent.Status == "triage" || parent.Status == "done" || parent.Status == "cancelled" {
+	if parent.ProjectID != project.ID || parent.TriageState.Valid || parent.Status == "backlog" || parent.Status == "triage" || parent.Status == "done" || parent.Status == "cancelled" {
 		return false, nil
 	}
 	parentStatus, err := q.GetIssueStatusEntryByKey(ctx, db.GetIssueStatusEntryByKeyParams{WorkspaceID: project.WorkspaceID, Key: parent.Status})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return false, err
 	}
-	if parentStatus.Category == "done" || parentStatus.Category == "closed" {
+	if parentStatus.Category == "done" || parentStatus.Category == "closed" || issuestatus.ParksAgent(parentStatus) {
 		return false, nil
 	}
 	children, err := q.ListChildIssues(ctx, parent.ID)
@@ -300,7 +324,7 @@ func (s *ProjectSupervisionService) stageReady(ctx context.Context, q *db.Querie
 		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 			return false, e
 		}
-		if child.Status != "done" && category.Category != "done" && category.Category != "closed" {
+		if child.Status != "done" && category.Category != "done" {
 			return false, nil
 		}
 	}
@@ -354,13 +378,12 @@ func (s *ProjectSupervisionService) releaseReady(ctx context.Context, q *db.Quer
 		if !ready[issue.Status] && !promote {
 			continue
 		}
-		// Re-read dependency and duplicate-run facts after the issue lock.
-		facts, err := q.GetSupervisionIssueEvidence(ctx, issue.ID)
-		if err != nil {
+		// A decision, dependency or run may have arrived since the snapshot.
+		if _, err := supervisionActionEvidence(ctx, q, issue, promote); err != nil {
+			if errors.Is(err, ErrProjectExecutionCapacity) || errors.Is(err, ErrProjectSupervisionConflict) {
+				continue
+			}
 			return nil, err
-		}
-		if facts.DependencyBlocked || facts.ActiveRuns > 0 {
-			continue
 		}
 		agent, squad, err := s.resolveAgent(ctx, q, project, issue.AssigneeType.String, issue.AssigneeID)
 		if err != nil {
@@ -402,7 +425,7 @@ func (s *ProjectSupervisionService) releaseReady(ctx context.Context, q *db.Quer
 		if err != nil {
 			return nil, err
 		}
-		task, err := q.CreateAgentTask(ctx, db.CreateAgentTaskParams{ID: dbid.NewV7(), AgentID: agent.ID, RuntimeID: agent.RuntimeID, IssueID: issue.ID, Priority: priorityToInt(issue.Priority), SquadID: squad, IsLeaderTask: pgtype.Bool{Bool: squad.Valid, Valid: squad.Valid}, OriginatorUserID: row.ConfiguredBy, AccountableUserID: row.ConfiguredBy, OriginatorSource: source, DelegatedFromTaskID: parent, TriggerEvidenceKind: kind, TriggerEvidenceRefID: ref, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps})
+		task, err := createSupervisedIssueTask(ctx, q, row, issue, "release", db.CreateAgentTaskParams{ID: dbid.NewV7(), AgentID: agent.ID, RuntimeID: agent.RuntimeID, IssueID: issue.ID, Priority: priorityToInt(issue.Priority), SquadID: squad, IsLeaderTask: pgtype.Bool{Bool: squad.Valid, Valid: squad.Valid}, OriginatorUserID: row.ConfiguredBy, AccountableUserID: row.ConfiguredBy, OriginatorSource: source, DelegatedFromTaskID: parent, TriggerEvidenceKind: kind, TriggerEvidenceRefID: ref, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps})
 		if err != nil {
 			return nil, err
 		}
@@ -416,6 +439,58 @@ func (s *ProjectSupervisionService) releaseReady(ctx context.Context, q *db.Quer
 		}
 	}
 	return queued, nil
+}
+
+// A triage assignee is only a proposal. The sole automatic path out of
+// parked backlog is an opted-in stage advancement, verified by stageReady.
+func supervisionStatusAllowsWork(ctx context.Context, q *db.Queries, issue db.Issue, advancing bool) (bool, error) {
+	if issue.TriageState.Valid || issue.Status == "triage" {
+		return false, nil
+	}
+	if issue.Status == issuestatus.Backlog {
+		return advancing && issue.Stage.Valid && issue.ParentIssueID.Valid, nil
+	}
+	if issuestatus.IsBuiltIn(issue.Status) {
+		return issue.Status == issuestatus.Todo || issue.Status == issuestatus.InProgress || issue.Status == issuestatus.InReview, nil
+	}
+	status, err := q.GetIssueStatusEntryByKey(ctx, db.GetIssueStatusEntryByKeyParams{WorkspaceID: issue.WorkspaceID, Key: issue.Status})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !status.ArchivedAt.Valid && status.Category == issuestatus.CategoryUnstarted && !issuestatus.ParksAgent(status), nil
+}
+
+// Read after the issue lock. A coordinator action must not invalidate an
+// outstanding member decision, even when no run is currently executing.
+func supervisionActionEvidence(ctx context.Context, q *db.Queries, issue db.Issue, advancing bool) (db.GetSupervisionIssueEvidenceRow, error) {
+	allowed, err := supervisionStatusAllowsWork(ctx, q, issue, advancing)
+	if err != nil {
+		return db.GetSupervisionIssueEvidenceRow{}, err
+	}
+	if !allowed {
+		return db.GetSupervisionIssueEvidenceRow{}, ErrProjectSupervisionConflict
+	}
+	evidence, err := q.GetSupervisionIssueEvidence(ctx, issue.ID)
+	if err != nil {
+		return evidence, err
+	}
+	if evidence.ActiveRuns > 0 {
+		return evidence, ErrProjectExecutionCapacity
+	}
+	if evidence.DependencyBlocked {
+		return evidence, ErrProjectSupervisionConflict
+	}
+	pending, err := q.HasPendingProgressHumanRequest(ctx, db.HasPendingProgressHumanRequestParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
+	if err != nil {
+		return evidence, err
+	}
+	if pending {
+		return evidence, ErrProjectSupervisionConflict
+	}
+	return evidence, nil
 }
 
 func (s *ProjectSupervisionService) Apply(ctx context.Context, project db.Project, taskID pgtype.UUID, version int64, actions []ProjectSupervisionAction) (int, error) {
@@ -451,6 +526,13 @@ func (s *ProjectSupervisionService) Apply(ctx context.Context, project db.Projec
 	if len(actions) == 0 || len(actions)+progress.Requested > config.BatchSize {
 		return 0, errors.New("coordination batch exceeds project policy")
 	}
+	var goals deliveryGoals
+	if config.GoalMode == SupervisionGoalDelivery {
+		goals, err = loadDeliveryGoals(ctx, q, project, nil)
+		if err != nil {
+			return 0, err
+		}
+	}
 	changed := 0
 	queuedActions := []db.AgentTaskQueue{}
 	beforeIssues := map[string]db.Issue{}
@@ -466,6 +548,27 @@ func (s *ProjectSupervisionService) Apply(ctx context.Context, project db.Projec
 		if issue.ProjectID != project.ID || issue.Revision != action.Revision {
 			return 0, ErrProjectSupervisionConflict
 		}
+		if config.GoalMode == SupervisionGoalDelivery {
+			if err := goals.checkIssue(ctx, q, project, issue); err != nil {
+				return 0, err
+			}
+		}
+		evidence, e := supervisionActionEvidence(ctx, q, issue, action.Kind == "advance")
+		if e != nil {
+			return 0, e
+		}
+		if action.Kind == "review" || action.Kind == "delegate_review" {
+			if !evidence.HasDelivery {
+				return 0, errors.New("review requires completed delivery evidence")
+			}
+			latest, err := q.GetLatestProgressTask(ctx, issue.ID)
+			if err != nil {
+				return 0, err
+			}
+			if latest.Status != "completed" || progressDeliverySummary(latest.Result) == "" {
+				return 0, errors.New("review requires completed delivery evidence")
+			}
+		}
 		if _, exists := beforeIssues[action.IssueID]; !exists {
 			beforeIssues[action.IssueID] = issue
 		}
@@ -474,23 +577,13 @@ func (s *ProjectSupervisionService) Apply(ctx context.Context, project db.Projec
 			if action.Reason == "" {
 				return 0, errors.New("retry and review delegation require a reason")
 			}
-			evidence, err := q.GetSupervisionIssueEvidence(ctx, issue.ID)
-			if err != nil {
-				return 0, err
-			}
-			if evidence.ActiveRuns > 0 {
-				return 0, ErrProjectExecutionCapacity
-			}
-			if evidence.DependencyBlocked {
-				return 0, errors.New("dependencies must be resolved before execution")
-			}
 			if action.Kind == "retry" && (issue.Status != "in_progress" || evidence.LastRunStatus != "failed") {
 				return 0, errors.New("retry requires failed in-progress work with no active run")
 			}
 			if action.Kind == "retry" && evidence.FailedSupervisionAttempts >= int32(config.NoProgressLimit) {
 				return 0, errors.New("supervision retry limit reached; human decision required")
 			}
-			if action.Kind == "delegate_review" && (issue.Status != "in_review" || !evidence.HasDelivery) {
+			if action.Kind == "delegate_review" && issue.Status != "in_review" {
 				return 0, errors.New("review delegation requires delivery evidence awaiting review")
 			}
 			if action.Kind == "delegate_review" && strings.HasPrefix(evidence.LastHandoff, "delegate_review:") {
@@ -513,7 +606,7 @@ func (s *ProjectSupervisionService) Apply(ctx context.Context, project db.Projec
 					return 0, errors.New("review must use an independent agent")
 				}
 			}
-			if action.Kind == "retry" && assignee != issue.AssigneeID {
+			if action.Kind == "retry" && (action.AssigneeType != issue.AssigneeType.String || assignee != issue.AssigneeID) {
 				return 0, errors.New("retry must preserve issue ownership")
 			}
 			agent, e = q.TryLockSupervisionAgent(ctx, db.TryLockSupervisionAgentParams{ID: agent.ID, WorkspaceID: project.WorkspaceID})
@@ -542,20 +635,14 @@ func (s *ProjectSupervisionService) Apply(ctx context.Context, project db.Projec
 			if err != nil {
 				return 0, err
 			}
-			run, e := q.CreateAgentTask(ctx, db.CreateAgentTaskParams{ID: dbid.NewV7(), AgentID: agent.ID, RuntimeID: agent.RuntimeID, IssueID: issue.ID, Priority: priorityToInt(issue.Priority), SquadID: squad, IsLeaderTask: pgtype.Bool{Bool: squad.Valid, Valid: squad.Valid}, ForceFreshSession: pgtype.Bool{Bool: true, Valid: true}, HandoffNote: pgtype.Text{String: action.Kind + ": " + action.Reason, Valid: true}, OriginatorUserID: row.ConfiguredBy, AccountableUserID: row.ConfiguredBy, OriginatorSource: pgtype.Text{String: "delegation", Valid: true}, DelegatedFromTaskID: task.ID, TriggerEvidenceKind: pgtype.Text{String: "project_supervision", Valid: true}, TriggerEvidenceRefID: project.ID, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps})
+			run, e := createSupervisedIssueTask(ctx, q, row, issue, action.Kind, db.CreateAgentTaskParams{ID: dbid.NewV7(), AgentID: agent.ID, RuntimeID: agent.RuntimeID, IssueID: issue.ID, Priority: priorityToInt(issue.Priority), SquadID: squad, IsLeaderTask: pgtype.Bool{Bool: squad.Valid, Valid: squad.Valid}, ForceFreshSession: pgtype.Bool{Bool: true, Valid: true}, HandoffNote: pgtype.Text{String: action.Kind + ": " + action.Reason, Valid: true}, OriginatorUserID: row.ConfiguredBy, AccountableUserID: row.ConfiguredBy, OriginatorSource: pgtype.Text{String: "delegation", Valid: true}, DelegatedFromTaskID: task.ID, TriggerEvidenceKind: pgtype.Text{String: "project_supervision", Valid: true}, TriggerEvidenceRefID: project.ID, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps})
 			if e != nil {
 				return 0, e
 			}
 			queuedActions = append(queuedActions, run)
 			changed++
 		case "assign":
-			ready := false
-			for _, key := range config.ReadyStatuses {
-				if issue.Status == key {
-					ready = true
-				}
-			}
-			if issue.AssigneeID.Valid || !ready {
+			if issue.AssigneeID.Valid || !slices.Contains(config.ReadyStatuses, issue.Status) {
 				return 0, errors.New("only unassigned ready work may be assigned by supervision")
 			}
 			assignee, e := util.ParseUUID(action.AssigneeID)
@@ -570,7 +657,11 @@ func (s *ProjectSupervisionService) Apply(ctx context.Context, project db.Projec
 			if e = txSvc.validateTaskExecutionScope(ctx, project.WorkspaceID, agent.ID, project.ID, squad); e != nil {
 				return 0, e
 			}
-			if !CanMemberInvokeAgent(ctx, q, agent, row.ConfiguredBy, project.WorkspaceID) {
+			reason, e := supervisionAuthority(ctx, q, project, agent, row.ConfiguredBy)
+			if e != nil {
+				return 0, e
+			}
+			if reason != "" {
 				return 0, ErrProjectSupervisionForbidden
 			}
 			if _, e = q.SetSupervisionIssueAssignment(ctx, db.SetSupervisionIssueAssignmentParams{ID: id, WorkspaceID: project.WorkspaceID, ProjectID: project.ID, Revision: action.Revision, AssigneeType: pgtype.Text{String: action.AssigneeType, Valid: true}, AssigneeID: assignee}); e != nil {
@@ -595,13 +686,6 @@ func (s *ProjectSupervisionService) Apply(ctx context.Context, project db.Projec
 		case "review":
 			if issue.Status != "in_progress" {
 				return 0, errors.New("only in-progress work can enter review")
-			}
-			evidence, err := q.GetSupervisionIssueEvidence(ctx, id)
-			if err != nil {
-				return 0, err
-			}
-			if evidence.ActiveRuns > 0 || !evidence.HasDelivery {
-				return 0, errors.New("review requires completed delivery evidence and no active run")
 			}
 			if _, e = q.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{ID: id, WorkspaceID: project.WorkspaceID, Status: "in_review", SourceTaskID: task.ID}); e != nil {
 				return 0, e
@@ -683,12 +767,18 @@ func (s *ProjectSupervisionService) authorizeRun(ctx context.Context, q *db.Quer
 		return row, task, ProjectSupervisionConfig{}, ErrProjectSupervisionForbidden
 	}
 	config, err := supervisionConfig(row.Config)
-	member, e := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: row.ConfiguredBy, WorkspaceID: project.WorkspaceID})
-	if e != nil || (member.Role != "owner" && member.Role != "admin") {
-		return row, task, config, ErrProjectSupervisionForbidden
+	if err != nil {
+		return row, task, config, err
 	}
 	agent, e := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: task.AgentID, WorkspaceID: project.WorkspaceID})
-	if e != nil || agent.ArchivedAt.Valid || !CanMemberInvokeAgent(ctx, q, agent, row.ConfiguredBy, project.WorkspaceID) {
+	if e != nil || agent.ArchivedAt.Valid {
+		return row, task, config, ErrProjectSupervisionForbidden
+	}
+	reason, e := supervisionAuthority(ctx, q, project, agent, row.ConfiguredBy)
+	if e != nil {
+		return row, task, config, e
+	}
+	if reason != "" {
 		return row, task, config, ErrProjectSupervisionForbidden
 	}
 	return row, task, config, err
@@ -755,7 +845,7 @@ func (s *ProjectSupervisionService) Report(ctx context.Context, project db.Proje
 		if err != nil {
 			return err
 		}
-		if report.Decision != "wait" || snapshot.Actionable > 0 {
+		if report.Decision != "wait" || snapshot.Actionable > 0 || len(snapshot.AcceptanceIssueIDs) > 0 {
 			count++
 		}
 	}

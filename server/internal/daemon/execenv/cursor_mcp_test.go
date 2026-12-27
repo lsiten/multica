@@ -2,6 +2,7 @@ package execenv
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1104,6 +1105,56 @@ func TestCursorManagedReuseRejectsRedirectedConfig(t *testing.T) {
 	}
 	if readFile(t, global) != "user config" {
 		t.Fatal("changed the external configuration")
+	}
+}
+
+func TestCursorManagedReuseProtectsPrivateSettingsWithSeparateRunRoot(t *testing.T) {
+	t.Parallel()
+	for _, redirected := range []bool{false, true} {
+		t.Run(fmt.Sprint(redirected), func(t *testing.T) {
+			base := t.TempDir()
+			root, work := newCursorUserTaskRoot(t, base, "first")
+			private := filepath.Join(root, "private", "mcp.json")
+			writeTestFile(t, private, "first run configuration")
+			config := filepath.Join(work, ".cursor", "mcp.json")
+			if redirected {
+				// The directory already existed when the file was created, so it
+				// was never recorded as a directory the daemon owned.
+				if err := os.Symlink(filepath.Dir(private), filepath.Dir(config)); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			} else {
+				writeTestFile(t, config, "old generated config")
+			}
+			other := filepath.Join(work, "other-generated.txt")
+			writeTestFile(t, other, "old generated file")
+			if err := writeSidecarManifest(root, &sidecarManifest{Files: []string{private, other, config}}); err != nil {
+				t.Fatal(err)
+			}
+			claim, err := ClaimEnvRoot(RootDirParams{WorkspacesRoot: base, WorkspaceID: "ws", TaskID: "second"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer claim.Release()
+			reused := Reuse(ReuseParams{WorkspacesRoot: base, WorkDir: work, RunRoot: claim.RootDir(), Provider: "cursor", IsolateLocalContext: true}, testLogger())
+			if readFile(t, private) != "first run configuration" {
+				t.Fatal("changed the first run's private configuration")
+			}
+			if redirected {
+				if reused != nil || readFile(t, other) != "old generated file" {
+					t.Fatal("cleanup changed files before rejecting the redirected config")
+				}
+				return
+			}
+			if reused == nil {
+				t.Fatal("declined a valid separate run root")
+			}
+			for _, path := range []string{config, other} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("old managed file was not removed: %s: %v", path, err)
+				}
+			}
+		})
 	}
 }
 

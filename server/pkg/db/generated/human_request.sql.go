@@ -386,6 +386,81 @@ func (q *Queries) HasPendingHumanRequestForTask(ctx context.Context, arg HasPend
 	return column_1, err
 }
 
+const listChatHumanResponses = `-- name: ListChatHumanResponses :many
+WITH inputs AS (
+    SELECT m.id, m.task_id FROM chat_message m
+    WHERE m.chat_session_id = $1 AND m.role = 'user'
+      AND m.id = ANY($3::uuid[])
+)
+SELECT r.id, r.workspace_id, r.source_task_id, r.agent_id, r.recipient_id, r.issue_id, r.chat_session_id, r.project_id, r.request_key, r.payload, r.revision, r.status, r.response, r.response_task_id, r.created_at, r.updated_at, r.expires_at, r.responded_at, r.scope_fingerprint, COALESCE(
+    r.response->'origin'->>'reply_id',
+    (SELECT original.id::text FROM chat_message original
+     WHERE original.chat_session_id = $1 AND original.role = 'user'
+       AND original.task_id = r.response_task_id
+     ORDER BY original.created_at, original.id LIMIT 1)
+)::text AS reply_id
+FROM human_request r
+WHERE r.workspace_id = $2 AND r.chat_session_id = $1
+  AND r.status IN ('answered', 'declined')
+  AND (r.response->'origin'->>'reply_id' IN (SELECT inputs.id::text FROM inputs)
+       OR r.response_task_id IN (SELECT inputs.task_id FROM inputs))
+`
+
+type ListChatHumanResponsesParams struct {
+	ChatSessionID pgtype.UUID   `json:"chat_session_id"`
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	MessageIds    []pgtype.UUID `json:"message_ids"`
+}
+
+type ListChatHumanResponsesRow struct {
+	HumanRequest HumanRequest `json:"human_request"`
+	ReplyID      string       `json:"reply_id"`
+}
+
+// Text replies carry a message ID. A card answer owns a fresh input batch,
+// so only the first user input is the answer, even if a later supplement
+// shares that task and is the only message on the current page.
+func (q *Queries) ListChatHumanResponses(ctx context.Context, arg ListChatHumanResponsesParams) ([]ListChatHumanResponsesRow, error) {
+	rows, err := q.db.Query(ctx, listChatHumanResponses, arg.ChatSessionID, arg.WorkspaceID, arg.MessageIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatHumanResponsesRow{}
+	for rows.Next() {
+		var i ListChatHumanResponsesRow
+		if err := rows.Scan(
+			&i.HumanRequest.ID,
+			&i.HumanRequest.WorkspaceID,
+			&i.HumanRequest.SourceTaskID,
+			&i.HumanRequest.AgentID,
+			&i.HumanRequest.RecipientID,
+			&i.HumanRequest.IssueID,
+			&i.HumanRequest.ChatSessionID,
+			&i.HumanRequest.ProjectID,
+			&i.HumanRequest.RequestKey,
+			&i.HumanRequest.Payload,
+			&i.HumanRequest.Revision,
+			&i.HumanRequest.Status,
+			&i.HumanRequest.Response,
+			&i.HumanRequest.ResponseTaskID,
+			&i.HumanRequest.CreatedAt,
+			&i.HumanRequest.UpdatedAt,
+			&i.HumanRequest.ExpiresAt,
+			&i.HumanRequest.RespondedAt,
+			&i.HumanRequest.ScopeFingerprint,
+			&i.ReplyID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listHumanRequests = `-- name: ListHumanRequests :many
 SELECT id, workspace_id, source_task_id, agent_id, recipient_id, issue_id, chat_session_id, project_id, request_key, payload, revision, status, response, response_task_id, created_at, updated_at, expires_at, responded_at, scope_fingerprint FROM human_request WHERE workspace_id = $1
     AND (recipient_id = $2 OR agent_id = $3)

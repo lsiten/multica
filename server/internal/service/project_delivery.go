@@ -42,13 +42,18 @@ type DeliveryRevision struct {
 }
 
 type DeliveryRequirement struct {
-	ID         string `json:"id"`
-	Identifier string `json:"identifier"`
-	Title      string `json:"title"`
-	Phase      string `json:"phase"`
-	HasDraft   bool   `json:"has_draft"`
-	ReviewID   string `json:"review_id,omitempty"`
-	ReviewerID string `json:"reviewer_id,omitempty"`
+	AcceptanceRequested bool   `json:"-"`
+	AssigneeType        string `json:"assignee_type"`
+	AssigneeID          string `json:"assignee_id,omitempty"`
+	DueDate             string `json:"due_date,omitempty"`
+	ChildCount          *int32 `json:"child_count,omitempty"`
+	ID                  string `json:"id"`
+	Identifier          string `json:"identifier"`
+	Title               string `json:"title"`
+	Phase               string `json:"phase"`
+	HasDraft            bool   `json:"has_draft"`
+	ReviewID            string `json:"review_id,omitempty"`
+	ReviewerID          string `json:"reviewer_id,omitempty"`
 }
 
 type DeliveryRisk struct {
@@ -68,6 +73,8 @@ type DeliveryBatch struct {
 }
 
 type ProjectDeliveryView struct {
+	WorkspaceID       string                 `json:"workspace_id"`
+	ProjectID         string                 `json:"project_id"`
 	Queue             []DeliveryQueueItem    `json:"queue"`
 	AcceptanceWaiting int                    `json:"acceptance_waiting"`
 	StartLimit        int                    `json:"start_limit"`
@@ -119,7 +126,10 @@ func deliveryRevision(row db.ProjectDeliveryRevision) (DeliveryRevision, error) 
 }
 
 func (s ProjectDeliveryService) View(ctx context.Context, project db.Project, member db.Member) (ProjectDeliveryView, error) {
-	view := ProjectDeliveryView{Batches: []DeliveryBatch{}, Requirements: []DeliveryRequirement{}, CanManage: CanManageProjectDelivery(project, member)}
+	view := ProjectDeliveryView{
+		WorkspaceID: util.UUIDToString(project.WorkspaceID), ProjectID: util.UUIDToString(project.ID),
+		Batches: []DeliveryBatch{}, Requirements: []DeliveryRequirement{}, CanManage: CanManageProjectDelivery(project, member),
+	}
 	tx, err := s.TxStarter.Begin(ctx)
 	if err != nil {
 		return view, err
@@ -230,7 +240,21 @@ func deliveryRequirements(ctx context.Context, q *db.Queries, project db.Project
 		case row.Unfinished == 0:
 			phase = "no_delivery"
 		}
-		out = append(out, DeliveryRequirement{ID: util.UUIDToString(row.ID), Identifier: ws.IssuePrefix + "-" + strconv.Itoa(int(row.Number)), Title: row.Title, Phase: phase, HasDraft: row.HasDraft, ReviewID: row.ReviewID, ReviewerID: row.ReviewerID})
+		item := DeliveryRequirement{
+			AcceptanceRequested: row.AcceptanceRequested,
+			ID:                  util.UUIDToString(row.ID), Identifier: ws.IssuePrefix + "-" + strconv.Itoa(int(row.Number)),
+			Title: row.Title, Phase: phase, HasDraft: row.HasDraft, ReviewID: row.ReviewID, ReviewerID: row.ReviewerID,
+		}
+		if row.AssigneeID.Valid && row.AssigneeType.Valid {
+			item.AssigneeType, item.AssigneeID = row.AssigneeType.String, util.UUIDToString(row.AssigneeID)
+		}
+		if row.DueDate.Valid {
+			item.DueDate = row.DueDate.Time.Format(time.DateOnly)
+		}
+		if row.SameProject {
+			item.ChildCount = &row.Children
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }

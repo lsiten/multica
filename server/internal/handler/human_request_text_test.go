@@ -118,17 +118,29 @@ func TestHumanTextReplyProjectsReceiptIntoChatQueueAndHistory(t *testing.T) {
 	testutil.Call(t, testHandler.ReplyHumanRequest, withURLParam(newRequest(http.MethodPost, "/", service.HumanTextReply{Revision: request.Revision, Text: "A", Channel: "chat", ScopeID: chat}), "requestId", uuidToString(request.ID))).Want(200)
 	var pending PendingChatTaskResponse
 	testutil.Call(t, testHandler.GetPendingChatTask, withChatTestWorkspaceCtx(t, withURLParam(newRequest(http.MethodGet, "/", nil), "sessionId", chat))).Want(200).JSON(&pending)
-	if len(pending.QueuedTasks) != 1 || pending.QueuedTasks[0].HumanResponse == nil || pending.QueuedTasks[0].HumanResponse.Label != "Native dimensions" {
+	if len(pending.QueuedTasks) != 1 || !pending.QueuedTasks[0].IsHumanReply || pending.QueuedTasks[0].HumanResponse == nil || pending.QueuedTasks[0].HumanResponse.Label != "Native dimensions" {
 		t.Fatalf("queue lost formal receipt: %+v", pending)
 	}
+	// The same session may contain an immutable decision and ordinary editable
+	// follow-ups. Only the latter may change while waiting for the active turn.
+	edit := func(taskID string, want int) {
+		t.Helper()
+		req := withURLParams(newRequest(http.MethodPatch, "/", UpdateQueuedChatTaskRequest{Content: "Revised follow-up"}),
+			"sessionId", chat, "taskId", taskID)
+		testutil.Call(t, testHandler.UpdateQueuedChatTask, withChatTestWorkspaceCtx(t, req)).Want(want)
+	}
+	edit(pending.QueuedTasks[0].TaskID, http.StatusConflict)
+	ordinaryID, _, _ := insertQueuedChatInputWithAttachment(t, agent, chat, "Ordinary follow-up")
+	edit(ordinaryID, http.StatusOK)
 	dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1", pending.QueuedTasks[0].TaskID)
 	var history []ChatMessageResponse
 	testutil.Call(t, testHandler.ListChatMessages, withChatTestWorkspaceCtx(t, withURLParam(newRequest(http.MethodGet, "/", nil), "sessionId", chat))).Want(200).JSON(&history)
 	found := false
 	for _, message := range history {
-		if message.Role == "user" {
+		if message.Role == "user" && message.ID == pending.QueuedTasks[0].MessageID {
 			found = true
-			if message.Content != "A" || message.HumanRequestID != nil || message.HumanResponse == nil {
+			if message.Content != "A" || !message.IsHumanReply || message.HumanRequestID != nil || message.HumanResponse == nil ||
+				*message.HumanResponse != *pending.QueuedTasks[0].HumanResponse {
 				t.Fatalf("receipt confused with request card: %+v", message)
 			}
 		}

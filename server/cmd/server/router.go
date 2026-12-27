@@ -84,6 +84,8 @@ var corsAllowedHeaders = []string{
 	"If-Match",
 	"X-Workspace-ID",
 	"X-Workspace-Slug",
+	"X-Mirror-Control-ID",
+	"X-Mirror-Viewer",
 	"X-Request-ID",
 	"X-Agent-ID",
 	"X-Task-ID",

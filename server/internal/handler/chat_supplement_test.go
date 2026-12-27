@@ -281,12 +281,24 @@ func TestChatSupplementStaysInItsOriginalProjectScope(t *testing.T) {
 	projectA := createChatProjectTestProject(t, testWorkspaceID, "Original steering project", "")
 	projectB := createChatProjectTestProject(t, testWorkspaceID, "Replacement steering project", "")
 	dbfx.Exec(t, `UPDATE chat_session SET project_id=$2 WHERE id=$1`, session, projectA)
+	checkScope := func(allowed bool, reason string) {
+		t.Helper()
+		var pending PendingChatTaskResponse
+		req := withURLParam(withChatTestWorkspaceCtx(t, newRequest(http.MethodGet, "/pending-task", nil)), "sessionId", session)
+		testutil.Call(t, testHandler.GetPendingChatTask, req).Want(http.StatusOK).JSON(&pending)
+		if !pending.SupportsQueue || pending.CanSupplement != allowed || pending.SupplementUnavailableReason != reason {
+			t.Fatalf("wrong guidance availability: %+v", pending)
+		}
+	}
+	checkScope(false, "scope_changed")
 	dbfx.Exec(t, `UPDATE agent_task_queue SET context=jsonb_build_object('project_id',$2::text) WHERE id=$1`, taskID, projectA)
+	checkScope(true, "")
 	guidance := sendChatGuidance(t, session, map[string]any{"steer": true, "content": "guidance for the original project"})
 	if !guidance.Steered {
 		t.Fatal("same-project guidance should steer")
 	}
 	dbfx.Exec(t, `UPDATE chat_session SET project_id=$2 WHERE id=$1`, session, projectB)
+	checkScope(false, "scope_changed")
 	next := sendChatGuidance(t, session, map[string]any{"steer": true, "content": "task for the replacement project"})
 	if next.Steered || !next.Queued || next.TaskID == taskID {
 		t.Fatalf("replacement-project message went to the old turn: %+v", next)
@@ -719,7 +731,7 @@ func TestChatSupplementPermissionAndSessionDeletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if testHandler.canSupplementChatTask(newRequest(http.MethodGet, "/pending-task", nil), session, parseUUID(taskID), "running") {
+	if allowed, reason := testHandler.chatSupplementAvailability(newRequest(http.MethodGet, "/pending-task", nil), session, parseUUID(taskID)); allowed || reason != "" {
 		t.Fatal("revoked caller was offered steering")
 	}
 	req := withURLParam(withChatTestWorkspaceCtx(t, newRequest(http.MethodPost, "/messages", map[string]any{"steer": true, "content": "forbidden"})), "sessionId", sessionID)

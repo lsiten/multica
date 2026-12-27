@@ -599,6 +599,7 @@ func (q *Queries) ListDueProjectSupervisions(ctx context.Context) ([]ProjectSupe
 
 const listSupervisionIssues = `-- name: ListSupervisionIssues :many
 SELECT i.id,i.number,i.title,i.status,i.revision,i.assignee_type,i.assignee_id,i.parent_issue_id,i.stage,i.created_at,i.updated_at,COALESCE(s.category,'')::text AS status_category,
+ i.triage_state, COALESCE(s.parks_agent, i.status='backlog')::boolean AS parks_agent,
 	COALESCE((SELECT latest.status FROM agent_task_queue latest WHERE latest.issue_id=i.id ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1),'')::text AS last_run_status,
  (SELECT count(*) FROM issue_blocker dependency
   JOIN issue downstream ON downstream.id=dependency.issue_id AND downstream.workspace_id=dependency.workspace_id
@@ -637,6 +638,8 @@ type ListSupervisionIssuesRow struct {
 	CreatedAt           pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
 	StatusCategory      string             `json:"status_category"`
+	TriageState         pgtype.Text        `json:"triage_state"`
+	ParksAgent          bool               `json:"parks_agent"`
 	LastRunStatus       string             `json:"last_run_status"`
 	DownstreamCount     int32              `json:"downstream_count"`
 	ConsecutiveFailures int32              `json:"consecutive_failures"`
@@ -666,6 +669,8 @@ func (q *Queries) ListSupervisionIssues(ctx context.Context, arg ListSupervision
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.StatusCategory,
+			&i.TriageState,
+			&i.ParksAgent,
 			&i.LastRunStatus,
 			&i.DownstreamCount,
 			&i.ConsecutiveFailures,

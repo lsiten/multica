@@ -187,13 +187,9 @@ func readIssueProgress(ctx context.Context, q *db.Queries, workspaceID pgtype.UU
 		return view, err
 	}
 	view.WorkspaceID = util.UUIDToString(workspaceID)
-	byID := map[string]db.ListProgressIssuesRow{}
-	for _, row := range rows {
-		byID[util.UUIDToString(row.ID)] = row
-	}
 	invocationCache := map[string]bool{}
 	checkActions := func(entry *ProgressEntry) {
-		row := byID[entry.Issue.ID]
+		row := graph.nodes[entry.Issue.ID]
 		for index := range entry.Actions {
 			action := &entry.Actions[index]
 			switch action.Kind {
@@ -304,26 +300,6 @@ func paginateIssueProgress(view IssueProgressView, options ProgressOptions) (Iss
 	}
 	queryHash := sha256.Sum256(queryBytes)
 	query := hex.EncodeToString(queryHash[:])
-	filtered := []ProgressEntry{}
-	for _, entry := range view.Items {
-		if options.Scope.Type == "project" && !entry.Attention {
-			continue
-		}
-		if options.OnlyMine && !entry.NeedsMe {
-			continue
-		}
-		if options.AssigneeType != "" && entry.AssigneeType != options.AssigneeType {
-			continue
-		}
-		if options.AssigneeID != "" && (entry.AssigneeID == nil || *entry.AssigneeID != options.AssigneeID) {
-			continue
-		}
-		if !progressMatchesFilter(entry, options.Filter) {
-			continue
-		}
-		filtered = append(filtered, entry)
-	}
-	view.FilteredTotal = len(filtered)
 	limit := options.Limit
 	if limit == 0 {
 		limit = 50
@@ -348,13 +324,39 @@ func paginateIssueProgress(view IssueProgressView, options ProgressOptions) (Iss
 			return view, ErrProgressSnapshotChanged
 		}
 		offset = cursor.Offset
-		if offset > len(filtered) {
-			return view, ErrProgressCursorInvalid
-		}
 	}
-	end := min(offset+limit, len(filtered))
-	view.Items = filtered[offset:end]
-	view.HasMore = end < len(filtered)
+	// Count the complete projection, but retain only the requested page. A
+	// one-row summary should not keep a second copy of the whole project.
+	page := make([]ProgressEntry, 0, min(limit, len(view.Items)))
+	view.FilteredTotal = 0
+	for _, entry := range view.Items {
+		if options.Scope.Type == "project" && !entry.Attention {
+			continue
+		}
+		if options.OnlyMine && !entry.NeedsMe {
+			continue
+		}
+		if options.AssigneeType != "" && entry.AssigneeType != options.AssigneeType {
+			continue
+		}
+		if options.AssigneeID != "" && (entry.AssigneeID == nil || *entry.AssigneeID != options.AssigneeID) {
+			continue
+		}
+		if !progressMatchesFilter(entry, options.Filter) {
+			continue
+		}
+		if view.FilteredTotal >= offset && len(page) < limit {
+			page = append(page, entry)
+		}
+		view.FilteredTotal++
+	}
+	if offset > view.FilteredTotal {
+		return view, ErrProgressCursorInvalid
+	}
+	end := offset + len(page)
+	view.Items = page
+	view.HasMore = end < view.FilteredTotal
+	view.NextCursor = nil
 	if view.HasMore {
 		raw, err := json.Marshal(progressCursor{Version: view.Version, Query: query, Offset: end})
 		if err != nil {

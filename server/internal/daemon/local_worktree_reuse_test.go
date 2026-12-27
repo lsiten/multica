@@ -140,8 +140,9 @@ done
 	if err != nil || first.Status != "completed" || first.SessionID != "kiro-session-1" {
 		t.Fatalf("first turn = %+v, err=%v\nlogs:\n%s", first, err, logs.String())
 	}
-	if _, err := os.Stat(first.WorkDir); !os.IsNotExist(err) {
-		t.Fatalf("expected Finalize to remove disposable worktree, stat err=%v", err)
+	before, err := os.Stat(first.WorkDir)
+	if err != nil || first.DurableWorkDir != "" {
+		t.Fatalf("expected the conversation to retain its checkout: %+v, stat err=%v", first, err)
 	}
 
 	if err := os.WriteFile(captureFile, nil, 0o600); err != nil {
@@ -161,14 +162,18 @@ done
 	if second.WorkDir != first.WorkDir {
 		t.Fatalf("second WorkDir = %q, want stable reused WorkDir %q", second.WorkDir, first.WorkDir)
 	}
-	if second.EnvRoot != first.EnvRoot {
-		t.Fatalf("second EnvRoot = %q, want stable reused EnvRoot %q", second.EnvRoot, first.EnvRoot)
+	after, err := os.Stat(second.WorkDir)
+	if err != nil || !os.SameFile(before, after) || !sameDir(t, second.CodeRoot, first.EnvRoot) || sameDir(t, second.EnvRoot, first.EnvRoot) {
+		t.Fatalf("expected one stable checkout with a private configuration per run: %+v, stat err=%v", second, err)
 	}
 	if strings.Contains(logs.String(), "dropping prior session") {
 		t.Fatalf("prior session was dropped despite stable worktree path:\n%s", logs.String())
 	}
-	if got := countWorkspaceTaskDirs(t, d.cfg.WorkspacesRoot); got != 1 {
-		t.Fatalf("workspace task directory count = %d, want 1 (no per-turn directory proliferation)", got)
+	if got := countWorkspaceTaskDirs(t, d.cfg.WorkspacesRoot); got != 2 {
+		t.Fatalf("workspace task directory count = %d, want two private run directories", got)
+	}
+	if code, err := environmentHasCode(second.EnvRoot); err != nil || code {
+		t.Fatalf("second run created another checkout: code=%v err=%v", code, err)
 	}
 
 	capture, err := os.ReadFile(captureFile)
@@ -212,8 +217,7 @@ func TestRunTask_LocalWorktreeReusesStablePathAndResumesQoderAfterReadOnlyTurn(t
 	repo := createDaemonTestRepo(t)
 	captureFile := filepath.Join(t.TempDir(), "qoder-requests.txt")
 	fakeBin := filepath.Join(t.TempDir(), "qodercli")
-	// Deliberately makes NO file edits (read-only turn), so Finalize drops the
-	// empty branch and turn 2 has LocalWorktree.Continued=false.
+	// A read-only turn must also preserve the exact cwd for session/resume.
 	writeTestExecutable(t, fakeBin, []byte(`#!/bin/sh
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$CAPTURE_FILE"
@@ -242,8 +246,8 @@ done
 	if err != nil || first.Status != "completed" || first.SessionID != "qoder-session-1" {
 		t.Fatalf("first turn = %+v, err=%v\nlogs:\n%s", first, err, logs.String())
 	}
-	if first.BranchName != "" {
-		t.Fatalf("read-only first turn unexpectedly kept branch %q", first.BranchName)
+	if first.BranchName == "" || first.DurableWorkDir != "" {
+		t.Fatalf("read-only turn lost its conversation checkout: %+v", first)
 	}
 	if err := os.WriteFile(captureFile, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -259,8 +263,8 @@ done
 	if err != nil || second.Status != "completed" {
 		t.Fatalf("second turn = %+v, err=%v\nlogs:\n%s", second, err, logs.String())
 	}
-	if second.WorkDir != first.WorkDir {
-		t.Fatalf("second WorkDir = %q, want stable reused WorkDir %q", second.WorkDir, first.WorkDir)
+	if second.WorkDir != first.WorkDir || second.BranchName != first.BranchName || sameDir(t, first.EnvRoot, second.EnvRoot) {
+		t.Fatalf("read-only continuation lost its checkout or shared configuration: first=%+v second=%+v", first, second)
 	}
 	if strings.Contains(logs.String(), "dropping prior session") {
 		t.Fatalf("prior qoder session was dropped despite stable worktree path:\n%s", logs.String())
@@ -410,20 +414,24 @@ printf '%s\n' '{"type":"system","session_id":"session-wt-iso"}'
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"session-wt-iso","result":"done"}'
 `))
 
-	t.Run("reuse_workdir=false creates fresh isolated worktree", func(t *testing.T) {
+	t.Run("runs without a durable conversation create fresh disposable worktrees", func(t *testing.T) {
 		repo := createDaemonTestRepo(t)
 		d, _ := newLocalWorktreeReuseTestDaemon(t, "claude", fakeBin)
-		first, err := d.runTask(context.Background(), makeLocalWorktreeTask(d.cfg.DaemonID, repo, "task-iso-111111111111", "issue-iso", "MUL-10", "agent-1", nil), "claude", 0, d.logger)
+		first, err := d.runTask(context.Background(), makeLocalWorktreeTask(d.cfg.DaemonID, repo, "task-iso-111111111111", "", "", "agent-1", nil), "claude", 0, d.logger)
 		if err != nil || first.Status != "completed" {
 			t.Fatalf("first = %+v, %v", first, err)
 		}
-		// PriorWorkDir intentionally left empty (reuse_workdir=false).
-		second, err := d.runTask(context.Background(), makeLocalWorktreeTask(d.cfg.DaemonID, repo, "task-iso-222222222222", "issue-iso", "MUL-10", "agent-1", nil), "claude", 0, d.logger)
+		second, err := d.runTask(context.Background(), makeLocalWorktreeTask(d.cfg.DaemonID, repo, "task-iso-222222222222", "", "", "agent-1", nil), "claude", 0, d.logger)
 		if err != nil || second.Status != "completed" {
 			t.Fatalf("second = %+v, %v", second, err)
 		}
 		if second.WorkDir == first.WorkDir || second.EnvRoot == first.EnvRoot {
-			t.Fatalf("reuse_workdir=false reused prior worktree: first=%q second=%q", first.WorkDir, second.WorkDir)
+			t.Fatalf("unrelated runs shared a worktree: first=%q second=%q", first.WorkDir, second.WorkDir)
+		}
+		for _, result := range []TaskResult{first, second} {
+			if _, err := os.Stat(result.WorkDir); !os.IsNotExist(err) || !sameDir(t, result.DurableWorkDir, repo) || result.BranchName != "" {
+				t.Fatalf("read-only disposable worktree was not cleaned up: %+v, stat err=%v", result, err)
+			}
 		}
 	})
 
@@ -490,8 +498,8 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 		if err != nil || second.Status != "completed" {
 			t.Fatalf("second = %+v, %v", second, err)
 		}
-		if second.EnvRoot == first.EnvRoot {
-			t.Fatalf("reused env root holding a preserved worktree: %q", second.EnvRoot)
+		if second.EnvRoot == first.EnvRoot || second.WorkDir == first.WorkDir {
+			t.Fatalf("reused checkout holding uncommitted work: %+v", second)
 		}
 		data, err := os.ReadFile(preservedFile)
 		if err != nil || string(data) != "precious uncommitted edits" {
@@ -525,8 +533,8 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 		if err != nil || second.Status != "completed" {
 			t.Fatalf("second = %+v, %v", second, err)
 		}
-		if second.WorkDir != first.WorkDir || second.EnvRoot != first.EnvRoot {
-			t.Fatalf("second = (%q, %q), want stable (%q, %q)", second.WorkDir, second.EnvRoot, first.WorkDir, first.EnvRoot)
+		if second.WorkDir != first.WorkDir || sameDir(t, second.EnvRoot, first.EnvRoot) || !sameDir(t, second.CodeRoot, first.EnvRoot) {
+			t.Fatalf("nested checkout or per-run isolation lost: first=%+v second=%+v", first, second)
 		}
 	})
 
@@ -540,16 +548,19 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 			t.Fatalf("first = %+v, %v", first, err)
 		}
 
-		// Hold the reuse lock on first.EnvRoot to simulate an active sibling task.
-		localAssignment, _ := findLocalDirectoryAssignment(
-			makeLocalWorktreeTask(d.cfg.DaemonID, repo, "holder", "issue-busy", "MUL-50", "agent-1", nil).ProjectResources,
-			d.cfg.DaemonID,
-		)
-		holderTask := makeLocalWorktreeTask(d.cfg.DaemonID, repo, "task-busy-holder", "issue-busy", "MUL-50", "agent-1", nil)
-		holderTask.PriorWorkDir = first.WorkDir
-		held, _, _, ok, err := d.lockReusablePriorLocalWorktreeRoot(context.Background(), holderTask, localAssignment)
-		if err != nil || !ok {
-			t.Fatalf("lock holder: ok=%v err=%v", ok, err)
+		// An exclusive claim from another process cannot be borrowed locally.
+		root, rel, ok := resolveWorktreePriorEnvRoot(d.cfg.WorkspacesRoot, first.WorkDir)
+		if !ok {
+			t.Fatal("could not resolve the retained worktree root")
+		}
+		parent, err := os.OpenRoot(d.cfg.WorkspacesRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer parent.Close()
+		held, _, err := execenv.LockEnvRootForReuse(parent, rel, root)
+		if err != nil || held == nil {
+			t.Fatalf("lock holder: %v", err)
 		}
 		defer held.Release()
 
@@ -559,8 +570,8 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 		if err != nil || second.Status != "completed" {
 			t.Fatalf("second = %+v, %v", second, err)
 		}
-		if second.EnvRoot == first.EnvRoot {
-			t.Fatalf("ran in busy env root %q instead of falling back to fresh env root", second.EnvRoot)
+		if second.EnvRoot == first.EnvRoot || second.WorkDir == first.WorkDir {
+			t.Fatalf("ran in a busy checkout rather than falling back to a fresh one: %+v", second)
 		}
 	})
 }
@@ -800,7 +811,8 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 	d, logs := newLocalWorktreeReuseTestDaemon(t, "claude", fakeBin)
 	d.trash = newTrashManager(d.cfg.WorkspacesRoot, d.logger)
 
-	result, err := d.runTask(context.Background(), makeLocalWorktreeTask(d.cfg.DaemonID, repo, "task-trash-111111111111", "issue-trash", "MUL-60", "agent-1", nil), "claude", 0, d.logger)
+	// Without a durable conversation, this checkout is disposable on exit.
+	result, err := d.runTask(context.Background(), makeLocalWorktreeTask(d.cfg.DaemonID, repo, "task-trash-111111111111", "", "", "agent-1", nil), "claude", 0, d.logger)
 
 	pinned, globErr := filepath.Glob(filepath.Join(d.trash.trashDir(), gcTrashEntryPrefix+"*", "pinned"))
 	if globErr != nil {
@@ -822,9 +834,12 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 		t.Fatal(err)
 	}
 	for _, entry := range entries {
-		if strings.Contains(entry.Name(), execenv.LocalWorktreeDirName) {
+		if !entry.Type().IsRegular() && strings.Contains(entry.Name(), execenv.LocalWorktreeDirName) {
 			t.Errorf("the env root still holds %s", entry.Name())
 		}
+	}
+	if binding, err := execenv.ReadWorktreeBinding(result.EnvRoot); err != nil || len(binding.Consumers) != 0 {
+		t.Fatalf("disposable checkout still has active consumers: %+v %v", binding, err)
 	}
 
 	restarted := newTrashManager(d.cfg.WorkspacesRoot, d.logger)
@@ -849,7 +864,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 	d, logs := newLocalWorktreeReuseTestDaemon(t, "claude", fakeBin)
 	const taskID = "task-log-111111111111"
 
-	if _, err := d.runTask(context.Background(), makeLocalWorktreeTask(d.cfg.DaemonID, repo, taskID, "issue-log", "MUL-70", "agent-1", nil), "claude", 0, d.logger.With("task", taskID)); err != nil {
+	if _, err := d.runTask(context.Background(), makeLocalWorktreeTask(d.cfg.DaemonID, repo, taskID, "", "", "agent-1", nil), "claude", 0, d.logger.With("task", taskID)); err != nil {
 		t.Fatalf("runTask: %v", err)
 	}
 

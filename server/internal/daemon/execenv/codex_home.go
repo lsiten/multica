@@ -81,6 +81,9 @@ type CodexHomeOptions struct {
 	// ONLY this issue's rollouts — never the machine's whole ~/.codex/sessions.
 	// See prepareCodexSessionsDir (MUL-4424).
 	IsLocalDirectory bool
+	// PerRunHome keeps sessions scoped to the conversation when a managed
+	// checkout survives a turn but each run gets a different CODEX_HOME.
+	PerRunHome bool
 	// SessionStoreKey is a stable, per-(agent, issue-or-chat) relative path that
 	// identifies this task's persistent Codex sessions store. It survives across
 	// task IDs (unlike the task-scoped envRoot the GC reclaims) so a follow-up
@@ -758,6 +761,9 @@ func prepareCodexSessionsDir(codexHome, sharedHome string, opts CodexHomeOptions
 	fi, err := os.Lstat(dst)
 	switch {
 	case os.IsNotExist(err):
+		if opts.PerRunHome && storeDir != "" {
+			return linkCodexSessionsToStore(dst, storeDir, sharedSessions, opts.ResumeSessionID, logger)
+		}
 		return os.MkdirAll(dst, 0o755) // fresh managed task — empty local dir
 	case err != nil:
 		return fmt.Errorf("stat sessions dir %s: %w", dst, err)
