@@ -150,6 +150,7 @@ function Harness({
     <OpenQuestionVisibilityProvider value={state.registerCard}>
       <div
         data-testid="state"
+        data-bottom-inset={state.bottomInset}
         data-visible={String(state.visible)}
         data-direction={state.direction}
         data-count={String(state.count)}
@@ -350,6 +351,7 @@ describe("useOffscreenOpenQuestion", () => {
       const card = screen.getByTestId("card-q-1");
       const observer = FakeIntersectionObserver.instances.at(-1)!;
       expect(observer.rootMargin).toBe("0px 0px -91px 0px");
+      expect(state.getAttribute("data-bottom-inset")).toBe("91");
       expect(state.getAttribute("data-visible")).toBe("true");
       expect(state.getAttribute("data-direction")).toBe("below");
 
@@ -376,6 +378,7 @@ describe("useOffscreenOpenQuestion", () => {
       });
       const updatedObserver = FakeIntersectionObserver.instances.at(-1)!;
       expect(updatedObserver.rootMargin).toBe("0px 0px -268px 0px");
+      expect(state.getAttribute("data-bottom-inset")).toBe("268");
       expect(state.getAttribute("data-visible")).toBe("true");
       expect(state.getAttribute("data-direction")).toBe("below");
     } finally {

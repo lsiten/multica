@@ -22,10 +22,12 @@ test("desktop renders the request and submits the exact decision", async () => {
     await page.getByText(issue.title, { exact: true }).first().click({ timeout: 30_000 });
     const card=page.locator(`[data-human-request-id="${request.id}"]`);
     await expect(card.getByRole("heading",{name:"选择验证范围"})).toBeVisible({timeout:30000});
-    await card.getByRole("button",{name:"运行全部测试"}).scrollIntoViewIfNeeded();
+    const choice = card.getByRole("button", { name: "运行全部测试" });
+    await card.evaluate((element) => element.scrollIntoView({ block: "end", behavior: "instant" }));
+    await choice.click({ trial: true });
     await card.screenshot({path:test.info().outputPath("human-request-electron-card.png")});
     const sent=page.waitForResponse(response=>response.url().endsWith(`/human-requests/${request.id}/respond`)&&response.request().method()==="POST");
-    await card.getByRole("button",{name:"运行全部测试"}).click();
+    await choice.click();
     const response=await sent;
     expect(response.status()).toBe(200);
     expect(response.request().postDataJSON()).toEqual({revision:1,decision:"choice",answer:"all"});

@@ -5027,6 +5027,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           ref={attachScrollContainer}
           data-tab-scroll-root={isPeek ? undefined : scrollContainerKey}
           className="@container relative flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
+          style={stickyComposer ? { scrollPaddingBottom: offscreenOpenQuestion.bottomInset } : undefined}
           onContextMenu={pageMenu.onContextMenu}
         >
         {/* Gutters: 32px is a comfortable reading margin on a desktop column

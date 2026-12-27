@@ -47,6 +47,7 @@ export type OpenQuestionDirection = "above" | "below";
 
 export interface OpenQuestionDockState {
   registerCard: RegisterOpenQuestionCard;
+  bottomInset: number;
   visible: boolean;
   target: TimelineEntry | null;
   count: number;
@@ -339,6 +340,7 @@ export function useOffscreenOpenQuestion({
 
   return {
     registerCard,
+    bottomInset,
     visible,
     target,
     count: openQuestions.length,

@@ -9,8 +9,12 @@ process.env.HOME = process.env.MULTICA_E2E_APP_DATA;
 process.env.USERPROFILE = process.env.MULTICA_E2E_APP_DATA;
 app.setPath("appData", process.env.MULTICA_E2E_APP_DATA);
 app.setAsDefaultProtocolClient = () => false;
-// There is no daemon to stop or confirm with in a renderer-only run.
-app.once("before-quit", () => app.exit(0));
+// Return control to the automation connection before exiting. There is no
+// daemon to confirm with in this isolated renderer fixture.
+app.once("before-quit", (event) => {
+  event.preventDefault();
+  setImmediate(() => app.exit(0));
+});
 const handle = ipcMain.handle.bind(ipcMain);
 const isolated = new Set([
   "daemon:set-target-api-url", "daemon:auto-start", "daemon:sync-token", "daemon:clear-token",
