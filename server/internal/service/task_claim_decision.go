@@ -103,7 +103,6 @@ const (
 type claimScope struct {
 	claimPath    string
 	hasCandidate bool
-	candidates   int
 }
 
 // claimDecisionDetail carries the capacity numbers behind a no_capacity or
@@ -119,7 +118,7 @@ type claimDecisionDetail struct {
 func claimReasonFor(outcome string, scope claimScope) string {
 	switch outcome {
 	case claimOutcomeNoTasks:
-		if scope.hasCandidate || scope.candidates > 0 {
+		if scope.hasCandidate {
 			return claimReasonCandidatesUnclaimed
 		}
 		if scope.claimPath == claimPathAgent {
@@ -182,7 +181,7 @@ func (s *TaskService) recordClaimDecision(agentID, runtimeID pgtype.UUID, outcom
 		"claim_path", scope.claimPath,
 		"agent_id", util.UUIDToString(agentID),
 		"runtime_id", util.UUIDToString(runtimeID),
-		"has_candidate", (scope.hasCandidate || scope.candidates > 0),
+		"has_candidate", scope.hasCandidate,
 	}
 	if outcome == claimOutcomeNoCapacity || outcome == claimOutcomeRuntimeNoCapacity {
 		attrs = append(attrs, "running", detail.running, "max", detail.maxConcurrent)

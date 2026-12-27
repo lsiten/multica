@@ -7521,7 +7521,7 @@ const (
 // task-row -> dependent-row lock order without making task status writes depend
 // on database trigger behavior.
 func SettleTerminalTaskState(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) error {
-	_, err := settleTerminalTaskStateWithService(ctx, nil, q, true, tasks...)
+	_, err := settleTerminalTaskStateWithService(ctx, nil, q, terminalSettlementOptions{}, tasks...)
 	return err
 }
 
@@ -7538,7 +7538,7 @@ func SettleTerminalTaskState(ctx context.Context, q *db.Queries, tasks ...db.Age
 // order and deadlock (40P01) against concurrent task completions in the same
 // billing period.
 func SettleTerminalTaskStateDeferredAutopilot(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) error {
-	_, err := settleTerminalTaskStateWithService(ctx, nil, q, false, tasks...)
+	_, err := settleTerminalTaskStateWithService(ctx, nil, q, terminalSettlementOptions{deferAutopilot: true}, tasks...)
 	return err
 }
 
@@ -7546,27 +7546,35 @@ func SettleTerminalTaskStateDeferredAutopilot(ctx context.Context, q *db.Queries
 // TaskService (such as Lead clear) that need to broadcast any restored chat
 // supplement drafts after committing.
 func SettleTerminalTaskStateWithSupplements(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) (ChatSupplementSettlement, error) {
-	return settleTerminalTaskStateWithService(ctx, nil, q, true, tasks...)
+	return settleTerminalTaskStateWithService(ctx, nil, q, terminalSettlementOptions{}, tasks...)
 }
 
 // SettleTerminalTaskStateWithSupplementsDeferredAutopilot is the deferred-quota
 // variant of SettleTerminalTaskStateWithSupplements for transactions that write
 // additional rows before committing.
 func SettleTerminalTaskStateWithSupplementsDeferredAutopilot(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) (ChatSupplementSettlement, error) {
-	return settleTerminalTaskStateWithService(ctx, nil, q, false, tasks...)
+	return settleTerminalTaskStateWithService(ctx, nil, q, terminalSettlementOptions{deferAutopilot: true}, tasks...)
 }
 
 // Callers that can requeue or restore Chat guidance publish the returned
 // settlement only after their terminal transaction commits.
 func (s *TaskService) settleTerminalTaskState(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) (ChatSupplementSettlement, error) {
-	return settleTerminalTaskStateWithService(ctx, s, q, true, tasks...)
+	return settleTerminalTaskStateWithService(ctx, s, q, terminalSettlementOptions{}, tasks...)
 }
 
 func (s *TaskService) settleTerminalTaskStateDeferredAutopilot(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) (ChatSupplementSettlement, error) {
-	return settleTerminalTaskStateWithService(ctx, s, q, false, tasks...)
+	return settleTerminalTaskStateWithService(ctx, s, q, terminalSettlementOptions{deferAutopilot: true, retryDecided: true}, tasks...)
 }
 
-func settleTerminalTaskStateWithService(ctx context.Context, s *TaskService, q *db.Queries, settleAutopilot bool, tasks ...db.AgentTaskQueue) (ChatSupplementSettlement, error) {
+// The single-task failure path decides retries inside its transaction.
+// Batch and recovery callers record pending retries until the post-commit
+// decision, independently of when they acquire the autopilot quota lock.
+type terminalSettlementOptions struct {
+	deferAutopilot bool
+	retryDecided   bool
+}
+
+func settleTerminalTaskStateWithService(ctx context.Context, s *TaskService, q *db.Queries, opts terminalSettlementOptions, tasks ...db.AgentTaskQueue) (ChatSupplementSettlement, error) {
 	var out ChatSupplementSettlement
 	if len(tasks) == 0 {
 		return out, nil
@@ -7581,7 +7589,7 @@ func settleTerminalTaskStateWithService(ctx context.Context, s *TaskService, q *
 	}
 	for _, task := range tasks {
 		if task.ChatSessionID.Valid && (task.Status == "completed" || task.Status == "failed" || task.Status == "cancelled") {
-			if err := recordGroupTransition(ctx, q, task, s != nil && settleAutopilot); err != nil {
+			if err := recordGroupTransition(ctx, q, task, !opts.retryDecided); err != nil {
 				return out, fmt.Errorf("record group transition: %w", err)
 			}
 			next, err := requeueChatTaskSupplementsWithService(ctx, s, q, task, pgtype.UUID{}, task.Status == "cancelled")
@@ -7594,7 +7602,7 @@ func settleTerminalTaskStateWithService(ctx context.Context, s *TaskService, q *
 	if err := SettleDeliveredDelegatedFailureRecoveries(ctx, q, tasks...); err != nil {
 		return out, err
 	}
-	if !settleAutopilot {
+	if opts.deferAutopilot {
 		return out, nil
 	}
 	// Settle linked task-backed autopilot runs and their quota reservations

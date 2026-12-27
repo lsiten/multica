@@ -35,19 +35,32 @@ func (s *failNthBeginTxStarter) Begin(ctx context.Context) (pgx.Tx, error) {
 	return s.inner.Begin(ctx)
 }
 
-// The candidate scan runs against the pool, after reclaim has committed.
-// Fail only that SELECT, leaving the real reclaim and its result intact.
-type candidateFailDB struct {
-	db.DBTX
+// Inject only the candidate SELECT failure inside its transaction. Earlier
+// reclamation and the caller's other transactions must commit normally.
+type candidateFailTxStarter struct {
+	TxStarter
 	injected bool
 }
 
-func (store *candidateFailDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if strings.HasPrefix(sql, "-- name: ListQueuedClaimCandidatesByRuntimes ") {
-		store.injected = true
+func (s *candidateFailTxStarter) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := s.TxStarter.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return candidateFailTx{Tx: tx, starter: s}, nil
+}
+
+type candidateFailTx struct {
+	pgx.Tx
+	starter *candidateFailTxStarter
+}
+
+func (tx candidateFailTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if strings.HasPrefix(sql, "-- name: ListClaimCandidateAgents ") {
+		tx.starter.injected = true
 		return nil, fmt.Errorf("injected candidate query failure")
 	}
-	return store.DBTX.Query(ctx, sql, args...)
+	return tx.Tx.Query(ctx, sql, args...)
 }
 
 // TestClaimTasksForRuntimes_PartialSuccessOnSecondAgentClaimFailure is the
@@ -91,8 +104,8 @@ func TestClaimTasksForRuntimes_PartialSuccessOnSecondAgentClaimFailure(t *testin
 func TestClaimTasksForRuntimes_PartialSuccessOnCandidateQueryFailureAfterReclaim(t *testing.T) {
 	ctx := context.Background()
 	pool := newTaskClaimRacePool(t)
-	store := &candidateFailDB{DBTX: pool}
-	svc := NewTaskService(db.New(store), pool, nil, events.New())
+	store := &candidateFailTxStarter{TxStarter: pool}
+	svc := NewTaskService(db.New(pool), store, nil, events.New())
 
 	rt1, rt2 := batchClaimFixture(t, ctx, pool)
 

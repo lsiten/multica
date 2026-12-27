@@ -236,7 +236,7 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 	}
 
 	// 4. One candidate SELECT across the non-empty set.
-	candidates, err := s.Queries.ListQueuedClaimCandidatesByRuntimes(ctx, nonEmpty)
+	candidates, err := s.listClaimCandidates(ctx, nonEmpty)
 	if err != nil {
 		s.recordClaimDecision(pgtype.UUID{}, pgtype.UUID{}, claimOutcomeErrorList, claimScope{claimPath: claimPathBatch}, claimDecisionDetail{})
 		// Steps 2/6 commit reclaimed/claimed tasks in their own transactions,
@@ -285,26 +285,16 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 		s.recordClaimDecision(pgtype.UUID{}, pgtype.UUID{}, claimOutcomeEmptyDB, claimScope{claimPath: claimPathBatch}, claimDecisionDetail{})
 		return claimed, forceRechecked, nil
 	}
-	candidateCounts := make(map[string]int, len(candidates))
-	for _, candidate := range candidates {
-		candidateCounts[util.UUIDToString(candidate.AgentID)]++
-	}
-	// 6. Give each agent a turn before filling its remaining capacity.
-	// A successful agent rejoins the tail; a full or locked agent drops out.
-	triedAgents := make(map[string]struct{}, len(candidates))
-	agentCandidates := make([]db.AgentTaskQueue, 0, len(candidates))
+	// 6. The shared poll query ranks each agent once by its oldest
+	// claimable work. Give every agent a turn before filling spare slots.
+	// Only a successful claim rejoins the tail.
 	var claimErr error
-	for i := range candidates {
-		agentKey := util.UUIDToString(candidates[i].AgentID)
-		if _, tried := triedAgents[agentKey]; tried {
-			continue
-		}
-		triedAgents[agentKey] = struct{}{}
-		agentCandidates = append(agentCandidates, candidates[i])
-	}
-	for i := 0; i < len(agentCandidates) && len(claimed) < maxTasks; i++ {
-		candidate := agentCandidates[i]
-		task, err := s.claimTask(ctx, candidate.AgentID, candidate.RuntimeID, claimScope{claimPath: claimPathBatch, candidates: candidateCounts[util.UUIDToString(candidate.AgentID)]})
+	for i := 0; i < len(candidates) && len(claimed) < maxTasks; i++ {
+		candidate := candidates[i]
+		task, err := s.claimTask(ctx, candidate.AgentID, candidate.RuntimeID, claimScope{
+			claimPath:    claimPathBatch,
+			hasCandidate: true,
+		})
 		if err != nil {
 			if claimErr == nil {
 				claimErr = fmt.Errorf("claim task: %w", err)
@@ -326,7 +316,7 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 			continue
 		}
 		claimed = append(claimed, *task)
-		agentCandidates = append(agentCandidates, candidate)
+		candidates = append(candidates, candidate)
 	}
 
 	// Never discard claims already committed by earlier agents or reclamation.

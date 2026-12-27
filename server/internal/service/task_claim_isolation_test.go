@@ -81,7 +81,8 @@ func TestBatchClaimSkipsLockedAgentWithoutBlockingPeers(t *testing.T) {
 func TestBatchClaimFailedAgentDoesNotBlockPeers(t *testing.T) {
 	pool := sharedTestPool(t)
 	rt1, rt2 := batchClaimFixture(t, t.Context(), pool)
-	svc := NewTaskService(db.New(pool), &failNthBeginTxStarter{inner: pool, failOn: 1}, nil, events.New())
+	// The first transaction ranks candidates. Fail the first agent claim.
+	svc := NewTaskService(db.New(pool), &failNthBeginTxStarter{inner: pool, failOn: 2}, nil, events.New())
 	claimed, _, err := svc.ClaimTasksForRuntimes(t.Context(), []pgtype.UUID{util.MustParseUUID(rt1), util.MustParseUUID(rt2)}, 5)
 	if err != nil || len(claimed) != 1 || util.UUIDToString(claimed[0].RuntimeID) != rt2 {
 		t.Fatalf("one failed agent blocked its peer: claimed=%v, err=%v", claimed, err)
