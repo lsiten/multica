@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   describe,
   it,
@@ -9,7 +9,7 @@ import {
   afterEach,
   vi,
 } from "vitest";
-import { render, screen, cleanup, waitFor, within } from "@testing-library/react";
+import { act, render, screen, cleanup, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
@@ -119,17 +119,22 @@ import {
   useIssueCreateSettingsStore,
 } from "@multica/core/issues/stores/issue-create-settings-store";
 
-const TEST_RESOURCES = {
-  en: { common: enCommon, auth: enAuth, settings: enSettings },
-};
-
 function I18nWrapper({ children }: { children: ReactNode }) {
+  // i18next adds lazy bundles to the supplied map. Give each mount its own.
+  const [resources] = useState(() => ({
+    en: { common: enCommon, auth: enAuth, settings: enSettings },
+  }));
   return (
-    <I18nProvider locale="en" resources={TEST_RESOURCES}>
+    <I18nProvider locale="en" resources={resources}>
       {children}
     </I18nProvider>
   );
 }
+
+beforeEach(() => {
+  // Clearing call history alone leaves unused one-shot PATCH results queued.
+  mockUpdateMe.mockReset();
+});
 
 type JsdomVirtualConsole = {
   on(event: "jsdomError", listener: (error: Error) => void): void;
@@ -202,6 +207,8 @@ describe("PreferencesTab — Language switcher", () => {
     const trigger = screen.getByRole("combobox", { name: "Language" });
     await user.click(trigger);
     await user.click(await screen.findByRole("option", { name }));
+    // The select starts a lazy import without returning its promise to the click.
+    await act(() => vi.dynamicImportSettled());
     await waitFor(() => expect(trigger.textContent).toContain(name), { timeout: 3000 });
     expect(document.querySelector(".language-scene")).toBeNull();
   }
