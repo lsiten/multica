@@ -14,6 +14,7 @@ import enCommon from "../../locales/en/common.json";
 import enChat from "../../locales/en/chat.json";
 import enEditor from "../../locales/en/editor.json";
 import enIssues from "../../locales/en/issues.json";
+import { signInForTest, signOutForTest } from "../../test/session";
 import { ChatInput } from "./chat-input";
 
 vi.mock("../../common/human-reply-binding", () => ({ useHumanReplyBinding: () => ({ bound: false, preview: null }) }));
@@ -64,16 +65,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mountComposer() {
+function mountComposer(historyWorkspaceId?: string) {
   const queryClient = createQueryClient();
   queryClient.setDefaultOptions({ queries: { ...queryClient.getDefaultOptions().queries, retryDelay: 0 } });
-  return render(
+  const composer = (workspaceId?: string) => (
     <QueryClientProvider client={queryClient}>
       <I18nProvider locale="en" resources={resources}>
-        <ChatInput uploadEnabled agentName="Synthetic agent" onSend={() => false} />
+        <ChatInput historyWorkspaceId={workspaceId} uploadEnabled agentName="Synthetic agent" onSend={() => false} />
       </I18nProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(composer(historyWorkspaceId));
+  return { ...view, showWorkspace: (id: string) => view.rerender(composer(id)) };
 }
 
 async function pickFile(view: ReturnType<typeof mountComposer>) {
@@ -101,6 +104,58 @@ async function settle() {
   });
   await waitFor(() => expect(__trackedUploadCountForTest()).toBe(0));
 }
+
+describe("ChatInput pending draft edits", () => {
+  beforeEach(async () => {
+    signInForTest({ userId: "user", workspaceId: "ws" });
+    // Let the workspace change finish rehydrating its draft slots first.
+    await Promise.resolve();
+    useChatStore.setState({ activeSessionId: "session", selectedAgentId: "agent" });
+  });
+  afterEach(signOutForTest);
+
+  async function openEditor() {
+    const view = mountComposer("ws");
+    await waitFor(() => expect(view.container.querySelector(".tiptap")).not.toBeNull());
+    const editor = view.container.querySelector<HTMLElement & { editor: Editor }>(".tiptap")!.editor;
+    return { view, editor };
+  }
+
+  it("persists a clear immediately on reload without reviving the edited prompt", async () => {
+    useChatStore.getState().setInputDraft("session", "Yesterday's prompt");
+    const { editor } = await openEditor();
+    expect(editor.getText()).toBe("Yesterday's prompt");
+    act(() => {
+      editor.commands.clearContent();
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(useChatStore.getState().inputDrafts.session ?? "").toBe("");
+    expect(JSON.stringify([...storedValues])).not.toContain("Yesterday's prompt");
+  });
+
+  it("retains the last keystrokes when closing a chat before the debounce fires", async () => {
+    const { view, editor } = await openEditor();
+    act(() => { editor.commands.insertContent("Last edit"); });
+    view.unmount();
+    expect(useChatStore.getState().inputDrafts.session).toBe("Last edit");
+  });
+
+  it.each([
+    { userId: "other", workspaceId: "ws" },
+    { userId: "user", workspaceId: "other" },
+  ])("does not display or flush pending text for a different session owner %o", async (next) => {
+    const { view, editor } = await openEditor();
+    act(() => {
+      editor.commands.insertContent("Private pending draft");
+      signInForTest(next);
+    });
+    view.showWorkspace(next.workspaceId);
+    act(() => { window.dispatchEvent(new Event("pagehide")); });
+    expect(view.container).not.toHaveTextContent("Private pending draft");
+    view.unmount();
+    expect(JSON.stringify([...storedValues])).not.toContain("Private pending draft");
+  });
+});
 
 describe("ChatInput pending upload deletion across unmount", () => {
   it("keeps a rebuilt placeholder deleted while the reopened composer stays mounted", async () => {

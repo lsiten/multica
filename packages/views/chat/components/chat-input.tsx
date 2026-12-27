@@ -37,9 +37,9 @@ import type { PromptStashEntry } from "@multica/core/chat/prompt-stash";
 import { ChatVoiceInput, type ChatVoiceInputRef } from "./chat-voice-input";
 import { MeetingRecorder } from "./meeting-recorder";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
+import { useAuthStore } from "@multica/core/auth";
 import { useChatStore, DRAFT_NEW_SESSION } from "@multica/core/chat";
-import { getCurrentSlug } from "@multica/core/platform";
-import { getCurrentWsId } from "@multica/core/platform";
+import { getCurrentSlug, getCurrentWsId } from "@multica/core/platform";
 import { attachmentToDraftUpload, type DraftUpload } from "@multica/core/drafts";
 import { createLogger } from "@multica/core/logger";
 import { hasActiveSkillRef } from "@multica/core/markdown";
@@ -406,8 +406,9 @@ export function ChatInput({
   // identity.
   //
   // `editorKey` — React `key` on the ContentEditor, i.e. editor identity. It is
-  // constant for the chat composer, because nothing about switching what you
-  // are composing to should throw away the instance you are typing in:
+  // stable within one account and workspace. Crossing either boundary must
+  // drop the old document and its undo history, while switching what you
+  // are composing to should keep the instance you are typing in:
   //   - Agent switch: same draft slot now, so a remount would only serve to
   //     drop the last <100ms of typing the draft debounce has not persisted.
   //   - Placeholder: ContentEditor's placeholder-sync effect refreshes it live,
@@ -425,6 +426,7 @@ export function ChatInput({
   // Embedded surfaces (Agent Builder) still pass `editorKeyOverride` to isolate
   // their own composer.
   const draftKey = draftKeyOverride ?? activeSessionId ?? DRAFT_NEW_SESSION;
+  const draftUserId = useAuthStore.getState?.().user?.id;
   // A mode choice belongs to one agent/session draft. The composer instance is
   // intentionally stable across navigation, so clear its local fallback when
   // the target changes instead of leaking limits into another conversation.
@@ -473,7 +475,7 @@ export function ChatInput({
   const notifiedRestoreIdRef = useRef<string | null>(null);
   const appliedConversationStarterIdRef = useRef<number | null>(null);
   const appliedDraftInsertIdRef = useRef<number | null>(null);
-  const editorKey = editorKeyOverride ?? CHAT_COMPOSER_EDITOR_KEY;
+  const editorKey = editorKeyOverride ?? JSON.stringify([CHAT_COMPOSER_EDITOR_KEY, draftUserId, historyWorkspaceId]);
 
   // Leaving the page drops what was attached to it, so coming back later
   // starts without it.
@@ -1598,7 +1600,13 @@ export function ChatInput({
             ref={editorRef}
             value={inputDraft}
             placeholder={placeholder}
+            flushPendingOnUnmount={!!historyWorkspaceId && !!draftUserId}
+            deferUpdateDuringComposition
             onUpdate={(md) => {
+              // Teardown can run after a switch. Draft storage resolves the
+              // workspace at write time, so never flush into the next owner.
+              if (historyWorkspaceId && (historyWorkspaceId !== getCurrentWsId() ||
+                draftUserId !== useAuthStore.getState?.().user?.id)) return;
               // Explicit user typing immediately lifts the post-stop click guard.
               stopGuardUntilRef.current = 0;
               setIsEmpty(!md.trim());
