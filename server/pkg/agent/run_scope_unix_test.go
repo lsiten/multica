@@ -197,6 +197,46 @@ exit 0
 	waitRunScopeProcessesGone(t, pids[1:], time.Second)
 }
 
+// A detached pipeline's marked shell exits on TERM. Its unmarked child
+// ignores TERM and still needs KILL after the shell is gone.
+func TestRunScopeKeepsProvenChildAfterItsGroupLeaderExits(t *testing.T) {
+	group, children, _ := startTestGroup(t, termIgnoringChild)
+	if len(children) != 1 {
+		t.Fatalf("expected one pipeline child, got %v", children)
+	}
+	child := identify(t, children[0])
+	scope := &runScope{
+		leader: group.Leader,
+		token:  newRunScopeToken(),
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		markers: map[ProcessIdentity]runScopeMarker{
+			group.Leader: markerPresent,
+			child:        markerUnknown,
+		},
+	}
+	if left := scope.stop(true, false); len(left) != 0 {
+		t.Fatalf("cleanup did not converge: %v", left)
+	}
+	waitRunScopeProcessesGone(t, children, time.Second)
+}
+
+func TestRunScopeRescanKeepsOnlyExactTargets(t *testing.T) {
+	group, children, _ := startTestGroup(t, `sleep 15 & first=$!; sleep 15 & echo "$first $!"; wait`)
+	if len(children) != 2 {
+		t.Fatalf("expected two children, got %v", children)
+	}
+	owned, reused := identify(t, children[0]), identify(t, children[1])
+	reused.Start--
+	scope := &runScope{leader: group.Leader}
+	targets, err := scope.scan(false, map[ProcessIdentity]bool{owned: true, reused: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(targets) != 1 || targets[0].pid != owned.PID || targets[0].start != owned.Start {
+		t.Fatalf("rescan matched %v, want only %v", targets, owned)
+	}
+}
+
 // A leftover that keeps forking: a single group signal can miss a child that
 // is mid-fork when it lands, so the stop rescans until nothing is left.
 func TestWaitOwnedProcessTreeStopsAForkingLeftover(t *testing.T) {

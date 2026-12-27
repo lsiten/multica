@@ -29,7 +29,8 @@ func TestWaitOwnedProcessTreeStopsDetachedSystemBinaries(t *testing.T) {
 	t.Parallel()
 
 	detach := `/usr/bin/perl -e 'use POSIX (); POSIX::setsid(); exec "/bin/sh", "-c", shift' '
-(sleep 99994 | tail -n 5) &
+echo $$ > "$SCOPE_PID_FILE"
+(sleep 15 | tail -n 5) &
 echo $! >> "$SCOPE_PID_FILE"
 /bin/sh -c "while :; do sleep 1; done" </dev/null >/dev/null 2>&1 &
 echo $! >> "$SCOPE_PID_FILE"
@@ -38,7 +39,8 @@ exit 144
 exit 0
 `
 	zombie := `/usr/bin/perl -e 'use POSIX (); if (fork) { select undef, undef, undef, 0.3; exit 0 } POSIX::setsid(); exec "/bin/sh", "-c", shift' '
-(sleep 99994 | tail -n 5) &
+echo $$ > "$SCOPE_PID_FILE"
+(sleep 15 | tail -n 5) &
 echo $! >> "$SCOPE_PID_FILE"
 exit 144
 ' </dev/null >/dev/null 2>&1
@@ -60,7 +62,7 @@ exit 0
 			name   string
 			script string
 			pids   int
-		}{{"detach", detach, 2}, {"zombie", zombie, 1}} {
+		}{{"detach", detach, 3}, {"zombie", zombie, 2}} {
 			for i := range 5 {
 				cmd, pidFile := startRunScopeFixture(t, context.Background(), c.script)
 				if err := waitOwnedProcessTree(cmd); err != nil {
@@ -70,7 +72,18 @@ exit 0
 				if len(pids) != c.pids {
 					t.Fatalf("%s busy=%v run %d: pids = %v, want %d", c.name, busy, i, pids, c.pids)
 				}
-				waitRunScopeProcessesGone(t, pids, time.Second)
+				// The session leader records its group first. $! only
+				// identifies the pipeline job, so also check its writer.
+				waitRunScopeProcessesGone(t, pids[1:], time.Second)
+				all, err := listCursorUnixProcessInfos()
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, p := range all {
+					if p.pgid == pids[0] && !p.zombie {
+						t.Fatalf("%s busy=%v run %d: process %d survived in group %d", c.name, busy, i, p.pid, p.pgid)
+					}
+				}
 			}
 		}
 	}

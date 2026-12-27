@@ -280,7 +280,7 @@ func joinRunScope(owner, member *exec.Cmd) {
 // stop.
 func stopRunScopeLeftovers(ctx context.Context, token string, since ProcessIdentity) (found bool, err error) {
 	s := &runScope{logger: slog.Default(), leader: since, token: token, stopCtx: ctx}
-	if targets, err := s.scan(false); err != nil || len(targets) == 0 {
+	if targets, err := s.scan(false, nil); err != nil || len(targets) == 0 {
 		return false, err
 	}
 	remaining := s.stop(true, false)
@@ -354,19 +354,19 @@ type runScopeProcess struct {
 // first signal was on its way (actions/runner#4601).
 //
 // It returns what is still running when the budget runs out.
-// With orphans set it stops only what scan(true) lists, by identity, and
+// With orphans set it stops only the orphans, by identity, and
 // leaves the leader's group alone.
 func (s *runScope) stop(gentle, orphans bool) []runScopeProcess {
 	deadline := time.Now().Add(runScopeStopBudget)
 	var termUntil time.Time
-	termed := make(map[ProcessIdentity]bool)
+	targeted := make(map[ProcessIdentity]bool)
 	groupTermed := false
 	reported := false
 	if s.cmd != nil && s.token != "" {
 		flushRunScopeLineage()
 	}
 	for {
-		targets, err := s.scan(orphans)
+		targets, err := s.scan(orphans, targeted)
 		if err != nil {
 			s.logger.Warn("could not list processes left behind by the runtime", "runtime_pid", s.leader.PID, "error", err)
 		}
@@ -416,10 +416,10 @@ func (s *runScope) stop(gentle, orphans bool) []runScopeProcess {
 			switch {
 			case kill:
 				s.signalProcess(p, syscall.SIGKILL)
-			case !termed[id]:
-				termed[id] = true
+			case !targeted[id]:
 				s.signalProcess(p, syscall.SIGTERM)
 			}
+			targeted[id] = true
 		}
 		pause := 50 * time.Millisecond
 		if kill {
@@ -452,7 +452,7 @@ func (s *runScope) signalProcess(p runScopeProcess, sig syscall.Signal) {
 // run_scope.go for the proofs. With orphans set it lists only those that are
 // not descendants of the live leader: what a warm process's finished run left
 // behind, as opposed to its own children such as MCP servers.
-func (s *runScope) scan(orphans bool) ([]runScopeProcess, error) {
+func (s *runScope) scan(orphans bool, targeted map[ProcessIdentity]bool) ([]runScopeProcess, error) {
 	all, err := listCursorUnixProcessInfos()
 	if err != nil {
 		return nil, err
@@ -499,7 +499,10 @@ func (s *runScope) scan(orphans bool) ([]runScopeProcess, error) {
 	}
 	var targets []runScopeProcess
 	for _, info := range candidates {
-		if !proven[info.pid] && !groups[info.pgid] {
+		// The marked member of a pipeline may exit on TERM before its
+		// siblings. Keep their exact identities until this stop finishes,
+		// without extending that proof to a new member of the group.
+		if !proven[info.pid] && !groups[info.pgid] && !targeted[ProcessIdentity{PID: info.pid, Start: info.start}] {
 			continue
 		}
 		if orphans && s.descendsFromLeader(info, byPID) {
