@@ -149,7 +149,7 @@ function setup({
   setApiInstance({
     archiveInbox: state.archiveInbox,
     unarchiveInbox: state.unarchiveInbox,
-    listInbox: async () => rows,
+    listInbox: async () => [...rows],
     listSnoozedInbox: async () => snoozed,
     getInboxUnreadSummary: async () => [],
     getAgentTaskSnapshot: async () => tasks,
@@ -160,7 +160,7 @@ function setup({
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
   });
-  qc.setQueryData(inboxListOptions("ws").queryKey, rows);
+  qc.setQueryData(inboxListOptions("ws").queryKey, [...rows]);
   qc.setQueryData(snoozedInboxOptions("ws").queryKey, snoozed);
   qc.setQueryData(agentTaskSnapshotOptions("ws").queryKey, tasks);
   qc.setQueryData(myPendingAppRequestsOptions("ws").queryKey, pendingAppRequests);
@@ -797,11 +797,14 @@ describe("IssueInboxBar once an action is undone", () => {
   it("keeps the row again after archiving the last row and undoing", async () => {
     const original = ROWS[0]!;
     const rows = [original];
-    state.archiveInbox.mockImplementation(async () => {
+    state.archiveInbox.mockImplementationOnce(async () => {
       rows.splice(0);
       return { ...original, archived: true };
     });
-    state.unarchiveInbox.mockImplementation(async () => { rows.push(original); return { archived: false, count: 1 }; });
+    state.unarchiveInbox.mockImplementationOnce(async () => {
+      rows.push(original);
+      return { archived: false, count: 1 };
+    });
     const nav = setup({ rows });
     fireEvent.click(screen.getByRole("button", { name: "Archive" }));
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
@@ -810,8 +813,12 @@ describe("IssueInboxBar once an action is undone", () => {
     await act(async () => undo.action.onClick());
     await waitFor(() => expect(nav.push).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-1"));
     await screen.findByRole("button", { name: "Archive" });
-    // The user continues reading the same issue; a later status change archives it.
-    act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, []));
+    // A later status change archives the issue on the server. The debounced
+    // refresh from undo must see the same result as this immediate refetch.
+    rows.splice(0);
+    await act(async () => {
+      await nav.qc.invalidateQueries({ queryKey: inboxListOptions("ws").queryKey, exact: true });
+    });
     expect(await screen.findByText("Archived")).toBeInTheDocument();
   });
 

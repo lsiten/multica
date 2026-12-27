@@ -188,7 +188,11 @@ describe("IssueFilterMenu advanced mode", () => {
       createFilterGroup("all", [createFilterCondition("property:estimate", ["original"])]),
     ), true, "text");
     fireEvent.click(screen.getByRole("button", { name: "Filter" }));
-    const input = await screen.findByRole("textbox", { name: "Values" });
+    // Before the property catalog resolves, "Values" is an option picker.
+    // Wait for the stored text to reach the editor before starting composition.
+    const row = within(await screen.findByTestId("advanced-filter-row"));
+    const input = await row.findByDisplayValue("original");
+    expect(row.getByRole("textbox", { name: "Values" })).toBe(input);
     fireEvent.compositionStart(input);
     fireEvent.change(input, { target: { value: "zhong" } });
     fireEvent.keyDown(input, event);
