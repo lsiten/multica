@@ -1,8 +1,8 @@
 // @vitest-environment node
-import { mkdtemp, writeFile } from "fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 vi.mock("electron", () => ({
   app: { getPath: () => tmpdir() },
@@ -11,9 +11,15 @@ vi.mock("electron", () => ({
 import { DEFAULT_RUNTIME_CONFIG } from "../shared/runtime-config";
 import { loadRuntimeConfig, rendererPartition } from "./runtime-config-loader";
 
+async function tempConfigDir() {
+  const dir = await mkdtemp(join(tmpdir(), "multica-desktop-config-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
 describe("loadRuntimeConfig", () => {
   it("retains existing drafts on the original backend and isolates subsequent hosts", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "multica-renderer-profile-"));
+    const dir = await tempConfigDir();
     const initial = { ok: true, config: DEFAULT_RUNTIME_CONFIG } as const;
     const next = { ok: true, config: { ...initial.config, apiUrl: "https://other.example" } } as const;
     expect(await rendererPartition(dir, initial)).toBeUndefined();
@@ -24,7 +30,7 @@ describe("loadRuntimeConfig", () => {
     expect(await rendererPartition(dir, { ...next, config: { ...next.config, wsUrl: "wss://new.example/ws" } })).not.toEqual(isolated);
   });
   it("uses dev env and ignores desktop.json during electron-vite dev", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "multica-desktop-config-"));
+    const dir = await tempConfigDir();
     const configPath = join(dir, "desktop.json");
     await writeFile(
       configPath,
@@ -54,7 +60,7 @@ describe("loadRuntimeConfig", () => {
   });
 
   it("uses cloud defaults when packaged config is absent", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "multica-desktop-config-"));
+    const dir = await tempConfigDir();
     await expect(
       loadRuntimeConfig({
         isDev: false,
@@ -74,7 +80,7 @@ describe("loadRuntimeConfig", () => {
   });
 
   it("parses a valid packaged desktop.json", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "multica-desktop-config-"));
+    const dir = await tempConfigDir();
     const configPath = join(dir, "desktop.json");
     await writeFile(
       configPath,
@@ -96,7 +102,7 @@ describe("loadRuntimeConfig", () => {
   });
 
   it("fails closed when packaged desktop.json is invalid", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "multica-desktop-config-"));
+    const dir = await tempConfigDir();
     const configPath = join(dir, "desktop.json");
     await writeFile(configPath, "{");
 

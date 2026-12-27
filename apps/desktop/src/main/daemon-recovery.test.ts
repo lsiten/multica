@@ -1,9 +1,9 @@
 // @vitest-environment node
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import {
   DaemonOperationGate,
@@ -445,7 +445,9 @@ describe("daemon PID checks", () => {
 });
 describe("recovery budget persistence", () => {
   function tempBudgetPath(): string {
-    return join(mkdtempSync(join(tmpdir(), "multica-recovery-")), "budget.json");
+    const dir = mkdtempSync(join(tmpdir(), "multica-recovery-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    return join(dir, "budget.json");
   }
 
   it.each([

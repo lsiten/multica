@@ -1,9 +1,9 @@
 // @vitest-environment node
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { BrowserWindow } from "electron";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { DEFAULT_RUNTIME_CONFIG } from "../shared/runtime-config";
 import { setupRuntimeConfigSettings } from "./runtime-config-settings";
 
@@ -32,7 +32,9 @@ vi.mock("electron", () => ({
 }));
 
 it("only persists user-selected icons from a trusted window, keeping restart cancellable", async () => {
-  mocks.home = await mkdtemp(join(tmpdir(), "multica-config-"));
+  const dir = await mkdtemp(join(tmpdir(), "multica-config-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  mocks.home = dir;
   const event = { returnValue: undefined };
   const window = {} as BrowserWindow;
   const apply = vi.fn();
