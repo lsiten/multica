@@ -1468,10 +1468,8 @@ jobs:
   macos-runtime:
     needs: changes
     if: ${{ needs.changes.outputs.full == 'true' }}
-    # macos-latest resolves to arm64 hosted capacity and macos-14 is no longer
-    # available in this repository's hosted runner pool. Pin the supported
-    # Intel image so full acceptance exercises a real macOS host reliably.
-    runs-on: macos-15-intel
+    # Keep native macOS coverage when a hosted runner pool runs out of capacity.
+    runs-on: ${{ vars.MULTICA_MACOS_RUNNER || 'macos-15' }}
     steps:
       - uses: actions/checkout@v6.1.0
         with:
@@ -1531,7 +1529,7 @@ jobs:
   macos-processtree:
     needs: changes
     if: ${{ needs.changes.outputs.processtree == 'true' }}
-    runs-on: macos-15-intel
+    runs-on: ${{ vars.MULTICA_MACOS_RUNNER || 'macos-15' }}
     steps:
       - uses: actions/checkout@v6.1.0
         with:
@@ -1584,7 +1582,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        os: [ubuntu-latest, "${{ vars.MULTICA_MACOS_RUNNER || 'macos-15' }}", windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout

@@ -25,8 +25,16 @@ git tag v1.2.3
 git push origin v1.2.3
 ```
 
-Tagging an older commit uses that commit's workflow, not the updated one. Retry
-a failed build using GitHub's Re-run jobs action rather than moving an existing tag.
+Each tag uses the workflows from its own commit. Retry a failed build with
+GitHub's **Re-run failed jobs** action. If the code needs a fix, publish the
+fix under a new version and keep the previous tag.
+
+The macOS checks, desktop installers and standalone CLI builds default to
+`macos-15` on Apple silicon. If hosted jobs time out waiting for a runner,
+set the repository Actions variable `MULTICA_MACOS_RUNNER` to another supported
+macOS label, such as `macos-26`, and retry the failed jobs. Both Intel and
+Apple silicon installers are built on either host. The iPhone build uses
+`macos-latest` for its Xcode toolchain.
 
 Wait for **Fork Images** to succeed before deploying. New GHCR packages can be
 private: make them public in package settings for anonymous pulls, or log the

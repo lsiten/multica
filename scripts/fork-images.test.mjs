@@ -32,6 +32,17 @@ test("fork releases require the same full CI result for every selected channel",
   }
 });
 
+test("native macOS checks and both desktop build paths share a configurable runner", () => {
+  const ci = readWorkflow("ci").jobs;
+  const desktop = readWorkflow("fork-desktop").jobs;
+  const runner = ci["macos-runtime"]["runs-on"];
+  assert.match(runner, /^\$\{\{ vars\.MULTICA_MACOS_RUNNER \|\| 'macos-[\w-]+' \}\}$/);
+  assert.equal(ci["macos-processtree"]["runs-on"], runner);
+  assert.ok(ci.installer.strategy.matrix.os.includes(runner));
+  assert.equal(desktop.build.strategy.matrix.include.find((job) => job.target === "mac").os, runner);
+  assert.equal(desktop.cli["runs-on"], runner);
+});
+
 test("images build both architectures before publication", () => {
   const workflow = readWorkflow("fork-images");
   const builds = workflow.jobs.build.strategy.matrix.include;
