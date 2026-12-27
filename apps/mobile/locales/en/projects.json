@@ -234,6 +234,21 @@
     "count": "Runs · {{count}}"
   },
   "supervision": {
+    "triage": "Awaiting triage",
+    "explicit_backlog": "In the backlog",
+    "status_not_ready": "Current status pauses work",
+    "dependency": "Waiting for a prerequisite",
+    "explicit_block": "Marked as blocked",
+    "no_active_run": "No active run",
+    "focus_required": "Required deliveries only",
+    "goal_help": "Advance required items in open batches, their sub-issues and prerequisites in this project. A member still accepts each delivery.",
+    "whole_project": "Whole project",
+    "no_required_delivery": "No required items in open batches",
+    "delivery_complete": "All required items accepted",
+    "delivery_blocked": "Required delivery blocked",
+    "awaiting_acceptance": "Awaiting acceptance",
+    "excluded": "Outside this goal · {{count}}",
+    "acceptance_status": "Awaiting acceptance · {{waiting}} · Review requested · {{requested}}",
     "unsaved": "Discard unsaved supervision settings and leave?",
     "title": "Project supervision",
     "loading": "Loading supervision…",
@@ -547,6 +562,10 @@
     "action_failed": "The operation was not accepted. Your input is retained."
   },
   "delivery": {
+    "create_requirement": "New requirement",
+    "mine": "My assignments and reviews",
+    "unplanned": "No open batch",
+    "no_matches": "No matching requirements",
     "title": "Delivery batches",
     "create": "New batch",
     "empty": "No delivery batches yet",

@@ -157,8 +157,11 @@ describe("useRuntimeMirrorSession", () => {
   });
 
   it("keeps a daemon permission failure after the data channel closes", async () => {
+    const createObjectURL = vi.fn(() => "blob:fixture");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
     mocks.createSession.mockResolvedValue(session({ id: "session-1" }));
-    mocks.getSession.mockResolvedValue(session({ id: "session-1", state: "offered" }));
+    mocks.getSession.mockResolvedValue(session({ id: "session-1", state: "answered", answer: { type: "answer", sdp: "remote-answer" } }));
     const { result, unmount } = renderSession();
 
     const peer = await waitForPeer();
@@ -167,6 +170,13 @@ describe("useRuntimeMirrorSession", () => {
     const createdRequest = mocks.createSession.mock.calls[0]?.[1];
     const viewerId = createdRequest?.viewer_id;
 
+    await act(async () => {
+      const header = new Uint8Array([1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]).buffer;
+      const packet = new Uint8Array([2, 0, 0, 0, 1, 0, 0, 1, 2, 3]).buffer;
+      for (const data of [header, packet]) await peer.channel.onmessage?.(new MessageEvent("message", { data }));
+    });
+    expect(result.current.imageUrl).toBe("blob:fixture");
+    peer.close.mockImplementation(() => peer.channel.onclose?.());
     await act(async () => {
       await peer.channel.onmessage?.(new MessageEvent("message", {
         data: JSON.stringify({ type: "mirror:error", reason: "permission-denied" }),
@@ -179,11 +189,14 @@ describe("useRuntimeMirrorSession", () => {
     });
     act(() => peer.channel.onclose?.());
     expect(result.current.failureReason).toBe("permission-denied");
+    expect(result.current.imageUrl).toBeNull();
+    expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:fixture");
     await waitFor(() => expect(mocks.closeSession).toHaveBeenCalledTimes(1));
     expect(mocks.closeSession).toHaveBeenCalledWith("runtime-1", "session-1", viewerId);
 
     unmount();
     expect(mocks.closeSession).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).toHaveBeenCalledOnce();
   });
 
   it("uses one waiting request and aborts it when the legacy viewer closes", async () => {

@@ -39,8 +39,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/auth", () => ({
-  useAuthStore: (sel: (s: { user: { id: string } }) => unknown) =>
-    sel({ user: { id: "user-1" } }),
+  useAuthStore: Object.assign(
+    (sel: (s: { user: { id: string } }) => unknown) => sel({ user: { id: "user-1" } }),
+    { getState: () => ({ user: { id: "user-1" } }) },
+  ),
 }));
 vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({
@@ -48,7 +50,7 @@ vi.mock("@multica/core/paths", () => ({
     runtimes: () => "/ws-1/runtimes",
   }),
 }));
-vi.mock("@multica/core/platform", () => ({ getCurrentWsId: () => "ws-1" }));
+vi.mock("@multica/core/platform", () => ({ getCurrentWsId: () => "ws-1", getCurrentSlug: () => "acme" }));
 vi.mock("@multica/core/api", () => ({
   ApiError: class ApiError extends Error {
     code?: string;

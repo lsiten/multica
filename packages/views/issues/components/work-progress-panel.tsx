@@ -8,7 +8,8 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useAuthStore } from "@multica/core/auth";
 import { errorCode } from "@multica/core/api";
 import { workProgressInfiniteOptions } from "@multica/core/issue-progress";
-import type { ProgressFilter, ProgressScope } from "@multica/core/types/issue-progress";
+import type { ProgressEntry, ProgressFilter, ProgressScope } from "@multica/core/types/issue-progress";
+import { buildActorNameResolver } from "@multica/core/workspace/hooks";
 import { memberListOptions, agentListOptions, squadListOptions } from "@multica/core/workspace/queries";
 import { Button } from "@multica/ui/components/ui/button";
 import { AppLink, useNavigation } from "../../navigation";
@@ -16,14 +17,15 @@ import { useWorkspacePaths } from "@multica/core/paths";
 import { HumanRequestCard } from "../../common/human-request-card";
 import { useRestoredScrollOffset } from "../../platform";
 import { useIssueDetailScrollRestore } from "../hooks/use-issue-detail-scroll-restore";
-import { WorkProgressEntry, WorkProgressSummary } from "./work-progress-entry";
+import { useStatusLabel } from "../utils/status-label";
+import { WorkProgressRow, WorkProgressSummary } from "./work-progress-entry";
 import { useWorkProgressLabels } from "./work-progress-labels";
 import { useLocale } from "../../i18n";
 
 import { progressFilters as FILTERS, progressGroups } from "@multica/core/issue-progress/projection";
 
 export function WorkProgressPanel({ scope, currentProjectId, showSummary = true, header }: { scope: ProgressScope; currentProjectId?: string | null; showSummary?: boolean; header?: ReactNode }) {
-  const { t } = useWorkProgressLabels();
+  const { t, reasonLabel } = useWorkProgressLabels();
   const locale = useLocale();
   const workspaceId = useWorkspaceId();
   const memberId = useAuthStore(state => state.user?.id) ?? "";
@@ -44,6 +46,12 @@ export function WorkProgressPanel({ scope, currentProjectId, showSummary = true,
   const members = useQuery(memberListOptions(workspaceId));
   const agents = useQuery(agentListOptions(workspaceId));
   const squads = useQuery(squadListOptions(workspaceId));
+  const getActorName = useMemo(() => buildActorNameResolver({
+    members: members.data ?? [],
+    agents: agents.data ?? [],
+    squads: squads.data ?? [],
+  }), [members.data, agents.data, squads.data]);
+  const statusLabel = useStatusLabel(workspaceId);
   const paths = useWorkspacePaths();
   const scrollKey = `work-progress:${scope.type}:${scope.id}`;
   const restoredTop = useRestoredScrollOffset(scrollKey);
@@ -74,6 +82,16 @@ export function WorkProgressPanel({ scope, currentProjectId, showSummary = true,
   const { entries, groups } = useMemo(() => progressGroups(query.data?.pages ?? []), [query.data]);
   const filterLabels: Record<ProgressFilter, string> = { all: t($ => $.work_progress.filters.all), blocked: t($ => $.work_progress.filters.blocked), review: t($ => $.work_progress.filters.review), follow_up: t($ => $.work_progress.filters.follow_up), ready: t($ => $.work_progress.filters.ready), awaiting_agent: t($ => $.work_progress.filters.awaiting_agent), other_member: t($ => $.work_progress.filters.other_member), prerequisites: t($ => $.work_progress.filters.prerequisites), requirements: t($ => $.work_progress.filters.requirements) };
   const projectRequests = filter === "requirements" ? [] : (view?.project_requests ?? []).filter(request => !mine || request.needs_me);
+  const renderEntry = (entry: ProgressEntry) => (
+    <WorkProgressRow
+      key={entry.issue.id}
+      entry={entry}
+      currentProjectId={currentProjectId}
+      getActorName={getActorName}
+      statusLabel={statusLabel}
+      reasonLabel={reasonLabel}
+    />
+  );
   return <section ref={setScrollContainer} data-tab-scroll-root={scope.type === "project" ? scrollKey : undefined} className={`min-h-0 space-y-4 ${scope.type === "project" ? "flex-1 overflow-y-auto" : ""}`} aria-label={scope.type === "project" ? t($ => $.work_progress.attention) : t($ => $.work_progress.remaining)}>
     {header}
     <div className="flex flex-wrap items-center gap-2" aria-label={t($ => $.work_progress.filters_label)}>
@@ -86,13 +104,13 @@ export function WorkProgressPanel({ scope, currentProjectId, showSummary = true,
     {view && !view.complete && <p role="status" className="break-words text-caption text-destructive">{t($ => $.work_progress.incomplete)}</p>}
     {query.isPending && <p role="status" className="text-caption text-muted-foreground">{t($ => $.work_progress.loading)}</p>}
     {query.isError && <div role="alert" className="space-y-2 text-caption"><p>{t($ => $.work_progress.unavailable)}</p><Button size="sm" variant="outline" onClick={() => void query.refetch()}>{t($ => $.work_progress.retry)}</Button></div>}
-    {view && showSummary && view.root?.attention && <WorkProgressEntry entry={view.root} currentProjectId={currentProjectId} />}
+    {view && showSummary && view.root?.attention && renderEntry(view.root)}
     {projectRequests.map(request => <HumanRequestCard key={request.id} requestId={request.id} />)}
     {view && entries.length === 0 && projectRequests.length === 0 && <p className="text-caption text-muted-foreground">{!view.complete ? t($ => $.work_progress.incomplete) : filter !== "all" || mine || assignee ? t($ => $.work_progress.no_match) : scope.type === "project" ? t($ => $.work_progress.no_attention) : view.summary.open === 0 ? t($ => $.work_progress.no_remaining) : t($ => $.work_progress.no_match)}</p>}
     {groups.map(group => {
       const ancestor = group[0]?.group;
       const showGroup = ancestor && (group.length > 1 || ancestor.id !== group[0]?.issue.id);
-      return <div key={ancestor?.id ?? group[0]?.issue.id} className="space-y-2">{showGroup && <h3 className="break-words text-caption font-medium"><AppLink href={paths.issueDetail(issueRouteRef(ancestor))} className="rounded-sm hover:underline">{ancestor.identifier} · {ancestor.title}</AppLink></h3>}{group.map(entry => <WorkProgressEntry key={entry.issue.id} entry={entry} currentProjectId={currentProjectId} />)}</div>;
+      return <div key={ancestor?.id ?? group[0]?.issue.id} className="space-y-2">{showGroup && <h3 className="break-words text-caption font-medium"><AppLink href={paths.issueDetail(issueRouteRef(ancestor))} className="rounded-sm hover:underline">{ancestor.identifier} · {ancestor.title}</AppLink></h3>}{group.map(renderEntry)}</div>;
     })}
     {view && <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-muted-foreground"><span>{t($ => $.work_progress.showing, { shown: entries.length, total: view.filtered_total })}</span><span>{t($ => $.work_progress.updated, { time: new Date(view.as_of).toLocaleTimeString(locale) })}</span>{query.hasNextPage && <Button size="sm" variant="outline" disabled={query.isFetchingNextPage} aria-busy={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>{t($ => $.work_progress.load_more)}</Button>}</div>}
   </section>;

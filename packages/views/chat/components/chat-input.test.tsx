@@ -12,6 +12,7 @@ import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 import type { DraftUpload } from "@multica/core/drafts";
 import type { ChatMessage } from "@multica/core/types";
 import { setCurrentWorkspace } from "@multica/core/platform";
+import { signInForTest, signOutForTest } from "../../test/session";
 import type { DictationDraft } from "../../editor/dictation-draft";
 import type { ChatVoiceInputRef } from "./chat-voice-input";
 import enCommon from "../../locales/en/common.json";
@@ -481,7 +482,72 @@ function element(props: Partial<React.ComponentProps<typeof ChatInput>>) {
   );
 }
 
+describe("manual draft stash", () => {
+  const shortcut = { key: "s", metaKey: true };
+  const type = (text: string) => fireEvent.change(screen.getByTestId("editor"), { target: { value: text } });
+  beforeEach(() => {
+    signInForTest({ userId: "user", workspaceId: "ws-1", slug: "ws-1" });
+    useChatStore.getState().activeSessionId = "stash-test";
+  });
+  afterEach(() => {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("multica_chat_prompt_stash:ws-1:")) localStorage.removeItem(key);
+    }
+    signOutForTest();
+  });
+
+  it("stashes without sending, and restores once only in the matching conversation", () => {
+    const props = { historyWorkspaceId: "ws-1" };
+    const { onSend, rerender } = renderInput(props);
+    type("A private draft");
+    fireEvent.keyDown(screen.getByTestId("editor"), shortcut);
+    expect(useChatStore.getState().inputDrafts["stash-test"]).toBeUndefined();
+    expect(onSend).not.toHaveBeenCalled();
+    useChatStore.getState().activeSessionId = "someone-else";
+    rerender(element(props));
+    fireEvent.keyDown(screen.getByTestId("editor"), shortcut);
+    expect(useChatStore.getState().inputDrafts["someone-else"]).toBeUndefined();
+    useChatStore.getState().activeSessionId = "stash-test";
+    rerender(element(props));
+    fireEvent.keyDown(screen.getByTestId("editor"), { key: "s", ctrlKey: true });
+    expect(useChatStore.getState().inputDrafts["stash-test"]).toBe("A private draft");
+    expect(editorState.adopted.at(-1)).toBe("A private draft");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("does not stash a formal reply or respond to a held or composing shortcut", () => {
+    formalState.requiresSubmission = true;
+    const props = { historyWorkspaceId: "ws-1" };
+    const { rerender } = renderInput(props);
+    type("Waiting for approval");
+    fireEvent.keyDown(screen.getByTestId("editor"), shortcut);
+    formalState.requiresSubmission = false;
+    rerender(element(props));
+    fireEvent.keyDown(screen.getByTestId("editor"), { ...shortcut, repeat: true });
+    fireEvent.keyDown(screen.getByTestId("editor"), { ...shortcut, isComposing: true });
+    expect(useChatStore.getState().inputDrafts["stash-test"]).toBe("Waiting for approval");
+    expect(editorState.cleared).toBe(0);
+    expect(formalReply).not.toHaveBeenCalled();
+  });
+
+  it("lets the user choose among stashed drafts without accepting or sending a message", async () => {
+    const { onSend } = renderInput({ historyWorkspaceId: "ws-1" });
+    for (const content of ["Earlier draft", "Later draft"]) {
+      type(content);
+      fireEvent.keyDown(screen.getByTestId("editor"), shortcut);
+    }
+    fireEvent.keyDown(screen.getByTestId("editor"), shortcut);
+    const older = await screen.findByRole("button", { name: /Restore.*Earlier draft/ });
+    expect(screen.getByRole("button", { name: /Restore.*Later draft/ })).toBeVisible();
+    fireEvent.click(older);
+    expect(useChatStore.getState().inputDrafts["stash-test"]).toBe("Earlier draft");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+});
+
 describe("ChatInput history integration", () => {
+  beforeEach(() => { signInForTest({ userId: "user", workspaceId: "ws-1", slug: "ws-1" }); });
+  afterEach(signOutForTest);
   const messages: ChatMessage[] = ["older", "latest"].map((content) => ({
     id: content, content, role: "user", chat_session_id: "session",
     task_id: null, created_at: "",
@@ -506,6 +572,23 @@ describe("ChatInput history integration", () => {
     expect(editorState.cleared).toBe(0);
     expect(navigate("previous", false)).toBe(true);
     expect(useChatStore.getState().inputDrafts.session).toBe("older");
+  });
+
+  it("recalls from the embedded project chat without touching the globally selected conversation", () => {
+    const store = useChatStore.getState();
+    store.activeSessionId = "elsewhere";
+    const key = "project-workbench:one";
+    renderInput({
+      historyWorkspaceId: "ws-1",
+      conversationSessionId: "session",
+      draftKeyOverride: key,
+      editorKeyOverride: key,
+      historyMessages: [...messages, { ...messages[0]!, id: "private", chat_session_id: "elsewhere", content: "unrelated" }],
+    });
+    expect(navigate("previous", true)).toBe(true);
+    expect(store.inputDrafts[key]).toBe("latest");
+    expect(store.inputDrafts.elsewhere).toBeUndefined();
+    expect(store.activeSessionId).toBe("elsewhere");
   });
 
   it("sends recalled attachments as stable references without rebinding their IDs", async () => {
@@ -1467,6 +1550,21 @@ describe("ChatInput project context", () => {
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Queue message" })).toBeInTheDocument();
+  });
+
+  it("explains a scope mismatch while keeping the next turn available", async () => {
+    const onSend = vi.fn<ChatInputOnSend>(async () => true);
+    const props = { isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: false, onSend };
+    const { rerender } = renderInput({ ...props, supplementUnavailableReason: "scope_changed" });
+    expect(screen.getByRole("status")).toHaveTextContent(enChat.input.scope_changed);
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "new project guidance" } });
+    expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith(
+      "new project guidance", undefined, expect.any(Function), [], { queue: true, preserveOrder: true },
+    ));
+    rerender(element({ ...props, canSteerWhileRunning: true }));
+    expect(screen.queryByText(enChat.input.scope_changed)).toBeNull();
   });
 
   it("keeps leftAdornment above its avatar floor during a run", () => {

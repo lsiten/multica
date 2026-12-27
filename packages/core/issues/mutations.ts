@@ -14,6 +14,7 @@ import {
   workspaceWorkingAgentsKeys,
 } from "../agents/queries";
 import { projectKeys } from "../projects/queries";
+import { projectDeliveryKey } from "../projects/delivery";
 import { inboxKeys, type ArchivedInboxCache } from "../inbox/queries";
 import {
   cancelInboxLists,
@@ -362,6 +363,9 @@ function useIssueCreateMutation<TVariables>(
       // Surface the just-created issue in cmd+k's Recent list without
       // requiring the user to open it first.
       useRecentIssuesStore.getState().recordVisit(wsId, newIssue.id);
+      if (newIssue.project_id && (newIssue.kind === "requirement" || newIssue.parent_issue_id)) {
+        void qc.invalidateQueries({ queryKey: projectDeliveryKey(wsId, newIssue.project_id), exact: true });
+      }
       // Invalidate parent's children query so sub-issues list updates immediately
       if (newIssue.parent_issue_id) {
         qc.invalidateQueries({ queryKey: issueKeys.children(wsId, newIssue.parent_issue_id) });

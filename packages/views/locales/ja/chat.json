@@ -23,6 +23,21 @@
     "all_chats": "すべてのチャット",
     "more_other": "他 {{count}} 件のチャット"
   },
+  "stash": {
+    "save": "下書きを退避",
+    "list": "退避した下書き（{{count}}）",
+    "private": "このデバイスの現在の会話にのみ保存されます。入力欄を空にすると復元できます。",
+    "restore": "下書きを復元",
+    "restore_named": "「{{text}}」を復元",
+    "delete_named": "「{{text}}」を削除",
+    "saved": "下書きを退避しました",
+    "empty": "この会話には退避した下書きがありません。",
+    "busy": "アップロード、音声入力、現在の返信を完了し、ページのコンテキストを外してから下書きを切り替えてください。",
+    "full": "下書きが 100 件あります。1 件削除してから保存してください。",
+    "unavailable": "ローカルの下書きにアクセスできません。入力内容は保持されています。",
+    "remove_failed": "退避した下書きを削除できませんでした。",
+    "occupied": "先に現在の下書きを退避するか、入力欄を空にしてください。"
+  },
   "input": {
     "page_context_add": "このページをコンテキストに追加",
     "page_context_remove": "ページのコンテキストを削除",
@@ -657,6 +672,10 @@
     "save_name_failed": "グループ名を保存できませんでした。編集内容は残っています。",
     "no_available_agents": "追加できる Agent はありません"
   },
+  "collaboration": {
+    "edit_issue": "タスクを共同編集",
+    "finish_edit": "現在の編集を保存または終了してから、タスクを共同編集してください。"
+  },
   "doc_mode": {
     "history_empty": "保存されたバージョンはまだありません。",
     "issue": "課題",
@@ -909,7 +928,7 @@
     "changes_version_loading": "レビュー バージョンを読み込み中…",
     "changes_version_files": "ファイル",
     "changes_version_summary": "{{count}} ファイル · +{{additions}} / -{{deletions}}",
-    "issues": "課題",
+    "issues": "タスク",
     "no_attachments": "このチャットに添付ファイルはありません",
     "no_issues": "このプロジェクトに課題はありません",
     "loading": "プロジェクトファイルを読み込み中…",

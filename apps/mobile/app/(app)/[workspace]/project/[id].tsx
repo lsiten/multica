@@ -498,6 +498,9 @@ export default function ProjectDetail() {
                 pathname: "/[workspace]/project/[id]/delivery", params: { workspace: wsSlug, id: project.id },
               })}><Text numberOfLines={1}>{t("delivery.title")}</Text></Button>
             </View>
+            {role && role !== "guest" && <Button variant="outline" onPress={() => router.push({
+              pathname: "/[workspace]/project/[id]/requirements", params: { workspace: wsSlug, id: project.id },
+            })}><Text>{t("work_progress.filters.requirements")}</Text></Button>}
             {(role === "admin" || role === "owner") && <Button variant="outline" onPress={() => router.push({
               pathname: "/[workspace]/project/[id]/scope", params: { workspace: wsSlug, id: project.id },
             })}><Text>{t("detail.execution_scope")}</Text></Button>}

@@ -4846,6 +4846,7 @@
     "check_task": "Check the issue and refresh the inventory before retrying."
   },
   "jev": {
+    "model_guidance": "2B v12는 메모리를 적게 사용하고 4B v3는 복잡한 판단에 적합합니다. 점수는 증거나 멤버의 승인을 대신할 수 없습니다.",
     "model_starting": "모델 서비스 시작 중",
     "model_downloading": "다운로드 중",
     "model_verifying": "검증 중",

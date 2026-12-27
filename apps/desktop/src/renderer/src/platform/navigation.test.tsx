@@ -5,6 +5,7 @@ import {
   createQueryClient,
 } from "@multica/core/query-client";
 import { workspaceKeys } from "@multica/core/workspace/queries";
+import { registerNavigationGuard } from "@multica/core/platform";
 import { useEffect } from "react";
 
 // MUL-4741: the adapter mutates tab sessions in the REAL store (no router,
@@ -137,6 +138,26 @@ describe("openInNewTab", () => {
     expect(group.tabs.find((t) => t.id === group.activeTabId)?.url).toBe(
       "/acme/docs/doc-1",
     );
+  });
+
+  it("leaves no duplicate on declined activation and allows a background copy", () => {
+    const getAdapter = renderProvider();
+    const before = acmeGroup();
+    const guard = vi.fn(() => false);
+    const unregister = registerNavigationGuard(guard);
+    try {
+      getAdapter().openInNewTab!("/acme/docs/doc-1", "Runbook", {
+        activate: true,
+        allowDuplicate: true,
+      });
+      expect(acmeGroup()).toBe(before);
+      getAdapter().openInNewTab!("/acme/docs/doc-1", "Runbook", { allowDuplicate: true });
+      expect(acmeGroup().tabs).toHaveLength(before.tabs.length + 1);
+      expect(acmeGroup().activeTabId).toBe(before.activeTabId);
+      expect(guard).toHaveBeenCalledOnce();
+    } finally {
+      unregister();
+    }
   });
 
   it("delegates to switchWorkspace for a cross-workspace path", () => {

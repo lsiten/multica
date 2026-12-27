@@ -1,8 +1,8 @@
 {
   "desktop_ref": {
+    "hide_tools": "Hide tools",
+    "show_tools": "Show tools",
     "pad": "Trackpad",
-    "panel": "Panel",
-    "options": "Options",
     "touch": "Touch",
     "mouse": "Mouse",
     "shot": "Capture",
@@ -24,7 +24,6 @@
     "toolbox": "Tools",
     "remote": "Remote control",
     "done": "Done",
-    "return_panel": "Return to controls",
     "shrink": "Minimize",
     "exit": "Disconnect",
     "assist": "Gesture key",

@@ -18,7 +18,6 @@ vi.mock("@multica/core/workspace/hooks", async (importOriginal) => ({
 }));
 vi.mock("../issues/utils/status-label", () => ({ useStatusLabel: () => (status: string) => status }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace" }));
-vi.mock("@multica/core/realtime", () => ({ useWSEvent: vi.fn(), useWSReconnect: vi.fn() }));
 vi.mock("@multica/core/paths", async (importOriginal) => ({
   ...await importOriginal<typeof import("@multica/core/paths")>(),
   useWorkspacePaths: () => ({ issueDetail: (id: string) => `/acme/issues/${id}`, chatSession: (id: string) => `/acme/chat?session=${encodeURIComponent(id)}` }),

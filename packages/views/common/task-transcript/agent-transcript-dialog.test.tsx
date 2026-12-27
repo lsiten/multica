@@ -6,15 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ButtonHTMLAttributes, ReactElement, ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
+import { chatKeys, isTaskMessageTimelineHeld } from "@multica/core/chat/queries";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { AgentRuntime, AgentTask } from "@multica/core/types/agent";
 import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance";
 import { useTranscriptViewStore } from "@multica/core/agents/stores";
 import { renderWithI18n } from "../../test/i18n";
 import { AgentTranscriptDialog } from "./agent-transcript-dialog";
+import { TranscriptButton } from "./transcript-button";
 import type { DeliveredSteer } from "@multica/core/issues/run-steering";
 import { issueKeys } from "@multica/core/issues/queries";
-import type { TimelineEntry } from "@multica/core/types";
+import type { TaskMessagePayload, TimelineEntry } from "@multica/core/types";
 import type { TimelineItem } from "./build-timeline";
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace-1" }));
@@ -30,6 +32,7 @@ vi.mock("@multica/core/api", () => ({
     getAgent: vi.fn().mockResolvedValue(null),
     listRuntimes: vi.fn().mockResolvedValue([]),
     purgeTaskTranscript: vi.fn(),
+    listTaskMessages: vi.fn(),
     listTimeline: vi.fn().mockResolvedValue([]),
     getTaskUsage: vi.fn().mockResolvedValue([]),
   },
@@ -318,6 +321,7 @@ beforeEach(() => {
   vi.mocked(api.listTimeline).mockResolvedValue([]);
   vi.mocked(api.getTaskUsage).mockReset().mockResolvedValue([]);
   vi.mocked(api.purgeTaskTranscript).mockReset();
+  vi.mocked(api.listTaskMessages).mockReset();
   useAppearanceStore.setState({ ...DEFAULT_APPEARANCE });
   useTranscriptViewStore.setState({
     sortDirection: "chronological",
@@ -1605,6 +1609,38 @@ describe("restricted tool details", () => {
 });
 
 describe("clearing a run's log", () => {
+  it.each([true, false])("keeps a cleared log empty when the final backfill arrives late (cached: %s)", async (cached) => {
+    memberRole.current = "admin";
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const id = "4a2e8d1c-7f9b-4e2a-9c1d-123456789abc";
+    const key = chatKeys.taskMessages(id);
+    const message: TaskMessagePayload = { task_id: id, issue_id: baseTask.issue_id, seq: 1, type: "text", content: "Run output" };
+    const initial = cached ? [message] : [];
+    let finishBackfill!: (rows: TaskMessagePayload[]) => void;
+    const backfill = new Promise<TaskMessagePayload[]>((resolve) => { finishBackfill = resolve; });
+    vi.mocked(api.listTaskMessages).mockResolvedValueOnce(initial).mockReturnValueOnce(backfill);
+    vi.mocked(api.purgeTaskTranscript).mockResolvedValue({
+      transcript_purged_at: "2026-06-08T09:00:00Z", transcript_purged_by: "user-1", messages_deleted: 1,
+    });
+    const dialog = (task: AgentTask) => (
+      <QueryClientProvider client={client}>
+        <TranscriptButton task={{ ...task, id }} agentName="Codex" open renderButton={false} isLive={task.status === "running"} />
+      </QueryClientProvider>
+    );
+    const view = renderWithI18n(dialog(liveTask));
+    await waitFor(() => expect(client.getQueryData(key)).toEqual(initial));
+    view.rerender(dialog(baseTask));
+    await waitFor(() => expect(api.listTaskMessages).toHaveBeenCalledTimes(2));
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear run log" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Clear log" }));
+    await screen.findByText(/Run log cleared by Ada/);
+    expect(client.getQueryData(key)).toEqual([]);
+    await act(async () => { finishBackfill([message]); await backfill; });
+    expect(client.getQueryData(key)).toEqual([]);
+    expect(isTaskMessageTimelineHeld(client, id)).toBe(false);
+  });
+
   it("lets an admin clear a finished run after confirming", async () => {
     memberRole.current = "admin";
     vi.mocked(api.purgeTaskTranscript).mockResolvedValue({

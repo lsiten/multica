@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { getApi } from "@multica/core/api";
+import { ApiError, getApi, vscreenErrorReason } from "@multica/core/api";
+import { combineWheelLines, desktopInputLimits, DesktopMotion } from "@multica/core/runtimes/desktop-control";
 import type {
   AgentDesktopControlInput,
   AgentDesktopControlStatus,
@@ -12,18 +13,29 @@ import type {
 type ControlInputResult = { clipboard: string | null; textTarget?: boolean } | null;
 type QueuedInputJob = {
   input: AgentDesktopControlInput;
+  timeout?: ReturnType<typeof setTimeout>;
+  final?: boolean;
   viewerId?: string;
   finish: (result: ControlInputResult) => void;
 };
 
 type InputQueue = {
+  owner: object;
+  controlId: string;
   controller: AbortController;
   jobs: QueuedInputJob[];
-  inFlight: number;
-  exclusive: boolean;
-  moves?: { controlId: string; stream: string; sequence: number; nextAt: number };
+  inFlight: Set<QueuedInputJob>;
+  motion?: DesktopMotion;
   timer?: ReturnType<typeof setTimeout>;
 };
+
+function rejectsControlLease(error: unknown, input: AgentDesktopControlInput): boolean {
+  if (!(error instanceof ApiError)) return false;
+  if (error.status === 409) return vscreenErrorReason(error) === "control_not_active";
+  // Uploads require a separate viewer grant that may change during a quality handoff.
+  if (error.status === 403 && input.upload && vscreenErrorReason(error) === "viewer_not_active") return false;
+  return [401, 403, 404, 410].includes(error.status);
+}
 
 function sameSource(a: AgentDesktopControlInput, b: AgentDesktopControlInput): boolean {
   return a.source.kind === b.source.kind && a.source.sourceId === b.source.sourceId;
@@ -38,12 +50,10 @@ function mergeInput(previous: AgentDesktopControlInput, next: AgentDesktopContro
   switch (next.action) {
     case "move":
       return next;
-    case "scroll":
-      return {
-        ...next,
-        dx: clampDelta((previous.dx ?? 0) + (next.dx ?? 0), 200),
-        dy: clampDelta((previous.dy ?? 0) + (next.dy ?? 0), 200),
-      };
+    case "scroll": {
+      const lines = combineWheelLines(previous, next);
+      return lines && { ...next, ...lines };
+    }
     case "move_relative":
       return {
         ...next,
@@ -58,12 +68,15 @@ function mergeInput(previous: AgentDesktopControlInput, next: AgentDesktopContro
 export function useMirrorControl(scope: VscreenScope, enabled: boolean, sourceKey?: string | null) {
   const [actionPending, setActionPending] = useState(false);
   const [error, setError] = useState(false);
+  const [rejectedLease, setRejectedLease] = useState<string>();
   const [now, setNow] = useState(() => Date.now());
   const api = getApi().vscreen(scope);
   const inputs = useRef<InputQueue | null>(null);
+  const expiresAt = useRef(0);
   const status = useQuery<AgentDesktopControlStatus>({
     queryKey: [
       "agent-desktop-control",
+      scope.backendIdentity,
       scope.accountId,
       scope.workspaceId,
       scope.runtimeId,
@@ -84,20 +97,40 @@ export function useMirrorControl(scope: VscreenScope, enabled: boolean, sourceKe
     if (!queue) return;
     clearTimeout(queue.timer);
     queue.controller.abort();
+    for (const job of queue.inFlight) {
+      clearTimeout(job.timeout);
+      job.finish(null);
+    }
     for (const job of queue.jobs.splice(0)) job.finish(null);
   }, []);
-  const active = enabled && status.data?.state === "controlling";
+  // A failed refetch retains the last successful response in the query cache.
+  // It cannot authorize input, nor can a lease that has reached either limit.
+  const control = enabled && !status.isError ? status.data : undefined;
+  const leaseKey = JSON.stringify([scope.backendIdentity, scope.accountId, scope.workspaceId, scope.runtimeId, control?.controlId]);
+  const deadline = Math.min(Date.parse(control?.leaseExpiresAt ?? ""), Date.parse(control?.leaseMaxExpiresAt ?? ""));
+  const active = control?.state === "controlling" && !!control.controlId && leaseKey !== rejectedLease &&
+    deadline > Math.max(now, status.dataUpdatedAt);
+  const owner = useMemo(() => ({ leaseKey, sourceKey, active }), [leaseKey, sourceKey, active]);
   useLayoutEffect(() => {
-    if (!active || actionPending || sourceKey === null) return;
+    expiresAt.current = deadline;
+    if (!active) return;
+    const timer = setTimeout(() => {
+      resetInputQueue();
+      setNow(Date.now());
+    }, Math.max(0, deadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [active, deadline, resetInputQueue]);
+
+  useLayoutEffect(() => {
     const controlId = status.data?.controlId;
+    if (!active || !controlId || actionPending || sourceKey === null) return;
     const stream = status.data?.orderedMoves && globalThis.crypto?.randomUUID?.();
     inputs.current = {
-      controller: new AbortController(), jobs: [], inFlight: 0, exclusive: false,
-      moves: stream && controlId ? { controlId, stream, sequence: 0, nextAt: 0 } : undefined,
+      owner, controlId, controller: new AbortController(), jobs: [], inFlight: new Set(),
+      motion: stream ? new DesktopMotion(stream, !!status.data?.orderedScroll) : undefined,
     };
     return resetInputQueue;
-  }, [active, actionPending, resetInputQueue, scope.accountId, scope.backendIdentity, scope.runtimeId,
-    scope.workspaceId, sourceKey, status.data?.controlId, status.data?.orderedMoves]);
+  }, [active, actionPending, owner, resetInputQueue, sourceKey, status.data?.controlId, status.data?.orderedMoves, status.data?.orderedScroll]);
 
   useEffect(() => {
     if (!active) return;
@@ -153,56 +186,78 @@ export function useMirrorControl(scope: VscreenScope, enabled: boolean, sourceKe
       setActionPending(false);
     }
   }, [api, status]);
-  // Only absolute moves can overlap, and only when the server discards stale
-  // samples. Everything else waits for outstanding moves and runs alone.
+  // A healthy status poll doesn't guarantee that the input channel is
+  // responding. Never replay delayed clicks once the picture has moved on.
+  const stopUnresponsive = (queue: InputQueue) => {
+    if (inputs.current !== queue) return;
+    resetInputQueue();
+    setRejectedLease(leaseKey);
+    setError(true);
+    void api.stopAgentDesktopControl(queue.controlId).catch(() => undefined);
+  };
+  // The desktop and phone viewers share lease ordering, pacing and
+  // cumulative scroll batches. Older servers still receive serial input.
   const drain = async (queue: InputQueue) => {
     const { signal } = queue.controller;
     const job = queue.jobs[0];
-    if (!job || signal.aborted || queue.exclusive || queue.inFlight >= 3) return;
-    const moves = job.input.action === "move" ? queue.moves : undefined;
-    if (queue.inFlight && !moves) return;
-    if (moves && queue.inFlight && moves.nextAt > performance.now()) {
-      // Space out the limited in-flight slots instead of filling them in one frame.
+    if (!job || signal.aborted || queue.inFlight.size >= desktopInputLimits.maxInFlight + (job.final ? 1 : 0)) return;
+    if (Date.now() >= expiresAt.current) return resetInputQueue();
+    const pending = queue.inFlight.values().next().value;
+    if (pending && (!queue.motion || pending.viewerId !== job.viewerId || !sameSource(pending.input, job.input))) return;
+    const plan = queue.motion ? queue.motion.next(job.input, pending?.input, job.final) : { sample: job.input };
+    if (!plan) return;
+    if (typeof plan === "number") {
       queue.timer ??= setTimeout(() => {
         queue.timer = undefined;
         void drain(queue);
-      }, moves.nextAt - performance.now());
+      }, plan);
       return;
     }
     clearTimeout(queue.timer);
     queue.timer = undefined;
     queue.jobs.shift();
-    queue.inFlight++;
-    queue.exclusive = !moves;
+    queue.inFlight.add(job);
+    if (job.input.action === "scroll" || job.input.action === "move" || job.input.action === "move_relative") {
+      job.timeout = setTimeout(() => stopUnresponsive(queue), desktopInputLimits.motionTimeout);
+    }
     try {
-      if (moves) moves.nextAt = performance.now() + 32;
-      const result = moves
-        ? await api.sendAgentDesktopControlInput(job.input, job.viewerId, signal, {
-            controlId: moves.controlId, stream: moves.stream, sequence: ++moves.sequence,
-          })
-        : await api.sendAgentDesktopControlInput(job.input, job.viewerId, signal);
-      job.finish(signal.aborted ? null : result);
-    } catch {
+      const started = performance.now();
+      const result = await api.sendAgentDesktopControlInput(
+        queue.controlId,
+        plan.sample,
+        job.viewerId,
+        signal,
+        plan.order,
+      );
+      if (plan.order && !signal.aborted) queue.motion?.record(performance.now() - started);
+      job.finish(signal.aborted || Date.now() >= expiresAt.current ? null : result);
+    } catch (reason) {
       job.finish(null);
       if (signal.aborted) return;
-      for (const pending of queue.jobs.splice(0)) pending.finish(null);
+      if (rejectsControlLease(reason, job.input)) {
+        resetInputQueue();
+        setRejectedLease(leaseKey);
+      } else {
+        for (const pending of queue.jobs.splice(0)) pending.finish(null);
+      }
       setError(true);
       void status.refetch();
     } finally {
-      queue.inFlight--;
-      queue.exclusive = false;
+      clearTimeout(job.timeout);
+      queue.inFlight.delete(job);
       void drain(queue);
     }
   };
   const send = (input: AgentDesktopControlInput, viewerId?: string): Promise<ControlInputResult> => {
     const queue = inputs.current;
-    if (!queue) return Promise.resolve(null);
+    if (!queue || queue.owner !== owner || Date.now() >= expiresAt.current) return Promise.resolve(null);
+    if (input.action === "scroll" && !input.dx && !input.dy) return Promise.resolve(null);
     setError(false);
     return new Promise((finish) => {
       const last = queue.jobs.at(-1);
       if (last && last.viewerId === viewerId) {
         // A positioned click already moves the pointer to its destination.
-        if (queue.moves && last.input.action === "move" && sameSource(last.input, input) &&
+        if (queue.motion && last.input.action === "move" && sameSource(last.input, input) &&
             (input.action === "click" || input.action === "right_click" || input.action === "double_click") &&
             last.input.x === input.x && last.input.y === input.y) {
           last.finish(null);
@@ -213,14 +268,38 @@ export function useMirrorControl(scope: VscreenScope, enabled: boolean, sourceKe
         const merged = mergeInput(last.input, input);
         if (merged) {
           last.finish(null);
+          if (merged.action === "scroll" && !merged.dx && !merged.dy) {
+            queue.jobs.pop();
+            finish(null);
+            return;
+          }
           last.input = merged;
           last.finish = finish;
           return;
         }
       }
+      if (queue.jobs.length >= desktopInputLimits.maxQueued) {
+        finish(null);
+        stopUnresponsive(queue);
+        return;
+      }
       queue.jobs.push({ input, viewerId, finish });
       void drain(queue);
     });
+  };
+  const finishMotion = () => {
+    const queue = inputs.current;
+    if (!queue || queue.owner !== owner) return;
+    const last = queue.jobs.at(-1);
+    if (!last || (last.input.action !== "move" && last.input.action !== "scroll")) return;
+    last.final = true;
+    void drain(queue);
+  };
+  const canCoast = () => {
+    const queue = inputs.current;
+    return !!queue && queue.owner === owner && Date.now() < expiresAt.current &&
+      queue.motion?.canCoast() === true && !queue.jobs.length && queue.inFlight.size < 2 &&
+      (!queue.inFlight.size || queue.inFlight.values().next().value?.input.action === "scroll");
   };
   const stop = useCallback(async () => {
     resetInputQueue();
@@ -243,11 +322,11 @@ export function useMirrorControl(scope: VscreenScope, enabled: boolean, sourceKe
       setActionPending(false);
     }
   }, [api, resetInputQueue, status]);
-  const leaseSeconds = status.data?.leaseExpiresAt
-    ? Math.max(0, Math.ceil((Date.parse(status.data.leaseExpiresAt) - now) / 1_000))
+  const leaseSeconds = Number.isFinite(deadline)
+    ? Math.max(0, Math.ceil((deadline - now) / 1_000))
     : null;
   return {
-    status: status.data,
+    status: control?.state === "controlling" && !active ? { state: "ended" as const } : control,
     pending: status.isPending || actionPending,
     error: error || status.isError,
     leaseSeconds,
@@ -255,6 +334,8 @@ export function useMirrorControl(scope: VscreenScope, enabled: boolean, sourceKe
     approve,
     deny,
     send,
+    finishMotion,
+    canCoast,
     stop,
     refetch: status.refetch,
   };

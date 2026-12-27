@@ -29,6 +29,21 @@
     "more_many": "Ещё {{count}} чатов",
     "more_other": "Ещё {{count}} чата"
   },
+  "stash": {
+    "save": "Отложить черновик",
+    "list": "Отложенные черновики ({{count}})",
+    "private": "Только на этом устройстве и в этом чате. Для восстановления очистите поле ввода.",
+    "restore": "Восстановить черновик",
+    "restore_named": "Восстановить «{{text}}»",
+    "delete_named": "Удалить «{{text}}»",
+    "saved": "Черновик отложен",
+    "empty": "В этом чате нет отложенных черновиков.",
+    "busy": "Завершите загрузку файлов, диктовку или ответ и уберите контекст страницы перед сменой черновика.",
+    "full": "Уже сохранено 100 черновиков. Сначала удалите один из них.",
+    "unavailable": "Локальные черновики недоступны. Введённый текст сохранён в поле ввода.",
+    "remove_failed": "Не удалось удалить черновик.",
+    "occupied": "Сначала отложите или очистите текущий черновик."
+  },
   "input": {
     "page_context_add": "Добавить эту страницу в контекст",
     "page_context_remove": "Убрать контекст страницы",
@@ -684,6 +699,10 @@
     "participants_many": "{{count}} members",
     "participants_few": "{{count}} members"
   },
+  "collaboration": {
+    "edit_issue": "Редактировать задачу вместе",
+    "finish_edit": "Сохраните или завершите текущую правку, прежде чем редактировать задачу вместе."
+  },
   "doc_mode": {
     "history_empty": "Сохранённых версий пока нет.",
     "issue": "Issue",
@@ -904,7 +923,7 @@
     "content_changed": "Файл изменился после поиска. Повторите поиск, чтобы найти актуальный текст.",
     "search_failed": "Поиск не завершён. Повторите попытку, чтобы продолжить.",
     "no_match": "No matches",
-    "toggle": "Files",
+    "toggle": "Файлы",
     "empty": "No documents yet",
     "tabs_label": "Chat files",
     "projects_label": "Projects",
@@ -936,7 +955,7 @@
     "changes_version_loading": "Загрузка версии проверки…",
     "changes_version_files": "файлов",
     "changes_version_summary": "{{count}} файлов · +{{additions}} / -{{deletions}}",
-    "issues": "Issues",
+    "issues": "Задачи",
     "no_attachments": "No attachments in this chat",
     "no_issues": "No issues in this project",
     "loading": "Loading project files…",

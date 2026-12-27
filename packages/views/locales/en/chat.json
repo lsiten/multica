@@ -25,6 +25,21 @@
     "more_one": "{{count}} more chat",
     "more_other": "{{count}} more chats"
   },
+  "stash": {
+    "save": "Stash draft",
+    "list": "Stashed drafts ({{count}})",
+    "private": "Only available on this device in this conversation. Restore a draft into an empty composer.",
+    "restore": "Restore draft",
+    "restore_named": "Restore “{{text}}”",
+    "delete_named": "Delete “{{text}}”",
+    "saved": "Draft stashed",
+    "empty": "No stashed drafts in this conversation.",
+    "busy": "Finish uploads, voice input or the current reply and remove page context before switching drafts.",
+    "full": "There are 100 stashed drafts. Delete one before saving another.",
+    "unavailable": "Can’t access local drafts. Your current text is unchanged.",
+    "remove_failed": "Couldn’t remove the saved draft.",
+    "occupied": "Stash or clear the current draft first."
+  },
   "input": {
     "page_context_add": "Add this page as context",
     "page_context_remove": "Remove page context",
@@ -665,6 +680,10 @@
     "add_selected_partial": "Some agents could not be added. {{count}} remain selected for retry.",
     "save_name_failed": "Couldn't save the group name. Your edit is still here.",
     "no_available_agents": "No available agents"
+  },
+  "collaboration": {
+    "edit_issue": "Edit issue together",
+    "finish_edit": "Save or finish the current edit before editing this issue together."
   },
   "doc_mode": {
     "history_empty": "No saved versions yet.",

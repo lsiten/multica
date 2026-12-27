@@ -1225,7 +1225,12 @@ describe("CreateIssueModal", () => {
   it("carries the current project through consecutive creates, including a mid-batch switch", async () => {
     const user = userEvent.setup();
     mockQuickCreateStore.keepOpen = true;
-    mockListProjects.mockResolvedValue({ projects: [{ id: "proj-live" }, { id: "proj-1" }] });
+    mockListProjects.mockResolvedValue({
+      projects: [
+        { id: "proj-live", workspace_id: "ws-test", title: "Web", archived_at: null },
+        { id: "proj-1", workspace_id: "ws-test", title: "Mobile", archived_at: null },
+      ],
+    });
     renderModal(<CreateIssueModal onClose={vi.fn()} data={{ project_id: "proj-live" }} />);
 
     for (const [index, project] of ["proj-live", "proj-live", "proj-1", "proj-1"].entries()) {

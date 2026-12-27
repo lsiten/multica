@@ -460,6 +460,27 @@ export function myChatWakeupsOptions(wsId: string) {
   });
 }
 
+// Only a confirmed purge of a finished run produces this empty timeline.
+// Keep the marker in the query itself, so it expires with the cached log.
+const PURGED_TASK_MESSAGES: TaskMessagePayload[] = [];
+Object.freeze(PURGED_TASK_MESSAGES);
+
+export function markTaskMessagesPurged(qc: QueryClient, taskId: string): void {
+  if (areTaskMessagesPurged(qc, taskId)) return;
+  const queryKey = chatKeys.taskMessages(taskId);
+  const cache = qc.getQueryCache();
+  const query = cache.find({ queryKey, exact: true });
+  // Cancel pending reads without refetching. An unobserved WS seed may still
+  // use default structural sharing, which would reuse an ordinary empty array.
+  if (query && query.getObserversCount() === 0) cache.remove(query);
+  else query?.reset();
+  qc.setQueryData(queryKey, PURGED_TASK_MESSAGES);
+}
+
+export function areTaskMessagesPurged(qc: QueryClient, taskId: string): boolean {
+  return qc.getQueryData(chatKeys.taskMessages(taskId)) === PURGED_TASK_MESSAGES;
+}
+
 /**
  * Timeline for a single task — rendered by both the live chat view (while a
  * task is running) and AssistantMessage (for completed tasks). WS
@@ -501,15 +522,20 @@ export const TASK_MESSAGES_SETTLE_MS = 2 * 60_000;
  * can be cut short. One written after that is complete and is not refetched.
  */
 export function useTaskMessages(
-  task: Pick<AgentTask, "id" | "completed_at">,
+  task: Pick<AgentTask, "id" | "completed_at" | "transcript_purged_at">,
   isLive: boolean,
-  enabled = true,
+  requested = true,
 ) {
+  const client = useQueryClient();
   const taskId = task.id;
+  const purged = !!task.transcript_purged_at;
+  const enabled = requested && !purged;
   const settledAt = Date.parse(task.completed_at ?? "") + TASK_MESSAGES_SETTLE_MS;
   const query = useQuery({
     ...taskMessagesOptions(taskId),
     enabled: enabled && isTaskMessageTaskId(taskId),
+    // Hide a remotely cleared log on this render, before updating other readers.
+    select: purged ? () => PURGED_TASK_MESSAGES : undefined,
     // Without an end time settledAt is NaN, and the log never counts as settled.
     staleTime: ({ state }) => (isLive || state.dataUpdatedAt >= settledAt ? Infinity : 0),
     refetchOnMount: isLive ? "always" : true,
@@ -522,14 +548,22 @@ export function useTaskMessages(
     () => void refetch(),
   );
   useEffect(() => {
+    if (purged) markTaskMessagesPurged(client, taskId);
     // Enabling an ended run needs no refetch here: the query fetches if stale.
     if (enabled && isTaskMessageTaskId(taskId)
       && (isLive ? !previous.current.enabled : previous.current.isLive)) {
       void refetch({ cancelRefetch: false });
     }
     previous.current = { isLive, enabled };
-  }, [taskId, isLive, enabled, refetch]);
+  }, [client, taskId, isLive, enabled, purged, refetch]);
   return query;
+}
+
+function isStrictlyOrdered(messages: readonly TaskMessagePayload[]): boolean {
+  for (let i = 1; i < messages.length; i++) {
+    if (messages[i - 1]!.seq >= messages[i]!.seq) return false;
+  }
+  return true;
 }
 
 /**
@@ -553,7 +587,16 @@ export function mergeTaskMessagesBySeq(
   existing: readonly TaskMessagePayload[],
   incoming: readonly TaskMessagePayload[],
 ): TaskMessagePayload[] {
-  if (incoming.length === 0) return existing as TaskMessagePayload[];
+  if (incoming.length === 0 || existing === PURGED_TASK_MESSAGES) return existing as TaskMessagePayload[];
+  // Most live batches extend an ordered timeline. Only replayed or interleaved
+  // frames need a seq index and conflict resolution.
+  if (
+    incoming[0]!.seq > (existing.at(-1)?.seq ?? -Infinity) &&
+    isStrictlyOrdered(incoming) &&
+    isStrictlyOrdered(existing)
+  ) {
+    return existing.concat(incoming);
+  }
   const bySeq = new Map(existing.map((m) => [m.seq, m]));
   let changed = false;
   for (const msg of incoming) {
@@ -591,11 +634,23 @@ export function unionTaskMessagesBySeq(
   base: readonly TaskMessagePayload[] | undefined,
   authoritative: readonly TaskMessagePayload[],
 ): TaskMessagePayload[] {
-  if (!base || base.length === 0) {
-    return [...authoritative].sort((a, b) => a.seq - b.seq);
+  // A normal empty backfill may have raced a live frame. Only an explicit
+  // purge takes precedence over all earlier frames and in-flight backfills.
+  if (base === PURGED_TASK_MESSAGES || authoritative === PURGED_TASK_MESSAGES) {
+    return PURGED_TASK_MESSAGES;
+  }
+  const previous = base ?? [];
+  if (authoritative.length === 0) return previous as TaskMessagePayload[];
+  // React Query calls structuralSharing on realtime writes too. Reuse the
+  // already merged list only if every cached row survives in the same position.
+  const appended =
+    authoritative.length > previous.length &&
+    previous.every((row, index) => authoritative[index] === row);
+  if ((previous === authoritative || appended) && isStrictlyOrdered(authoritative)) {
+    return authoritative as TaskMessagePayload[];
   }
 
-  const bySeq = new Map(base.map((m) => [m.seq, m]));
+  const bySeq = new Map(previous.map((m) => [m.seq, m]));
   let changed = false;
   for (const msg of authoritative) {
     if (bySeq.get(msg.seq) !== msg) {
@@ -603,13 +658,13 @@ export function unionTaskMessagesBySeq(
       changed = true;
     }
   }
-  if (!changed) return base as TaskMessagePayload[];
+  if (!changed) return previous as TaskMessagePayload[];
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 }
 
 /**
  * True when this client holds a timeline cache entry for `taskId` — i.e. the
- * task was opened at some point and has not been garbage-collected since.
+ * task was opened at some point and has not been purged or garbage-collected.
  *
  * Deliberately NOT "a view is mounted right now". Observer count would be a
  * tighter bound but an unsafe one: with `staleTime: Infinity` a task that
@@ -634,7 +689,8 @@ export function isTaskMessageTimelineHeld(
   qc: QueryClient,
   taskId: string,
 ): boolean {
-  return qc.getQueryCache().find({ queryKey: chatKeys.taskMessages(taskId) }) !== undefined;
+  const state = qc.getQueryState(chatKeys.taskMessages(taskId));
+  return state !== undefined && state.data !== PURGED_TASK_MESSAGES;
 }
 
 /**

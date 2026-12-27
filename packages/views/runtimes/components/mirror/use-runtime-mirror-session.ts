@@ -83,11 +83,7 @@ function failureReasonFromError(error: unknown): RuntimeMirrorFailureReason {
 }
 
 function reportCleanupError(error: unknown): void {
-  if (error instanceof Error) {
-    console.warn("Mirror cleanup failed", error);
-    return;
-  }
-  console.warn("Mirror cleanup failed", { error });
+  console.warn("Mirror cleanup failed", { name: error instanceof Error ? error.name : "unknown" });
 }
 
 export function useRuntimeMirrorSession({
@@ -129,6 +125,12 @@ export function useRuntimeMirrorSession({
     const reassembler = new MirrorFrameReassembler();
     let sawRelayCandidate = false;
 
+    const clearFrame = () => {
+      if (!imageUrlRef.current) return;
+      URL.revokeObjectURL(imageUrlRef.current);
+      imageUrlRef.current = null;
+      setImageUrl(null);
+    };
     const fail = (error: unknown) => {
       if (disposed || failed) return;
       failed = true;
@@ -136,7 +138,9 @@ export function useRuntimeMirrorSession({
       const reason = failureReasonFromError(error);
       setFailureReason(reason);
       setState("failed");
+      clearFrame();
       peer?.close();
+      peer = null;
       closeSession();
     };
     const closeSession = () => {
@@ -172,10 +176,7 @@ export function useRuntimeMirrorSession({
           if (disposed || failed) return;
           if (typeof event.data === "string") {
             const mirrorError = parseMirrorErrorMessage(event.data);
-            if (mirrorError) {
-              peer?.close();
-              fail(new MirrorConnectionError(mirrorError.reason));
-            }
+            if (mirrorError) fail(new MirrorConnectionError(mirrorError.reason));
             return;
           }
           if (!(event.data instanceof ArrayBuffer) && !(event.data instanceof Blob)) return;
@@ -251,11 +252,7 @@ export function useRuntimeMirrorSession({
       abort.abort();
       peer?.close();
       closeSession();
-      if (imageUrlRef.current) {
-        URL.revokeObjectURL(imageUrlRef.current);
-        imageUrlRef.current = null;
-      }
-      setImageUrl(null);
+      clearFrame();
       setFailureReason(null);
       setTurnConfigured(null);
       setState("closed");

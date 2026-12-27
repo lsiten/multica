@@ -708,7 +708,7 @@ export function AppSidebar({ topSlot, searchSlot, headerClassName, headerStyle }
                   side="bottom"
                   sideOffset={4}
                 >
-                  <div className="flex items-center gap-2.5 px-2 py-1.5">
+                  <div className="flex items-center gap-2 px-2 py-1.5">
                     <ActorAvatar
                       name={user?.name ?? ""}
                       initials={(user?.name ?? "U").charAt(0).toUpperCase()}

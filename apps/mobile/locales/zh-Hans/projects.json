@@ -234,6 +234,21 @@
     "count": "运行 · {{count}}"
   },
   "supervision": {
+    "triage": "等待分流",
+    "explicit_backlog": "已放入积压列表",
+    "status_not_ready": "当前状态暂停执行",
+    "dependency": "等待前置任务完成",
+    "explicit_block": "已标记为受阻",
+    "no_active_run": "没有运行中的任务",
+    "focus_required": "只推进必交目标",
+    "goal_help": "仅推进未完成批次中的必交需求、下级任务和本项目内的前置任务。交付仍由成员验收。",
+    "whole_project": "整个项目",
+    "no_required_delivery": "进行中的批次暂无必交项",
+    "delivery_complete": "必交项已全部验收",
+    "delivery_blocked": "必交项受阻",
+    "awaiting_acceptance": "等待成员验收",
+    "excluded": "目标范围外 {{count}} 项",
+    "acceptance_status": "待验收 {{waiting}} 项，已发起 {{requested}} 项",
     "unsaved": "放弃未保存的监督配置并离开？",
     "title": "项目监督",
     "loading": "正在加载监督状态...",
@@ -547,6 +562,10 @@
     "action_failed": "操作未被接受，输入已保留。"
   },
   "delivery": {
+    "create_requirement": "新建需求",
+    "mine": "我负责或待我评审",
+    "unplanned": "未排入批次",
+    "no_matches": "没有符合条件的需求",
     "title": "交付批次",
     "create": "新建批次",
     "empty": "暂无交付批次",

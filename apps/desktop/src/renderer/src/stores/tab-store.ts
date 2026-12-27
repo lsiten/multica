@@ -221,8 +221,8 @@ export interface TabStore {
     title: string,
     opts?: { activate?: boolean },
   ) => string;
-  /** Always creates a new tab (no dedupe) in the active workspace. */
-  addTab: (path: string, title: string) => string;
+  /** Always appends a fresh tab. Foreground opens activate it in the same write. */
+  addTab: (path: string, title: string, opts?: { activate?: boolean }) => string;
   /**
    * Close a tab. Finds it across all workspaces (callers like the X button
    * only know the tab id, not the owning workspace). If this is the last
@@ -873,6 +873,9 @@ export const useTabStore = create<TabStore>()(
         const stack = closedTabs[activeWorkspaceSlug];
         if (!stack || stack.length === 0) return null;
         const entry = stack[stack.length - 1];
+        // Declining navigation must keep the undo entry and its in-memory draft.
+        const id = openTab(entry.url, entry.title, { activate: true });
+        if (!id) return null;
         const remaining = stack.slice(0, -1);
         set({
           closedTabs:
@@ -884,8 +887,7 @@ export const useTabStore = create<TabStore>()(
                   ),
                 ),
         });
-        const id = openTab(entry.url, entry.title, { activate: true });
-        return id || null;
+        return id;
       },
 
       switchWorkspace(slug, openPath) {
@@ -1063,7 +1065,7 @@ export const useTabStore = create<TabStore>()(
         return tab.id;
       },
 
-      addTab(path, title) {
+      addTab(path, title, opts) {
         const { activeWorkspaceSlug, byWorkspace } = get();
         const clean = sanitizeTabPath(path);
         if (!activeWorkspaceSlug || !clean) return "";
@@ -1079,7 +1081,7 @@ export const useTabStore = create<TabStore>()(
           reconcileGroup(
             historyBase,
             [...group.tabs, tab],
-            group.activeTabId,
+            opts?.activate ? tab.id : group.activeTabId,
           ),
           activeWorkspaceSlug,
           clean,

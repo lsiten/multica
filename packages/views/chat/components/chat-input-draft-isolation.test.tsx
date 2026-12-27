@@ -453,7 +453,7 @@ describe("ChatInput draft isolation across a composer switch (real debounce)", (
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it("allows a starter after the user clears the draft before its debounce fires", async () => {
+  it("prefills a starter after clearing unflushed text, then sends only on confirmation", async () => {
     mockSetContent.mockImplementationOnce((markdown: string) => {
       editorState.markdown = markdown;
     });
@@ -467,6 +467,12 @@ describe("ChatInput draft isolation across a composer switch (real debounce)", (
 
     rerender(element({ onSend, conversationStarterRequest: { id: 1, content: prompt } }));
     await act(async () => {});
+    expect(onSend).not.toHaveBeenCalled();
+    expect(editorState.markdown).toBe(prompt);
+    expect(store().inputDrafts["__new__"]).toBe(prompt);
+    fireEvent.click(screen.getByRole("button", { name: enChat.input.send_tooltip }));
+    await act(async () => {});
+    expect(onSend).toHaveBeenCalledTimes(1);
     expect(onSend).toHaveBeenCalledWith(prompt, undefined, expect.any(Function), [], { queue: false, preserveOrder: true });
     expect(store().inputDrafts["__new__"]).toBe(prompt);
   });

@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { onlineManager } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClient, setApiInstance } from "@multica/core/api";
@@ -6,7 +6,15 @@ import { useVideoSession } from "./use-video-session";
 import { useMirrorQualityHandoff } from "./use-mirror-quality-handoff";
 import { binding, mirrorSignaling, Peer, scope, sourceWire } from "./video-session-test-fixture";
 
-afterEach(() => {
+// Closing a viewer can finish after unmount. Keep its signaling transport
+// bound to that client for the whole lifetime of the async cleanup.
+function installMirrorApi(vscreenFetch: typeof globalThis.fetch) {
+  setApiInstance(new ApiClient(scope.backendIdentity, { vscreenFetch }));
+}
+
+afterEach(async () => {
+  cleanup();
+  await vi.advanceTimersByTimeAsync(0);
   onlineManager.setOnline(true);
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -34,6 +42,56 @@ async function advancePlaybackClock(milliseconds: number): Promise<void> {
   await act(async () => { await vi.advanceTimersByTimeAsync(milliseconds); });
 }
 
+it.each(["track", "metadata"] as const)("keeps one bound receiver when %s arrives first and releases late media on revocation", async (first) => {
+  vi.useFakeTimers();
+  vi.stubGlobal("RTCPeerConnection", Peer);
+  vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
+  const fetch = vi.fn(mirrorSignaling().respond);
+  installMirrorApi(fetch);
+  const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
+  await advancePlaybackClock(0);
+  const peer = Peer.latest;
+  if (!peer) throw new Error("Expected a viewer to negotiate");
+  const close = vi.spyOn(peer, "close");
+  const channel = peer.channels.get("mirror-metadata");
+  const stream = new MediaStream();
+  const track = { onended: null, stop: vi.fn() };
+  const duplicate = { onended: null, stop: vi.fn() };
+  const receiveTrack = () => peer.ontrack?.({ streams: [stream], track });
+  const receiveMeta = () => channel?.onmessage?.({ data: metadata });
+  act(first === "track" ? receiveTrack : receiveMeta);
+  expect(result.current.stream).toBeNull();
+  act(first === "track" ? receiveMeta : receiveTrack);
+  expect(result.current.stream).toBe(stream);
+  act(() => {
+    receiveTrack();
+    peer.ontrack?.({ streams: [new MediaStream()], track: duplicate });
+    result.current.onFrame();
+  });
+  expect(duplicate.stop).toHaveBeenCalledOnce();
+  expect(track.stop).not.toHaveBeenCalled();
+  expect(result.current.state).toBe("streaming");
+  act(() => channel?.onmessage?.({ data: JSON.stringify({ type: "mirror:error", reason: "viewer_revoked" }) }));
+  expect(result.current).toMatchObject({ state: "failed", reason: "viewer_revoked", stream: null, metadata: null });
+  expect(result.current.sessionId).toBeUndefined();
+  expect(track.stop).toHaveBeenCalledOnce();
+  const late = { onended: null, stop: vi.fn() };
+  act(() => {
+    peer.ontrack?.({ streams: [new MediaStream()], track: late });
+    peer.connectionState = "disconnected";
+    peer.onconnectionstatechange?.();
+    receiveMeta();
+  });
+  expect(late.stop).toHaveBeenCalledOnce();
+  expect(result.current.stream).toBeNull();
+  unmount();
+  await advancePlaybackClock(0);
+  expect(close).toHaveBeenCalledOnce();
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it.each([
   { provider: "Cloudflare", policy: "all", usePrimary: true },
   { provider: "Cloudflare", policy: "relay", usePrimary: false },
@@ -59,10 +117,9 @@ it.each([
     }
   });
   const signaling = mirrorSignaling();
-  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => String(input).endsWith("/config")
+  installMirrorApi((input, init) => String(input).endsWith("/config")
     ? Promise.resolve(Response.json({ ice_servers: iceServers, ice_transport_policy: policy, turn_configured: true }))
     : signaling.respond(input, init));
-  setApiInstance(new ApiClient(scope.backendIdentity));
 
   const { unmount } = renderHook(() => useVideoSession(scope, binding, 0));
   await advancePlaybackClock(0);
@@ -98,8 +155,8 @@ it.each(["send", "close"] as const)("handles %s during partial ICE gathering wit
   vi.useFakeTimers();
   vi.stubGlobal("RTCPeerConnection", class extends Peer { iceGatheringState = "gathering"; });
   const signaling = mirrorSignaling();
-  vi.stubGlobal("fetch", vi.fn(signaling.respond));
-  setApiInstance(new ApiClient(scope.backendIdentity));
+  const fetch = vi.fn(signaling.respond);
+  installMirrorApi(fetch);
   const { unmount } = renderHook(() => useVideoSession(scope, binding, 0));
   await advancePlaybackClock(0);
   const peer = Peer.latest;
@@ -112,6 +169,17 @@ it.each(["send", "close"] as const)("handles %s during partial ICE gathering wit
   if (action === "close") unmount();
   await advancePlaybackClock(1);
   expect(signaling.sessionNumber).toBe(action === "send" ? 1 : 0);
+  if (action === "send") unmount();
+
+  // The DELETE awaits startup and can run after the global fetch changes.
+  const fallback = vi.fn(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fallback);
+  await advancePlaybackClock(0);
+  expect(fallback).not.toHaveBeenCalled();
+  expect(peer.closed).toBe(true);
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "DELETE"))
+    .toHaveLength(action === "send" ? 1 : 0);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it.each(["recovers", "closes", "expires"] as const)("holds the unsent mirror offer when ICE completes offline and the attempt %s", async (mode) => {
@@ -119,8 +187,7 @@ it.each(["recovers", "closes", "expires"] as const)("holds the unsent mirror off
   vi.stubGlobal("RTCPeerConnection", class extends Peer { iceGatheringState = "gathering"; });
   const signaling = mirrorSignaling();
   const fetch = vi.fn(signaling.respond);
-  vi.stubGlobal("fetch", fetch);
-  setApiInstance(new ApiClient(scope.backendIdentity));
+  installMirrorApi(fetch);
   const { unmount } = renderHook(() => useVideoSession(scope, binding, 0, "auto", false));
   await advancePlaybackClock(0);
   const peer = Peer.latest;
@@ -158,8 +225,7 @@ it("waits for connectivity before starting a mirror and keeps a playing peer on 
   onlineManager.setOnline(false);
   const signaling = mirrorSignaling();
   const fetch = vi.fn(signaling.respond);
-  vi.stubGlobal("fetch", fetch);
-  setApiInstance(new ApiClient(scope.backendIdentity));
+  installMirrorApi(fetch);
   const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
 
   await advancePlaybackClock(30_000);
@@ -194,8 +260,7 @@ it.each(["recovers", "canceled", "denied", "wait exceeds deadline"] as const)(
       status: scenario === "denied" ? 403 : 429,
       headers: { "Retry-After": scenario === "wait exceeds deadline" ? "25" : "5" },
     }));
-    vi.stubGlobal("fetch", fetch);
-    setApiInstance(new ApiClient(scope.backendIdentity));
+    installMirrorApi(fetch);
     const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
     const configReads = () => fetch.mock.calls.filter(([url]) => String(url).endsWith("/mirror/config")).length;
     await advancePlaybackClock(0);
@@ -235,8 +300,7 @@ it("suspends mirror replacement during a client outage and resumes once after re
   vi.stubGlobal("RTCPeerConnection", Peer);
   vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
   const signaling = mirrorSignaling();
-  vi.stubGlobal("fetch", vi.fn(signaling.respond));
-  setApiInstance(new ApiClient(scope.backendIdentity));
+  installMirrorApi(signaling.respond);
   const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
   await advancePlaybackClock(0);
   const peer = Peer.latest;
@@ -280,8 +344,7 @@ it.each([
   const getStatus = vi.fn((_url: URL, _init: RequestInit | undefined, value: object) =>
     failure === "viewer_revoked" && getStatus.mock.calls.length > 1 ? new Response(null, { status: 403 }) : Response.json(value));
   const signaling = mirrorSignaling(getStatus);
-  vi.stubGlobal("fetch", vi.fn(signaling.respond));
-  setApiInstance(new ApiClient(scope.backendIdentity));
+  installMirrorApi(signaling.respond);
   const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
   await advancePlaybackClock(0);
   const peer = Peer.latest;
@@ -329,8 +392,7 @@ it.each(["stalled presentation", "quiet source", "sustained stall"] as const)("c
   vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const signaling = mirrorSignaling();
-  vi.stubGlobal("fetch", vi.fn(signaling.respond));
-  setApiInstance(new ApiClient(scope.backendIdentity));
+  installMirrorApi(signaling.respond);
   const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
   await advancePlaybackClock(0);
   const peer = Peer.latest;
@@ -401,8 +463,7 @@ it.each([
   });
   const signaling = mirrorSignaling(getStatus);
   const fetch = vi.fn(signaling.respond);
-  vi.stubGlobal("fetch", fetch);
-  setApiInstance(new ApiClient(scope.backendIdentity));
+  installMirrorApi(fetch);
   const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
   await advancePlaybackClock(0);
   const peer = Peer.latest;
@@ -484,8 +545,7 @@ it.each(["first frame", "playing", "playing with a new frame"] as const)("recove
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const signaling = mirrorSignaling();
   const fetch = vi.fn(signaling.respond);
-  vi.stubGlobal("fetch", fetch);
-  setApiInstance(new ApiClient(scope.backendIdentity));
+  installMirrorApi(fetch);
   const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
   await advancePlaybackClock(0);
   const peer = Peer.latest;
@@ -544,8 +604,7 @@ describe("mirror quality handoff", () => {
       vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
       const signaling = mirrorSignaling();
       const fetch = vi.fn(signaling.respond);
-      vi.stubGlobal("fetch", fetch);
-      setApiInstance(new ApiClient(scope.backendIdentity));
+      installMirrorApi(fetch);
       const { result, rerender, unmount } = renderHook(
         ({ profile, source }) => useMirrorQualityHandoff(scope, source, 0, profile),
         { initialProps: { profile: "smooth" as "smooth" | "clear", source: binding as typeof binding | null } },
@@ -645,8 +704,7 @@ describe("mirror signaling answer", () => {
       });
       const signaling = mirrorSignaling(poll);
       const fetch = vi.fn(signaling.respond);
-      vi.stubGlobal("fetch", fetch);
-      setApiInstance(new ApiClient(scope.backendIdentity));
+      installMirrorApi(fetch);
       const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
       await advancePlaybackClock(0);
       const peer = Peer.latest;
@@ -703,8 +761,7 @@ it.each(["connected", "connects later", "frame before connected"] as const)("req
   vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const signaling = mirrorSignaling();
-  vi.stubGlobal("fetch", vi.fn(signaling.respond));
-  setApiInstance(new ApiClient(scope.backendIdentity));
+  installMirrorApi(signaling.respond);
   const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
   await advancePlaybackClock(0);
   const peer = Peer.latest;
@@ -738,8 +795,7 @@ it("gives a background viewer the first-frame window after it becomes visible", 
   vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
   const signaling = mirrorSignaling();
-  vi.stubGlobal("fetch", vi.fn(signaling.respond));
-  setApiInstance(new ApiClient(scope.backendIdentity));
+  installMirrorApi(signaling.respond);
   const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
   await advancePlaybackClock(0);
   const peer = Peer.latest;
@@ -773,8 +829,7 @@ it.each(["frames return", "still disconnected", "reconnected without a frame", "
     vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     const signaling = mirrorSignaling();
-    vi.stubGlobal("fetch", vi.fn(signaling.respond));
-    setApiInstance(new ApiClient(scope.backendIdentity));
+    installMirrorApi(signaling.respond);
     const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
     await advancePlaybackClock(0);
     const peer = Peer.latest;
@@ -868,8 +923,7 @@ describe("read-only mirror viewer", () => {
     );
     const signaling = mirrorSignaling();
     const fetch = vi.fn(signaling.respond);
-    vi.stubGlobal("fetch", fetch);
-    setApiInstance(new ApiClient(scope.backendIdentity));
+    installMirrorApi(fetch);
     const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
     await advance(0);
     const peer = Peer.latest;
@@ -997,8 +1051,7 @@ it.each([
       : Response.json(session),
   );
   const signaling = mirrorSignaling(getStatus);
-  vi.stubGlobal("fetch", vi.fn(signaling.respond));
-  setApiInstance(new ApiClient(scope.backendIdentity));
+  installMirrorApi(signaling.respond);
   const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
   await advancePlaybackClock(0);
   const peer = Peer.latest;
@@ -1046,8 +1099,7 @@ describe("mirror grant renewal on an unstable network", () => {
       const response = await signaling.respond(url, init);
       return scenario === "extended" ? response : Response.json({ ...await response.json(), expires_at: initialExpiry });
     });
-    vi.stubGlobal("fetch", (url: URL, init?: RequestInit) => String(url).endsWith("/renew") ? renew(url, init) : signaling.respond(url, init));
-    setApiInstance(new ApiClient(scope.backendIdentity));
+    installMirrorApi((url, init) => String(url).endsWith("/renew") ? renew(url, init) : signaling.respond(url, init));
     const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
     await advancePlaybackClock(0);
     const peer = Peer.latest;
@@ -1083,8 +1135,7 @@ describe("mirror grant renewal on an unstable network", () => {
     const pendingRenewal = Promise.withResolvers<Response>();
     const fetch = vi.fn<typeof globalThis.fetch>((url, init) => String(url).endsWith("/renew")
       ? pendingRenewal.promise : signaling.respond(url, init));
-    vi.stubGlobal("fetch", fetch);
-    setApiInstance(new ApiClient(scope.backendIdentity));
+    installMirrorApi(fetch);
     const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
     await advancePlaybackClock(0);
     const peer = Peer.latest;
@@ -1126,8 +1177,7 @@ describe("mirror grant renewal on an unstable network", () => {
     vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
     const signaling = mirrorSignaling();
     const fetch = vi.fn(signaling.respond);
-    vi.stubGlobal("fetch", fetch);
-    setApiInstance(new ApiClient(scope.backendIdentity));
+    installMirrorApi(fetch);
     const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
     await advancePlaybackClock(0);
     const peer = Peer.latest;
@@ -1187,8 +1237,7 @@ describe("mirror grant renewal on an unstable network", () => {
         }
         return signaling.respond(url, init);
       });
-      vi.stubGlobal("fetch", fetch);
-      setApiInstance(new ApiClient(scope.backendIdentity));
+      installMirrorApi(fetch);
       const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
       await advancePlaybackClock(0);
       const peer = Peer.latest;
@@ -1246,8 +1295,7 @@ it.each(["immediate", "drained", "opened", "new frame", "failed"] as const)("hol
   vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
   vi.spyOn(Math, "random").mockReturnValue(0.5);
   const signaling = mirrorSignaling();
-  vi.stubGlobal("fetch", vi.fn(signaling.respond));
-  setApiInstance(new ApiClient(scope.backendIdentity));
+  installMirrorApi(signaling.respond);
   const { result, rerender, unmount } = renderHook(({ source }) => useVideoSession(scope, source, 0), {
     initialProps: { source: binding },
   });

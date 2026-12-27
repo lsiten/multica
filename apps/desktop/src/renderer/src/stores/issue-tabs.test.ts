@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { useIssueOpeningStore } from "@multica/core/issues/stores/issue-opening-store";
 import { useIssueDraftStore } from "@multica/core/issues/stores/draft-store";
 import { resetAllRegisteredDrafts } from "@multica/core/drafts";
+import { registerNavigationGuard } from "@multica/core/platform";
 import { getActiveTab, useTabStore } from "./tab-store";
 import { issueTabDraft, openIssueTab, replaceIssueTab, trackIssueTabs } from "./issue-tabs";
 
@@ -69,6 +70,14 @@ describe("desktop issue drafts", () => {
     expect(localStorage.getItem(key)).toBeNull();
     draft.getState().setDraft({ title: "Updated" });
     expect(localStorage.getItem(key)).toBeNull();
+    const unregister = registerNavigationGuard(() => false);
+    try {
+      expect(store().reopenClosedTab()).toBeNull();
+      await Promise.resolve();
+      expect(localStorage.getItem(key)).toBeNull();
+    } finally {
+      unregister();
+    }
     store().reopenClosedTab();
     await Promise.resolve();
     expect(current().url).toBe(url);

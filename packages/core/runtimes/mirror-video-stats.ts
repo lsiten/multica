@@ -194,7 +194,9 @@ export function observeMirrorVideoStats(
       callbacks.publish?.(null);
       observeWithoutStats();
       console.warn("Mirror video statistics unavailable", {
-        name: error instanceof Error ? error.name : "unknown",
+        name: error instanceof Error || (typeof DOMException !== "undefined" && error instanceof DOMException)
+          ? error.name
+          : "unknown",
       });
     } finally {
       pendingSince = undefined;

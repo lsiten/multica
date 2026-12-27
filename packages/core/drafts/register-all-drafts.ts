@@ -9,7 +9,8 @@
  * system exists to fix. Importing this module from `storage-cleanup` guarantees
  * the registry is complete wherever cleanup runs.
  *
- * Chat is intentionally absent: its keys are registered inside `createChatStore`
+ * Live chat drafts are separate from the manual prompt stash. The live
+ * keys are registered inside `createChatStore`
  * (the store is instance-scoped, created by the chat provider), so its keys
  * only exist once that instance does, and registration is tied to the same
  * lifecycle. There is nothing to import here that would register them earlier.
@@ -23,6 +24,7 @@ import "../projects/draft-store";
 import "../feedback/draft-store";
 import "../agents/manual-draft-store";
 import "../docs/draft-store";
+import "../chat/prompt-stash";
 import { registerDraftCleanup } from "./cleanup-registry";
 
 // Retired: drafts for a running turn now live in the thread's reply draft.

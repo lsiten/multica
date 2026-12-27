@@ -10,7 +10,6 @@ import { renderWithI18n } from "../../test/i18n";
 import { ProjectSupervisionPanel } from "./project-supervision-panel";
 import userEvent from "@testing-library/user-event";
 
-vi.mock("@multica/core/realtime",()=>({useWSEvent:vi.fn(),useWSReconnect:vi.fn()}));
 vi.mock("@multica/core/hooks",()=>({useWorkspaceId:()=>"ws"}));
 vi.mock("@multica/core/api",()=>({api:{getProjectSupervision:vi.fn(),saveProjectSupervision:vi.fn(),checkProjectSupervision:vi.fn(),listIssueStatuses:vi.fn(),listHumanRequests:vi.fn().mockResolvedValue([])}}));
 const project:Project={id:"p",workspace_id:"ws",title:"Project",description:null,icon:null,status:"in_progress",priority:"none",lead_type:"agent",lead_id:"lead",start_date:null,due_date:null,created_at:"",updated_at:"",issue_count:1,done_count:0,resource_count:0};
@@ -21,6 +20,65 @@ function mount(canManage=true){
  renderWithI18n(<QueryClientProvider client={client}><WorkspaceSlugProvider slug="qa"><NavigationProvider value={navigation}><ProjectSupervisionPanel project={project} canManage={canManage}/></NavigationProvider></WorkspaceSlugProvider></QueryClientProvider>,{locale:"zh-Hans"});return client;
 }
 describe("project supervision controls",()=>{
+ it("explains why each blocked item is waiting and keeps the issue link", async () => {
+   const user = userEvent.setup();
+   const issue = view.snapshot.issues[0]!;
+   vi.mocked(api.getProjectSupervision).mockResolvedValue({
+     ...view, snapshot: {
+       ...view.snapshot, counts: { ...view.snapshot.counts, ready: 0, blocked: 2 },
+       issues: [
+         { ...issue, category: "blocked", reason: "dependency" },
+         { ...issue, id: "other", identifier: "PRJ-2", category: "blocked", reason: "explicit_block" },
+       ],
+     },
+   });
+   mount(false);
+   await user.click(await screen.findByRole("button", { name: /受阻.*2/ }));
+   expect(screen.getByRole("link", { name: /PRJ-1.*等待前置任务完成/ })).toHaveAttribute("href", "/qa/issues/PRJ-1");
+   expect(screen.getByRole("link", { name: /PRJ-2.*已标记为受阻/ })).toHaveAttribute("href", "/qa/issues/PRJ-2");
+ });
+
+ it("shows the explicit goal and waits for a save before changing its scope", async () => {
+   const user = userEvent.setup();
+   const focused: ProjectSupervision = { ...view,
+     last_reason: "awaiting_acceptance", config: { ...view.config, goal_mode: "delivery" },
+     snapshot: { ...view.snapshot, required_total: 4, required_remaining: 2, excluded_issues: 3,
+       acceptance_waiting: 2, acceptance_requested: 1, goal_state: "awaiting_acceptance" },
+   };
+   vi.mocked(api.getProjectSupervision).mockResolvedValue(focused);
+   vi.mocked(api.saveProjectSupervision).mockResolvedValue({ ...view, revision: 2, config: { ...view.config, goal_mode: "project" } });
+   mount();
+   expect(await screen.findByText("等待成员验收")).toBeVisible();
+   expect(screen.getByText("待验收 2 项，已发起 1 项")).toBeVisible();
+   expect(screen.getByText("目标范围外 3 项")).toBeVisible();
+   await user.click(screen.getByRole("button", { name: "监督配置" }));
+   const dialog = screen.getByRole("dialog", { name: "监督配置" });
+   const focus = within(dialog).getByRole("checkbox", { name: "只推进必交目标" });
+   expect(focus).toBeChecked();
+   await user.click(focus);
+   expect(api.saveProjectSupervision).not.toHaveBeenCalled();
+   await user.click(within(dialog).getByRole("button", { name: "保存" }));
+   expect(await screen.findByText("整个项目")).toBeVisible();
+   expect(api.saveProjectSupervision).toHaveBeenCalledWith("p", expect.objectContaining({
+     revision: 1, config: expect.objectContaining({ goal_mode: "project" }),
+   }));
+ });
+
+ it("does not offer an unsupported goal on an older server", async () => {
+   mount();
+   await userEvent.click(await screen.findByRole("button", { name: "监督配置" }));
+   expect(screen.queryByRole("checkbox", { name: "只推进必交目标" })).not.toBeInTheDocument();
+ });
+ it("loads decisions only while supervision is waiting for a member", async () => {
+   const client = mount();
+   await screen.findByText("正在协调");
+   expect(api.listHumanRequests).not.toHaveBeenCalled();
+   await act(async () => {
+     client.setQueryData(["project_supervision", "ws", "p"], { ...view, last_reason: "needs_human" });
+   });
+   await waitFor(() => expect(api.listHumanRequests).toHaveBeenCalledTimes(1));
+   expect(api.listHumanRequests).toHaveBeenCalledWith({ project_id: "p" }, expect.any(AbortSignal));
+ });
  afterEach(()=>vi.restoreAllMocks());
  beforeEach(()=>{vi.clearAllMocks();vi.mocked(api.getProjectSupervision).mockResolvedValue(view);vi.mocked(api.listIssueStatuses).mockResolvedValue({statuses:[],categories:["unstarted","started","done","closed"],total:0});vi.mocked(api.checkProjectSupervision).mockResolvedValue(view)});
  it("shows active coordination, pending facts and nonzero issue filters with settings closed",async()=>{mount();expect(await screen.findByText("正在协调")).toBeVisible();expect(screen.getByText("有待处理的新变化")).toBeVisible();expect(screen.queryByRole("dialog")).not.toBeInTheDocument();expect(screen.queryByRole("button",{name:"未分配 0"})).not.toBeInTheDocument();fireEvent.click(screen.getByRole("button",{name:"可执行 1"}));expect(screen.getByRole("link",{name:"PRJ-1 · Ready issue"})).toHaveAttribute("href","/qa/issues/PRJ-1");fireEvent.click(screen.getByRole("button",{name:"立即检查"}));await waitFor(()=>expect(api.checkProjectSupervision).toHaveBeenCalledWith("p"))});

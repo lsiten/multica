@@ -25,6 +25,21 @@
     "more_one": "{{count}} autre discussion",
     "more_other": "{{count}} autres discussions"
   },
+  "stash": {
+    "save": "Mettre le brouillon de côté",
+    "list": "Brouillons de côté ({{count}})",
+    "private": "Uniquement sur cet appareil et dans cette conversation. Videz le champ avant de restaurer un brouillon.",
+    "restore": "Restaurer le brouillon",
+    "restore_named": "Restaurer « {{text}} »",
+    "delete_named": "Supprimer « {{text}} »",
+    "saved": "Brouillon mis de côté",
+    "empty": "Aucun brouillon mis de côté dans cette conversation.",
+    "busy": "Terminez l’envoi des fichiers, la dictée ou la réponse en cours et retirez le contexte de la page avant de changer de brouillon.",
+    "full": "Vous avez 100 brouillons. Supprimez-en un pour en enregistrer un autre.",
+    "unavailable": "Impossible d’accéder aux brouillons locaux. Le texte actuel est conservé.",
+    "remove_failed": "Impossible de supprimer le brouillon.",
+    "occupied": "Mettez d’abord le brouillon actuel de côté ou videz le champ."
+  },
   "input": {
     "page_context_add": "Ajouter cette page comme contexte",
     "page_context_remove": "Retirer le contexte de la page",
@@ -666,6 +681,10 @@
     "no_available_agents": "Aucun agent disponible",
     "participants_one": "{{count}} member"
   },
+  "collaboration": {
+    "edit_issue": "Modifier la tâche à plusieurs",
+    "finish_edit": "Enregistrez ou terminez vos modifications avant de modifier cette tâche à plusieurs."
+  },
   "doc_mode": {
     "history_empty": "Aucune version enregistrée.",
     "issue": "Ticket",
@@ -918,7 +937,7 @@
     "changes_version_loading": "Chargement de la version…",
     "changes_version_files": "fichiers",
     "changes_version_summary": "{{count}} fichiers · +{{additions}} / -{{deletions}}",
-    "issues": "Tickets",
+    "issues": "Tâches",
     "no_attachments": "Aucune pièce jointe dans cette discussion",
     "no_issues": "Aucun ticket dans ce projet",
     "loading": "Chargement des fichiers du projet…",

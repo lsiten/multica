@@ -489,6 +489,21 @@
     "close_panel": "닫기"
   },
   "supervision": {
+    "triage": "분류 대기 중",
+    "explicit_backlog": "백로그에 있음",
+    "status_not_ready": "현재 상태로 인해 작업 일시 중지",
+    "dependency": "선행 작업 완료 대기 중",
+    "explicit_block": "차단됨으로 표시됨",
+    "no_active_run": "진행 중인 실행 없음",
+    "focus_required": "필수 납품 항목만 진행",
+    "goal_help": "열린 배치의 필수 요구사항과 하위 태스크, 이 프로젝트의 선행 태스크만 진행합니다. 납품 승인은 멤버가 직접 합니다.",
+    "whole_project": "전체 프로젝트",
+    "no_required_delivery": "열린 배치에 필수 항목이 없습니다",
+    "delivery_complete": "필수 항목을 모두 승인했습니다",
+    "delivery_blocked": "필수 납품 항목이 차단됨",
+    "awaiting_acceptance": "승인 대기 중",
+    "excluded": "목표 범위 외 {{count}}개",
+    "acceptance_status": "승인 대기 {{waiting}}개 · 요청 완료 {{requested}}개",
     "unsaved": "저장하지 않은 감독 설정을 버리고 나가시겠습니까?",
     "title": "프로젝트 감독",
     "loading": "감독 상태 로드 중…",
@@ -675,6 +690,10 @@
     "action_failed": "작업을 수락하지 못했습니다. 입력은 유지됩니다."
   },
   "delivery": {
+    "create_requirement": "새 요구사항",
+    "mine": "내 담당 및 검토 항목",
+    "unplanned": "열린 배치 없음",
+    "no_matches": "일치하는 요구사항이 없습니다",
     "title": "납품 배치",
     "create": "새 배치",
     "empty": "아직 납품 배치가 없습니다",

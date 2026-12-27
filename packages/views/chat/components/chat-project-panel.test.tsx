@@ -25,6 +25,8 @@ import { useLocalDirectoryStore } from "@multica/core/chat/local-directory-store
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import type { ChatSessionFilesResponse, Issue, RuntimeDevice } from "@multica/core/types";
 import { onIssueUpdated } from "@multica/core/issues/ws-updaters";
+import { workspaceKeys } from "@multica/core/workspace/queries";
+import { IssuePeekActionsContext } from "../../issues/surface/peek-context";
 import { NavigationProvider } from "../../navigation";
 import { ChatProjectPanel } from "./chat-project-panel";
 import { refreshWorkspaceFileListings } from "./workspace-directory-refresh";
@@ -215,7 +217,7 @@ function newClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } });
 }
 
-function fileList(queryClient: QueryClient, wsId = "ws-1", sessionId = "session-1") {
+function fileList(queryClient: QueryClient, wsId = "ws-1", sessionId = "session-1", onCloseFiles?: () => void) {
   return (
     <QueryClientProvider client={queryClient}>
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
@@ -230,7 +232,7 @@ function fileList(queryClient: QueryClient, wsId = "ws-1", sessionId = "session-
             getShareableUrl: (path) => path,
           }}
         >
-          <ChatProjectPanel wsId={wsId} sessionId={sessionId} />
+          <ChatProjectPanel wsId={wsId} sessionId={sessionId} onCloseFiles={onCloseFiles} />
         </NavigationProvider>
       </I18nProvider>
     </QueryClientProvider>
@@ -254,6 +256,7 @@ beforeEach(() => {
   );
   useDocModeStore.setState({
     activeBySession: {},
+    draftsByDocument: {},
     workingBySession: {},
     diffViewBySession: {},
   });
@@ -555,8 +558,8 @@ describe("ChatProjectPanel (session-driven, doc-mode entry B)", () => {
     expect(session.current.directoryRequests).toEqual([".", "00-项目管理"]);
   });
 
-  it("opens an issue preview in the current chat while retaining its navigation link", async () => {
-    const issue: Issue = {
+  function previewIssue(): Issue {
+    return {
       id: "issue-preview",
       workspace_id: "ws-1",
       project_id: "proj-1",
@@ -581,6 +584,10 @@ describe("ChatProjectPanel (session-driven, doc-mode entry B)", () => {
       created_at: "2026-01-01",
       updated_at: "2026-01-01",
     };
+  }
+
+  it("opens an issue preview in the current chat while retaining its navigation link", async () => {
+    const issue = previewIssue();
     listIssues.mockResolvedValue({ issues: [issue], total: 1 });
     renderList(newClient());
     await screen.findByText("Acme");
@@ -594,6 +601,52 @@ describe("ChatProjectPanel (session-driven, doc-mode entry B)", () => {
       label: issue.title,
     });
     expect(screen.getByText(issue.title).closest("a")).toHaveAttribute("href", "/issues/TEST-1");
+    expect(screen.queryByRole("button", { name: `${enChat.collaboration.edit_issue} ${issue.title}` })).toBeNull();
+  });
+
+  it("opens only an accessible project issue from the files drawer and keeps unsaved versions private", async () => {
+    signInAsOwner();
+    const issue = previewIssue();
+    const elsewhere = { ...issue, id: "other", project_id: "other-project", title: "Different project" };
+    listIssues.mockResolvedValue({ issues: [issue, elsewhere], total: 2 });
+    const client = newClient();
+    const members = workspaceKeys.members("ws-1");
+    client.setQueryDefaults(members, { staleTime: Infinity });
+    client.setQueryData(members, [{ workspace_id: "ws-1", user_id: "owner", role: "member" }]);
+    const open = vi.fn();
+    const closeFiles = vi.fn();
+    render(
+      <IssuePeekActionsContext.Provider value={{ open, close: vi.fn(), toggle: vi.fn(), publishColumns: vi.fn() }}>
+        {fileList(client, "ws-1", "session-1", closeFiles)}
+      </IssuePeekActionsContext.Provider>,
+    );
+    await screen.findByText("Acme");
+    fireEvent.click(screen.getByRole("tab", { name: enChat.doc_file_list.issues }));
+    const name = `${enChat.collaboration.edit_issue} ${issue.title}`;
+    const edit = await screen.findByRole("button", { name });
+    expect(screen.queryByRole("button", { name: `${enChat.collaboration.edit_issue} ${elsewhere.title}` })).toBeNull();
+    const doc = { kind: "issue" as const, id: issue.id };
+    act(() => useDocModeStore.getState().setDocumentDraft(doc, {
+      kind: "version", content: "Personal notes", baseContent: "body", baseRevision: 1, contentType: "text/markdown",
+    }));
+    expect(edit).toHaveAttribute("aria-disabled", "true");
+    expect(edit).toHaveAccessibleDescription(enChat.collaboration.finish_edit);
+    fireEvent.click(edit);
+    expect(open).not.toHaveBeenCalled();
+    expect(closeFiles).not.toHaveBeenCalled();
+    act(() => useDocModeStore.getState().clearDocumentDraft(doc));
+    edit.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(open).toHaveBeenCalledWith(issue.id, { origin: expect.anything() });
+    expect(closeFiles).toHaveBeenCalledTimes(1);
+    act(() => {
+      client.setQueryData(members, [
+        { workspace_id: "ws-1", user_id: "owner", role: "guest" },
+        { workspace_id: "ws-2", user_id: "owner", role: "admin" },
+        { workspace_id: "ws-1", user_id: "someone-else", role: "owner" },
+      ]);
+    });
+    await waitFor(() => expect(screen.queryByRole("button", { name })).toBeNull());
   });
 
   it("requests open project issues and removes a blocked issue when it completes", async () => {
@@ -1032,8 +1085,7 @@ const handoffSourceResourceId = "efefefef-efef-4fef-8fef-efefefefefef";
 const localSenderId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const remoteSenderId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
-function prepareHandoffFixture(directory = false, sameHost = directory) {
-  const folderCapability = "workspace-folder-handoff-v1";
+function signInAsOwner() {
   useAuthStore.setState({
     user: {
       id: "owner",
@@ -1049,6 +1101,11 @@ function prepareHandoffFixture(directory = false, sameHost = directory) {
       updated_at: "2026-01-01",
     },
   });
+}
+
+function prepareHandoffFixture(directory = false, sameHost = directory) {
+  const folderCapability = "workspace-folder-handoff-v1";
+  signInAsOwner();
   session.current.files.tasks = [
     {
       id: sourceTaskId,

@@ -46,6 +46,10 @@ vi.mock("./dashboard-guard", () => ({
   DashboardGuard: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 vi.mock("../common/appearance-sync", () => ({ AppearanceSync: () => null }));
+vi.mock("../voice", () => ({
+  VoiceWorkspaceProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+  VoiceWorkspaceWords: () => null,
+}));
 vi.mock("../billing/trial-notices", () => ({ WorkspaceTrialNotices: () => null }));
 vi.mock("../projects/components/project-chat-activity", () => ({
   ProjectActivityProvider: ({ children }: { children: ReactNode }) => <>{children}</>,

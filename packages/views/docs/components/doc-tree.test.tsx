@@ -727,7 +727,7 @@ it.each([
       doc("theirs", "Theirs", null, { createdByType: "member", createdById: "someone" }),
     ],
   });
-  deleteQc.setQueryData(workspaceKeys.agents("ws"), [{ id: "my-agent", owner_id: "me" }]);
+  deleteQc.setQueryData(workspaceKeys.agents("ws"), [{ id: "my-agent", workspace_id: "ws", owner_id: "me" }]);
   deleteQc.setQueryData(workspaceKeys.members("ws"), [{ user_id: "me", role }]);
 
   render(

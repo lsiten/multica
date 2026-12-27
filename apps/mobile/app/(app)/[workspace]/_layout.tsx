@@ -11,6 +11,7 @@ import { useIssuesRealtime } from "@/data/realtime/use-issues-realtime";
 import { useMyIssuesRealtime } from "@/data/realtime/use-my-issues-realtime";
 import { useChatSessionsRealtime } from "@/data/realtime/use-chat-sessions-realtime";
 import { useApplicationsRealtime } from "@/data/queries/applications";
+import { useHumanRequestsRealtime } from "@/data/queries/human-requests";
 import { useProjectsRealtime } from "@/data/realtime/use-projects-realtime";
 import { usePinsRealtime } from "@/data/realtime/use-pins-realtime";
 import { usePresenceRealtime } from "@/data/realtime/use-presence-realtime";
@@ -86,6 +87,7 @@ function RealtimeSubscriptions() {
   useChatSessionsRealtime();
   useProjectsRealtime();
   useApplicationsRealtime();
+  useHumanRequestsRealtime();
   usePinsRealtime();
   // Presence: warm the three queries up front so avatars don't flash a
   // dotless first render, and listen for daemon/agent/task events to keep
@@ -157,6 +159,7 @@ export default function WorkspaceLayout() {
           }}
         />
         <Stack.Screen name="project/[id]/delivery" options={{ title: t("projects:delivery.title") }} />
+        <Stack.Screen name="project/[id]/requirements" options={{ title: t("projects:work_progress.filters.requirements") }} />
         <Stack.Screen name="project/[id]/batch" options={{ ...SHEET_OPTIONS, headerShown: true, title: t("projects:delivery.title") }} />
         <Stack.Screen name="project/[id]/attention" options={{ title: t("projects:work_progress.attention") }} />
         <Stack.Screen name="issue/[id]/progress" options={{ title: t("projects:work_progress.remaining") }} />

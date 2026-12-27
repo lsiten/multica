@@ -25,7 +25,7 @@ import {
 } from "./chat-message-list";
 import { ChatWindowMessages } from "./chat-window-messages";
 import { CollapsibleSlot } from "./collapsible-slot";
-import type { InlineChatQueueProps } from "./chat-inline-queue";
+import { isEditableQueuedTask, type InlineChatQueueProps } from "./chat-inline-queue";
 import { NoAgentBanner } from "./no-agent-banner";
 import { OfflineBanner } from "./offline-banner";
 import { RuntimeRequiredBanner } from "./runtime-required-banner";
@@ -43,7 +43,6 @@ import { useChatFocusRedirect } from "./use-chat-focus-redirect";
 import { useQuickActionsFailureToast } from "./use-quick-actions-failure-toast";
 
 const EMPTY_MESSAGES: ChatMessage[] = [];
-const EMPTY_PROMPTS: string[] = [];
 
 function ChatStatusBanner({
   kind,
@@ -205,7 +204,7 @@ export function ChatConversationBody({
   const isMessagesVisible = unmountMessagesWhenInactive ? isActive : true;
   const [windowMessagesSource, setWindowMessagesSource] =
     useState<ChatAnnotationPagesSource | null>(null);
-  const [windowPromptHistory, setWindowPromptHistory] = useState<string[]>(EMPTY_PROMPTS);
+  const [windowPromptHistory, setWindowPromptHistory] = useState<ChatMessage[]>(EMPTY_MESSAGES);
   const [inlineEditRequest, setInlineEditRequest] = useState<{
     taskId: string;
     nonce: number;
@@ -280,35 +279,14 @@ export function ChatConversationBody({
     Boolean(kickoffStatusLabels),
   );
 
-  const directPromptHistory = useMemo(
-    () =>
-      messages
-        .filter(
-          (m) =>
-            m.role === "user" &&
-            (!m.message_kind || m.message_kind === "message") &&
-            m.content.trim().length > 0,
-        )
-        .map((m) => m.content),
-    [messages],
-  );
-  const promptHistory = unmountMessagesWhenInactive
-    ? windowPromptHistory
-    : directPromptHistory;
-
+  const lastEditableTaskId = conversation.displayQueuedTasks.findLast(isEditableQueuedTask)?.task_id;
   const handleEditLatestQueued = useCallback(() => {
-    const list = conversation.displayQueuedTasks;
-    for (let i = list.length - 1; i >= 0; i--) {
-      const task = list[i]!;
-      if (!task.wakeup_id && !task.task_id.startsWith("optimistic:")) {
-        setInlineEditRequest((prev) => ({
-          taskId: task.task_id,
-          nonce: (prev?.nonce ?? 0) + 1,
-        }));
-        return;
-      }
-    }
-  }, [conversation.displayQueuedTasks]);
+    if (!lastEditableTaskId) return;
+    setInlineEditRequest((prev) => ({
+      taskId: lastEditableTaskId,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
+  }, [lastEditableTaskId]);
 
   const handlePageScroll = useCallback(
     (direction: "up" | "down") => scrollHandleRef.current?.pageScroll(direction) ?? false,
@@ -333,8 +311,7 @@ export function ChatConversationBody({
     inputRef: conversation.inputRef,
     canStop: Boolean(conversation.isRunning || conversation.canStopInFlightSend),
     onStop: handleStop,
-    onEditLatestQueued:
-      conversation.displayQueuedTasks.length > 0 ? handleEditLatestQueued : undefined,
+    onEditLatestQueued: lastEditableTaskId ? handleEditLatestQueued : undefined,
   });
 
   const inlineQueue = useMemo<InlineChatQueueProps>(
@@ -450,6 +427,7 @@ export function ChatConversationBody({
         ) : hasMessages ? (
           <ChatMessageList
             {...messageOptions}
+            messagePagesSource={messagePagesSource}
             key={messageListKey}
             revealKey={sessionId}
             enterTransition={enterTransition}
@@ -499,7 +477,6 @@ export function ChatConversationBody({
             ref={conversation.inputRef}
             hidden={inputHidden}
             optimisticClear
-            promptHistory={promptHistory}
             onPageScroll={handlePageScroll}
             onSend={async (content, attachmentIds, commitInput, attachments, options) => {
               const close = imageReply.dismiss.current;
@@ -527,6 +504,7 @@ export function ChatConversationBody({
             canStopSubmitting={conversation.canStopInFlightSend}
             allowSubmitWhileRunning={conversation.allowSubmitWhileRunning}
             canSteerWhileRunning={conversation.canSteerWhileRunning}
+            supplementUnavailableReason={pendingTask?.supplement_unavailable_reason}
             hasOrderedFollowUps={conversation.hasOrderedFollowUps}
             disabled={conversation.inputDisabled}
             noAgent={conversation.inputNoAgent}
@@ -536,8 +514,9 @@ export function ChatConversationBody({
             agentRuntimeRequired={conversation.isAgentRuntimeRequired}
             agentName={agent?.name}
             agentId={agent?.id}
+            conversationSessionId={sessionId}
             historyWorkspaceId={conversation.wsId}
-            historyMessages={messages}
+            historyMessages={unmountMessagesWhenInactive ? windowPromptHistory : messages}
             slashSkills={conversation.slashSkills}
             leftAdornment={inputLeftAdornment}
             contextItems={inputContextItems}

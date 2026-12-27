@@ -6,6 +6,7 @@ export type ProjectStatus = "planned" | "in_progress" | "paused" | "completed" |
 export type ProjectPriority = "urgent" | "high" | "medium" | "low" | "none";
 
 export interface ProjectSupervisionConfig {
+  goal_mode?: "project" | "delivery";
   auto_advance: boolean; max_in_flight: number; batch_size: number;
   scan_interval_seconds: number; stale_after_seconds: number; no_progress_limit: number;
   ready_statuses: string[];
@@ -17,6 +18,12 @@ export interface ProjectSupervision {
   next_check_at: string | null; last_checked_at: string | null;
   last_result: { decision?: string; summary?: string; wait_reason?: string; verified_actions?: number };
   snapshot: {
+    goal_state?: "project" | "no_required_delivery" | "delivery_active" | "awaiting_acceptance" | "delivery_complete" | "delivery_blocked";
+    required_total?: number;
+    required_remaining?: number;
+    acceptance_waiting?: number;
+    acceptance_requested?: number;
+    excluded_issues?: number;
     counts: Record<"ready" | "unassigned" | "executing" | "review" | "blocked" | "paused" | "stalled", number>;
     issues: Array<{id:string;identifier:string;title:string;status:string;revision:number;assignee_type:string;assignee_id:string|null;category:string;reason:string;active_runs:number;age_seconds:number}>;
     fingerprint: string; oldest_ready_seconds: number; actionable: number;

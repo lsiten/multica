@@ -4,8 +4,10 @@ import { Alert, ScrollView, View } from "react-native";
 import { router } from "expo-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  DEFAULT_JEV_MODEL,
-  DEFAULT_JEV_REVISION,
+  JEV_MODEL_PRESETS,
+  jevConfigForSource,
+  jevModelLabel,
+  sameJevSettings,
   validRemoteJev,
   type WorkspaceJevConfig,
   type JevSource,
@@ -28,8 +30,9 @@ export default function JevSettings() {
     enabled: member,
     retry: false,
   });
-  const [edited, setEdited] = useState<{ ws: string; revision: number; config: WorkspaceJevConfig }>();
-  const active = edited?.ws === ws ? edited : config.data;
+  const [edited, setEdited] = useState<{ ws: string; userId: string | null; revision: number; config: WorkspaceJevConfig }>();
+  const currentEdit = edited?.ws === ws && edited.userId === userId ? edited : undefined;
+  const active = currentEdit ?? config.data;
   const draft = active?.config;
   const save = useMutation({
     mutationFn: () => {
@@ -60,9 +63,7 @@ export default function JevSettings() {
       } else Alert.alert(t("jev.save_failed"));
     },
   });
-  const dirty = !!edited && edited.ws===ws && !!draft &&
-    (["source","model_id","model_revision","device","endpoint","credential_env","timeout_seconds"] as const)
-      .some((field)=>(draft[field]??"")!==(config.data?.config[field]??""));
+  const dirty = !!currentEdit && (!config.data || !sameJevSettings(currentEdit.config, config.data.config));
   useDraftGuard(dirty,save.isPending,t("collaboration:discardSettings"));
   if (!draft || !member)
     return (
@@ -77,17 +78,11 @@ export default function JevSettings() {
     );
   const disabled = !admin || save.isPending;
   const edit = (updates: Partial<WorkspaceJevConfig>) =>
-    setEdited({ ws, revision: active.revision, config: { ...draft, ...updates } });
+    setEdited({ ws, userId, revision: active.revision, config: { ...draft, ...updates } });
   const selectSource = (source: JevSource) => {
     if (draft.source === source) return;
-    const next: WorkspaceJevConfig = { source, revision: 0, timeout_seconds: draft.timeout_seconds };
-    if (source === "local")
-      Object.assign(next, {
-        model_id: DEFAULT_JEV_MODEL,
-        model_revision: DEFAULT_JEV_REVISION,
-        device: "auto",
-      });
-    setEdited({ ws, revision: active.revision, config: next });
+    const next = jevConfigForSource(source, draft, config.data?.config);
+    setEdited({ ws, userId, revision: active.revision, config: next });
   };
   const valid =
     draft.timeout_seconds >= 1 &&
@@ -135,6 +130,20 @@ export default function JevSettings() {
       {draft.source === "local" && (
         <>
           <Text className="text-sm text-muted-foreground">{t("jev.local_description")}</Text>
+          <Text>{t("jev.choose_model")}</Text>
+          <View className="flex-row flex-wrap gap-2">
+            {JEV_MODEL_PRESETS.map(model => {
+              const selected = draft.model_id === model.id && draft.model_revision === model.revision;
+              return (
+                <Button key={model.revision} disabled={disabled} variant={selected ? "default" : "outline"}
+                  accessibilityState={{ selected }}
+                  onPress={() => edit({ model_id: model.id, model_revision: model.revision })}>
+                  <Text>{jevModelLabel(model)}</Text>
+                </Button>
+              );
+            })}
+          </View>
+          <Text className="text-sm text-muted-foreground">{t("jev.model_guidance")}</Text>
           <Text>{t("jev.repository_revision")}</Text>
           <TextField
             value={draft.model_revision ?? ""}

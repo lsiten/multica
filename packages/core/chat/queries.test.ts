@@ -7,12 +7,14 @@ import type { ApiClient } from "../api/client";
 import type { TaskMessagePayload } from "../types/events";
 import type { ChatMessage, ChatMessagesPage, ChatSession } from "../types/chat";
 import {
+  areTaskMessagesPurged,
   chatKeys,
   chatMessagesPageOptions,
   countUnreadChatSessions,
   holdChatSession,
   isTaskMessageTaskId,
   isTaskMessageTimelineHeld,
+  markTaskMessagesPurged,
   mergeTaskMessagesBySeq,
   pendingChatTaskOptions,
   prefetchChatSession,
@@ -30,6 +32,39 @@ const msg = (seq: number): TaskMessagePayload => ({
 });
 
 describe("taskMessagesOptions", () => {
+  it("blocks late frames on an unobserved seed until its cleared timeline is collected", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = new QueryClient({ defaultOptions: { queries: { gcTime: 1_000 } } });
+      const key = chatKeys.taskMessages("task-1");
+      client.setQueryData(key, []);
+      expect(areTaskMessagesPurged(client, "task-1")).toBe(false);
+      markTaskMessagesPurged(client, "task-1");
+      expect(areTaskMessagesPurged(client, "task-1")).toBe(true);
+      client.setQueryData<TaskMessagePayload[]>(key, (rows = []) => mergeTaskMessagesBySeq(rows, [msg(1)]));
+      expect(client.getQueryData(key)).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(client.getQueryState(key)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("checks live timeline registration without enumerating the workspace cache", () => {
+    const qc = new QueryClient();
+    const cache = qc.getQueryCache();
+    const taskId = "4a2e8d1c-7f9b-4e2a-9c1d-123456789abc";
+    const timeline = cache.build(qc, { queryKey: chatKeys.taskMessages(taskId) });
+    const enumerate = vi.spyOn(cache, "getAll");
+
+    expect(timeline.state.data).toBeUndefined();
+    expect(isTaskMessageTimelineHeld(qc, taskId)).toBe(true);
+    expect(isTaskMessageTimelineHeld(qc, "unopened")).toBe(false);
+    cache.remove(timeline);
+    expect(isTaskMessageTimelineHeld(qc, taskId)).toBe(false);
+    expect(enumerate).not.toHaveBeenCalled();
+  });
+
   it("fetches task messages for persisted UUID task ids", () => {
     const taskId = "4a2e8d1c-7f9b-4e2a-9c1d-123456789abc";
 
@@ -55,6 +90,23 @@ describe("pendingChatTaskOptions", () => {
 });
 
 describe("unionTaskMessagesBySeq", () => {
+  it("reuses an ordered realtime append but still backfills gaps and replaces rows", () => {
+    const base = [msg(1), msg(3)];
+    const appended = mergeTaskMessagesBySeq(base, [msg(4), msg(6)]);
+    expect(unionTaskMessagesBySeq(base, appended)).toBe(appended);
+    expect(unionTaskMessagesBySeq(base, [...base, msg(2), msg(4)]).map((m) => m.seq))
+      .toEqual([1, 2, 3, 4]);
+    const replacement = { ...msg(3), content: "updated" };
+    expect(unionTaskMessagesBySeq(base, [...base, replacement])).toEqual([base[0], replacement]);
+  });
+
+  it("deduplicates an out-of-order backfill after the timeline is cleared", () => {
+    const replacement = { ...msg(2), content: "updated" };
+    const rows = [msg(2), msg(1), replacement];
+    expect(unionTaskMessagesBySeq([], rows)).toEqual([msg(1), replacement]);
+    expect(unionTaskMessagesBySeq(rows, rows)).toEqual([msg(1), replacement]);
+  });
+
   it("keeps seqs the authoritative list never mentioned", () => {
     // A REST response snapshotted before seq 3 was persisted must not erase it.
     const united = unionTaskMessagesBySeq([msg(1), msg(3)], [msg(1), msg(2)]);
@@ -93,6 +145,13 @@ describe("unionTaskMessagesBySeq", () => {
 });
 
 describe("mergeTaskMessagesBySeq", () => {
+  it("orders a batch that starts after the tail but contains a late or duplicate row", () => {
+    const base = [msg(1), msg(3)];
+    const merged = mergeTaskMessagesBySeq(base, [msg(5), msg(4), msg(2), msg(4)]);
+    expect(merged.map((m) => m.seq)).toEqual([1, 2, 3, 4, 5]);
+    expect(merged[2]).toBe(base[1]);
+  });
+
   it("backfills missing seqs and keeps the list seq-ordered", () => {
     const existing = [msg(1), msg(3)];
     const merged = mergeTaskMessagesBySeq(existing, [msg(2), msg(4)]);

@@ -40,6 +40,13 @@
     "urgent": "Urgent"
   },
   "requirement": {
+    "waiting_confirmation": "Waiting for {{name}} to confirm v{{revision}}",
+    "waiting_change": "Waiting for {{name}} to review changes in v{{revision}}",
+    "waiting_breakdown": "Waiting for {{name}} to review the task breakdown for v{{revision}}",
+    "waiting_acceptance": "Waiting for {{name}} to accept delivery for v{{revision}}",
+    "delivery_pending": "Delivery pending",
+    "submit_additional": "Request additional tasks",
+    "only_missing": "Review existing tasks first and propose only the missing work.",
     "marker": "Requirement",
     "marker_short": "R",
     "pending_confirm": "Pending",

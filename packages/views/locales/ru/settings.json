@@ -5113,6 +5113,7 @@
     "check_task": "Check the issue and refresh the inventory before retrying."
   },
   "jev": {
+    "model_guidance": "2B v12 требует меньше памяти. 4B v3 подходит для более сложных решений. Оценки не заменяют подтверждения результатов или одобрения участника.",
     "model_starting": "Starting model service",
     "model_downloading": "Downloading",
     "model_verifying": "Verifying",

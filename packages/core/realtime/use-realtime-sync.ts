@@ -42,6 +42,9 @@ import { labelKeys } from "../labels/queries";
 import { propertyKeys } from "../properties/queries";
 import { issueStatusKeys } from "../issue-statuses/queries";
 import { issueProgressKeys, isProgressInvalidationEvent } from "../issue-progress";
+import { humanRequestChangeFilter, humanRequestKeys } from "../human-requests";
+import { projectSupervisionAll, projectSupervisionKey } from "../projects/supervision";
+import { projectDeliveryViews } from "../projects/delivery";
 import { applicationKeys } from "../applications/queries";
 import { issueWorkflowKeys } from "../issue-workflows/queries";
 import { issueViewKeys } from "../issue-views/queries";
@@ -880,19 +883,21 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
       { queryKey: issueViewPrefKeys.all(wsId) },
       { queryKey: docKeys.all(wsId) },
       { queryKey: connectedAppsKeys.requests(wsId) },
-      { queryKey: issueProgressKeys.all(wsId) },
       { queryKey: applicationKeys.all(wsId) },
       { queryKey: documentContentVersionKeys.all(wsId) },
       { queryKey: ["chat-workspace-file-content", wsId] },
       { queryKey: ["attachment-text-content", wsId] },
       ...allWakeupFilters(wsId),
     ]);
-    // Always coalesced, first load included (#12821): these stay fresh
-    // forever and do not refetch on focus, so a first response read before
-    // the reconnect must be followed by a refetch, not joined.
+    // An old first response must not overwrite changes missed during a
+    // disconnect. Include in-flight reads in the next bounded refresh.
     markForCoalescedRefresh(qc, wsId, [
       { queryKey: workspaceKeys.agents(wsId) },
       { queryKey: runtimeKeys.all(wsId) },
+      { queryKey: issueProgressKeys.all(wsId) },
+      { queryKey: projectSupervisionAll(wsId) },
+      projectDeliveryViews(wsId),
+      { queryKey: humanRequestKeys.all(wsId) },
     ]);
     // Every open tab reconnects, and these two stay mounted for the whole
     // workspace session. A hidden page only marks them; both refetch on window
@@ -906,9 +911,13 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
     // The session list feeds the desktop dock badge, which is on screen while
     // the window is minimized, so it refreshes on a hidden page too.
     const sessionsKey = chatKeys.sessions(wsId);
+    const scopesKey = chatKeys.executionScopes(wsId);
     qc.invalidateQueries({ queryKey: sessionsKey });
     refreshNowOrOnceShown(qc, wsId, [
-      { queryKey: chatKeys.all(wsId), predicate: (query) => !partialMatchKey(query.queryKey, sessionsKey) },
+      {
+        queryKey: chatKeys.all(wsId),
+        predicate: ({ queryKey }) => !partialMatchKey(queryKey, sessionsKey) && !partialMatchKey(queryKey, scopesKey),
+      },
     ]);
     refreshExecutionScopes(qc, wsId);
     void refetchChatSessionsAfterCommit(qc, groupParticipantPrefix(wsId));
@@ -1200,11 +1209,6 @@ export function useRealtimeSync(
       // events without dedicated handlers.
       workspace: () => {
         qc.invalidateQueries({ queryKey: workspaceKeys.list() });
-      },
-      // Supervision runs refresh their projection on any supervision write.
-      project_supervision: () => {
-        const wsId = getCurrentWsId();
-        if (wsId) void qc.invalidateQueries({ queryKey: ["project_supervision", wsId] });
       },
       // app_request:changed carries ids only; refetch through the
       // authorized list endpoints.
@@ -1562,11 +1566,27 @@ export function useRealtimeSync(
         if (wsId) void qc.invalidateQueries({ queryKey: [...chatKeys.all(wsId), "session-files"] });
         return;
       }
-      // Committed task lifecycle events change work progress; streamed
-      // task:message frames do not (they fire per token, per run).
+      // Share one bounded refresh across all mounted cards and composers.
+      // A trailing debounce can starve progress while many agents are active.
       if (isProgressInvalidationEvent(msg.type)) {
-        const workspaceId = getCurrentWsId();
-        if (workspaceId) debouncedRefresh("issue-progress", () => { void qc.invalidateQueries({ queryKey: issueProgressKeys.all(workspaceId) }); });
+        const wsId = getCurrentWsId();
+        if (wsId) {
+          const filters: QueryFilters[] = [{ queryKey: issueProgressKeys.all(wsId) }];
+          if (/^(issue:|issue_status:|issue_attachments:|document_content:|task:|human-request:|project_supervision:)/.test(msg.type)) {
+            filters.push(projectDeliveryViews(wsId));
+          }
+          if (msg.type === "human-request:changed") {
+            filters.push(humanRequestChangeFilter(wsId, msg.payload));
+          }
+          if (msg.type === "project_supervision:updated") {
+            const payload = msg.payload;
+            const id = payload && typeof payload === "object" && "project_id" in payload && payload.project_id;
+            filters.push({ queryKey: typeof id === "string" && id ? projectSupervisionKey(wsId, id) : projectSupervisionAll(wsId) });
+          } else if (["task:completed", "task:failed", "task:cancelled", "task:dispatch"].includes(msg.type)) {
+            filters.push({ queryKey: projectSupervisionAll(wsId) });
+          }
+          markForCoalescedRefresh(qc, wsId, filters);
+        }
       }
       if (msg.type === "document_content:changed") {
         const parsed = DocumentContentChangedSchema.safeParse(msg.payload);
@@ -1581,10 +1601,6 @@ export function useRealtimeSync(
         const wsId = getCurrentWsId();
         if (wsId) void qc.invalidateQueries({ queryKey: applicationKeys.all(wsId) });
         return;
-      }
-      if (["task:completed", "task:failed", "task:cancelled", "task:dispatch"].includes(msg.type)) {
-        const wsId = getCurrentWsId();
-        if (wsId) void qc.invalidateQueries({ queryKey: ["project_supervision", wsId] });
       }
       if (specificEvents.has(msg.type)) return;
       const prefix = msg.type.split(":")[0] ?? "";

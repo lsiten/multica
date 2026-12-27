@@ -107,6 +107,7 @@ function routine(id: string, fields: Partial<Autopilot> = {}): Autopilot {
 function project(fields: Partial<Project> = {}): Project {
   return {
     id: "project-1",
+    workspace_id: "ws",
     title: "Launch",
     archived_at: null,
     lead_agent_id: "agent-1",

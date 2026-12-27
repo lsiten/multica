@@ -489,6 +489,21 @@
     "close_panel": "閉じる"
   },
   "supervision": {
+    "triage": "トリアージ待ち",
+    "explicit_backlog": "バックログに追加済み",
+    "status_not_ready": "現在のステータスで実行を停止中",
+    "dependency": "前提タスクの完了待ち",
+    "explicit_block": "ブロック中として設定済み",
+    "no_active_run": "実行中の処理なし",
+    "focus_required": "必須の納品項目のみ進める",
+    "goal_help": "未完了のバッチにある必須要件とサブタスク、このプロジェクト内の前提タスクのみを進めます。納品物の検収はメンバーが行います。",
+    "whole_project": "プロジェクト全体",
+    "no_required_delivery": "未完了のバッチに必須項目がありません",
+    "delivery_complete": "すべての必須項目を検収済み",
+    "delivery_blocked": "必須項目がブロックされています",
+    "awaiting_acceptance": "検収待ち",
+    "excluded": "目標の対象外 {{count}} 件",
+    "acceptance_status": "検収待ち {{waiting}} 件、依頼済み {{requested}} 件",
     "unsaved": "未保存の監督設定を破棄して移動しますか？",
     "title": "プロジェクト監督",
     "loading": "監督状態を読み込み中…",
@@ -675,6 +690,10 @@
     "action_failed": "操作を受け付けられませんでした。入力は保持されます。"
   },
   "delivery": {
+    "create_requirement": "要件を作成",
+    "mine": "自分の担当とレビュー",
+    "unplanned": "バッチ未割り当て",
+    "no_matches": "一致する要件はありません",
     "title": "リリースバッチ",
     "create": "バッチを作成",
     "empty": "バッチはまだありません",

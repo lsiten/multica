@@ -34,7 +34,11 @@ export function ProjectSupervisionSettings({ project, view }: {
   const [draft, setDraft] = useState<SupervisionDraft | null>(null);
   const statuses = useQuery({ ...issueStatusListOptions(wsId), enabled: open });
   const save = useMutation({
-    mutationFn: (input: SupervisionDraft) => api.saveProjectSupervision(project.id, input),
+    mutationFn: async (input: SupervisionDraft) => {
+      const saved = await api.saveProjectSupervision(project.id, input);
+      if (saved.workspace_id !== wsId) throw new Error("Supervision response belongs to another workspace");
+      return saved;
+    },
     onSuccess: (result) => {
       client.setQueryData(projectSupervisionKey(wsId, project.id), result);
       setDraft(null);
@@ -72,6 +76,15 @@ export function ProjectSupervisionSettings({ project, view }: {
               </label>
               {project.lead_type !== "agent" && <p className="text-muted-foreground">{t(($) => $.supervision.no_lead)}</p>}
             </div>
+            {value.config.goal_mode && <div className="space-y-2">
+              <label htmlFor={`${id}-goal`} className="flex min-h-8 items-center gap-3 font-medium">
+                <Checkbox id={`${id}-goal`} checked={value.config.goal_mode === "delivery"}
+                  disabled={save.isPending} aria-describedby={`${id}-goal-help`}
+                  onCheckedChange={checked => updateConfig({ goal_mode: checked ? "delivery" : "project" })} />
+                {t($ => $.supervision.focus_required)}
+              </label>
+              <p id={`${id}-goal-help`} className="text-muted-foreground">{t($ => $.supervision.goal_help)}</p>
+            </div>}
             <div className="space-y-2">
               <label htmlFor={`${id}-advance`} className="flex min-h-8 items-center gap-3 font-medium">
                 <Checkbox id={`${id}-advance`} checked={value.config.auto_advance} disabled={save.isPending} onCheckedChange={(auto_advance) => updateConfig({ auto_advance })} />

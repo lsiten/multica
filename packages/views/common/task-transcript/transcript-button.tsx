@@ -11,6 +11,7 @@ import {
 } from "@multica/ui/components/ui/tooltip";
 import { api } from "@multica/core/api";
 import {
+  areTaskMessagesPurged,
   chatKeys,
   isTaskMessageTaskId,
   taskMessagesOptions,
@@ -91,6 +92,7 @@ export function TranscriptButton({
   onOpenTranscript,
   headerSlot,
 }: TranscriptButtonProps) {
+  const queryClient = useQueryClient();
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   // A click carrying no detail count came from Enter/Space. Only that reader
   // gets focus handed back when the dialog closes: after a pointer open it
@@ -143,6 +145,12 @@ export function TranscriptButton({
         if (onOpenTranscript) onOpenTranscript(timeline, keyboard);
         else setOpen(true, keyboard);
       };
+      const cleared = () => !!task.transcript_purged_at || areTaskMessagesPurged(queryClient, task.id);
+      if (cleared()) {
+        setLoadedItems([]);
+        openTerminal([]);
+        return;
+      }
       if (providedItems !== undefined || loadedItems !== null) {
         openTerminal(providedItems ?? loadedItems ?? []);
         return;
@@ -151,7 +159,7 @@ export function TranscriptButton({
       api
         .listTaskMessages(task.id)
         .then((msgs) => {
-          const timeline = buildTimeline(msgs);
+          const timeline = cleared() ? [] : buildTimeline(msgs);
           setLoadedItems(timeline);
           openTerminal(timeline);
         })
@@ -162,7 +170,7 @@ export function TranscriptButton({
         })
         .finally(() => setLoading(false));
     },
-    [liveCacheMode, providedItems, loadedItems, setOpen, task.id, onOpenTranscript],
+    [liveCacheMode, providedItems, loadedItems, setOpen, task.id, task.transcript_purged_at, queryClient, onOpenTranscript],
   );
 
   useEffect(() => {

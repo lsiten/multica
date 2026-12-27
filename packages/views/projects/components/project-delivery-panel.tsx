@@ -72,6 +72,25 @@ export function ProjectDeliveryPanel({ projectId }: { readonly projectId: string
   </div>;
 }
 
+export function useDeliveryPhaseLabels(): Record<string, string> {
+  const { t } = useT("projects");
+  const tIssues = useT("issues").t;
+  return {
+    review: tIssues(($) => $.requirement.pending_confirm),
+    breakdown: tIssues(($) => $.requirement.awaiting_breakdown),
+    change_review: tIssues(($) => $.requirement.change_pending),
+    acceptance: tIssues(($) => $.requirement.awaiting_acceptance),
+    accepted: tIssues(($) => $.requirement.accepted),
+    dependency: t(($) => $.delivery.dependency),
+    external_dependency: t(($) => $.delivery.external_dependency),
+    cancelled: tIssues(($) => $.status.cancelled),
+    unavailable: t(($) => $.delivery.unavailable),
+    scope_moved: t(($) => $.delivery.scope_moved),
+    no_delivery: t(($) => $.delivery.no_delivery),
+    delivery: tIssues(($) => $.status.in_progress),
+  };
+}
+
 function DeliveryBatchView({ batch, requirements, canManage, hasDestination, onDialog }: {
   readonly batch: Batch;
   readonly requirements: Requirements;
@@ -84,20 +103,7 @@ function DeliveryBatchView({ batch, requirements, canManage, hasDestination, onD
   const { getActorName } = useActorName();
   const paths = useWorkspacePaths();
   const refs = new Map(requirements.map(item => [item.id, item]));
-  const phaseLabels: Record<string, string> = {
-    review: tIssues(($) => $.requirement.pending_confirm),
-    breakdown: tIssues(($) => $.requirement.awaiting_breakdown),
-    change_review: tIssues(($) => $.requirement.change_draft),
-    acceptance: tIssues(($) => $.requirement.awaiting_acceptance),
-    accepted: tIssues(($) => $.requirement.accepted),
-    dependency: t(($) => $.delivery.dependency),
-    external_dependency: t(($) => $.delivery.external_dependency),
-    cancelled: tIssues(($) => $.status.cancelled),
-    unavailable: t(($) => $.delivery.unavailable),
-    scope_moved: t(($) => $.delivery.scope_moved),
-    no_delivery: t(($) => $.delivery.no_delivery),
-    delivery: tIssues(($) => $.status.in_progress),
-  };
+  const phaseLabels = useDeliveryPhaseLabels();
   const current = batch.current;
   const required = current.scope.filter(item => item.required);
   const { accepted } = deliveryReadiness(current, requirements);

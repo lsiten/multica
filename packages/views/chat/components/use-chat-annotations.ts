@@ -36,6 +36,7 @@ export interface ChatAnnotationPagesFetchResult {
  */
 export interface ChatAnnotationPagesSource {
   pages: readonly ChatMessagesPage[] | undefined;
+  isFetching?: boolean;
   hasNextPage: boolean;
   fetchNextPage: (options?: {
     cancelRefetch?: boolean;

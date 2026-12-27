@@ -22,7 +22,7 @@ export function ChatWorkbench({ scope, documentKey, selectedDocument: _selectedD
   readonly selectedDocument?: import("@multica/core/chat").DocumentRef | null;
   readonly conversation: ReactNode;
   readonly document: ReactNode;
-  readonly files: ReactNode;
+  readonly files: ReactNode | ((closeFiles: () => void) => ReactNode);
   readonly tabs?: ReactNode;
   readonly conversationTitle?: string;
   readonly actions?: ReactNode;
@@ -33,6 +33,7 @@ export function ChatWorkbench({ scope, documentKey, selectedDocument: _selectedD
   const reduceMotion = useReducedMotion();
   const [wide, setWide] = useState(false);
   const [fileScope, setFileScope] = useState<string | null>(null);
+  const filePanel = typeof files === "function" ? files(() => setFileScope(null)) : files;
   const inlineFiles = wide && !documentKey;
   const selectionKey = JSON.stringify([scope, documentKey]);
   const [selection, setSelection] = useState({ key: "", pane: "document" });
@@ -94,7 +95,7 @@ export function ChatWorkbench({ scope, documentKey, selectedDocument: _selectedD
               <SheetTitle>{t(($) => $.doc_file_list.toggle)}</SheetTitle>
               <SheetClose render={<IconButton label={t(($) => $.doc_mode.close)} />}><X /></SheetClose>
             </SheetHeader>
-            <div className="flex min-h-0 flex-1 flex-col">{files}</div>
+            <div className="flex min-h-0 flex-1 flex-col">{filePanel}</div>
           </SheetContent>
         </Sheet>}
         {tabs}
@@ -176,7 +177,7 @@ export function ChatWorkbench({ scope, documentKey, selectedDocument: _selectedD
                 <span className="text-body font-medium">{t(($) => $.doc_file_list.toggle)}</span>
                 <IconButton label={t(($) => $.doc_mode.close)} onClick={() => setFileScope(null)}><X /></IconButton>
               </div>
-              <div className="min-h-0 flex-1">{files}</div>
+              <div className="min-h-0 flex-1">{filePanel}</div>
             </div>
           </motion.aside>
         )}

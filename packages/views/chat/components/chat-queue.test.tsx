@@ -4,7 +4,7 @@ import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
 import { describe, expect, it, vi } from "vitest";
 import enCommon from "../../locales/en/common.json";
 import enChat from "../../locales/en/chat.json";
-import { InlineChatQueue } from "./chat-inline-queue";
+import { InlineChatQueue, isEditableQueuedTask, type InlineChatQueueProps } from "./chat-inline-queue";
 
 const TEST_RESOURCES = { en: { chat: enChat, common: enCommon } };
 
@@ -121,6 +121,7 @@ describe("InlineChatQueue send-now gating", () => {
       name: "You no longer have permission to run this agent",
     })[0]!;
     expect(steer).toBeDisabled();
+    expect(screen.getAllByRole("button", { name: "Edit queued message" })[0]).toBeDisabled();
     fireEvent.click(steer);
     await waitFor(() => expect(onSendNow).not.toHaveBeenCalled());
   });
@@ -172,6 +173,8 @@ it("shows the recorded formal answer while its continuation is queued", () => {
             content: "A",
             human_response: { request_id: "request", revision: 3, label: "Native dimensions" },
           }]}
+          inlineEditRequest={{ taskId: "next", nonce: 1 }}
+          onUpdate={vi.fn()}
           onSendNow={vi.fn()}
           onEdit={vi.fn()}
           onRemove={vi.fn()}
@@ -181,9 +184,84 @@ it("shows the recorded formal answer while its continuation is queued", () => {
     </TooltipProvider>,
   );
   expect(screen.getByRole("status")).toHaveTextContent("Confirmed: Native dimensions");
+  expect(screen.queryByRole("button", { name: "Edit queued message" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
 });
 
 describe("InlineChatQueue reorder and in-place edit", () => {
+  const followUp = { task_id: "pending", status: "queued", created_at: "", content: "Follow-up" };
+  function editingQueue(props: Partial<InlineChatQueueProps>) {
+    return (
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <InlineChatQueue
+            headStatus="running"
+            tasks={[followUp]}
+            onSendNow={vi.fn()}
+            onEdit={vi.fn()}
+            onRemove={vi.fn()}
+            onClear={vi.fn()}
+            onUpdate={vi.fn()}
+            {...props}
+          />
+        </I18nProvider>
+      </TooltipProvider>
+    );
+  }
+
+  it("only offers persisted, ordinary, still-queued prompts for editing", () => {
+    expect(isEditableQueuedTask(followUp)).toBe(true);
+    expect(isEditableQueuedTask({ ...followUp, status: "running" })).toBe(false);
+    expect(isEditableQueuedTask({ ...followUp, task_id: "optimistic:1" })).toBe(false);
+    expect(isEditableQueuedTask({ ...followUp, wakeup_id: "alarm" })).toBe(false);
+    expect(isEditableQueuedTask({ ...followUp, message_kind: "project_checkin" })).toBe(false);
+    expect(isEditableQueuedTask({ ...followUp, is_human_reply: true })).toBe(false);
+  });
+
+  it("keeps a card answer visible without offering to edit it or adding a text receipt", () => {
+    render(editingQueue({
+      tasks: [{ ...followUp, is_human_reply: true }],
+      inlineEditRequest: { taskId: followUp.task_id, nonce: 1 },
+    }));
+    expect(screen.getByText(followUp.content)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Edit queued message" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("does not reopen stale edits after a claim or after a restore completes", () => {
+    const request = { taskId: followUp.task_id, nonce: 1 };
+    const { rerender } = render(editingQueue({ inlineEditRequest: request, restoring: true }));
+    rerender(editingQueue({ inlineEditRequest: request }));
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    const fresh = { ...request, nonce: 2 };
+    rerender(editingQueue({ inlineEditRequest: fresh }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Unsent changes" } });
+    rerender(editingQueue({ inlineEditRequest: fresh, tasks: [{ ...followUp, status: "running" }] }));
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    rerender(editingQueue({ inlineEditRequest: fresh }));
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("protects the unsaved edit during permission loss and a failed save", async () => {
+    const onUpdate = vi.fn().mockResolvedValue(false);
+    const { rerender } = render(editingQueue({ onUpdate }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit queued message" }));
+    const editor = screen.getByRole("textbox");
+    fireEvent.change(editor, { target: { value: "Only my edits" } });
+    rerender(editingQueue({ onUpdate, sendNowDisabled: true }));
+    fireEvent.keyDown(editor, { key: "Enter" });
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(editor).toHaveValue("Only my edits");
+    rerender(editingQueue({ onUpdate }));
+    fireEvent.keyDown(editor, { key: "Enter", isComposing: true });
+    expect(onUpdate).not.toHaveBeenCalled();
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await waitFor(() => expect(editor).toBeEnabled());
+    expect(onUpdate).toHaveBeenCalledWith("pending", "Only my edits");
+    expect(editor).toHaveValue("Only my edits");
+  });
+
   it("renders move-up and move-down controls with boundary disabled states and invokes onMove", async () => {
     const onMove = vi.fn<(taskId: string, direction: "up" | "down") => Promise<void>>().mockResolvedValue();
     render(

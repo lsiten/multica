@@ -67,7 +67,9 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
   const [naturalScroll, setNaturalScroll] = useState(true);
   const [gestureEnabled, setGestureEnabled] = useState(true);
   const [pickKind, setPickKind] = useState<boolean>();
-  const [tab, setTab] = useState<"quick" | "launch" | "toolbox">("quick");
+  const [tab, setTab] = useState<"quick" | "launch" | "toolbox">("toolbox");
+  const [toolsHidden, setToolsHidden] = useState(false);
+  const hideRails = wide && toolsHidden;
   const [tools, setTools] = useState<Tools | null>(null);
   const [agentDraft, setAgentDraft] = useState("");
   const [assist, setAssist] = useState<"once" | "hold" | null>(null);
@@ -98,6 +100,7 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
       setView(next);
       if (next.state !== "active") {
         setAssist(null); setLocked(undefined); setPanel("pad"); setDirect(undefined);
+        setToolsHidden(false);
         setTools(previous => previous === "transfer" || previous === "agent" ? null : previous);
       }
     });
@@ -121,6 +124,7 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
       if (owner !== control.current || clickEpoch.current !== epoch || !result?.textTarget) return;
       if (input.action === "click" || input.action === "double_click") {
         setFold(false);
+        setToolsHidden(false);
         refocus(n => n + 1);
         setPanel("keyboard");
       }
@@ -185,7 +189,12 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
     setCamera({ x: 0, y: 0, zoom: zoom || 1 });
     setTools(null);
   };
-  const toolButton = (item: Tools) => <Button variant="outline" className="min-h-11" onPress={() => setTools(item)}>
+  const showTools = (item: Tools, photo?: boolean) => {
+    setPanel("pad"); setAssist(null); setLocked(undefined); setPickKind(photo);
+    if (item === "more") setTab("toolbox");
+    setTools(item);
+  };
+  const toolButton = (item: Tools) => <Button variant="outline" className="min-h-11" onPress={() => showTools(item)}>
     <Text>{t(`desktop_tools.${item}`)}</Text></Button>;
   const target = info.runtimeName ?? binding.resource.runtimeId;
   const metric = (value: number | null | undefined, unit: string) => value == null ? "—" : Math.round(value) + unit;
@@ -197,27 +206,25 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
   };
   const press = (key: string) => { activeGesturesRef.current?.flushTap(); send({ action: "press", key }); };
   const request = () => { open("pad"); setNow(Date.now()); void control.current?.request(); };
-  const rail = { wide, active, mac, gestureEnabled, panel, direct, open,
-    options: () => setTools("more"), mode: () => setDirect(!direct), press, assist, setAssist };
+  const hasAgent = !info.taskId || !!(info.chatId && info.agentName);
+  if (tools === "agent" && !hasAgent) setTools(null);
+  const rail = { wide, active, panel, direct, open,
+    options: () => showTools("more"), mode: () => setDirect(!direct),
+    agent: hasAgent ? () => showTools("agent") : undefined,
+    hideTools: () => {
+      setPanel("pad"); setAssist(null); setLocked(undefined); setToolsHidden(true);
+    },
+  };
   const folded = fold && !wide;
-  const strip = <KeyStrip wide={wide} keys={keys} active={active} mac={mac} press={press} edit={() => setTools("keys")} />;
+  const availableKeys = mac ? keys : keys.filter(key => !key.includes("cmd"));
+  const showQuick = active && availableKeys.length > 0;
+  const tabs = (["toolbox", "quick", "launch"] as const).filter(item =>
+    item === "toolbox" || (item === "quick" ? showQuick : active && mac));
+  const activeTab = tabs.includes(tab) ? tab : "toolbox";
+  const strip = <KeyStrip wide={wide} keys={availableKeys} active={active} mac={mac} press={press} edit={() => showTools("keys")} />;
+  const gesture = active && mac && gestureEnabled && <GestureKey wide={wide} assist={assist} setAssist={setAssist} />;
   const keyboard = <DesktopKeyboard key={keyboardSession} commit={text => send({ action: "text", text })} wide={wide} press={press} close={() => open("pad")}
-    pick={readiness.data?.fileUpload ? photo => { setPickKind(photo); setTools("transfer"); } : undefined} />;
-  const actionsPanel = <View className="flex-1 gap-2 p-2">
-    <View className="flex-row gap-1">
-      {(["quick", "launch", "toolbox"] as const).map(item =>
-        <Pressable key={item} onPress={() => setTab(item)} className={`rounded-full px-3 py-2 ${tab === item ? "bg-brand" : "bg-muted"}`}>
-          <Text className={`text-xs ${tab === item ? "text-brand-foreground" : ""}`}>{t(`desktop_ref.${item}`)}</Text>
-        </Pressable>)}
-    </View>
-    <ScrollView contentContainerClassName="flex-row flex-wrap gap-2">
-      {tab === "quick" && keys.map(key => <Button key={key} className="h-14 min-w-20" variant="outline" disabled={!active} onPress={() => press(key)}><Text>{keyLabel(key)}</Text></Button>)}
-      {tab === "launch" && systemKeys.map(([action, shortcut]) => <Button key={action} variant="outline" disabled={!mac || !active}
-        onPress={() => { setTools(null); send({ action: "press", key: shortcut }); }}><Text>{t(`desktop_tools.${action}`)}</Text></Button>)}
-      {tab === "toolbox" && <>{toolButton("keys")}{active && readiness.data?.fileUpload && toolButton("transfer")}
-        {(!info.taskId || (info.chatId && info.agentName)) && toolButton("agent")}</>}
-    </ScrollView>
-  </View>;
+    pick={readiness.data?.fileUpload ? photo => showTools("transfer", photo) : undefined} />;
   const restore = () => { setCamera(fit); setFold(false); };
   return <Modal presentationStyle="fullScreen" supportedOrientations={["portrait", "landscape"]}
     onRequestClose={() => tools ? setTools(null) : void close()}>
@@ -225,8 +232,8 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
     <SafeAreaView className="flex-1 bg-secondary">
       {management.actions}
       <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === "ios" ? "padding" : "height"}>
-        <View className={wide ? "flex-1 flex-row" : "flex-1"}>
-          {wide && <View className="w-14">{strip}<GestureKey {...rail} /></View>}
+        <View className={wide ? "flex-1 flex-row" : "flex-1"} accessibilityElementsHidden={!!tools}>
+          {wide && active && !hideRails && <View className="w-14">{strip}{gesture}</View>}
           <View className="overflow-hidden bg-black" style={wide || folded ? { flex: 1 } :
             { height: Math.min(window.width / ratio, window.height * 0.46), flexShrink: 1 }}
             onLayout={({ nativeEvent: { layout } }) => resize(layout.width, layout.height)}>
@@ -239,13 +246,18 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
             <View className="absolute left-2 top-1 flex-row items-center gap-1">
               <Pressable accessibilityLabel={t("desktop_control.back")} hitSlop={6} onPress={() => void close()}
                 className="size-7 items-center justify-center rounded-full bg-black/60"><Text className="text-white">×</Text></Pressable>
-              <Pressable className="rounded-full bg-black/60 px-2 py-1" hitSlop={4} onPress={() => setTools("more")}>
+              <Pressable className="rounded-full bg-black/60 px-2 py-1" hitSlop={4} onPress={rail.options}>
                 <Text className="text-xs text-white" numberOfLines={1}>{stateLabel}{active ? " · " + seconds + "s" : ""}</Text>
               </Pressable>
             </View>
             {canStop && <Pressable hitSlop={5} className="absolute right-2 top-1 rounded-full bg-destructive px-2 py-1" onPress={() => void control.current?.stop()}>
               <Text className="text-xs text-destructive-foreground">{t(view.state === "waiting" ? "desktop_control.cancel" : "desktop_control.stop")}</Text></Pressable>}
             {assist && <Text pointerEvents="none" className="absolute inset-x-3 top-10 rounded-xl bg-background/90 p-2 text-center text-xs">{t("desktop_tools.gesture_hint")}</Text>}
+            {hideRails && <Pressable accessibilityRole="button" accessibilityLabel={t("desktop_ref.show_tools")}
+              onPress={() => setToolsHidden(false)}
+              className="absolute right-1 top-1/2 -mt-5 size-11 items-center justify-center rounded-full bg-background/90">
+              <Text className="text-lg">‹</Text>
+            </Pressable>}
             {(folded || camera.zoom !== 1) && <Pressable onPress={restore} className="absolute bottom-2 left-2 rounded-full bg-background/90 px-3 py-1">
               <Text className="text-xs">{t("desktop_control.fit")}</Text></Pressable>}
             {active && !wide && <Pressable onPress={rail.mode} hitSlop={5} className="absolute bottom-2 right-2 rounded-full bg-background/90 px-3 py-1">
@@ -253,7 +265,7 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
             {!active && !canStop && wide && <Button className="absolute bottom-2 right-2" disabled={controlUnavailable(view.state) || !readiness.data?.ready} onPress={request}>
               <Text>{t("desktop_control.request")}</Text></Button>}
           </View>
-          {!wide && !folded && strip}
+          {!wide && !folded && active && panel === "pad" && strip}
           {!wide && !folded && panel === "pad" && (active ? <View className="mx-2 flex-1 overflow-hidden rounded-2xl bg-background/70">
             <View className="h-11 flex-row border-b border-border/60">
               <Pressable className={`flex-1 items-center justify-center border-r border-border/60 ${locked ? "bg-brand/20" : ""}`}
@@ -263,6 +275,7 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
                 <Text className="text-[10px] text-muted-foreground">{t(locked ? "desktop_ref.locked" : "desktop_ref.lock")}</Text></Pressable>
               <Pressable className="flex-1 items-center justify-center" onPressIn={() => activeGesturesRef.current?.flushTap()} onPress={() => send({ action: "right_click", ...position.current })}>
                 <Text className="text-xs">{t("desktop_ref.right")}</Text></Pressable>
+              {gesture}
             </View>
             <DesktopTouchArea activeGesturesRef={activeGesturesRef} key={[area.width, area.height, ratio].join("-")} ops={{ ...actions, mode: "pad" }}
               label={t("desktop_control.pad")} className="flex-1 justify-end px-2 pb-3">
@@ -277,11 +290,10 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
               : <Button variant="outline" disabled={readiness.isFetching} onPress={() => void readiness.refetch()}><Text>{t("desktop_control.check")}</Text></Button>)}
           </View>)}
           {!wide && !folded && panel === "keyboard" && active && !tools && keyboard}
-          {!folded && panel === "actions" && <View className={wide ? "w-72" : "flex-1"}>{actionsPanel}</View>}
-          <RemoteRail {...rail} />
+          {!hideRails && <RemoteRail {...rail} />}
         </View>
         {wide && panel === "keyboard" && active && !tools && keyboard}
-        {tools && <View className="absolute inset-0 justify-end bg-black/20">
+        {tools && <View className="absolute inset-0 justify-end bg-black/20" accessibilityViewIsModal>
           <Pressable className="flex-1" accessibilityLabel={t("desktop_control.dismiss")} onPress={() => setTools(null)} />
           <View className="max-h-[86%] rounded-t-3xl bg-secondary px-3 pb-2">
           <View className="mx-auto my-2 h-1 w-10 rounded-full bg-border" />
@@ -289,9 +301,32 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
             <Text className="flex-1 text-center font-semibold">{t(tools === "more" ? "desktop_ref.remote" : `desktop_tools.${tools}`)}</Text>
             <Button variant="ghost" onPress={() => { setTools(null); setPickKind(undefined); }}><Text className="text-brand">{t("desktop_ref.done")}</Text></Button>
           </View>
+          {tools === "more" && tabs.length > 1 && (
+            <View className="flex-row gap-1">
+              {tabs.map(item =>
+                <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected: activeTab === item }}
+                  onPress={() => setTab(item)} className={`min-h-11 min-w-0 flex-1 items-center justify-center rounded-xl px-2 ${activeTab === item ? "bg-brand" : "bg-muted"}`}>
+                  <Text numberOfLines={1} adjustsFontSizeToFit className={`text-xs ${activeTab === item ? "text-brand-foreground" : ""}`}>{t(`desktop_ref.${item}`)}</Text>
+                </Pressable>)}
+            </View>
+          )}
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="gap-3 py-3 pb-12">
-            {tools === "more" && <>
-              <Button variant="outline" onPress={() => { setTools(null); open("actions"); }}><Text>{t("desktop_ref.return_panel")}</Text></Button>
+            {tools === "more" && activeTab === "quick" && <>
+              <View className="flex-row flex-wrap gap-2">
+                {availableKeys.map(key => <Button key={key} className="h-12 min-w-20" variant="outline"
+                  onPress={() => { setTools(null); press(key); }}><Text>{keyLabel(key)}</Text></Button>)}
+              </View>
+              <Button variant="outline" className="min-h-11" onPress={() => showTools("keys")}><Text>{t("desktop_tools.add")}</Text></Button>
+            </>}
+            {tools === "more" && activeTab === "launch" && <>
+              <Text className="text-sm text-muted-foreground">{t("desktop_tools.mac_hint")}</Text>
+              <View className="flex-row flex-wrap gap-2">
+                {systemKeys.map(([action, shortcut]) =>
+                  <Button key={action} className="min-h-11" variant="outline" onPress={() => { setTools(null); press(shortcut); }}>
+                    <Text>{t(`desktop_tools.${action}`)}</Text></Button>)}
+              </View>
+            </>}
+            {tools === "more" && activeTab === "toolbox" && <>
               <View className="flex-row gap-2">
                 <Button className="flex-1" variant="outline" onPress={() => void close()}><Text>{t("desktop_ref.shrink")}</Text></Button>
                 <Button className="flex-1" variant="outline" onPress={async () => {
@@ -305,10 +340,9 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
                 { text: t("desktop_control.to_remote"), onPress: () => void exchange(false) },
                 { text: t("desktop_control.dismiss"), style: "cancel" },
               ])}><Text>{t("desktop_control.clipboard")}</Text></Button>}
-              {(!info.taskId || (info.chatId && info.agentName)) && toolButton("agent")}
               <View className="flex-row items-center"><Text className="flex-1">{t("desktop_ref.natural_scroll")}</Text><Switch accessibilityLabel={t("desktop_ref.natural_scroll")} value={naturalScroll} onValueChange={setNaturalScroll} /></View>
-              <View className="flex-row items-center"><Text className="flex-1">{t("desktop_ref.assist")}</Text><Switch accessibilityLabel={t("desktop_ref.assist")} value={gestureEnabled} onValueChange={value => { setGestureEnabled(value); setAssist(null); }} /></View>
-              <View className="flex-row items-center"><Text className="flex-1">{t("desktop_ref.three")}</Text><Switch accessibilityLabel={t("desktop_ref.three")} value={threeDrag} onValueChange={setThreeDrag} /></View>
+              {mac && <View className="flex-row items-center"><Text className="flex-1">{t("desktop_ref.assist")}</Text><Switch accessibilityLabel={t("desktop_ref.assist")} value={gestureEnabled} onValueChange={value => { setGestureEnabled(value); setAssist(null); }} /></View>}
+              {mac && <View className="flex-row items-center"><Text className="flex-1">{t("desktop_ref.three")}</Text><Switch accessibilityLabel={t("desktop_ref.three")} value={threeDrag} onValueChange={setThreeDrag} /></View>}
               {mac && <Text className="text-sm text-muted-foreground">{t("desktop_ref.trackpad_help")}</Text>}
               <View className="flex-row items-center"><Text className="flex-1">{t("desktop_ref.auto_fold")}</Text><Switch accessibilityLabel={t("desktop_ref.auto_fold")} value={autoFold} onValueChange={setAutoFold} /></View>
               <Text className="text-sm text-muted-foreground">{info.pixels} × {Math.round(info.pixels / ratio)} · {metric(info.stats?.framesPerSecond, " fps")} · {metric(info.stats?.roundTripTimeMs, " ms")} · {info.stats?.candidateType ?? "—"}</Text>
@@ -325,16 +359,8 @@ export function TaskDesktopConsole({ binding, accountId, sessionId, ratio, label
                       if (await control.current?.stop()) info.changeProfile(profile);
                     }}><Text>{t(`desktop_tools.${profile}`)}</Text></Button>)}
               </View>
-              {toolButton("keys")}
+              {!showQuick && toolButton("keys")}
               {active && readiness.data?.fileUpload && toolButton("transfer")}
-              {active && mac && <>
-                <Text className="text-sm text-muted-foreground">{t("desktop_tools.mac_hint")}</Text>
-                <View className="flex-row flex-wrap gap-2">
-                  {systemKeys.map(([action, shortcut]) =>
-                    <Button key={action} variant="outline" onPress={() => { setTools(null); send({ action: "press", key: shortcut }); }}>
-                      <Text>{t(`desktop_tools.${action}`)}</Text></Button>)}
-                </View>
-              </>}
             </>}
             {tools === "keys" && <DesktopShortcuts key={storageKey} initial={keys} storageKey={storageKey}
               save={next => { setKeys(next); setTools(null); }}

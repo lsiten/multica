@@ -747,7 +747,7 @@ export function ProjectWorkbench({
     setPanelHistoryPushed(false);
     saveWorkbenchExpanded(project.id, tasks);
     const params = new URLSearchParams(router.searchParams);
-    for (const key of ["tab", "layout", "mode", "chat", "alert"]) params.delete(key);
+    for (const key of ["tab", "project_tab", "layout", "mode", "chat", "alert"]) params.delete(key);
     // Removing view would close the saved view on desktop. Keep its identity
     // and make a return to chat explicit for refresh and history navigation.
     if (!tasks && params.has("view")) params.set("tab", "chat");

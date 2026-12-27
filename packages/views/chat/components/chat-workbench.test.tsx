@@ -121,6 +121,22 @@ describe("chat workbench", () => {
     expect(pointerFocusBlocked).toHaveBeenLastCalledWith(false);
   });
 
+  it.each([390, 1200])("closes the file panel when handing off to issue editing at width %i", async (width) => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, width, 800));
+    render(<I18nProvider locale="en" resources={{ en: { chat: enChat } }}>
+      <ChatWorkbench scope="chat-issue-edit" documentKey={null} document={null}
+        conversation={<textarea aria-label="Message draft" defaultValue="Private draft" />}
+        files={(close) => <button onClick={close}>Open task</button>} />
+    </I18nProvider>);
+    const message = screen.getByRole("textbox", { name: "Message draft" });
+    const trigger = screen.getByRole("button", { name: "Files" });
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("button", { name: "Open task" }));
+    await waitFor(() => expect(trigger).toHaveAttribute("aria-expanded", "false"));
+    expect(screen.getByRole("textbox", { name: "Message draft" })).toBe(message);
+    expect(message).toHaveValue("Private draft");
+  });
+
   it("opens the file browser only on request and closes it from its own control", async () => {
     setup();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

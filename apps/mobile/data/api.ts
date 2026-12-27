@@ -8,6 +8,7 @@ import type { ChatParticipant } from "@multica/core/types/chat";
 import {
   ProjectExecutionScopeBindingsSchema,
   ProjectSupervisionSchema,
+  confirmsSupervisionSave,
   sameScopeBindings,
   type ScopeDraft,
   scopeBindingsUpdate,
@@ -2097,7 +2098,9 @@ class ApiClient {
       null,
       { headers: workspaceHeaders(ws), signal, redactPayload: true },
     );
-    if (!result) throw new ApiError("Invalid delivery", 0, null);
+    if (!result || (result.workspace_id && result.workspace_id !== ws) || (result.project_id && result.project_id !== project)) {
+      throw new ApiError("Invalid delivery", 0, null);
+    }
     return result;
   }
 
@@ -2294,7 +2297,7 @@ class ApiClient {
       !view ||
       view.project_id !== id ||
       view.workspace_id !== wsId ||
-      (saving && (view.revision <= action.revision || view.enabled !== action.enabled))
+      (saving && !confirmsSupervisionSave(view, action))
     ) {
       throw new ApiError("Project supervision not confirmed", 0, null);
     }

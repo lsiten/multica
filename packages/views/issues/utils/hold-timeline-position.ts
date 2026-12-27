@@ -56,13 +56,18 @@ export function holdTimelinePosition(container: HTMLElement, timeline: HTMLEleme
       if (top >= 0) break;
     }
   };
-  // Move the reference by the scroll alone. Measuring it here would also take
-  // in rows that mounted since the last frame, and keep the shift they caused.
+  // The browser can adjust scrollTop by itself when the live description
+  // replaces the solo editor. If the reply moved within the document too,
+  // keep its intended position and let restore() correct only the residual.
+  // An explicit wheel gesture always wins, even in that same frame.
+  const followReader = () => { landed = null; };
   const onScroll = () => {
     if (!anchor) return;
-    // restore() already recorded its own write before the scroll event.
-    if (container.scrollTop !== anchor.scrollTop) landed = null;
-    anchor.top -= container.scrollTop - anchor.scrollTop;
+    const delta = container.scrollTop - anchor.scrollTop;
+    if (delta === 0) return;
+    if (landed?.isConnected && Math.abs(topOf(landed) + delta - anchor.top) >= 1) return;
+    followReader();
+    anchor.top -= delta;
     anchor.scrollTop = container.scrollTop;
   };
   const restore = () => {
@@ -98,6 +103,7 @@ export function holdTimelinePosition(container: HTMLElement, timeline: HTMLEleme
     resizes.disconnect();
     box.style.minHeight = "";
     container.removeEventListener("scroll", onScroll);
+    container.removeEventListener("wheel", followReader);
     doc.removeEventListener("pointerdown", stop, true);
     doc.removeEventListener("keydown", stop, true);
   };
@@ -106,6 +112,7 @@ export function holdTimelinePosition(container: HTMLElement, timeline: HTMLEleme
   frame = requestAnimationFrame(tick);
   resizes.observe(list);
   container.addEventListener("scroll", onScroll, { passive: true });
+  container.addEventListener("wheel", followReader, { passive: true });
   doc.addEventListener("pointerdown", stop, true);
   doc.addEventListener("keydown", stop, true);
   return stop;

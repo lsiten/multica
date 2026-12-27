@@ -10,9 +10,8 @@ import { useT } from "../../i18n";
 /**
  * Requirement marker + optional confirm/change lifecycle for a kind="requirement"
  * issue. The "R" marker renders from `issue.kind` with no network fetch, so a
- * board full of task cards stays cheap; the lifecycle pill (pending confirm /
- * confirmed / change needs re-confirm) is fetched only when `showLifecycle` is
- * set (issue detail). Renders nothing for ordinary (task) issues.
+ * board full of task cards stays cheap. The lifecycle pill is fetched only
+ * when `showLifecycle` is set. Renders nothing for ordinary (task) issues.
  */
 export function RequirementBadge({
   issue,
@@ -43,10 +42,7 @@ export function RequirementBadge({
 
 function RequirementLifecycle({ issueId }: { issueId: string }) {
   const wsId = useWorkspaceId();
-  const { data: requirement } = useQuery({
-    ...requirementOptions(wsId, issueId),
-    enabled: Boolean(wsId),
-  });
+  const { data: requirement } = useQuery(requirementOptions(wsId, issueId));
   return <RequirementLifecyclePill requirement={requirement} />;
 }
 
@@ -70,9 +66,7 @@ export function TopLevelTaskBadge({ issue, className }: { issue: Issue; classNam
   );
 }
 
-// A requirement may be pending confirm, confirmed, or confirmed-but-changed
-// (a doc edit after confirmation re-opens the requirement). The "changed" state
-// wins over "confirmed" because the un-confirmed change is the actionable fact.
+// A changed draft takes precedence over its previously approved baseline.
 function RequirementLifecyclePill({
   requirement,
 }: {
@@ -82,33 +76,28 @@ function RequirementLifecyclePill({
   if (!requirement) return null;
 
   const changed = requirement.unconfirmed_change;
-  const confirmed =
-    requirement.lifecycle_status === "confirmed" || changed;
-  const pending = !confirmed;
+  const pending = changed || requirement.lifecycle_status !== "confirmed";
+  const accepted = !requirement.active_review && requirement.delivery_ready !== false &&
+    !!requirement.confirmed_revision && requirement.accepted_revision === requirement.confirmed_revision;
 
   return (
     <span
       className={cn(
         "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-micro",
-        pending
-          ? "bg-warning/15 text-warning"
-          : changed
-            ? "bg-warning/15 text-warning"
-            : "bg-success/15 text-success",
+        pending ? "bg-warning/15 text-warning" : "bg-success/15 text-success",
       )}
     >
       <span
         className={cn(
           "size-1.5 rounded-full",
-          pending ? "bg-warning" : changed ? "bg-warning" : "bg-success",
+          pending ? "bg-warning" : "bg-success",
         )}
       />
       <span className="truncate">
-        {pending
-          ? t(($) => $.requirement.pending_confirm)
-          : changed
-            ? t(($) => $.requirement.change_pending)
-            : t(($) => $.requirement.confirmed)}
+        {changed ? t(($) => $.requirement.change_pending)
+          : pending ? t(($) => $.requirement.pending_confirm)
+            : accepted ? t(($) => $.requirement.accepted)
+              : t(($) => $.requirement.confirmed)}
       </span>
     </span>
   );

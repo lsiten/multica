@@ -22,7 +22,7 @@ function ApplicationCard({ application, board }: { readonly application: Applica
   const byId = new Map(board.applications.map((app) => [app.id, app]));
   return <article className="min-w-0 rounded-xl border bg-card p-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <AppLink href={paths.applicationDetail(application.id)} className="flex min-w-0 items-center gap-2.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <AppLink href={paths.applicationDetail(application.id)} className="flex min-w-0 items-center gap-2 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {application.kind === "composition" ? <LayoutGrid className="size-4 shrink-0 text-muted-foreground" /> : <Server className="size-4 shrink-0 text-muted-foreground" />}
         <div className="min-w-0"><p className="break-words text-body font-medium">{application.name}</p><p className="mt-0.5 text-caption text-muted-foreground">{application.kind === "composition" ? t(($) => $.composition) : application.kind === "service" ? t(($) => $.service) : t(($) => $.unknown)}</p></div>
       </AppLink>

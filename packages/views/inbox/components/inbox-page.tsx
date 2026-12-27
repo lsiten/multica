@@ -177,6 +177,7 @@ import { useT } from "../../i18n";
 
 /** The phone's Inbox list, apart from the Work panel section's. */
 const INBOX_PAGE_LIST = "page";
+const EMPTY_INBOX_ITEMS: readonly InboxItem[] = [];
 
 export function InboxPage() {
   const queryClient = useQueryClient();
@@ -359,7 +360,7 @@ export function InboxPage() {
     enabled: lookupEnabled && lookupMissed,
   });
   const lookupItems = useMemo(() => deduplicateArchivedInboxItems(lookup.data?.items ?? []), [lookup.data]);
-  const presenceItems = lookupMissed ? presence.data?.items ?? [] : [];
+  const presenceItems = (lookupMissed ? presence.data?.items : undefined) ?? EMPTY_INBOX_ITEMS;
   // On desktop the lists live in the Work panel's Inbox section, which applies
   // the filters itself. The page only opens the notification the URL names,
   // so changing a filter in the sidebar (even on another tab) never closes the

@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { DashboardUsageDaily } from "@multica/core/types";
+import type { CustomPricingState } from "@multica/core/runtimes/custom-pricing-store";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider } from "../../navigation";
 import type { NavigationAdapter } from "../../navigation";
@@ -15,6 +17,10 @@ import type { NavigationAdapter } from "../../navigation";
 // dashboard options builders runs for real, so the key is the production key.
 const queryKeys = vi.hoisted(() => [] as unknown[][]);
 const dashboardDataRef = vi.hoisted(() => ({ current: false }));
+const customUsage = vi.hoisted(() => ({
+  rows: undefined as DashboardUsageDaily[] | undefined,
+  pricings: {} as CustomPricingState["pricings"],
+}));
 // Swaps the per-agent fixtures for ones with enough agents to exercise the
 // top-offenders and leaderboard caps. Kept off by default so the other tests
 // keep their exact 4-of-10 arithmetic.
@@ -137,6 +143,9 @@ vi.mock("@tanstack/react-query", async () => {
           };
         }
         const kind = opts.queryKey[2];
+        if (kind === "daily" && customUsage.rows) {
+          return { data: customUsage.rows, isLoading: false, isSuccess: true };
+        }
         // Bulk fixture: 12 agents, every per-agent metric strictly descending
         // so both caps (leaderboard top 10, offenders top 8) are testable by
         // rank without the ties an equal-valued fixture would create. The
@@ -299,13 +308,13 @@ vi.mock("@multica/core/auth", () => {
 });
 
 vi.mock("@multica/core/runtimes/custom-pricing-store", () => {
-  const state = () => ({ pricings: {} });
+  const state = () => ({ pricings: customUsage.pricings });
   const useCustomPricingStore = Object.assign(
     (sel?: (s: ReturnType<typeof state>) => unknown) =>
       sel ? sel(state()) : state(),
     { getState: state },
   );
-  return { useCustomPricingStore };
+  return { useCustomPricingStore, getCustomPricing: (model: string) => customUsage.pricings[model] };
 });
 
 import { DashboardPage } from "./dashboard-page";
@@ -441,6 +450,30 @@ describe("DashboardPage — viewing timezone drives the query key", () => {
             .respectMotionPreference === true,
       ),
     ).toBe(true);
+  });
+
+  it("updates the cost when a custom rate changes without refetching usage", () => {
+    dashboardDataRef.current = true;
+    tzRef.current = "UTC";
+    customUsage.rows = [{
+      date: todayIso(), provider: "fictional", model: "test-model", input_tokens: 1_000_000,
+      output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, task_count: 1,
+    }];
+    const rate = { input: 2, output: 0, cacheRead: 0, cacheWrite: 0 };
+    try {
+      customUsage.pricings = { "fictional/test-model": rate };
+      const view = renderDashboard();
+      expect(screen.getByLabelText("$2.00")).toBeInTheDocument();
+      customUsage.pricings = { "fictional/test-model": { ...rate, input: 4 } };
+      view.rerender(<DashboardHarness />);
+      expect(screen.getByLabelText("$4.00")).toBeInTheDocument();
+      customUsage.pricings = {};
+      view.rerender(<DashboardHarness />);
+      expect(screen.getByLabelText("$0.00")).toBeInTheDocument();
+    } finally {
+      customUsage.rows = undefined;
+      customUsage.pricings = {};
+    }
   });
 });
 

@@ -175,7 +175,7 @@ describe("deployment config, role, and channel anchors in settings search", () =
     expect(memberEntries.some((e) => e.tab === "channels" && e.anchor === "lark")).toBe(true);
   });
 
-  it("gates the 8 voice-input sub-items on voice enabled while keeping tab, toggle, and available history", () => {
+  it("indexes each available voice control once, including desktop model management when input is off", () => {
     (window as unknown as { desktopAPI: Record<string, unknown> }).desktopAPI = {
       voice: {
         listModels: vi.fn(),
@@ -185,8 +185,8 @@ describe("deployment config, role, and channel anchors in settings search", () =
       },
     };
     const voicePages: SettingsSearchPage[] = [{ value: "voice-input", label: "Voice input" }];
-    const subAnchors = [
-      "voice-model",
+    const inputAnchors = [
+      "voice-priority",
       "voice-shortcut",
       "voice-activation",
       "voice-language",
@@ -197,13 +197,30 @@ describe("deployment config, role, and channel anchors in settings search", () =
     ];
 
     const whenOff = renderIndex(voicePages, { role: "member" });
-    expect(whenOff.map((e) => e.anchor ?? "")).toEqual(["", "voice-enabled", "voice-history"]);
+    expect(whenOff.map((e) => e.anchor ?? "")).toEqual(["", "voice-enabled", "voice-model", "voice-history"]);
 
     useVoiceSettingsStore.getState().update({ enabled: true });
     const whenOn = renderIndex(voicePages, { role: "member" });
-    for (const anchor of ["voice-enabled", ...subAnchors, "voice-history"]) {
-      expect(whenOn.some((e) => e.anchor === anchor)).toBe(true);
-    }
+    expect(whenOn.map((e) => e.anchor ?? "")).toEqual([
+      "", "voice-enabled", "voice-model", ...inputAnchors, "voice-history",
+    ]);
+  });
+
+  it("only indexes local models and history when the corresponding desktop APIs exist", () => {
+    const pages = [{ value: "voice-input", label: "Voice input" }];
+    useVoiceSettingsStore.getState().update({ enabled: true });
+    const web = renderIndex(pages, { role: "member", locale: "zh-Hans" });
+    expect(web.some((entry) => entry.anchor === "voice-model" || entry.anchor === "voice-history")).toBe(false);
+    expect(searchSettings(web, "Transcription priority")[0]).toMatchObject({
+      anchor: "voice-priority", title: zhSettings.voice_input.priority,
+    });
+
+    (window as unknown as { desktopAPI: Record<string, unknown> }).desktopAPI = {
+      voice: { listModels: vi.fn(), onModelsChanged: vi.fn(), transcribe: vi.fn() },
+    };
+    const desktop = renderIndex(pages, { role: "member" });
+    expect(desktop.some((entry) => entry.anchor === "voice-model")).toBe(true);
+    expect(desktop.some((entry) => entry.anchor === "voice-history")).toBe(false);
   });
 
   it("hides workspace MCP and logs from search for guests and unresolved roles", () => {

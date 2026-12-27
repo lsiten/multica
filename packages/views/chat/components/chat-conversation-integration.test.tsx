@@ -7,9 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@multica/core/api";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { createChatStore, registerChatStore, useChatStore } from "@multica/core/chat";
-import { chatKeys, chatSessionsOptions } from "@multica/core/chat/queries";
+import { chatExecutionScopeOptions, chatKeys, chatSessionsOptions } from "@multica/core/chat/queries";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
-import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
+import { agentListOptions, memberListOptions, squadListOptions } from "@multica/core/workspace/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
 import type {
   Agent,
@@ -34,6 +34,7 @@ import { ProjectWorkbenchChat } from "../../projects/components/project-workbenc
 const mocks = vi.hoisted(() => ({
   listCommits: [] as { rows: number; follows: boolean }[],
   sendChatMessage: vi.fn(),
+  getChatRetryInput: vi.fn(),
   cancelTaskById: vi.fn(),
   listChatDraftRestores: vi.fn(),
   consumeChatDraftRestore: vi.fn(),
@@ -52,8 +53,10 @@ vi.mock("@multica/core/hooks", async (importOriginal) => ({
   useWorkspaceId: () => "ws-1",
 }));
 vi.mock("@multica/core/auth", () => ({
-  useAuthStore: (sel: (s: { user: { id: string } }) => unknown) =>
-    sel({ user: { id: "user-1" } }),
+  useAuthStore: Object.assign(
+    (sel: (s: { user: { id: string } }) => unknown) => sel({ user: { id: "user-1" } }),
+    { getState: () => ({ user: { id: "user-1" } }) },
+  ),
 }));
 vi.mock("@multica/core/paths", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/paths")>()),
@@ -78,6 +81,8 @@ vi.mock("@multica/core/api", async (importOriginal) => {
     api: {
       ...actual.api,
       sendChatMessage: (...args: unknown[]) => mocks.sendChatMessage(...args),
+      getChatRetryInput: (...args: unknown[]) => mocks.getChatRetryInput(...args),
+      listChatSessions: async () => [sessionA, sessionB],
       cancelTaskById: (...args: unknown[]) => mocks.cancelTaskById(...args),
       listChatDraftRestores: (...args: unknown[]) => mocks.listChatDraftRestores(...args),
       consumeChatDraftRestore: (...args: unknown[]) => mocks.consumeChatDraftRestore(...args),
@@ -164,6 +169,7 @@ vi.mock("../../editor", async (importOriginal) => ({
         if (inputRef.current) inputRef.current.value = "";
       },
       focus: () => {},
+      focusAtEnd: () => {},
       blur: () => {},
       uploadFile: async () => {},
       hasActiveUploads: () => false,
@@ -348,6 +354,10 @@ function makeQueryClient() {
     { user_id: "user-1", role: "owner" } as unknown as MemberWithUser,
   ]);
   qc.setQueryData(chatSessionsOptions("ws-1").queryKey, [sessionA, sessionB]);
+  qc.setQueryData(squadListOptions("ws-1").queryKey, []);
+  qc.setQueryData(chatExecutionScopeOptions("ws-1", "user-1", agent.id).queryKey, {
+    project_ids: [spaceProject.id], squads: [], requires_project: false,
+  });
   qc.setQueryData(projectListOptions("ws-1").queryKey, { projects: [spaceProject], total: 1 });
   qc.setQueryData(chatKeys.pendingTasks("ws-1"), { tasks: [] });
   for (const sid of [SESSION_A, SESSION_B, SESSION_SPACE]) {
@@ -496,11 +506,18 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
         ],
         pageParams: [null],
       });
-      mocks.listChatMessagesPage.mockResolvedValue({
-        messages: [assistantMessage("msg-older", SESSION_A, "Older answer text", "2026-12-20T00:00:30Z")],
-        limit: 50,
-        has_more: false,
-      } satisfies ChatMessagesPage);
+      mocks.listChatMessagesPage.mockImplementation(async (_id, { before }) => before
+        ? {
+            messages: [assistantMessage("msg-older", SESSION_A, "Older answer text", "2026-12-20T00:00:30Z")],
+            limit: 50,
+            has_more: false,
+          }
+        : {
+            messages: [assistantMessage(newestCursor.id, SESSION_A, "Newest answer", newestCursor.created_at)],
+            limit: 50,
+            has_more: true,
+            next_cursor: newestCursor,
+          });
       useCommentDraftStore.getState().addAnnotation(`chat:${SESSION_A}`, {
         id: "ann-older",
         sourceCommentId: "msg-older",
@@ -525,7 +542,10 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
       fireEvent.click(editBtn);
 
       expect(await screen.findByText("Older answer text")).toBeInTheDocument();
-      expect(mocks.listChatMessagesPage).toHaveBeenCalledTimes(1);
+      expect(mocks.listChatMessagesPage.mock.calls).toEqual([
+        [SESSION_A, { before: null, limit: 50 }],
+        [SESSION_A, { before: newestCursor, limit: 50 }],
+      ]);
       expect(countMessagesPageObservers(qc, SESSION_A)).toBe(1);
       expect(countMessagesPageObservers(qc)).toBe(1);
 
@@ -935,11 +955,13 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
       const quote = { id: older.id, role: older.role, content: older.content };
       const draftQuote = { id: "msg-other", role: "assistant", content: "Plan B" } as const;
       useChatStore.getState().setInputDraftQuote(SESSION_A, draftQuote);
+      const original: ChatMessage = {
+        ...assistantMessage("msg-reply", SESSION_A, "change this", "2026-12-20T00:01:00Z"),
+        role: "user", task_id: TASK_1, quoted_message: quote,
+      };
+      mocks.getChatRetryInput.mockResolvedValue([original]);
       qc.setQueryData(chatKeys.messagesPage(SESSION_A), page([
-        {
-          ...assistantMessage("msg-reply", SESSION_A, "change this", "2026-12-20T00:01:00Z"),
-          role: "user", task_id: TASK_1, quoted_message: quote,
-        },
+        original,
         {
           ...assistantMessage("msg-failed", SESSION_A, "disconnected", "2026-12-20T00:02:00Z"),
           task_id: TASK_2, input_task_id: TASK_1, failure_reason: "agent_error.provider_network",
@@ -952,11 +974,31 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
 
       fireEvent.click(screen.getByRole("button", { name }));
 
+      if (name === chat.message_list.retry_action) {
+        // Retry recovers the complete input for review. An existing quote
+        // must survive until the member explicitly removes it.
+        await waitFor(() => expect(mocks.getChatRetryInput).toHaveBeenCalledWith("ws-1", SESSION_A, TASK_2));
+        if (enabled) {
+          expect(bar()).toHaveTextContent("Plan B");
+          expect(composer().value).toBe("");
+          fireEvent.click(screen.getByRole("button", { name: "Remove quote" }));
+        }
+        await waitFor(() => expect(composer().value).toBe("change this"));
+        expect(mocks.sendChatMessage).not.toHaveBeenCalled();
+        if (enabled) expect(bar()).toHaveTextContent("Lambda · Plan A: move the toggle");
+        else expect(bar()).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: /^Send/ }));
+      } else {
+        expect(mocks.getChatRetryInput).not.toHaveBeenCalled();
+        expect(useChatStore.getState().inputDraftQuotes[SESSION_A]).toEqual(draftQuote);
+      }
       await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(1));
       const [sentTo, text, , options] = mocks.sendChatMessage.mock.calls[0]!;
       expect([sentTo, text]).toEqual([SESSION_A, "change this"]);
       expect(options.quotedMessage).toEqual(enabled ? quote : undefined);
-      expect(useChatStore.getState().inputDraftQuotes[SESSION_A]).toEqual(draftQuote);
+      if (name === chat.message_list.resend_action) {
+        expect(useChatStore.getState().inputDraftQuotes[SESSION_A]).toEqual(draftQuote);
+      }
     });
 
     describe("scroll position after sending", () => {
@@ -1100,14 +1142,18 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
         quoted_message: { id: "msg-old", role: "assistant", content: older.content },
       };
       qc.setQueryData(chatKeys.messagesPage(SESSION_A), page([reply], true));
-      mocks.listChatMessagesPage.mockResolvedValue({ messages: [older], limit: 50, has_more: false });
+      mocks.listChatMessagesPage.mockImplementation(async (_id, { before }) =>
+        before ? page([older]).pages[0] : page([reply], true).pages[0]);
       renderWithProviders(qc, <ChatPage />);
 
       expect(mocks.listCommits.at(-1)).toEqual({ rows: 1, follows: true });
       fireEvent.click(line()!);
       await waitFor(() => expect(document.querySelector('[data-comment-highlighted="true"]'))
         .toHaveTextContent("Plan A: move the toggle"));
-      expect(mocks.listChatMessagesPage).toHaveBeenCalledTimes(1);
+      expect(mocks.listChatMessagesPage.mock.calls).toEqual([
+        [SESSION_A, { before: null, limit: 50 }],
+        [SESSION_A, { before: { created_at: reply.created_at, id: reply.id }, limit: 50 }],
+      ]);
       // A list still following the live end scrolls back down when the page lands.
       expect(mocks.listCommits.find((commit) => commit.rows === 2)).toEqual({ rows: 2, follows: false });
     });

@@ -30,7 +30,7 @@ export function HandoffSummary({ handoff, showIssue = false }: { readonly handof
   const state = handoff.state === "accepted" ? t(($) => $.delivery.handoff_accepted)
     : handoff.state === "unavailable" ? t(($) => $.delivery.handoff_unavailable)
       : handoff.state === "sent" ? t(($) => $.delivery.handoff_sent) : t(($) => $.delivery.unavailable);
-  return <div className="space-y-1 rounded-md border p-2.5 text-caption">
+  return <div className="space-y-1 rounded-md border p-3 text-caption">
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
       {showIssue && <AppLink href={href} className="font-medium underline underline-offset-2">{handoff.identifier} {handoff.title}</AppLink>}
       <span className="font-medium">{state}</span>

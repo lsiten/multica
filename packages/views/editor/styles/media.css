@@ -28,6 +28,14 @@
   max-width: min(100%, 640px);
 }
 
+/* A fixed placeholder for an image without dimensions must fit its cell.
+   Its 40rem reservation must not become the column's minimum content width
+   while the table measures its columns, even before the image decodes. */
+.rich-text-editor :is(td, th) .image-figure[data-boxed]:not([data-display-sized]) {
+  width: min(100%, 40rem);
+  contain: inline-size;
+}
+
 /* A user-resized figure keeps its chosen width (rule below). */
 .rich-text-editor .image-figure[data-sized]:not([data-display-sized]) {
   max-width: min(100%, 640px, 400px * var(--image-aspect));

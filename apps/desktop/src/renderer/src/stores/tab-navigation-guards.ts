@@ -6,9 +6,11 @@ function activeTab(state: TabStore): TabSession | undefined {
   return group?.tabs.find((tab) => tab.id === group.activeTabId);
 }
 
-function perform(guard: boolean, action: () => void): void {
-  if (guard) runGuardedNavigation(action);
-  else action();
+function perform<T>(guard: boolean, action: () => T): T | undefined {
+  if (!guard) return action();
+  let result: T | undefined;
+  runGuardedNavigation(() => { result = action(); });
+  return result;
 }
 
 /** Guard user actions that unmount the active host; server/session cleanup stays authoritative. */
@@ -44,9 +46,11 @@ export function guardTabActions(
       const active = activeTab(state);
       const group = state.activeWorkspaceSlug ? state.byWorkspace[state.activeWorkspaceSlug] : undefined;
       const changes = options?.activate === true && !!active && !!group && findTab(group, path)?.id !== active.id;
-      let result = "";
-      perform(changes, () => { result = actions.openTab(path, title, options); });
-      return result;
+      return perform(changes, () => actions.openTab(path, title, options)) ?? "";
+    },
+    addTab(path, title, options) {
+      const changes = options?.activate === true && !!activeTab(get());
+      return perform(changes, () => actions.addTab(path, title, options)) ?? "";
     },
     setActiveTab(id) {
       const state = get();

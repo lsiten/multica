@@ -15,8 +15,8 @@ import { projectDetailOptions, projectKeys, projectMembersOptions } from "./quer
 
 vi.mock("../hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 
-const project = { id: "p1", title: "Secret" } as Project;
-const other = { id: "p2", title: "Other" } as Project;
+const project = { id: "p1", workspace_id: "ws-1", title: "Secret" } as Project;
+const other = { id: "p2", workspace_id: "ws-1", title: "Other" } as Project;
 const detailKey = projectKeys.detail("ws-1", "p1");
 const listKey = projectKeys.list("ws-1");
 const membersKey = projectKeys.members("ws-1", "p1");

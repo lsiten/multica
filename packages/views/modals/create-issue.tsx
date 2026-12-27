@@ -286,7 +286,8 @@ export function CreateIssuePanel({
   const [hasTitle, setHasTitle] = useState(() => initialTitle.trim() !== "");
   const [hasDescription, setHasDescription] = useState(() => initialDescription.trim() !== "");
   const [titleSeed, setTitleSeed] = useState(initialTitle);
-  const [issueKind, setIssueKind] = useState<IssueKind>("task");
+  const initialKind: IssueKind = data?.initial_kind === "requirement" ? "requirement" : "task";
+  const [issueKind, setIssueKind] = useState<IssueKind>(initialKind);
   const [formResetKey, setFormResetKey] = useState(0);
   const titleEditorRef = useRef<TitleEditorRef>(null);
   const descEditorRef = useRef<ContentEditorRef>(null);
@@ -566,7 +567,7 @@ export function CreateIssuePanel({
     setHasTitle(false);
     setHasDescription(false);
     setTitleSeed("");
-    setIssueKind("task");
+    setIssueKind(initialKind);
     setStatus(status);
     setPriority("none");
     setStartDate(null);

@@ -921,9 +921,10 @@
     "verdict_ahead_short": "Acima do ritmo · acaba em ~{{duration}}"
   },
   "desktop_deck": {
+    "more": "Mais",
+    "hide_tools": "Ocultar ferramentas",
+    "show_tools": "Mostrar ferramentas",
     "pad": "Trackpad",
-    "panel": "Painel",
-    "options": "Opções",
     "touch": "Toque",
     "mouse": "Mouse",
     "shot": "Captura",
@@ -945,7 +946,6 @@
     "toolbox": "Ferramentas",
     "remote": "Controle remoto",
     "done": "Concluído",
-    "return_panel": "Voltar ao painel",
     "shrink": "Minimizar",
     "exit": "Desconectar",
     "assist": "Tecla de gestos",

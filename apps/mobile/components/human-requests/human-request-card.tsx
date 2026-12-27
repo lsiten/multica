@@ -10,13 +10,13 @@ import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { AutosizeTextArea } from "@/components/ui/autosize-textarea";
 import { useWorkspaceStore } from "@/data/workspace-store";
-import { humanRequestKeys, humanRequestOptions, useHumanRequestSync, useRespondHumanRequest } from "@/data/queries/human-requests";
+import { humanRequestKeys, humanRequestOptions, useHumanRequestExpiry, useRespondHumanRequest } from "@/data/queries/human-requests";
 import { useT } from "@/lib/i18n";
 
 export function HumanRequestCard({ requestId, fallbackContent }: { requestId: string; fallbackContent?: string }) {
   const workspaceId = useWorkspaceStore(s => s.currentWorkspaceId);
   const query = useQuery(humanRequestOptions(workspaceId, requestId));
-  useHumanRequestSync(query.data);
+  useHumanRequestExpiry(query.data);
   const { t } = useT("common");
   if (query.isError || !query.data) return <View className="gap-2">
     {fallbackContent && <Text>{fallbackContent}</Text>}

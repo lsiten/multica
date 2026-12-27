@@ -489,6 +489,21 @@
     "close_panel": "關閉"
   },
   "supervision": {
+    "triage": "等待分流",
+    "explicit_backlog": "已放入積壓清單",
+    "status_not_ready": "目前狀態暫停執行",
+    "dependency": "等待前置任務完成",
+    "explicit_block": "已標記為受阻",
+    "no_active_run": "沒有執行中的任務",
+    "focus_required": "只推進必交目標",
+    "goal_help": "僅推進未完成批次中的必交需求、子任務及本專案內的前置任務。交付仍由成員驗收。",
+    "whole_project": "整個專案",
+    "no_required_delivery": "進行中的批次尚無必交項目",
+    "delivery_complete": "必交項目已全部驗收",
+    "delivery_blocked": "必交項目受阻",
+    "awaiting_acceptance": "等待成員驗收",
+    "excluded": "目標範圍外 {{count}} 項",
+    "acceptance_status": "待驗收 {{waiting}} 項，已發起 {{requested}} 項",
     "unsaved": "放棄未儲存的監督設定並離開？",
     "title": "專案監督",
     "loading": "正在載入監督狀態…",
@@ -675,6 +690,10 @@
     "action_failed": "操作未被接受，輸入已保留。"
   },
   "delivery": {
+    "create_requirement": "新增需求",
+    "mine": "我負責或待我審核",
+    "unplanned": "未排入批次",
+    "no_matches": "沒有符合條件的需求",
     "title": "交付批次",
     "create": "新增批次",
     "empty": "尚無交付批次",

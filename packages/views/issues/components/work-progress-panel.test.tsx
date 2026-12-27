@@ -1,10 +1,12 @@
 import { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError, api } from "@multica/core/api";
 import { IssueProgressViewSchema } from "@multica/core/api/issue-progress";
+import { humanRequestKeys } from "@multica/core/human-requests";
+import type { HumanRequest } from "@multica/core/types";
 import type { IssueProgressView } from "@multica/core/types/issue-progress";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { renderWithI18n } from "../../test/i18n";
@@ -12,18 +14,19 @@ import { WorkProgressPanel } from "./work-progress-panel";
 import { IssueWorkProgress } from "./issue-work-progress";
 
 const navigationCalls = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
-vi.mock("@multica/core/api", async () => ({ ...await vi.importActual<typeof import("@multica/core/api")>("@multica/core/api"), api: { getWorkProgress: vi.fn() } }));
+vi.mock("@multica/core/api", async () => ({
+  ...await vi.importActual<typeof import("@multica/core/api")>("@multica/core/api"),
+  api: { getWorkProgress: vi.fn(), getHumanRequest: vi.fn(), respondHumanRequest: vi.fn() },
+}));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
 vi.mock("@multica/core/auth", () => ({ useAuthStore: Object.assign((selector: (state: { user: { id: string } }) => unknown) => selector({ user: { id: "me" } }), { getState: () => ({ user: { id: "me" } }) }) }));
-vi.mock("@multica/core/workspace/hooks", () => ({ useActorName: () => ({ getActorName: (_type: string, id: string) => id }) }));
 vi.mock("@multica/core/workspace/queries", () => ({
-  memberListOptions: () => ({ queryKey: ["members"], queryFn: async () => [] }),
+  memberListOptions: () => ({ queryKey: ["members"], queryFn: async () => [{ user_id: "me", name: "Sam" }] }),
   agentListOptions: () => ({ queryKey: ["agents"], queryFn: async () => [] }),
   squadListOptions: () => ({ queryKey: ["squads"], queryFn: async () => [] }),
 }));
 vi.mock("@multica/core/paths", () => ({ useWorkspacePaths: () => ({ issueDetail: (id: string) => `/ws/issues/${id}` }) }));
 vi.mock("../utils/status-label", () => ({ useStatusLabel: () => (status: string) => status }));
-vi.mock("../../common/human-request-card", () => ({ HumanRequestCard: ({ requestId }: { requestId: string }) => <div data-human-request-id={requestId}>Request: {requestId}</div> }));
 vi.mock("../../common/task-transcript/agent-transcript-dialog", () => ({ AgentTranscriptDialog: () => null }));
 
 function view(type: "issue" | "project" = "project"): IssueProgressView {
@@ -59,6 +62,32 @@ beforeEach(() => { vi.clearAllMocks(); vi.mocked(api.getWorkProgress).mockResolv
 afterEach(cleanup);
 
 describe("work progress surfaces", () => {
+  it("shares live assignee directories across rows and operations", async () => {
+    const response = view();
+    const item = response.items[0]!;
+    response.items = Array.from({ length: 25 }, (_, index) => ({
+      ...item,
+      issue: { ...item.issue, id: `issue-${index}`, identifier: `MUL-${index + 10}` },
+      assignee_type: "member",
+      assignee_id: "me",
+      actions: [{
+        kind: "member_work", actor_type: "member", actor_id: "me",
+        needs_me: true, enabled: true, disabled_reason: "",
+      }],
+    }));
+    response.filtered_total = response.items.length;
+    vi.mocked(api.getWorkProgress).mockResolvedValue(response);
+    const { client } = renderProgress(<WorkProgressPanel scope={{ type: "project", id: "root" }} />);
+    expect(await screen.findAllByText("Responsible actor: Sam")).toHaveLength(25);
+    for (const name of ["members", "agents", "squads"]) {
+      expect(client.getQueryCache().find({ queryKey: [name] })?.getObserversCount()).toBe(1);
+    }
+    act(() => {
+      client.setQueryData(["members"], [{ user_id: "me", name: "Casey" }]);
+    });
+    expect(await screen.findAllByText("Responsible actor: Casey")).toHaveLength(25);
+  });
+
   it("retains direct child actions by default and exposes deep work on demand", async () => {
     vi.mocked(api.getWorkProgress).mockResolvedValue(view("issue"));
     renderProgress(<IssueWorkProgress issueId="root" projectId={null} hasChildren><button>Edit direct child</button></IssueWorkProgress>, "/ws/issues/root");
@@ -74,11 +103,18 @@ describe("work progress surfaces", () => {
   });
 
   it("shows recorded blockers, full ancestry and navigation without changing work", async () => {
+    const response = view();
+    response.items[0]!.actions = [{
+      kind: "open_blocker", target_issue_id: "blocker", actor_type: "unknown",
+      actor_id: null, enabled: true, needs_me: false, disabled_reason: "",
+    }];
+    vi.mocked(api.getWorkProgress).mockResolvedValue(response);
     renderProgress(<WorkProgressPanel scope={{ type: "project", id: "root" }} />);
     await screen.findByText(/Deep callback fix/);
     expect(screen.getByText("Final prerequisites")).toBeVisible();
     const blockerLinks = screen.getAllByRole("link", { name: "MUL-4 · Repair API" });
     expect(blockerLinks).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "Handle prerequisite" })).toHaveAttribute("href", "/ws/issues/MUL-4");
     await userEvent.click(blockerLinks[0]!);
     expect(navigationCalls.push).toHaveBeenCalledWith("/ws/issues/MUL-4");
     expect(api.getWorkProgress).toHaveBeenCalledWith({ type: "project", id: "root" }, expect.anything(), undefined, expect.any(AbortSignal));
@@ -139,6 +175,49 @@ describe("work progress surfaces", () => {
     const link = await screen.findByRole("link", { name: "Respond to request" });
     expect(link).toHaveAttribute("href", "/ws/issues/MUL-1#comment-request");
     expect(container.querySelectorAll('[data-human-request-id="request"]')).toHaveLength(1);
+  });
+
+  it("fetches only opened decisions and retains the answer and expiry updates while collapsed", async () => {
+    const response = view();
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    response.items[0]!.requests = Array.from({ length: 25 }, (_, index) => ({
+      id: `request-${index}`, recipient_id: "me", needs_me: true, expires_at: expiresAt,
+    }));
+    const request: HumanRequest = {
+      id: "request-1", workspace_id: "ws", source_task_id: "task", agent_id: "agent",
+      recipient_id: "me", issue_id: "leaf", project_id: "root", chat_session_id: null,
+      status: "pending", revision: 1, can_respond: true, expires_at: expiresAt,
+      response: null, response_task_id: null,
+      payload: {
+        kind: "input", key: "purpose", title: "Test details", input_label: "Target environment",
+        action_label: "Send details", steps: [], next: "Check the build", choices: [],
+      },
+    };
+    vi.mocked(api.getWorkProgress).mockResolvedValue(response);
+    vi.mocked(api.getHumanRequest).mockResolvedValue(request);
+    const { client } = renderProgress(<WorkProgressPanel scope={{ type: "project", id: "root" }} />);
+    const summaries = await screen.findAllByText("Respond to request");
+    expect(summaries).toHaveLength(25);
+    expect(api.getHumanRequest).not.toHaveBeenCalled();
+
+    const summary = summaries[1]!;
+    await userEvent.click(summary);
+    const input = await screen.findByRole("textbox", { name: "Target environment" });
+    fireEvent.change(input, { target: { value: "test cluster" } });
+    await userEvent.click(summary);
+    expect(input).not.toBeVisible();
+    await userEvent.click(summary);
+    expect(screen.getByRole("textbox", { name: "Target environment" })).toHaveValue("test cluster");
+    expect(api.getHumanRequest).toHaveBeenCalledExactlyOnceWith("request-1", expect.any(AbortSignal));
+
+    await userEvent.click(summary);
+    act(() => {
+      client.setQueryData(humanRequestKeys.detail("ws", request.id), { ...request, status: "expired" });
+    });
+    await userEvent.click(summary);
+    expect(await screen.findByText(/Request expired/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Send details" })).not.toBeInTheDocument();
+    expect(api.respondHumanRequest).not.toHaveBeenCalled();
   });
 
   it("restarts pagination when the server reports a changed snapshot", async () => {

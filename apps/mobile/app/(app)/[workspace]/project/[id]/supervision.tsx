@@ -3,7 +3,10 @@ import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  deliveryGoalProgress,
+  deliveryGoalStatus,
   supervisionFields,
+  supervisionIssueReason,
   supervisionReason,
   validSupervision,
   type SupervisionDraft,
@@ -39,6 +42,10 @@ const reasons: Record<string, string> = {
   project_ended: "project_paused",
   authority_revoked: "permission",
   permission_denied: "permission",
+  no_required_delivery: "no_required_delivery",
+  delivery_complete: "delivery_complete",
+  delivery_blocked: "delivery_blocked",
+  awaiting_acceptance: "awaiting_acceptance",
 };
 
 export default function ProjectSupervisionScreen() {
@@ -116,6 +123,8 @@ function Supervision({
   const conflict = !!draft && view.revision !== draft.revision;
   const pending = change.isPending;
   const reason = supervisionReason(view);
+  const progress = deliveryGoalProgress(view.snapshot);
+  const goalStatus = deliveryGoalStatus(view.snapshot);
   return (
     <ScrollView
       className="flex-1 bg-background"
@@ -127,6 +136,21 @@ function Supervision({
     >
       <Text className="text-lg font-semibold">{title}</Text>
       <Text>{t("supervision." + (view.enabled ? (reasons[reason] ?? "waiting") : "disabled"))}</Text>
+      {view.enabled && view.config.goal_mode && (
+        <View className="gap-1">
+          <Text className="font-medium">{t(view.config.goal_mode === "delivery" ? "supervision.focus_required" : "supervision.whole_project")}</Text>
+          {progress && <Text>{t("delivery.readiness", progress)}</Text>}
+          {view.config.goal_mode === "delivery" && goalStatus && goalStatus !== reason && (
+            <Text>{t("supervision." + reasons[goalStatus])}</Text>
+          )}
+          {!!view.snapshot.acceptance_waiting && <Text>{t("supervision.acceptance_status", {
+            waiting: view.snapshot.acceptance_waiting, requested: view.snapshot.acceptance_requested ?? 0,
+          })}</Text>}
+          {view.config.goal_mode === "delivery" && !!view.snapshot.excluded_issues && (
+            <Text className="text-sm text-muted-foreground">{t("supervision.excluded", { count: view.snapshot.excluded_issues })}</Text>
+          )}
+        </View>
+      )}
       {query.isError && <Text className="text-destructive">{t("supervision.unavailable")}</Text>}
       {canManage &&
         (draft ? (
@@ -237,7 +261,7 @@ function Supervision({
                   {issue.identifier} · {issue.title}
                 </Text>
                 <Text className="text-sm text-muted-foreground">
-                  {t("supervision." + issue.category, { defaultValue: issue.category })}
+                  {t("supervision." + (supervisionIssueReason(issue.reason) ?? issue.category), { defaultValue: issue.category })}
                 </Text>
               </Pressable>
             ))}
@@ -278,6 +302,11 @@ function Policy({
     <>
       {toggle(t("supervision.enable"), draft.enabled, (enabled) => update({ enabled }))}
       {!hasLead && <Text className="text-sm text-muted-foreground">{t("supervision.no_lead")}</Text>}
+      {config.goal_mode && <>
+        {toggle(t("supervision.focus_required"), config.goal_mode === "delivery", enabled =>
+          patch({ goal_mode: enabled ? "delivery" : "project" }))}
+        <Text className="text-sm text-muted-foreground">{t("supervision.goal_help")}</Text>
+      </>}
       {toggle(t("supervision.auto_advance"), config.auto_advance, (auto_advance) => patch({ auto_advance }))}
       <Text className="text-sm text-muted-foreground">{t("supervision.auto_help")}</Text>
       {supervisionFields.map((field) => (

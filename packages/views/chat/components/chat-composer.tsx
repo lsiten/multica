@@ -150,6 +150,7 @@ export function ChatComposer({
         <ChatInput
           scopeBlocked={c.scopeBlocked}
           groupMeeting={c.currentSession?.kind === "group"}
+          conversationSessionId={c.activeSessionId}
           historyMessages={c.messages}
           historyWorkspaceId={c.wsId}
           onSend={controls.handleSend}
@@ -163,6 +164,7 @@ export function ChatComposer({
           isRunning={!!c.pendingTaskId}
           allowSubmitWhileRunning={c.pendingTask?.supports_queue === true}
           canSteerWhileRunning={c.pendingTask?.can_supplement}
+          supplementUnavailableReason={c.pendingTask?.supplement_unavailable_reason}
           disabled={c.isSessionArchived || c.isAgentArchived || c.isAgentAccessRevoked || !c.isAgentRuntimeBound}
           noAgent={c.noAgent}
           agentArchived={c.isAgentArchived}

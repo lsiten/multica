@@ -2,7 +2,7 @@
 import { chatViewId, useChatTabId } from "./chat-view-scope";
 import { issueRouteRef } from "@multica/core/paths/paths";
 
-import { ChevronRight, Eye, File, Folder, FolderOpen, GitBranch, Loader2, Search } from "@multica/ui/icons";
+import { ChevronRight, Eye, File, Folder, FolderOpen, GitBranch, Loader2, Search, Users } from "@multica/ui/icons";
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import {
   documentDraftKey,
@@ -31,6 +31,7 @@ import { GroupChatManagement } from "./group-chat-management";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { useChatFileDirectory } from "./use-chat-file-directory";
+import { useChatIssueCollaboration } from "./use-chat-issue-collaboration";
 import { ChatDirectorySelector } from "./chat-directory-selector";
 import { WorkspaceFileSearchStatus } from "./workspace-file-search-status";
 import { useWorkspaceContentSearch } from "./use-workspace-content-search";
@@ -138,6 +139,7 @@ type FileListProps = {
   agents?: Agent[];
   executionProjects?: readonly string[];
   onStartProjectChat?: (projectId: string) => void;
+  onCloseFiles?: () => void;
 };
 type AttachmentScope = "outputs" | "references" | "all";
 
@@ -214,6 +216,7 @@ function ChatProjectPanelContent({
   agents = [],
   executionProjects,
   onStartProjectChat,
+  onCloseFiles,
   onChoose,
   onProjectSwitch,
   onHandoff,
@@ -375,6 +378,9 @@ function ChatProjectPanelContent({
     staleTime: 15_000,
   });
   const projectIssues = projectIssuesQuery.data;
+  const collaboration = useChatIssueCollaboration(
+    wsId, viewId, accountId, activeTab === "issues" && !!projectID && !!projectIssues?.issues.length && !projectIssuesQuery.isError,
+  );
   const [filter, setFilter] = useState("");
   const [searchMode, setSearchMode] = useState<"name" | "content">("name");
   const searchModeId = useId();
@@ -919,6 +925,20 @@ function ChatProjectPanelContent({
                     <span className="block truncate text-caption font-medium">{issue.identifier}</span>
                     <span className="block truncate text-body">{issue.title}</span>
                   </AppLink>
+                  {collaboration && issue.workspace_id === wsId && issue.project_id === projectID && (
+                    <IconButton
+                      label={`${t(($) => $.collaboration.edit_issue)} ${issue.title}`}
+                      className="shrink-0"
+                      disabled={collaboration.hasDraft(issue.id)}
+                      disabledReason={t(($) => $.collaboration.finish_edit)}
+                      onClick={(event) => {
+                        collaboration.open(issue.id, event.currentTarget);
+                        onCloseFiles?.();
+                      }}
+                    >
+                      <Users />
+                    </IconButton>
+                  )}
                   <IconButton
                     label={`${t(($) => $.doc_mode.preview)} ${issue.title}`}
                     className="shrink-0"

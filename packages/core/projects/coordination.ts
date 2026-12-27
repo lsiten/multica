@@ -25,6 +25,8 @@ export const ProjectExecutionScopeBindingsSchema = z
   .loose();
 
 export const ProjectSupervisionConfigSchema = z.object({
+  // Missing on earlier servers. Do not offer a scope the server cannot enforce.
+  goal_mode: z.enum(["project", "delivery"]).optional().catch(undefined),
   auto_advance: z.boolean().default(false),
   max_in_flight: z.number().int().positive().default(3),
   batch_size: z.number().int().positive().default(3),
@@ -57,6 +59,12 @@ export const ProjectSupervisionSchema = z.object({
     })
     .default({}),
   snapshot: z.object({
+    goal_state: z.enum(["project", "no_required_delivery", "delivery_active", "awaiting_acceptance", "delivery_complete", "delivery_blocked"]).optional().catch(undefined),
+    required_total: z.number().int().nonnegative().optional().catch(undefined),
+    required_remaining: z.number().int().nonnegative().optional().catch(undefined),
+    acceptance_waiting: z.number().int().nonnegative().optional().catch(undefined),
+    acceptance_requested: z.number().int().nonnegative().optional().catch(undefined),
+    excluded_issues: z.number().int().nonnegative().optional().catch(undefined),
     counts: z.object({
       ready: z.number().nonnegative(),
       unassigned: z.number().nonnegative(),
@@ -102,6 +110,49 @@ export function scopeBindingsUpdate({ base, value }: ScopeDraft) {
 
 export type SupervisionDraft = Pick<ProjectSupervision, "enabled" | "config" | "revision">;
 
+export function confirmsSupervisionSave(saved: SupervisionDraft, draft: SupervisionDraft) {
+  return saved.revision === draft.revision + 1 &&
+    saved.enabled === draft.enabled &&
+    (draft.config.goal_mode === undefined || saved.config.goal_mode === draft.config.goal_mode);
+}
+
+export function deliveryGoalProgress(snapshot: Pick<ProjectSupervision["snapshot"], "required_total" | "required_remaining">) {
+  const { required_total: total, required_remaining: remaining } = snapshot;
+  if (!total || remaining === undefined || remaining < 0 || remaining > total) return null;
+  return { accepted: total - remaining, total };
+}
+
+type GoalSnapshot = Pick<ProjectSupervision["snapshot"],
+  "goal_state" | "required_total" | "required_remaining" | "acceptance_waiting">;
+
+export function deliveryGoalStatus(snapshot: GoalSnapshot) {
+  const state = snapshot.goal_state;
+  if (state === "no_required_delivery") return snapshot.required_total === 0 ? state : undefined;
+  const progress = deliveryGoalProgress(snapshot);
+  if (!progress) return undefined;
+  if (state === "delivery_complete") return progress.accepted === progress.total ? state : undefined;
+  if (progress.accepted === progress.total) return undefined;
+  if (state === "awaiting_acceptance" && snapshot.acceptance_waiting) return state;
+  return state === "delivery_blocked" ? state : undefined;
+}
+
+// Keep server reason codes out of the UI when a newer server sends an
+// unfamiliar state. The category is still available on older clients.
+export function supervisionIssueReason(reason: string) {
+  switch (reason) {
+    case "triage":
+    case "explicit_backlog":
+    case "status_not_ready":
+    case "dependency":
+    case "explicit_block":
+    case "no_active_run":
+    case "awaiting_acceptance":
+      return reason;
+    default:
+      return undefined;
+  }
+}
+
 function sameIds(actual: string[], expected: string[]) {
   const left = new Set(actual);
   const right = new Set(expected);
@@ -141,8 +192,18 @@ export function validSupervision(config: ProjectSupervisionConfig) {
   );
 }
 
-export function supervisionReason(view: Pick<ProjectSupervision, "last_reason" | "last_task_status">) {
-  const { last_reason: reason, last_task_status: status } = view;
+export function supervisionReason(
+  view: Pick<ProjectSupervision, "last_reason" | "last_task_status"> & { snapshot?: GoalSnapshot },
+) {
+  const { last_task_status: status, snapshot } = view;
+  let reason = view.last_reason;
+  // The previous check may predate a reopened requirement, a batch move or
+  // a scope switch. Preserve operational blockers independently of the goal.
+  if (snapshot?.goal_state && ["delivery_complete", "delivery_blocked", "no_required_delivery", "awaiting_acceptance"].includes(reason)) {
+    if (snapshot.goal_state !== "project" || reason !== "awaiting_acceptance" || !snapshot.acceptance_waiting) {
+      reason = deliveryGoalStatus(snapshot) ?? "waiting";
+    }
+  }
   if (
     !status ||
     [
@@ -153,6 +214,10 @@ export function supervisionReason(view: Pick<ProjectSupervision, "last_reason" |
       "authority_revoked",
       "no_agent_lead",
       "project_ended",
+      "delivery_complete",
+      "delivery_blocked",
+      "no_required_delivery",
+      "awaiting_acceptance",
     ].includes(reason)
   )
     return reason;

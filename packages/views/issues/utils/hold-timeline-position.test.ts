@@ -160,11 +160,34 @@ describe("holdTimelinePosition", () => {
     expect(p.container.scrollTop).toBe(100);
   });
 
+  it.each([22, 10, -1880])("keeps a live editor reflow from applying a %ipx browser scroll twice", async (delta) => {
+    const p = page({ above: 4092.7, reserved: 12_000, rows: [1500], scrollTop: 16_076.7 });
+    stop = holdTimelinePosition(p.container, p.timeline, "target");
+    p.geometry.above += 22.75;
+    p.scrollBy(delta);
+    await frame();
+    expect(Math.abs(p.targetTop() - 16)).toBeLessThan(1);
+    p.scrollBy(0);
+    await frame();
+    expect(Math.abs(p.targetTop() - 16)).toBeLessThan(1);
+  });
+
+  it("follows a wheel gesture during the same reflow", async () => {
+    const p = page({ reserved: 12_000, rows: [1500], scrollTop: 11_984 });
+    stop = holdTimelinePosition(p.container, p.timeline, "target");
+    p.container.dispatchEvent(new Event("wheel"));
+    p.geometry.above += 23;
+    p.scrollBy(-40);
+    await frame();
+    expect(p.targetTop()).toBe(56);
+  });
+
   it.each(["pointerdown", "keydown"])("lets go on %s, which may start a jump elsewhere", async (type) => {
     const p = page({ reserved: 12_000, rows: [1500], scrollTop: 11_984 });
-    stop = holdTimelinePosition(p.container, p.timeline);
-    document.dispatchEvent(new Event(type));
+    stop = holdTimelinePosition(p.container, p.timeline, "target");
+    p.container.dispatchEvent(new Event(type, { bubbles: true }));
     p.container.scrollTop = 200;
+    p.geometry.above += 23;
     await frame();
     for (const callback of resized) callback();
     expect(p.container.scrollTop).toBe(200);

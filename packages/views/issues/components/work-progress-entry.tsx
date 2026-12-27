@@ -15,14 +15,14 @@ import { AppLink } from "../../navigation";
 import { HumanRequestCard } from "../../common/human-request-card";
 import { AgentTranscriptDialog } from "../../common/task-transcript/agent-transcript-dialog";
 import { buildTimeline } from "../../common/task-transcript/build-timeline";
-import { useLocale, useTimeAgo } from "../../i18n";
+import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { useStatusLabel } from "../utils/status-label";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkProgressLabels } from "./work-progress-labels";
 import { WorkProgressActions } from "./work-progress-actions";
 
 export function WorkProgressSummary({ summary, complete }: { summary: ProgressSummary; complete: boolean }) {
-  const { t } = useWorkProgressLabels();
+  const { t } = useT("projects");
   return <div className="flex flex-wrap gap-x-4 gap-y-1 text-caption" aria-label={t($ => $.work_progress.summary)}>
     {!complete && <span className="text-destructive">{t($ => $.work_progress.partial_counts)}</span>}
     <span>{t($ => $.work_progress.done, { count: summary.done })}</span>
@@ -37,12 +37,42 @@ function IssueReference({ issue }: { issue: ProgressIssueRef }) {
   return <AppLink href={paths.issueDetail(issueRouteRef(issue))} className="rounded-sm text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground focus-visible:outline focus-visible:outline-ring">{issue.identifier} · {issue.title}</AppLink>;
 }
 
-export function WorkProgressEntry({ entry, currentProjectId, requestLinksOnly = false }: { entry: ProgressEntry; currentProjectId?: string | null; requestLinksOnly?: boolean }) {
-  const { t, reasonLabel } = useWorkProgressLabels();
-  const wsId = useWorkspaceId();
-  const paths = useWorkspacePaths();
-  const statusLabel = useStatusLabel(wsId);
+function ProgressRequestDetails({ requestId, label }: { requestId: string; label: string }) {
+  // Fetch on first expansion, then keep the form mounted so closing it preserves drafts.
+  const [opened, setOpened] = useState(false);
+  return (
+    <details onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
+      <summary className="cursor-pointer rounded-sm text-foreground focus-visible:outline focus-visible:outline-ring">
+        {label}
+      </summary>
+      {opened && <div className="mt-2"><HumanRequestCard requestId={requestId} /></div>}
+    </details>
+  );
+}
+
+interface WorkProgressEntryProps {
+  entry: ProgressEntry;
+  currentProjectId?: string | null;
+  requestLinksOnly?: boolean;
+}
+
+/** A standalone issue has no surrounding panel to supply the shared lookups. */
+export function WorkProgressEntry(props: WorkProgressEntryProps) {
+  const { reasonLabel } = useWorkProgressLabels();
+  const statusLabel = useStatusLabel(useWorkspaceId());
   const { getActorName } = useActorName();
+  return <WorkProgressRow {...props} reasonLabel={reasonLabel} statusLabel={statusLabel} getActorName={getActorName} />;
+}
+
+export function WorkProgressRow({
+  entry, currentProjectId, requestLinksOnly, getActorName, statusLabel, reasonLabel,
+}: WorkProgressEntryProps & {
+  getActorName: (type: string, id: string) => string;
+  statusLabel: (status: string) => string;
+  reasonLabel: (reason: string) => string;
+}) {
+  const { t } = useT("projects");
+  const paths = useWorkspacePaths();
   const timeAgo = useTimeAgo();
   const locale = useLocale();
   const [runOpen, setRunOpen] = useState(false);
@@ -76,12 +106,23 @@ export function WorkProgressEntry({ entry, currentProjectId, requestLinksOnly = 
       <ul className="space-y-1">{entry.direct_blockers.map(blocker => <li key={blocker.id}><IssueReference issue={blocker} /></li>)}</ul>
       {distinctRootBlockers && <><p className="pt-1 font-medium">{t($ => $.work_progress.root_blockers)}</p><ul className="space-y-1">{entry.root_blockers.map(blocker => <li key={blocker.id}><IssueReference issue={blocker} /><span className="ml-2 text-muted-foreground">{blocker.status_name || statusLabel(blocker.status)}</span></li>)}</ul></>}
     </div>}
-    {entry.actions?.length ? <WorkProgressActions entry={entry} /> : null}
+    <WorkProgressActions entry={entry} getActorName={getActorName} />
     {entry.run && <div className="flex flex-wrap items-center gap-2">
       <span className="text-muted-foreground">{t($ => $.work_progress.run)}: {runStateLabel(entry.run.status, t)}</span>
       <Button size="sm" variant="outline" onClick={() => setRunOpen(true)}>{t($ => $.work_progress.view_run)}</Button>
     </div>}
-    {entry.requests.map(request => requestLinksOnly ? <p key={request.id}><AppLink className="rounded-sm underline underline-offset-4" href={`${paths.issueDetail(issueRouteRef(entry.issue))}#comment-${request.id}`}>{request.needs_me ? t($ => $.work_progress.handle_request) : t($ => $.work_progress.waiting_member, { member: getActorName("member", request.recipient_id) })}</AppLink></p> : <details key={request.id}><summary className="cursor-pointer rounded-sm text-foreground focus-visible:outline focus-visible:outline-ring">{request.needs_me ? t($ => $.work_progress.handle_request) : t($ => $.work_progress.waiting_member, { member: getActorName("member", request.recipient_id) })}</summary><div className="mt-2"><HumanRequestCard requestId={request.id} /></div></details>)}
+    {entry.requests.map(request => {
+      const label = request.needs_me
+        ? t($ => $.work_progress.handle_request)
+        : t($ => $.work_progress.waiting_member, { member: getActorName("member", request.recipient_id) });
+      return requestLinksOnly ? (
+        <p key={request.id}>
+          <AppLink className="rounded-sm underline underline-offset-4" href={`${paths.issueDetail(issueRouteRef(entry.issue))}#comment-${request.id}`}>
+            {label}
+          </AppLink>
+        </p>
+      ) : <ProgressRequestDetails key={request.id} requestId={request.id} label={label} />;
+    })}
     {runOpen && entry.run && <ProgressRunDialog issueId={entry.issue.id} runId={entry.run.id} onClose={() => setRunOpen(false)} />}
   </article>;
 }
@@ -100,7 +141,7 @@ function runStateLabel(status: string, t: ReturnType<typeof useWorkProgressLabel
 }
 
 function ProgressRunDialog({ issueId, runId, onClose }: { issueId: string; runId: string; onClose: () => void }) {
-  const { t } = useWorkProgressLabels();
+  const { t } = useT("projects");
   const tasks = useQuery(issueTasksOptions(issueId));
   const task = tasks.data?.find(run => run.id === runId);
   const live = !!task && ["queued", "deferred", "dispatched", "running", "waiting_local_directory"].includes(task.status);

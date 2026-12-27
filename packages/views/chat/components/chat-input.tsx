@@ -32,6 +32,7 @@ import {
 } from "../../editor/use-coordinated-uploads";
 import { SubmitButton } from "@multica/ui/components/common/submit-button";
 import { ChatAddMenu } from "./chat-add-menu";
+import { useChatPromptStash } from "./chat-prompt-stash";
 import { ChatVoiceInput, type ChatVoiceInputRef } from "./chat-voice-input";
 import { MeetingRecorder } from "./meeting-recorder";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
@@ -45,7 +46,7 @@ import { shortcutModifiersMatchEvent, useShortcut, type ShortcutChord } from "@m
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
 import { escapeMarkdownLabel } from "../../editor/utils/escape-markdown-label";
-import type { AgentSkillRef, Attachment, ChatQuotedMessage, ChatSendOptions, ChatAutonomyPolicyOverride, ChatMessage, Project, Squad } from "@multica/core/types";
+import type { AgentSkillRef, Attachment, ChatPendingTask, ChatQuotedMessage, ChatSendOptions, ChatAutonomyPolicyOverride, ChatMessage, Project, Squad } from "@multica/core/types";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { useT } from "../../i18n";
 import {
@@ -137,6 +138,8 @@ export interface ChatInputHandle {
 const STOP_CLICK_GUARD_MS = 500;
 
 interface ChatInputProps {
+  /** Embedded chats can have a different session from the global chat selection. */
+  conversationSessionId?: string | null;
   historyMessages?: readonly ChatMessage[];
   historyWorkspaceId?: string;
   groupMeeting?: boolean;
@@ -168,14 +171,12 @@ interface ChatInputProps {
      */
     sessionId?: string;
   } | null;
-  /** Explicit replacement requested by a conversation-starter button. Unlike a
-   * synchronized draft write, this may intentionally replace dirty editor
-   * content, so ChatInput adopts it after cancelling any pending debounce. */
+  /** Prefill the composer for review without sending the starter. */
   conversationStarterRequest?: {
     id: number;
     content: string;
   } | null;
-  /** Fired after the request has replaced both the stored and live draft. */
+  /** Consume the click even when the editor is still busy. */
   onConversationStarterApplied?: () => void;
   /** Text to put into the draft for editing, never sent. An empty draft takes
    * it as is; an existing draft keeps its content and gets it appended. */
@@ -208,6 +209,7 @@ interface ChatInputProps {
   allowSubmitWhileRunning?: boolean;
   /** Server-confirmed permission and capability for this exact running turn. */
   canSteerWhileRunning?: boolean;
+  supplementUnavailableReason?: ChatPendingTask["supplement_unavailable_reason"];
   hasOrderedFollowUps?: boolean;
   disabled?: boolean;
   /** True when the user has no agent available — disables the editor and
@@ -293,8 +295,6 @@ interface ChatInputProps {
    * rollback if the send fails. Enabled by ChatConversationBody.
    */
   optimisticClear?: boolean;
-  /** Prior user prompts in this session (oldest → newest) for ArrowUp/ArrowDown recall. */
-  promptHistory?: readonly string[];
   /** Scroll the message list directly on composer PageUp/PageDown when the editor cannot scroll further. */
   onPageScroll?: (direction: "up" | "down") => boolean;
 }
@@ -305,6 +305,7 @@ const PAGE_CONTEXT_SHORTCUT = {
 } satisfies ShortcutChord;
 
 export function ChatInput({
+  conversationSessionId,
   historyMessages = EMPTY_HISTORY,
   historyWorkspaceId,
   groupMeeting,
@@ -325,6 +326,7 @@ export function ChatInput({
   canStopSubmitting,
   allowSubmitWhileRunning,
   canSteerWhileRunning,
+  supplementUnavailableReason,
   hasOrderedFollowUps,
   disabled,
   noAgent,
@@ -365,7 +367,6 @@ export function ChatInput({
   floating,
   annotations: annotationSlot,
   optimisticClear = false,
-  promptHistory,
   onPageScroll,
 }: ChatInputProps) {
   const { t } = useT("chat");
@@ -389,7 +390,9 @@ export function ChatInput({
   const changeAutonomyPolicy = onAutonomyPolicyChange ?? setUncontrolledAutonomyPolicy;
   const editorAreaRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
-  const activeSessionId = useChatStore((s) => s.activeSessionId);
+  const activeSessionId = useChatStore((s) => conversationSessionId !== undefined
+    ? conversationSessionId
+    : draftKeyOverride || editorKeyOverride ? null : s.activeSessionId);
   // Two keys with deliberately different concerns:
   //
   // `draftKey` — zustand storage key. Scopes the in-progress draft per session
@@ -426,8 +429,8 @@ export function ChatInput({
     if (!onAutonomyPolicyChange) setUncontrolledAutonomyPolicy(null);
   }, [agentId, draftKey, onAutonomyPolicyChange]);
   const history = useChatInputHistory({
-    scope: JSON.stringify([historyWorkspaceId, draftKey]),
-    sessionId: draftKey,
+    scope: JSON.stringify([historyWorkspaceId, activeSessionId, draftKey]),
+    sessionId: activeSessionId ?? draftKey,
     messages: historyMessages,
   });
   // Select a primitive — empty-string fallback keeps referential stability.
@@ -437,7 +440,10 @@ export function ChatInput({
   );
   // A clicked choice answers the request directly; clearing the store draft
   // lets the editor resync to empty (the send path clears it itself).
-  const humanReply = useHumanReplyBinding("chat", draftKeyOverride || editorKeyOverride ? null : activeSessionId, inputDraft, storeUploads.length === 0, "", () => { clearInputDraft(draftKey); setIsEmpty(true); });
+  const humanReply = useHumanReplyBinding("chat", activeSessionId, inputDraft, storeUploads.length === 0, "", () => {
+    clearInputDraft(draftKey);
+    setIsEmpty(true);
+  });
   const { t: tHuman } = useT("common");
   const setInputDraft = useChatStore((s) => s.setInputDraft);
   const setInputDraftAttachments = useChatStore((s) => s.setInputDraftAttachments);
@@ -682,31 +688,37 @@ export function ChatInput({
     editorRef.current?.focusAtEnd();
   }, [focusRequest]);
 
-  // A conversation-starter click is an explicit replacement, not an ordinary
-  // external store sync. ContentEditor deliberately rejects external values
-  // while it has dirty local text, so adopting here prevents the old text's
-  // pending debounce from winning the race and overwriting the chosen prompt.
-  // Wait out active uploads: adopting content while an upload node is present
-  // would strand its completion callback.
+  // Consume the click once, so a pending upload cannot replay it in another
+  // chat. Keep keystrokes that have not reached the draft store yet.
   useLayoutEffect(() => {
     if (!conversationStarterRequest) return;
     if (appliedConversationStarterIdRef.current === conversationStarterRequest.id) return;
-    if (editorDraftKeyRef.current !== draftKey) return;
-    if (editorRef.current?.hasActiveUploads() === true) return;
+    appliedConversationStarterIdRef.current = conversationStarterRequest.id;
+    onConversationStarterApplied?.();
+    if (editorDraftKeyRef.current !== draftKey || editorRef.current?.hasActiveUploads()) {
+      toast.info(t(($) => $.conversation_starters.uploading));
+      return;
+    }
+    const pending = editorRef.current?.flushPendingUpdate();
+    if (pending != null) {
+      commitDraft(draftKey, pending);
+      setIsEmpty(!pending.trim());
+    }
+    if (pending?.trim() || useChatStore.getState().inputDraftAttachments[draftKey]?.length) {
+      toast.info(t(($) => $.conversation_starters.draft_in_progress));
+      return;
+    }
 
     voiceRef.current?.cancel();
-    editorRef.current?.flushPendingUpdate();
-    appliedConversationStarterIdRef.current = conversationStarterRequest.id;
     commitDraft(draftKey, conversationStarterRequest.content);
     editorRef.current?.adoptContent(conversationStarterRequest.content);
     setIsEmpty(!conversationStarterRequest.content.trim());
-    onConversationStarterApplied?.();
   }, [
     commitDraft,
     draftKey,
     onConversationStarterApplied,
     conversationStarterRequest,
-    uploadGate.uploading,
+    t,
   ]);
   // Flush into the subscribed draft before waiting. Reading the live editor
   // alone can miss the next change if a character is typed and erased inside
@@ -732,13 +744,6 @@ export function ChatInput({
     );
   }, [annotationDraftKey, canQuote, commitDraft, draftKey]);
   const stopGuardUntilRef = useRef(0);
-  const [historyIndex, setHistoryIndex] = useState<number | null>(null);
-  const historySavedDraftRef = useRef("");
-  useEffect(() => {
-    setHistoryIndex(null);
-    historySavedDraftRef.current = "";
-  }, [draftKey]);
-
   const handleStopWithGuard = useCallback(() => {
     stopGuardUntilRef.current = Date.now() + STOP_CLICK_GUARD_MS;
     onStop?.();
@@ -839,7 +844,7 @@ export function ChatInput({
       draftKey,
       (restoreDraftRequest.attachments ?? []).map(attachmentToDraftUpload),
     );
-    if (restoreDraftRequest.quotedMessage) {
+    if (canQuote && restoreDraftRequest.quotedMessage) {
       setInputDraftQuote(draftKey, restoreDraftRequest.quotedMessage);
     }
     setIsEmpty(!restoredContent.trim());
@@ -849,6 +854,7 @@ export function ChatInput({
     inputDraft,
     draftUploads,
     annotations.length,
+    canQuote,
     draftQuote,
     loadedDraftKey,
     uploadGate.uploading,
@@ -1019,8 +1025,6 @@ export function ChatInput({
           // showing a DIFFERENT draft the user may be typing into.
           editorScrubbedRef.current = true;
           setIsEmpty(true);
-          setHistoryIndex(null);
-          historySavedDraftRef.current = "";
         }
         // The sent draft's data is cleared only when untouched — the message
         // is on its way, but a draft replaced since the snapshot is NEWER work
@@ -1341,8 +1345,56 @@ export function ChatInput({
     disabled: !!agentId || !!disabled || !!noAgent,
   });
 
+  const stash = useChatPromptStash({
+    workspaceId: historyWorkspaceId,
+    draftKey: activeSessionId ?? draftKey,
+    hasDraft: !hasNothingToSend || !!draftQuote || draftUploads.length > 0,
+    blocked: () => !!(
+      !editorRef.current || hidden || disabled || noAgent || voiceActive || voiceRef.current?.isActive() ||
+      submitting || isProjectUpdating || humanReply.bound || humanReply.requiresSubmission ||
+      loadedDraftKey !== draftKey || editorDraftKeyRef.current !== draftKey || gate.isBlocked() ||
+      attachedPage || annotations.length || (references.length && (!onRestoreReferences || !onReferencesConsumed))
+    ),
+    read: () => {
+      // Flush the live editor before reading staged files. This also prunes
+      // any uploaded attachment removed inside the debounce interval.
+      const pending = editorRef.current?.flushPendingUpdate();
+      if (pending != null) commitDraft(draftKey, pending);
+      const live = useChatStore.getState();
+      return {
+        content: editorRef.current?.getMarkdown() ?? live.inputDrafts[draftKey] ?? "",
+        uploads: live.inputDraftAttachments[draftKey],
+        quotedMessage: canQuote ? live.inputDraftQuotes[draftKey] : undefined,
+        references,
+      };
+    },
+    clear: () => {
+      history.reset();
+      editorRef.current?.clearContent();
+      clearInputDraft(draftKey);
+      if (references.length) onReferencesConsumed?.(references.map(item => item.id));
+      setIsEmpty(true);
+      editorRef.current?.focus("end");
+    },
+    restore: (entry) => {
+      const editor = editorRef.current;
+      if (!editor || hasDraft() || references.length || editor.getMarkdown().trim() ||
+        (entry.quotedMessage && !canQuote) || (entry.references.length && !onRestoreReferences)) return false;
+      history.reset();
+      editor.adoptContent(entry.content);
+      setInputDraft(draftKey, entry.content);
+      setInputDraftAttachments(draftKey, entry.attachments.map(attachmentToDraftUpload));
+      if (entry.quotedMessage) setInputDraftQuote(draftKey, entry.quotedMessage);
+      if (entry.references.length) onRestoreReferences?.(entry.references);
+      setIsEmpty(!entry.content.trim());
+      editor.focus("end");
+      return true;
+    },
+  });
+
   return (
     <>
+    {!hidden && stash?.dialog}
     {annotationSlot?.composer?.render(canSubmitNow ? {
       submit, submitting, uploading: gate.uploading, restart: false,
       recipients: null, draftContent: inputDraft, annotations,
@@ -1397,6 +1449,14 @@ export function ChatInput({
           const inEditor =
             event.target instanceof Node && Boolean(editorAreaRef.current?.contains(event.target));
 
+          if (inEditor && stash && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey &&
+              event.key.toLowerCase() === "s") {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) stash.stashOrRecall();
+            return;
+          }
+
           // PageUp / PageDown inside composer scrolls the conversation feed
           // directly when the editor itself has no vertical room left.
           if (
@@ -1415,65 +1475,6 @@ export function ChatInput({
                 : area.scrollTop + area.clientHeight < area.scrollHeight - 1);
             if (!canEditorScroll && onPageScroll(direction)) {
               event.preventDefault();
-              return;
-            }
-          }
-
-          // ArrowUp / ArrowDown prompt history recall when composer is empty
-          // or actively cycling history (without interfering with multi-line
-          // editing or @ / $ pickers, which preventDefault before bubbling).
-          if (
-            inEditor &&
-            (event.key === "ArrowUp" || event.key === "ArrowDown") &&
-            !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey &&
-            promptHistory &&
-            promptHistory.length > 0 &&
-            editorDraftKeyRef.current === draftKey
-          ) {
-            const currentMd = editorRef.current?.getMarkdown() ?? inputDraft;
-            if (event.key === "ArrowUp") {
-              if (historyIndex === null) {
-                if (currentMd.trim().length === 0) {
-                  event.preventDefault();
-                  historySavedDraftRef.current = currentMd;
-                  const nextIdx = promptHistory.length - 1;
-                  const text = promptHistory[nextIdx]!;
-                  setHistoryIndex(nextIdx);
-                  commitDraft(draftKey, text);
-                  editorRef.current?.adoptContent(text);
-                  setIsEmpty(!text.trim());
-                  editorRef.current?.focus("end");
-                  return;
-                }
-              } else if (historyIndex > 0) {
-                event.preventDefault();
-                const nextIdx = historyIndex - 1;
-                const text = promptHistory[nextIdx]!;
-                setHistoryIndex(nextIdx);
-                commitDraft(draftKey, text);
-                editorRef.current?.adoptContent(text);
-                setIsEmpty(!text.trim());
-                editorRef.current?.focus("end");
-                return;
-              }
-            } else if (event.key === "ArrowDown" && historyIndex !== null) {
-              event.preventDefault();
-              if (historyIndex < promptHistory.length - 1) {
-                const nextIdx = historyIndex + 1;
-                const text = promptHistory[nextIdx]!;
-                setHistoryIndex(nextIdx);
-                commitDraft(draftKey, text);
-                editorRef.current?.adoptContent(text);
-                setIsEmpty(!text.trim());
-                editorRef.current?.focus("end");
-              } else {
-                const restored = historySavedDraftRef.current;
-                setHistoryIndex(null);
-                commitDraft(draftKey, restored);
-                editorRef.current?.adoptContent(restored);
-                setIsEmpty(!restored.trim());
-                editorRef.current?.focus("end");
-              }
               return;
             }
           }
@@ -1526,6 +1527,11 @@ export function ChatInput({
           </div>
         )}
         <ChatInputContext allowProjectClear={allowProjectClear} projects={projects} projectId={projectId} squads={squads} squadId={squadId} workspaceScopeAllowed={workspaceScopeAllowed} enabled={projectSelectionEnabled} unsupported={projectContextUnsupported} onProjectChange={onProjectChange} onSquadChange={onSquadChange} />
+        {sendsWhileRunning && !scopeBlocked && !canChooseRunMode && supplementUnavailableReason === "scope_changed" && (
+          <p role="status" className="px-3 pt-2 text-caption text-muted-foreground">
+            {t(($) => $.input.scope_changed)}
+          </p>
+        )}
         <ChatReferenceChips references={references} onRemove={onRemoveReference} onOpen={onOpenReference} />
         {draftUploads.some((upload) => upload.status === "failed" || upload.status === "uploading") && (
           <div
@@ -1581,13 +1587,6 @@ export function ChatInput({
               // Explicit user typing immediately lifts the post-stop click guard.
               stopGuardUntilRef.current = 0;
               setIsEmpty(!md.trim());
-              if (
-                historyIndex !== null &&
-                promptHistory &&
-                md !== promptHistory[historyIndex]
-              ) {
-                setHistoryIndex(null);
-              }
               // The LOADED key, not the selected one: while an upload pins the
               // document this fires for the source draft's body — including the
               // upload's own completion dispatch.
@@ -1662,9 +1661,10 @@ export function ChatInput({
               voice.showStrip && "pointer-events-none opacity-0",
             )}
           >
-            {(!voiceActive && (uploadEnabled || projectSelectionEnabled || agentId)) && (
+            {(!voiceActive && (uploadEnabled || projectSelectionEnabled || agentId || stash)) && (
               <div className="shrink-0">
                 <ChatAddMenu
+                  draftActions={stash?.actions}
                   onSelectFile={uploadEnabled
                     ? (file) => editorRef.current?.uploadFile(file)
                     : undefined}

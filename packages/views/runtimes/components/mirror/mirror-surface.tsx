@@ -1,7 +1,7 @@
 "use client";
 
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Bot,
@@ -66,7 +66,7 @@ export function mirrorConnectionStage(input: {
   readonly reason: string | null;
 }): number {
   const { readable, online, sourcesPending, hasSource, videoState, reason } = input;
-  if (!readable) return 0;
+  if (!readable || reason === "viewer_revoked") return 0;
   if (!online || sourcesPending) return 1;
   if (!hasSource) return 2;
   if (videoState === "failed") {
@@ -178,7 +178,9 @@ export function MirrorSurface({
     readonly center: MirrorVideoPoint;
     readonly pan: { readonly x: number; readonly y: number };
   } | null>(null);
-  const wheelRemainder = useRef({ x: 0, y: 0 });
+  const wheelRemainder = useRef<{
+    x: number; y: number; at: number; clientX: number; clientY: number; mode: number;
+  } | null>(null);
   const lastRemotePoint = useRef<MirrorVideoPoint | null>(null);
   const relativePending = useRef({ x: 0, y: 0 });
   const lastRelativeMoveAt = useRef(0);
@@ -197,10 +199,11 @@ export function MirrorSurface({
   const binding = online && readable && source ? source : null;
   const effectiveVideoProfile = qualityMode === "auto" ? adaptiveProfile : qualityMode;
   const video = useMirrorQualityHandoff(scope, binding, retry, effectiveVideoProfile);
+  const inputSource = binding ? JSON.stringify([mirrorSourceKey(binding), binding.resource.uid]) : null;
   const control = useMirrorControl(
     scope,
     online && readable,
-    binding && video.state === "streaming" ? mirrorSourceKey(binding) : null,
+    video.state === "streaming" ? inputSource : null,
   );
   const sourceLost =
     video.reason === "source_gone" ||
@@ -215,13 +218,6 @@ export function MirrorSurface({
     setQualityMode(parseMirrorQualityMode(defaultStorage.getItem(qualityStorageKey)));
     setAdaptiveProfile("smooth");
   }, [qualityStorageKey]);
-
-  useEffect(
-    () => () => {
-      if (touchLongPressTimer.current) clearTimeout(touchLongPressTimer.current);
-    },
-    [],
-  );
 
   useEffect(() => {
     const targetQuality = video.quality ?? video.metadata?.quality;
@@ -411,17 +407,18 @@ export function MirrorSurface({
     runtime.owner_id === scope.accountId ||
     role === "owner" ||
     role === "admin";
-  const controlling =
-    controlState === "controlling" &&
-    video.state === "streaming" &&
-    !!binding;
+  const hasControl = controlState === "controlling";
+  const viewing = !!binding && video.state === "streaming";
+  const controlling = hasControl && viewing;
+  const canRequestControl = viewing && !control.pending &&
+    (control.status?.state === "view_only" || control.status?.state === "ended");
   const deckEnabled = !!video.stream && !!binding && (!compact || fullscreen);
   const compactDeck = deckEnabled && !deckLayout.roomy;
   const live = status === t(($) => $.vscreen.streaming);
   const aiPanelOpen = inspectorOpen ? inspectorTab === "ai" : !compactDeck && agentOverlayOpen;
   const renderControlAction = (overlay: boolean) => {
     const overlayClass = "text-white hover:bg-white/15 hover:text-white";
-    if (controlling) {
+    if (hasControl) {
       return (
         <Button size="xs" disabled={control.pending} variant={overlay ? "ghost" : "outline"} className={overlay ? overlayClass : "shrink-0"} onClick={() => void control.stop()}>
           <Square aria-hidden="true" />
@@ -438,7 +435,7 @@ export function MirrorSurface({
       );
     }
     return (
-      <Button size="xs" variant={overlay ? "ghost" : "secondary"} className={overlay ? overlayClass : "shrink-0"} disabled={control.pending || !online || !readable} onClick={() => void control.request()}>
+      <Button size="xs" variant={overlay ? "ghost" : "secondary"} className={overlay ? overlayClass : "shrink-0"} disabled={!canRequestControl} onClick={() => void control.request()}>
         <MousePointer2 aria-hidden="true" />
         {t(($) => $.vscreen.request_control)}
       </Button>
@@ -452,10 +449,7 @@ export function MirrorSurface({
   }, [fullscreen, controlling, videoFocused, setPlatformKeyboardCapture]);
   const stopControl = control.stop;
   useEffect(() => {
-    if (!controlling) {
-      setCaptureKeyboard(false);
-      return;
-    }
+    if (!controlling) return;
     const releaseOnEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
@@ -495,8 +489,37 @@ export function MirrorSurface({
     defaultStorage.setItem(gestureHintKey, "dismissed");
   };
   const liveInput = useRef<(() => void) | null>(null);
-  const clickEpoch = useRef(0);
-  useEffect(() => () => { clickEpoch.current++; }, [binding, controlling]);
+  const inputEpochs = useRef({ click: 0, clipboard: 0 });
+  const inputOwner = JSON.stringify([
+    scope.backendIdentity, scope.accountId, scope.workspaceId, scope.runtimeId,
+    inputSource, controlling, controlling ? control.status?.controlId : null,
+  ]);
+  // A replacement lease can arrive without an intermediate view-only render.
+  // Clear local interaction state before the replacement can receive events.
+  useLayoutEffect(() => {
+    setClipboardText("");
+    setClipboardStatus("idle");
+    setCaptureKeyboard(false);
+    setVideoFocused(false);
+    const activeTouches = touches.current;
+    const epochs = inputEpochs.current;
+    return () => {
+      epochs.click++;
+      epochs.clipboard++;
+      if (touchLongPressTimer.current !== null) clearTimeout(touchLongPressTimer.current);
+      touchLongPressTimer.current = null;
+      drag.current = null;
+      remoteGesture.current = null;
+      activeTouches.clear();
+      pinch.current = null;
+      wheelRemainder.current = null;
+      lastRemotePoint.current = null;
+      relativePending.current = { x: 0, y: 0 };
+      lastRelativeMoveAt.current = 0;
+      touchScrollPending.current = { x: 0, y: 0 };
+      lastTouchScrollAt.current = 0;
+    };
+  }, [inputOwner]);
   const remoteSource = binding?.source;
   const sendRemoteInput = async (
     input: Omit<import("@multica/core/types").AgentDesktopControlInput, "source">,
@@ -508,16 +531,21 @@ export function MirrorSurface({
     if (touchLongPressTimer.current) clearTimeout(touchLongPressTimer.current);
     touchLongPressTimer.current = null;
   };
-  const flushTouchScroll = () => {
+  const flushTouchScroll = (final = false) => {
     const pending = touchScrollPending.current;
-    touchScrollPending.current = { x: 0, y: 0 };
-    if (!pending.x && !pending.y) return;
+    // The daemon accepts whole wheel lines. Keep fractional travel until
+    // the next frame instead of sending an invalid fractional request.
+    const lines = (value: number) => final ? Math.sign(value) * Math.round(Math.abs(value)) : Math.trunc(value);
+    const dx = lines(pending.x);
+    const dy = lines(pending.y);
+    touchScrollPending.current = final ? { x: 0, y: 0 } : { x: pending.x - dx, y: pending.y - dy };
+    if (!dx && !dy) return;
     void sendRemoteInput({
       action: "scroll",
       x: lastRemotePoint.current?.x ?? 0,
       y: lastRemotePoint.current?.y ?? 0,
-      dx: pending.x,
-      dy: pending.y,
+      dx: dx || 0,
+      dy: dy || 0,
     });
   };
   const releaseHeldPointer = () => {
@@ -664,7 +692,7 @@ export function MirrorSurface({
     remoteGesture.current = null;
     lastRemotePoint.current = point;
     if (event.pointerType === "touch" && !gesture.longPress) {
-      flushTouchScroll();
+      flushTouchScroll(true);
       if (gesture.moved) return;
     }
     if (pointerMode === "relative" && gesture.sentDown) {
@@ -686,7 +714,7 @@ export function MirrorSurface({
         button: "left",
       });
     } else {
-      const epoch = ++clickEpoch.current;
+      const epoch = ++inputEpochs.current.click;
       const element = event.currentTarget;
       void sendRemoteInput({
         action: event.button === 2 ? "right_click" : "click",
@@ -694,7 +722,7 @@ export function MirrorSurface({
         y: point.y,
         button: event.button === 2 ? "right" : "left",
       }).then(result => {
-        if (epoch !== clickEpoch.current || document.activeElement !== element) return;
+        if (epoch !== inputEpochs.current.click || document.activeElement !== element) return;
         if (result?.textTarget) liveInput.current?.();
       });
     }
@@ -716,12 +744,20 @@ export function MirrorSurface({
     if (!controlling) return;
     event.preventDefault();
     event.stopPropagation();
-    const scale = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 1 / 80 : 1;
-    const x = wheelRemainder.current.x + event.deltaX * scale;
-    const y = wheelRemainder.current.y - event.deltaY * scale;
-    const dx = Math.trunc(x);
-    const dy = Math.trunc(y);
-    wheelRemainder.current = { x: x - dx, y: y - dy };
+    // Trackpads emit many sub-line samples. Keep their fractions for one
+    // stroke only, without a previous direction or target delaying a turn.
+    const { timeStamp: at, clientX, clientY, deltaMode: mode } = event;
+    const last = wheelRemainder.current;
+    const sameStroke = last && last.mode === mode && at >= last.at && at - last.at < 180 &&
+      Math.hypot(last.clientX - clientX, last.clientY - clientY) < 4;
+    const scale = mode === WheelEvent.DOM_DELTA_PIXEL ? 1 / 40 : mode === WheelEvent.DOM_DELTA_PAGE ? 20 : 1;
+    const accumulate = (previous: number, delta: number) =>
+      (sameStroke && previous * delta >= 0 ? previous : 0) + delta * scale;
+    const x = accumulate(last?.x ?? 0, event.deltaX);
+    const y = accumulate(last?.y ?? 0, -event.deltaY);
+    const dx = Math.trunc(x) || 0;
+    const dy = Math.trunc(y) || 0;
+    wheelRemainder.current = { x: x - dx, y: y - dy, at, clientX, clientY, mode };
     if (dx || dy) {
       void sendRemoteInput({
         action: "scroll",
@@ -742,29 +778,35 @@ export function MirrorSurface({
   };
   const pushBrowserClipboard = async () => {
     if (!controlling) return;
+    const epoch = ++inputEpochs.current.clipboard;
     setClipboardStatus("pushing");
     try {
       const text = await navigator.clipboard.readText();
+      if (epoch !== inputEpochs.current.clipboard) return;
       const sent = await sendRemoteInput({ action: "clipboard_set", text });
-      setClipboardStatus(sent ? "done" : "error");
+      if (epoch === inputEpochs.current.clipboard) setClipboardStatus(sent ? "done" : "error");
     } catch (reason) {
+      if (epoch !== inputEpochs.current.clipboard) return;
       if (reason instanceof Error) setClipboardStatus("error");
       else throw reason;
     }
   };
   const pullRemoteClipboard = async () => {
     if (!controlling) return;
+    const epoch = ++inputEpochs.current.clipboard;
     setClipboardStatus("pulling");
     try {
       const result = await sendRemoteInput({ action: "clipboard_get" });
+      if (epoch !== inputEpochs.current.clipboard) return;
       if (!result || result.clipboard === null) {
         setClipboardStatus("error");
         return;
       }
       setClipboardText(result.clipboard);
       await navigator.clipboard.writeText(result.clipboard);
-      setClipboardStatus("done");
+      if (epoch === inputEpochs.current.clipboard) setClipboardStatus("done");
     } catch (reason) {
+      if (epoch !== inputEpochs.current.clipboard) return;
       if (reason instanceof Error) setClipboardStatus("error");
       else throw reason;
     }
@@ -993,7 +1035,7 @@ export function MirrorSurface({
                   className="mt-2"
                   size="sm"
                   variant="outline"
-                  disabled={control.pending || !online || !readable}
+                  disabled={!canRequestControl}
                   onClick={() => void control.request()}
                 >
                   {control.pending && <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
@@ -1088,7 +1130,7 @@ export function MirrorSurface({
                 className="mt-2"
                 size="sm"
                 variant="destructive"
-                disabled={!controlling || control.pending}
+                disabled={!hasControl || control.pending}
                 onClick={() => void control.stop()}
               >
                 <Square aria-hidden="true" />
@@ -1112,7 +1154,7 @@ export function MirrorSurface({
                 <div className="rounded-md border p-2"><dt className="text-muted-foreground">{t(($) => $.vscreen.lease_max_expires)}</dt><dd className="break-all font-mono">{control.status.leaseMaxExpiresAt}</dd></div>
               )}
             </dl>
-            {controlling && (
+            {hasControl && (
               <Button size="sm" variant="outline" disabled={control.pending} onClick={() => void control.stop()}>
                 <LogOut aria-hidden="true" />
                 {t(($) => $.vscreen.release_to_agent)}
@@ -1178,7 +1220,9 @@ export function MirrorSurface({
             {live && (
               <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
             )}
-            <span>{live && controlState === "view_only" ? status : controlBadgeLabel}</span>
+            <span className={compactDeck && controlling ? "sr-only" : undefined}>
+              {live && controlState === "view_only" ? status : controlBadgeLabel}
+            </span>
           </span>
           {compactDeck && renderControlAction(false)}
           {(!fullscreen || inspectorOpen) && <MirrorSourcePicker
@@ -1197,7 +1241,7 @@ export function MirrorSurface({
               resetView();
             }}
           />}
-          {!fullscreen && <label className="flex items-center gap-1 text-caption text-muted-foreground">
+          {!fullscreen && !compactDeck && <label className="flex items-center gap-1 text-caption text-muted-foreground">
             <span className="hidden sm:inline">{t(($) => $.vscreen.quality)}</span>
             <select value={qualityMode} onChange={(event) => updateQualityMode(event.target.value as MirrorQualityMode)} aria-label={t(($) => $.vscreen.quality)} className="h-8 rounded-md border bg-background px-2 text-caption text-foreground">
               <option value="auto">{t(($) => $.vscreen.quality_auto)}</option>
@@ -1210,7 +1254,7 @@ export function MirrorSurface({
             {(!fullscreen || inspectorOpen) && <Button size="icon-sm" variant="ghost" aria-label={t(($) => $.vscreen.retry)} onClick={() => { void sources.refetch(); video.retryNow(); }}>
               <RefreshCw aria-hidden="true" />
             </Button>}
-            {!fullscreen && !compact && platform.openFloating && (
+            {!fullscreen && !compact && !compactDeck && platform.openFloating && (
               <Button
                 size="icon-sm"
                 variant="ghost"
@@ -1255,20 +1299,26 @@ export function MirrorSurface({
           </div>
         </div>
         {floatingError && <p className="px-3 py-2 text-caption text-destructive">{t(($) => $.vscreen.floating_failed)}</p>}
-        <MirrorDeck inputHandle={liveInput} key={JSON.stringify([scope.accountId,scope.runtimeId,binding?.source,binding?.generation,binding?.nativeEpoch])} enabled={deckEnabled}
+        <MirrorDeck inputHandle={liveInput} key={inputOwner} enabled={deckEnabled}
           onModeChange={setDeckLayout}
           account={scope.accountId} platform={readiness.data?.platform} target={label + " · " + sourceLabel}
           controlling={controlling} send={sendRemoteInput} agent={agentComposer.target}
+          finishMotion={control.finishMotion} canCoast={control.canCoast}
           upload={!!readiness.data?.fileUpload && !!video.sessionId}
           viewport={{ zoom, ...pan }} change={next => { setZoom(next.zoom); setPan({ x: next.x, y: next.y }); }}
           ratio={quality ? quality.width / quality.height : source ? source.width / source.height : 16/9}
-          exit={() => { if (controlling) void control.stop(); if (fullscreen) void toggleFullscreen(); else resetView(); }}
-          options={<>
-            <Button variant="outline" onClick={() => { updateInspectorOpen(true); setInspectorTab("diagnostics"); }}>{t($ => $.vscreen.tab_diagnostics)}</Button>
-            <select className="rounded-lg border bg-background p-2" value={qualityMode} aria-label={t($ => $.vscreen.quality)}
-              onChange={event => updateQualityMode(event.target.value as MirrorQualityMode)}>
-              {(["auto", "smooth", "clear", "saver"] as const).map(value => <option key={value} value={value}>{t($ => $.vscreen[`quality_${value}`])}</option>)}
-            </select>
+          exit={fullscreen ? () => void toggleFullscreen() : undefined}
+          options={close => <>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex flex-auto items-center gap-2 text-body">
+                {t($ => $.vscreen.quality)}
+                <select className="h-10 min-w-0 flex-1 rounded-md border bg-background px-2 text-body" value={qualityMode} aria-label={t($ => $.vscreen.quality)}
+                  onChange={event => updateQualityMode(event.target.value as MirrorQualityMode)}>
+                  {(["auto", "smooth", "clear", "saver"] as const).map(value => <option key={value} value={value}>{t($ => $.vscreen[`quality_${value}`])}</option>)}
+                </select>
+              </label>
+              <Button className="min-h-10 flex-auto" variant="outline" onClick={() => { close(); updateInspectorOpen(true); setInspectorTab("diagnostics"); }}>{t($ => $.vscreen.tab_diagnostics)}</Button>
+            </div>
           </>}>
         <div className="relative h-full min-h-0 flex-1 overflow-hidden bg-black [container-type:size]">
           {video.stream && binding ? (

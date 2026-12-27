@@ -56,6 +56,7 @@ export function memberListOptions(wsId: string) {
   return queryOptions({
     queryKey: workspaceKeys.members(wsId),
     queryFn: () => api.listMembers(wsId),
+    enabled: !!wsId,
     retry: false,
   });
 }
@@ -65,6 +66,7 @@ export const AGENT_AVAILABILITY_POLL_MS = 30_000;
 export function agentListOptions(wsId: string) {
   return queryOptions({
     queryKey: workspaceKeys.agents(wsId),
+    enabled: !!wsId,
     queryFn: () => {
       const slug = getCurrentSlug();
       return slug

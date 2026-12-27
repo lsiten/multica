@@ -22,7 +22,7 @@ const mockUseQuery = vi.mocked(useQuery);
 
 describe("RequirementBadge", () => {
   beforeEach(() => {
-    mockUseQuery.mockImplementation(() => ({
+    mockUseQuery.mockReset().mockImplementation(() => ({
       data: null,
     }) as ReturnType<typeof useQuery>);
   });
@@ -32,6 +32,7 @@ describe("RequirementBadge", () => {
       <RequirementBadge issue={{ id: "issue-1", kind: "requirement" } as never} />,
     );
     expect(screen.getByText("R")).toBeInTheDocument();
+    expect(mockUseQuery).not.toHaveBeenCalled();
   });
 
   it("renders nothing for an ordinary (task) issue", () => {
@@ -53,6 +54,23 @@ describe("RequirementBadge", () => {
       <RequirementBadge issue={{ id: "issue-1", kind: "requirement" } as never} showLifecycle />,
     );
     expect(screen.getByText("Confirmed")).toBeInTheDocument();
+  });
+
+  it.each([
+    { delivery_ready: true, unconfirmed_change: false, label: "Delivery accepted" },
+    { delivery_ready: false, unconfirmed_change: false, label: "Confirmed" },
+    { delivery_ready: true, unconfirmed_change: true, label: "Change pending" },
+  ])("shows $label for the current document and delivery", ({ label, ...lifecycle }) => {
+    mockUseQuery.mockImplementation(() => ({
+      data: {
+        issue_id: "issue-1", lifecycle_status: "confirmed",
+        confirmed_revision: 4, accepted_revision: 4, ...lifecycle,
+      },
+    }) as ReturnType<typeof useQuery>);
+    renderWithI18n(
+      <RequirementBadge issue={{ id: "issue-1", kind: "requirement" } as never} showLifecycle />,
+    );
+    expect(screen.getByText(label)).toBeInTheDocument();
   });
 
   it("marks only ordinary tasks without a parent as top-level", () => {

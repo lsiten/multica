@@ -1,8 +1,8 @@
 {
   "desktop_ref": {
+    "hide_tools": "收合工具列",
+    "show_tools": "展開工具列",
     "pad": "觸控板",
-    "panel": "快速面板",
-    "options": "操作",
     "touch": "觸控",
     "mouse": "滑鼠",
     "shot": "截圖",
@@ -24,7 +24,6 @@
     "toolbox": "工具箱",
     "remote": "遠端操作",
     "done": "完成",
-    "return_panel": "返回遙控面板",
     "shrink": "縮小遠控",
     "exit": "退出遠控",
     "assist": "手勢輔助鍵",
@@ -36,7 +35,7 @@
   "desktop_tools": {
     "more": "更多",
     "keys": "快速鍵",
-    "agent": "智慧體",
+    "agent": "AI 代理",
     "transfer": "傳送檔案",
     "execute": "按下",
     "save_error": "快速鍵儲存失敗",
@@ -72,8 +71,8 @@
     "preview": "預覽選區",
     "select": "框選畫面",
     "discard": "捨棄選區",
-    "ask": "給目前智慧體的指令",
-    "send_agent": "傳送給智慧體",
+    "ask": "給目前 AI 代理的指令",
+    "send_agent": "傳送給 AI 代理",
     "capturing": "正在擷取畫面…",
     "sending": "傳送中…",
     "sent": "已傳送至原對話，執行進度請查看任務。",

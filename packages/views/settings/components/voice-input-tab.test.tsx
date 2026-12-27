@@ -59,10 +59,10 @@ describe("VoiceInputTab", () => {
   it("does not offer desktop model installation or local history on the web", async () => {
     delete (window as unknown as { desktopAPI?: unknown }).desktopAPI;
     renderWithI18n(<VoiceInputTab />);
-    await userEvent.click(screen.getByRole("switch", { name: "Voice input" }));
+    await userEvent.click(screen.getByRole("switch", { name: "Enable voice input" }));
     expect(screen.queryByText("Speech model")).not.toBeInTheDocument();
     expect(screen.queryByText("History")).not.toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "Voice input" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Enable voice input" })).toBeChecked();
   });
 
   it("adds no vocabulary word from a half-typed one when the page goes away", async () => {

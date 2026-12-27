@@ -17,6 +17,23 @@ const endedRun = { id, completed_at: "2026-09-07T00:01:00Z" };
 const refocusWindow = () => act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); });
 
 describe("useTaskMessages", () => {
+  it("drops a settled cached log as soon as the server reports it was cleared elsewhere", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const key = chatKeys.taskMessages(id);
+    client.setQueryData(key, [msg(1)]);
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result, rerender } = renderHook(
+      ({ cleared }) => useTaskMessages({ ...endedRun, transcript_purged_at: cleared }, false),
+      { wrapper, initialProps: { cleared: null as string | null } },
+    );
+    expect(result.current.data).toEqual([msg(1)]);
+    rerender({ cleared: "2026-09-07T01:02:00Z" });
+    expect(result.current.data).toEqual([]);
+    expect(client.getQueryData(key)).toEqual([]);
+    await refocusWindow();
+    expect(api.listTaskMessages).not.toHaveBeenCalled();
+  });
+
   it("completes an ended run's log when opened, then reuses it until invalidated", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     // Written while the run was live, so its tail may be missing.

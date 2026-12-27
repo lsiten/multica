@@ -62,7 +62,6 @@ vi.mock("./voice-input-tab", stub("VoiceInputTab"));
 vi.mock("./plugins-tab", stub("PluginsTab"));
 vi.mock("./mcp-tab", stub("McpTab"));
 vi.mock("./jev-tab", stub("JevTab"));
-vi.mock("./voice-input-tab", stub("VoiceInputTab"));
 vi.mock("./mirror-network-tab", stub("MirrorNetworkTab"));
 vi.mock("./runtime-environments-tab", stub("RuntimeEnvironmentsTab"));
 vi.mock("./jev-decision-logs-tab", stub("JevDecisionLogsTab"));
@@ -478,7 +477,10 @@ describe("SettingsPage information architecture", () => {
       "Acme",
       "Issues",
       "Integrations",
+      "This device",
     ]);
+    const device = within(nav()).getByRole("region", { name: "This device" });
+    expect(within(device).getByRole("link", { name: "Voice input" })).toBeInTheDocument();
     const personal = within(nav()).getByRole("region", { name: "Personal" });
     expect(within(personal).getByRole("link", { name: "Preferences" })).toBeInTheDocument();
     expect(within(personal).getByRole("link", { name: "Developer access" })).toBeInTheDocument();

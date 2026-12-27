@@ -25,6 +25,21 @@
     "more_one": "Mais {{count}} chat",
     "more_other": "Mais {{count}} chats"
   },
+  "stash": {
+    "save": "Guardar rascunho",
+    "list": "Rascunhos guardados ({{count}})",
+    "private": "Somente neste dispositivo e nesta conversa. Esvazie o campo de texto para restaurar um rascunho.",
+    "restore": "Restaurar rascunho",
+    "restore_named": "Restaurar “{{text}}”",
+    "delete_named": "Excluir “{{text}}”",
+    "saved": "Rascunho guardado",
+    "empty": "Esta conversa não tem rascunhos guardados.",
+    "busy": "Conclua o envio dos arquivos, o ditado ou a resposta atual e remova o contexto da página antes de trocar de rascunho.",
+    "full": "Há 100 rascunhos. Exclua um antes de guardar outro.",
+    "unavailable": "Não foi possível acessar os rascunhos locais. Seu texto foi mantido.",
+    "remove_failed": "Não foi possível excluir o rascunho.",
+    "occupied": "Primeiro guarde ou limpe o rascunho atual."
+  },
   "input": {
     "page_context_add": "Adicionar esta página como contexto",
     "page_context_remove": "Remover contexto da página",
@@ -666,6 +681,10 @@
     "save_name_failed": "Couldn't save the group name. Your edit is still here.",
     "no_available_agents": "No available agents"
   },
+  "collaboration": {
+    "edit_issue": "Editar a tarefa em conjunto",
+    "finish_edit": "Salve ou conclua a edição atual antes de editar a tarefa em conjunto."
+  },
   "doc_mode": {
     "history_empty": "No saved versions yet.",
     "issue": "Issue",
@@ -886,7 +905,7 @@
     "content_changed": "This file changed after the search. Search again to locate the updated text.",
     "search_failed": "Search incomplete. Retry to continue.",
     "no_match": "No matches",
-    "toggle": "Files",
+    "toggle": "Arquivos",
     "empty": "No documents yet",
     "tabs_label": "Chat files",
     "projects_label": "Projects",
@@ -918,7 +937,7 @@
     "changes_version_loading": "Loading review version…",
     "changes_version_files": "files",
     "changes_version_summary": "{{count}} files · +{{additions}} / -{{deletions}}",
-    "issues": "Issues",
+    "issues": "Tarefas",
     "no_attachments": "No attachments in this chat",
     "no_issues": "No issues in this project",
     "loading": "Loading project files…",

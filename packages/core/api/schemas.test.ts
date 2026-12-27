@@ -1182,6 +1182,23 @@ describe("quoted chat messages", () => {
   });
 });
 
+describe("chat human reply markers", () => {
+  it("preserves card answers without requiring a text receipt and tolerates older servers", () => {
+    const message = { id: "answer", chat_session_id: "chat", role: "user", content: "Chosen option" };
+    const task = { task_id: "continuation", content: message.content };
+    expect(ChatMessageSchema.parse({ ...message, is_human_reply: true }).is_human_reply).toBe(true);
+    expect(ChatQueuedTaskSchema.parse({ ...task, is_human_reply: true }).is_human_reply).toBe(true);
+    expect(ChatMessageSchema.parse(message).is_human_reply).toBeUndefined();
+    expect(ChatQueuedTaskSchema.parse(task).is_human_reply).toBeUndefined();
+    expect(ChatMessageSchema.parse({ ...message, is_human_reply: "bad" })).toMatchObject({
+      content: message.content, is_human_reply: undefined,
+    });
+    expect(ChatQueuedTaskSchema.parse({ ...task, is_human_reply: 42 })).toMatchObject({
+      content: task.content, is_human_reply: undefined,
+    });
+  });
+});
+
 describe("ChatPendingTaskSchema", () => {
   it("keeps queue priority and drops malformed priority and continuation hints", () => {
     const parsed = ChatPendingTaskSchema.parse({
@@ -1221,6 +1238,11 @@ describe("ChatPendingTaskSchema", () => {
     expect(ChatPendingTaskSchema.parse({ can_supplement: true }).can_supplement).toBe(true);
     expect(ChatPendingTaskSchema.parse({ can_supplement: false }).can_supplement).toBe(false);
     expect(ChatPendingTaskSchema.parse({ can_supplement: "yes" }).can_supplement).toBeUndefined();
+    const changed = { can_supplement: false, supports_queue: true, supplement_unavailable_reason: "scope_changed" };
+    expect(ChatPendingTaskSchema.parse(changed)).toMatchObject(changed);
+    expect(ChatPendingTaskSchema.parse({ ...changed, supplement_unavailable_reason: "future_reason" })).toMatchObject({
+      can_supplement: false, supports_queue: true, supplement_unavailable_reason: undefined,
+    });
   });
 
   it("parses queued task summaries", () => {
@@ -3222,6 +3244,17 @@ describe("Issue requester compatibility", () => {
 });
 
 describe("requirement lifecycle response", () => {
+  it.each([true, false, undefined, "false", null])("reads optional delivery readiness %j without coercion", (value) => {
+    const result = RequirementSchema.parse({
+      issue_id: "issue-1",
+      lifecycle_status: "confirmed",
+      confirmed_revision: 2,
+      ...(value === undefined ? {} : { delivery_ready: value }),
+    });
+    expect(result.confirmed_revision).toBe(2);
+    expect(result.delivery_ready).toBe(typeof value === "boolean" ? value : undefined);
+  });
+
   it("retains the confirmed baseline when optional review fields are malformed", () => {
     const result = RequirementSchema.parse({
       issue_id: "issue-1",

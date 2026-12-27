@@ -2,7 +2,7 @@ import { refetchChatSessionsAfterCommit } from "../chat/session-list";
 import { onlineManager, useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { api } from "../api";
 import { issueViewPrefKeys } from "../issue-views/preferences";
-import { projectKeys } from "./queries";
+import { projectKeys, projectReadFilter } from "./queries";
 import { chatKeys } from "../chat/queries";
 import { issueKeys } from "../issues/queries";
 import { autopilotKeys } from "../autopilots/queries";
@@ -178,7 +178,7 @@ export function useDeleteProject() {
           ? { ...old, projects: old.projects.filter((p) => p.id !== id), total: old.total - 1 }
           : old,
       );
-      qc.removeQueries({ queryKey: projectKeys.detail(wsId, id) });
+      qc.removeQueries(projectReadFilter(wsId, id));
       useRecentContextStore.getState().forgetContext(wsId, { type: "project", id });
       clearIssueSurfaceViewState(issueScopeKey({ type: "project", projectId: id }));
     },

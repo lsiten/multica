@@ -1,7 +1,7 @@
 "use client";
 
 import { chatViewId, useChatTabId } from "./chat-view-scope";
-import { AlertTriangle, Check, X, GitCompare, Loader2, Pencil, MessageSquareQuote, MessageSquarePlus, Code2, Eye } from "@multica/ui/icons";
+import { AlertTriangle, Check, X, GitCompare, Loader2, Pencil, MessageSquareQuote, MessageSquarePlus, Code2, Eye, Users } from "@multica/ui/icons";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@multica/ui/components/ui/button";
@@ -27,6 +27,7 @@ import {
 } from "@multica/core/chat/document-content-version-queries";
 import { DocVersionHistory } from "./doc-version-history";
 import { DocumentDockTitle } from "./document-dock-title";
+import { useChatIssueCollaboration } from "./use-chat-issue-collaboration";
 import { DocumentOutline } from "./document-outline";
 import { useDocumentReadingPosition } from "./use-document-reading-position";
 import { useWorkspaceFileDocumentIdentity } from "./use-workspace-file-document-identity";
@@ -196,6 +197,9 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
     /\.(md|mdx|txt|json|ya?ml|csv|log|py|ts|tsx|js|jsx|go|rs|java|css|html)$/i.test(doc.label ?? "")
   );
   const current = useDocumentCurrentContent(wsId, activeRef, { loadAttachments: !isTextAttachment || diffView });
+  const collaboration = useChatIssueCollaboration(
+    wsId, viewId, user?.id, doc?.kind === "issue" && (!doc.sessionId || doc.sessionId === sessionId) && !current.isError,
+  );
   const versions = useDocumentContentVersions(wsId, activeRef, { loadAttachments: diffView, enabled: diffView });
   const attachmentTextContent = useQuery({
     queryKey: ["attachment-text-content", wsId, doc?.id],
@@ -220,7 +224,7 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
     openComments();
   };
   const rollback = useRollbackDocumentContentVersion(wsId);
-  const { data: sessionFiles } = useQuery({
+  const { data: sessionFiles, isPending: sessionFilesPending } = useQuery({
     ...chatSessionFilesOptions(wsId, doc?.sessionId ?? "", doc?.projectId, doc?.kind === "attachment"),
   });
   const attachmentRecord = doc?.kind === "attachment"
@@ -836,6 +840,10 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
       }
       : undefined;
     const downloadName = (doc.relativePath ?? doc.label)?.split(/[\\/]/).pop() || "File";
+    // A restored tab can know the file ID before its directory is available.
+    // The first session read would otherwise replace the keyed button and
+    // cancel a transfer started against the incomplete scope.
+    const resolvingDownloadScope = !!doc.sessionId && sessionFilesPending && (!workspacePath || !downloadRuntimeId);
     return (
       <div ref={sourceContainer} className="@container/document flex h-full flex-col min-h-0">
         <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
@@ -846,7 +854,7 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
             />
           </div>
         <div className="flex flex-wrap items-center gap-1">
-          {user && <WorkspaceDownloadButton
+          {user && !resolvingDownloadScope && <WorkspaceDownloadButton
             key={JSON.stringify([wsId, user.id, documentIdentity, downloadScope, doc.fileId, doc.directoryId, doc.relativePath, downloadName])}
             workspaceId={wsId}
             source={downloadSource && downloadRevision ? { ...downloadSource, snapshot_id: downloadRevision } : downloadSource}
@@ -947,6 +955,7 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
   // any workspace member — mirrors the backend, whose record handler gates on
   // requireUserID only. Workspace-file edits use the separate merge flow above.
   const canEdit = !!user && doc.kind === "issue" && isText && current.data?.content != null && !!current.data.owner_revision;
+  const collaborationBlocked = editing || documentPending || record.isPending || conflictOpen || checkpointOpen || collaboration?.hasDraft(doc.id);
 
   return (
     <div ref={sourceContainer} className="@container/document flex h-full flex-col min-h-0">
@@ -969,6 +978,18 @@ export function DocModeSurface({ wsId, sessionId, onAddToChat }: { wsId: string;
             >
               <Pencil className="h-4 w-4" />
               {t(($) => $.doc_mode.edit)}
+            </Button>
+          )}
+          {canEdit && collaboration && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={collaborationBlocked}
+              title={collaborationBlocked ? t(($) => $.collaboration.finish_edit) : undefined}
+              onClick={(event) => collaboration.open(doc.id, event.currentTarget)}
+            >
+              <Users aria-hidden="true" />
+              {t(($) => $.collaboration.edit_issue)}
             </Button>
           )}
           {onAddToChat && bodyContent !== null && (

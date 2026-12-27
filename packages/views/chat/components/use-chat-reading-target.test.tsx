@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import type { ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider, type InfiniteData } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useInfiniteQuery, type InfiniteData } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "@multica/core/api";
-import { chatKeys } from "@multica/core/chat/queries";
+import { chatKeys, chatMessagesPageOptions } from "@multica/core/chat/queries";
 import type { ChatMessage, ChatMessagesPage } from "@multica/core/types";
 import { useChatReadingTarget } from "./use-chat-reading-target";
 import type { ChatReadingRow } from "./chat-reading-position";
@@ -33,7 +33,17 @@ function setup(config: { rows?: readonly ChatReadingRow[]; page?: ChatMessagesPa
   const pin = vi.fn();
   const disengage = vi.fn();
   const initialProps: { rows: readonly ChatReadingRow[]; navigation?: ChatSearchMatch } = { rows: config.rows ?? [latest] };
-  const hook = renderHook(({ rows, navigation }: typeof initialProps) => useChatReadingTarget({ context, initial, rows, container: scroller.element, list: scroller.list, active: true, explicitNavigation: navigation, disengage, pin }), { initialProps, wrapper });
+  const hook = renderHook(({ rows, navigation }: typeof initialProps) => {
+    const { data, isFetching, hasNextPage, fetchNextPage } = useInfiniteQuery({
+      ...chatMessagesPageOptions(context.sessionId),
+      enabled: false,
+    });
+    return useChatReadingTarget({
+      context, initial, rows, container: scroller.element, list: scroller.list,
+      active: true, explicitNavigation: navigation, disengage, pin,
+      source: { pages: data?.pages, isFetching, hasNextPage, fetchNextPage },
+    });
+  }, { initialProps, wrapper });
   return { ...hook, ...scroller, client, pin };
 }
 

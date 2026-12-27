@@ -55,7 +55,7 @@ import {
   useNavigation,
   type LinkClickIntent,
 } from "@multica/views/navigation";
-import { getCurrentSlug, subscribeToCurrentSlug, systemNotificationPath } from "@multica/core/platform";
+import { getCurrentSlug, runGuardedNavigation, subscribeToCurrentSlug, systemNotificationPath } from "@multica/core/platform";
 import { useDesktopUnreadBadge } from "@multica/views/platform";
 import { useT } from "@multica/views/i18n";
 import { ActionShortcutKeycaps } from "@multica/views/common/shortcut-keycaps";
@@ -445,8 +445,10 @@ function DesktopAppMenuBridge({
         case "new-chat":
           if (isV1) {
             if (!isGuest) {
-              useChatStore.getState().setActiveSession(null);
-              nav.push(`${p.chat()}?new=1`);
+              runGuardedNavigation(() => {
+                useChatStore.getState().setActiveSession(null);
+                nav.push(`${p.chat()}?new=1`);
+              });
             }
             return;
           }

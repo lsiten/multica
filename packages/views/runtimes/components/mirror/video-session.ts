@@ -61,6 +61,7 @@ export class MirrorVideoSession {
   private sourceFrameTime = -Infinity;
   private metadataSeen = false;
   private stream: MediaStream | null = null;
+  private track?: MediaStreamTrack;
   private published = false;
   private framePresented = false;
   private lastCompositorFrameAt: number | undefined;
@@ -68,6 +69,7 @@ export class MirrorVideoSession {
   private firstFrameKeyframe: ReturnType<typeof setTimeout> | undefined;
   private firstFrameKeyframeRequested = false;
   private starting: Promise<void> | null = null;
+  private closing?: Promise<void>;
   private readonly abort = new AbortController();
   private connectionGrace: ReturnType<typeof setTimeout> | undefined;
   private keyframePending = false;
@@ -122,7 +124,7 @@ export class MirrorVideoSession {
 
   private checkConnectionGrace(peer: RTCPeerConnection): void {
     this.connectionGrace = undefined;
-    if (peer.connectionState === "connected") return;
+    if (this.disposed || peer.connectionState === "connected") return;
     const remaining = (this.lastCompositorFrameAt ?? -Infinity) + MIRROR_DISCONNECT_FRAME_GRACE_MS - Date.now();
     if (remaining > 0) {
       this.connectionGrace = setTimeout(() => this.checkConnectionGrace(peer), remaining);
@@ -416,10 +418,14 @@ export class MirrorVideoSession {
         },
       });
       peer.ontrack = (event) => {
-        if (this.disposed) {
+        // This peer has one receive-only transceiver. Further events must not
+        // replace the stream already handed to the compositor.
+        if (event.track === this.track) return;
+        if (this.disposed || this.track) {
           event.track.stop();
           return;
         }
+        this.track = event.track;
         this.stream = event.streams[0] ?? new MediaStream([event.track]);
         event.track.onended = () => {
           if (this.metadataCheck) this.metadataCheck.canRecover = false;
@@ -428,6 +434,7 @@ export class MirrorVideoSession {
         this.publishStream();
       };
       peer.onconnectionstatechange = () => {
+        if (this.disposed) return;
         if (this.metadataCheck && !this.metadataCheck.canRecover) return;
         if (peer.connectionState === "connected") {
           const recovering = this.connectionGrace !== undefined;
@@ -540,8 +547,10 @@ export class MirrorVideoSession {
     }
   }
 
-  async close(): Promise<void> {
+  close(): Promise<void> {
+    if (this.closing) return this.closing;
     this.disposed = true;
+    this.closing = Promise.resolve(this.starting).then(() => this.closeRemote());
     this.abort.abort();
     clearTimeout(this.renewal);
     this.stopWaitingForRenewal?.();
@@ -551,11 +560,15 @@ export class MirrorVideoSession {
     this.clearFirstFrameWatch();
     this.connectionGrace = undefined;
     this.keyframePending = false;
+    if (this.track) {
+      this.track.onended = null;
+      this.track.stop();
+    }
     this.peer?.close();
-    this.stream?.getTracks().forEach((track) => track.stop());
+    this.peer = null;
+    this.stream = null;
     this.options.callbacks.stream(null);
     this.options.callbacks.metadata(null);
-    await this.starting;
-    await this.closeRemote();
+    return this.closing;
   }
 }

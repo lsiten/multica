@@ -1,8 +1,9 @@
 {
   "desktop_deck": {
+    "more": "Más",
+    "hide_tools": "Ocultar herramientas",
+    "show_tools": "Mostrar herramientas",
     "pad": "Panel táctil",
-    "panel": "Panel",
-    "options": "Opciones",
     "touch": "Táctil",
     "mouse": "Ratón",
     "shot": "Captura",
@@ -24,7 +25,6 @@
     "toolbox": "Herramientas",
     "remote": "Control remoto",
     "done": "Listo",
-    "return_panel": "Volver al panel",
     "shrink": "Minimizar",
     "exit": "Desconectar",
     "assist": "Tecla de gestos",

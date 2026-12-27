@@ -47,7 +47,7 @@ import { AgentPicker } from "../../chat/components/new-chat-button";
 import { canAssignAgent } from "../../issues/components/pickers/assignee-picker";
 import { ProjectExecutionScope } from "./project-execution-scope";
 import { WorkProgressActionDraftScope } from "../../issues/components/work-progress-actions";
-import { ProjectDetailContent, type ProjectDetailTab } from "./project-detail-content";
+import { isProjectDetailTab, ProjectDetailContent, type ProjectDetailTab } from "./project-detail-content";
 import { ProjectWorkflowMenuItem, ProjectWorkflowSheet } from "../../workflows/project-workflow-sheet";
 import { IssueSurface } from "../../issues/surface/issue-surface";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
@@ -265,18 +265,19 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     useMemo(() => (project ? { kind: "project", project } : null), [project]),
   );
   const recordRecentContext = useRecentContextStore((s) => s.recordVisit);
+  const { id: recentId, title, description, icon, status } = project ?? {};
   useEffect(() => {
-    if (project) {
+    if (recentId && title != null && status) {
       recordRecentContext(wsId, {
         type: "project",
-        id: project.id,
-        label: project.title,
-        subtitle: project.description ?? undefined,
-        icon: project.icon,
-        projectStatus: project.status,
+        id: recentId,
+        label: title,
+        subtitle: description ?? undefined,
+        icon,
+        projectStatus: status,
       });
     }
-  }, [project?.id, project?.title, project?.description, project?.icon, project?.status, recordRecentContext, wsId]);
+  }, [recentId, title, description, icon, status, recordRecentContext, wsId]);
   const issueScope = useMemo(
     () => ({ type: "project" as const, projectId }),
     [projectId],
@@ -324,15 +325,17 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const breakpointReady = isMobileViewport !== undefined;
   const isMobile = isMobileViewport === true;
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const requestedTab = router.searchParams.get("project_tab");
-  const [activeTab, setActiveTabValue] = useState<ProjectDetailTab>(requestedTab === "attention" || requestedTab === "delivery" || requestedTab === "graph" || requestedTab === "applications" || requestedTab === "meetings" ? requestedTab : "issues");
-  useEffect(() => { setActiveTabValue(requestedTab === "attention" || requestedTab === "delivery" || requestedTab === "graph" || requestedTab === "applications" || requestedTab === "meetings" ? requestedTab : "issues"); }, [requestedTab]);
+  const section = router.searchParams.get("project_tab");
+  const requestedTab = isProjectDetailTab(section) ? section : null;
+  const [activeTab, setActiveTabValue] = useState<ProjectDetailTab>(requestedTab ?? "issues");
+  useEffect(() => { setActiveTabValue(requestedTab ?? "issues"); }, [requestedTab, projectId]);
   const setActiveTab = useCallback((tab: ProjectDetailTab) => {
     setActiveTabValue(tab);
     const search = new URLSearchParams(router.searchParams);
-    if (tab === "issues") search.delete("project_tab"); else search.set("project_tab", tab);
-    const query = search.toString();
-    router.replace(`${router.pathname}${query ? `?${query}` : ""}${router.hash}`);
+    search.set("tab", "issues");
+    if (tab === "issues") search.delete("project_tab");
+    else search.set("project_tab", tab);
+    router.replace(currentPath({ ...router, searchParams: search }));
   }, [router]);
   // An Overview title edit that has not been saved yet, lifted here so a
   // layout switch that remounts the page body keeps it. Once the title is
@@ -377,8 +380,9 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         saveWorkbenchTab(projectId, next);
       }
       const params = new URLSearchParams(router.searchParams);
+      params.delete("project_tab");
       params.set("tab", next);
-      router.replace(`${router.pathname}?${params.toString()}`);
+      router.replace(currentPath({ ...router, searchParams: params }));
     },
     [projectId, rememberTab, router],
   );
@@ -531,6 +535,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     <ProjectDetailContent
       project={project}
       canManage={isWorkspaceAdmin && !archived}
+      canCreate={!!role && !guest && !archived}
       agents={agents}
       squads={squads}
       activeTab={activeTab}

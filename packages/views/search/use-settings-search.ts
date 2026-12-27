@@ -161,7 +161,7 @@ export function useSettingsSearch(
 ): Scored<PaletteSettingHit>[] {
   const wsId = useWorkspaceId();
   const { role } = useCurrentMember(wsId);
-  const { tabs, tabByValue } = useVisibleSettingsTabs({ isGuest: role === "guest" });
+  const { tabs, tabByValue } = useVisibleSettingsTabs({ role });
   const index = useSettingsSearchIndex(tabs, { role });
 
   return useMemo(() => {

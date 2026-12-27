@@ -270,8 +270,7 @@ export function DesktopNavigationProvider({
           return;
         }
         if (opts?.allowDuplicate) {
-          const tabId = store.addTab(path, title ?? "");
-          if (tabId && opts.activate) store.setActiveTab(tabId);
+          store.addTab(path, title ?? "", { activate: opts.activate });
           return;
         }
         store.openTab(path, title ?? "", { activate: opts?.activate });

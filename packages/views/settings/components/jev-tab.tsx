@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, parseDaemonJevModel, parseDaemonJevModels, type DaemonJevModels, type DaemonJevModel } from "@multica/core/api";
+import { api, parseDaemonJevModel, parseDaemonJevModels, type DaemonJevModel } from "@multica/core/api";
 import { useCurrentMember } from "@multica/core/permissions";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import type { JevSource, WorkspaceJevConfig } from "@multica/core/types";
@@ -10,7 +10,10 @@ import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "../../i18n";
 import { SettingsSection, SettingsTab } from "./settings-layout";
 
-import { DEFAULT_JEV_MODEL as LOCAL_MODEL, DEFAULT_JEV_REVISION as LOCAL_REVISION, validRemoteJev } from "@multica/core/types/jev";
+import {
+  DEFAULT_JEV_MODEL as LOCAL_MODEL, DEFAULT_JEV_REVISION as LOCAL_REVISION, LEGACY_JEV_REVISION,
+  JEV_MODEL_PRESETS, jevConfigForSource, jevModelLabel, sameJevSettings, validRemoteJev,
+} from "@multica/core/types/jev";
 const ACTIVE_INSTALL_STATES = new Set(["accepted", "pending", "queued", "downloading", "verifying", "installing"]);
 
 type DaemonJevAPI = {
@@ -30,10 +33,6 @@ function formatBytes(bytes: number | undefined): string {
   if (bytes < 1024 ** 2) return `${Math.round(bytes / 1024)} KB`;
   if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
-}
-
-function configEqual(left: WorkspaceJevConfig, right: WorkspaceJevConfig): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 export function JevTab() {
@@ -59,13 +58,21 @@ export function JevTab() {
   const [repository,setRepository]=useState("");
   const [repositoryRevision,setRepositoryRevision]=useState("main");
   const daemon = useMemo(() => daemonJevAPI(), []);
-  const modelKey=["daemon-jev-models",workspaceID];
-  const modelQuery=useQuery({queryKey:modelKey,enabled:draft?.source==="local"&&Boolean(daemon?.getJevModels),queryFn:async()=>{
-    const next=parseDaemonJevModels(await daemon?.getJevModels?.());
-    const previous=queryClient.getQueryData<DaemonJevModels>(modelKey);
-    return {...next,status:next.status.length?next.status:previous?.status.filter(item=>ACTIVE_INSTALL_STATES.has(item.state))??[]};
-  },refetchInterval:5_000});
-  const modelData=modelQuery.data;
+  const canInspectHost = Boolean(daemon?.getJevModels);
+  const modelQuery = useQuery({
+    queryKey: ["daemon-jev-models", workspaceID],
+    enabled: canManage && canInspectHost && !!workspaceID && draftWorkspaceID === workspaceID && draft?.source === "local",
+    queryFn: async () => parseDaemonJevModels(await daemon?.getJevModels?.()),
+    retry: false,
+    refetchInterval: (query) => {
+      if (query.state.status !== "success") return false;
+      const statuses = query.state.data?.status ?? [];
+      if (statuses.some(item => ACTIVE_INSTALL_STATES.has(item.state) ||
+        item.state === "starting" || (item.active_leases ?? 0) > 0)) return 5_000;
+      return statuses.some(item => item.state === "ready") ? 30_000 : false;
+    },
+  });
+  const modelData = canInspectHost && modelQuery.isSuccess ? modelQuery.data : undefined;
 
   useEffect(() => {
     if (draftWorkspaceID && draftWorkspaceID !== workspaceID) {
@@ -81,7 +88,7 @@ export function JevTab() {
     const config = response?.config;
     if (!config || !workspaceID || response.workspace_id !== workspaceID) return;
     // A refetch may be caused by another tab. Never replace unsaved local edits.
-    if (draftWorkspaceID !== workspaceID || !draft || !base || configEqual(draft, base)) {
+    if (draftWorkspaceID !== workspaceID || !draft || !base || sameJevSettings(draft, base)) {
       setDraft(config);
       setBase(config);
       setDraftWorkspaceID(workspaceID);
@@ -92,12 +99,18 @@ export function JevTab() {
   const source = draft?.source as JevSource | undefined;
   const selectedModelID=draft?.model_id??LOCAL_MODEL;
   const selectedRevision=draft?.model_revision??LOCAL_REVISION;
-  const currentStatus = modelData?.status.find((item) => item.model_id === selectedModelID&&(!item.revision||item.revision===selectedRevision));
+  // Older daemons only exposed the original 2B weights. An unversioned
+  // "installed" status must never make a different revision appear ready.
+  const currentStatus = modelData?.status.find(item =>
+    item.model_id === selectedModelID && item.revision === selectedRevision,
+  ) ?? (selectedModelID === LOCAL_MODEL && selectedRevision === LEGACY_JEV_REVISION
+    ? modelData?.status.find(item => item.model_id === LOCAL_MODEL && !item.revision)
+    : undefined);
   const models=useMemo<DaemonJevModel[]>(()=>{
-    const available=modelData?.models??[];
+    const available = modelData?.models ?? (daemon?.getJevModels ? [] : JEV_MODEL_PRESETS.map(({ id, revision }) => ({ id, revision })));
     if(available.some(model=>model.id===selectedModelID&&model.revision===selectedRevision))return available;
     return [{id:selectedModelID,revision:selectedRevision,devices:["auto","cpu","mps","cuda"]},...available];
-  },[modelData,selectedModelID,selectedRevision]);
+  },[daemon,modelData,selectedModelID,selectedRevision]);
   const selectedModel=models.find(model=>model.id===selectedModelID&&model.revision===selectedRevision);
   const installActive = Boolean(currentStatus?.state && ACTIVE_INSTALL_STATES.has(currentStatus.state));
   const installed = currentStatus?.installed === true || (currentStatus?.installed === undefined && ["installed","ready","starting","stopped"].includes(currentStatus?.state??""));
@@ -105,7 +118,7 @@ export function JevTab() {
   const progress = currentStatus?.total_bytes && currentStatus.total_bytes > 0
     ? Math.min(100, Math.round(((currentStatus.downloaded_bytes ?? 0) / currentStatus.total_bytes) * 100))
     : undefined;
-  const dirty = Boolean(draft && base && !configEqual(draft, base));
+  const dirty = Boolean(draft && base && !sameJevSettings(draft, base));
 
   const save = useMutation({
     mutationFn: (input: { config: WorkspaceJevConfig; revision: number }) =>
@@ -139,13 +152,9 @@ export function JevTab() {
     setValidationError("");
   };
   const selectSource = (next: JevSource) => {
-    if (next === "local") {
-      update({ source: next, model_id: LOCAL_MODEL, model_revision: LOCAL_REVISION, device: "auto", endpoint: undefined, credential_env: undefined });
-    } else if (next === "agent_context") {
-      update({ source: next, model_id: undefined, model_revision: undefined, device: undefined, endpoint: undefined, credential_env: undefined });
-    } else {
-      update({ source: next, model_id: draft.model_id ?? "", model_revision: undefined, device: undefined });
-    }
+    setDraft(jevConfigForSource(next, draft, base));
+    setValidationError("");
+    setDaemonError("");
   };
   const saveConfig = () => {
     if (source === "remote" && !validRemoteJev(draft)) {
@@ -166,10 +175,7 @@ export function JevTab() {
     setDaemonError("");
     setModelBusy(true);
     try {
-      const accepted = await daemon.installJevModel(selectedModelID,selectedRevision);
-      if (accepted && typeof accepted === "object" && "accepted" in accepted && (accepted as { accepted?: unknown }).accepted === true) {
-        queryClient.setQueryData<DaemonJevModels>(modelKey,(previous)=>({models:previous?.models??[],status:[{model_id:selectedModelID,revision:selectedRevision,state:"accepted",phase:"queued"},...(previous?.status??[]).filter(item=>item.model_id!==selectedModelID||item.revision!==selectedRevision)]}));
-      }
+      await daemon.installJevModel(selectedModelID, selectedRevision);
       await modelQuery.refetch();
     } catch (error) {
       setDaemonError(error instanceof Error ? error.message : t(($) => $.jev.install_failed));
@@ -219,21 +225,79 @@ export function JevTab() {
         {source === "local" && (
           <SettingsSection title={t(($) => $.jev.local_title)} description={t(($) => $.jev.local_description)}>
             <div className="mb-3 space-y-3">
-              <label className="block text-caption"><span className="mb-1 block text-muted-foreground">{t($=>$.jev.choose_model)}</span><select aria-label={t($=>$.jev.choose_model)} className="h-9 w-full rounded-md border bg-background px-2" disabled={modelBusy} value={`${selectedModelID}@${selectedRevision}`} onChange={event=>{const model=models.find(item=>`${item.id}@${item.revision}`===event.target.value);if(model)update({model_id:model.id,model_revision:model.revision});setDaemonError("")}}>{models.map(model=><option key={`${model.id}@${model.revision}`} value={`${model.id}@${model.revision}`}>{model.id} · {model.revision.slice(0,8)}</option>)}</select></label>
-              <details className="rounded-md border p-3"><summary className="cursor-pointer text-caption font-medium">{t($=>$.jev.add_huggingface)}</summary><div className="mt-3 space-y-3"><p className="text-caption text-muted-foreground">{t($=>$.jev.compatibility)}</p><label className="block text-caption">{t($=>$.jev.repository)}<input aria-label={t($=>$.jev.repository)} className="mt-1 h-9 w-full rounded-md border bg-background px-2" value={repository} disabled={modelBusy} onChange={event=>setRepository(event.target.value)}/></label><label className="block text-caption">{t($=>$.jev.repository_revision)}<input aria-label={t($=>$.jev.repository_revision)} className="mt-1 h-9 w-full rounded-md border bg-background px-2" value={repositoryRevision} disabled={modelBusy} onChange={event=>setRepositoryRevision(event.target.value)}/></label><Button size="sm" variant="outline" onClick={()=>void registerModel()} disabled={modelBusy||!repository.trim()||!daemon?.registerJevModel}>{modelBusy?t($=>$.jev.loading):t($=>$.jev.check_add)}</Button><p className="text-caption text-muted-foreground">{t($=>$.jev.metadata_only)}</p></div></details>
+              <label className="block text-caption">
+                <span className="mb-1 block text-muted-foreground">{t($ => $.jev.choose_model)}</span>
+                <select aria-label={t($ => $.jev.choose_model)} className="h-9 w-full rounded-md border bg-background px-2"
+                  disabled={modelBusy} value={`${selectedModelID}@${selectedRevision}`}
+                  onChange={event => {
+                    const model = models.find(item => `${item.id}@${item.revision}` === event.target.value);
+                    if (model) update({ model_id: model.id, model_revision: model.revision });
+                    setDaemonError("");
+                  }}>
+                  {models.map(model => <option key={`${model.id}@${model.revision}`} value={`${model.id}@${model.revision}`}>
+                    {jevModelLabel(model)}
+                  </option>)}
+                </select>
+              </label>
+              <p className="text-caption text-muted-foreground">{t($ => $.jev.model_guidance)}</p>
+              {daemon?.registerJevModel && (
+                <details className="rounded-md border p-3">
+                  <summary className="cursor-pointer text-caption font-medium">{t($ => $.jev.add_huggingface)}</summary>
+                  <div className="mt-3 space-y-3">
+                    <p className="text-caption text-muted-foreground">{t($ => $.jev.compatibility)}</p>
+                    <label className="block text-caption">
+                      {t($ => $.jev.repository)}
+                      <input className="mt-1 h-9 w-full rounded-md border bg-background px-2" value={repository}
+                        disabled={modelBusy} onChange={event => setRepository(event.target.value)} />
+                    </label>
+                    <label className="block text-caption">
+                      {t($ => $.jev.repository_revision)}
+                      <input className="mt-1 h-9 w-full rounded-md border bg-background px-2" value={repositoryRevision}
+                        disabled={modelBusy} onChange={event => setRepositoryRevision(event.target.value)} />
+                    </label>
+                    <Button size="sm" variant="outline" onClick={() => void registerModel()} disabled={modelBusy || !repository.trim()}>
+                      {modelBusy ? t($ => $.jev.loading) : t($ => $.jev.check_add)}
+                    </Button>
+                    <p className="text-caption text-muted-foreground">{t($ => $.jev.metadata_only)}</p>
+                  </div>
+                </details>
+              )}
               <label className="block text-caption">{t($=>$.jev.device)}<select aria-label={t($=>$.jev.device)} className="ml-2 h-9 rounded-md border bg-background px-2" value={draft.device??"auto"} disabled={modelBusy} onChange={event=>update({device:event.target.value as WorkspaceJevConfig["device"]})}>{(selectedModel?.devices??["auto","cpu","mps","cuda"]).map(device=><option key={device} value={device}>{device}</option>)}</select></label>
             </div>
             <div className="space-y-3 rounded-md border bg-muted/30 p-3 text-caption">
-              <div className="flex flex-wrap items-center justify-between gap-2"><div className="min-w-0"><div className="break-all font-medium">{selectedModelID}</div><div className="break-all text-caption text-muted-foreground">{t(($) => $.jev.local_revision, { revision: selectedRevision })}</div></div><span aria-live="polite" className="text-muted-foreground">{statusLabels[currentStatus?.state??"not_installed"]??currentStatus?.state}</span></div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="break-all font-medium">{selectedModelID}</div>
+                  <div className="break-all text-caption text-muted-foreground">{t($ => $.jev.local_revision, { revision: selectedRevision })}</div>
+                </div>
+                {currentStatus && <span aria-live="polite" className="text-muted-foreground">
+                  {statusLabels[currentStatus.state] ?? currentStatus.state}
+                </span>}
+              </div>
               {progress !== undefined && <div aria-label={t(($) => $.jev.download_progress, { progress })} className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full bg-primary transition-[width]" style={{ width: `${progress}%` }} /></div>}
               {currentStatus?.error && <p role="alert" className="text-destructive">{currentStatus.error}</p>}
               {daemonError && <p role="alert" className="text-destructive">{daemonError}</p>}
               {modelQuery.isError&&<p role="alert" className="text-destructive">{modelQuery.error.message}</p>}
-              <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => void modelQuery.refetch()} disabled={modelBusy||!daemon?.getJevModels}>{t(($) => $.jev.check_daemon)}</Button>{installActive ? <Button size="sm" variant="outline" onClick={() => void cancel()} disabled={modelBusy}>{t(($) => $.jev.cancel_download)}</Button> : <Button size="sm" onClick={() => void install()} disabled={modelBusy || installed || !daemon?.installJevModel}>{modelBusy ? t(($) => $.jev.starting_download) : installed ? t(($) => $.jev.downloaded) : t(($) => $.jev.confirm_download)}</Button>}</div>
+              {canInspectHost && (
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" onClick={() => void modelQuery.refetch()} disabled={modelBusy || modelQuery.isFetching}>
+                    {t($ => $.jev.check_daemon)}
+                  </Button>
+                  {installActive ? (
+                    <Button size="sm" variant="outline" onClick={() => void cancel()} disabled={modelBusy || !daemon?.cancelJevModelInstall}>
+                      {t($ => $.jev.cancel_download)}
+                    </Button>
+                  ) : (
+                    <Button size="sm" onClick={() => void install()} disabled={modelBusy || installed || !modelData || !daemon?.installJevModel}>
+                      {modelBusy ? t($ => $.jev.starting_download) : installed ? t($ => $.jev.downloaded) : t($ => $.jev.confirm_download)}
+                    </Button>
+                  )}
+                </div>
+              )}
               {selectedModel?.license&&<p className="text-caption text-muted-foreground">{t($=>$.jev.license)}: {selectedModel.license}</p>}
               {selectedModel?.download_bytes!==undefined&&<p className="text-caption text-muted-foreground">{t($=>$.jev.download_size)}: {formatBytes(selectedModel.download_bytes)}</p>}
               {currentStatus&&<p className="text-caption text-muted-foreground">{t($=>$.jev.model_service,{device:currentStatus.device??"—",leases:currentStatus.active_leases??0})}</p>}
-              {!daemon && <p className="text-muted-foreground">{t(($) => $.jev.web_unavailable)}</p>}
+              {!canInspectHost && <p className="text-muted-foreground">{t($ => daemon ? $.jev.daemon_unavailable : $.jev.web_unavailable)}</p>}
               {currentStatus?.downloaded_bytes !== undefined && currentStatus.total_bytes !== undefined && <p className="text-[11px] text-muted-foreground">{formatBytes(currentStatus.downloaded_bytes)} / {formatBytes(currentStatus.total_bytes)}</p>}
             </div>
           </SettingsSection>

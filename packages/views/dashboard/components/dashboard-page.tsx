@@ -256,7 +256,7 @@ export function DashboardPage() {
 
   // The user can save model prices from the runtimes page; re-render when
   // they do so the dashboard reflects the new rates.
-  useCustomPricingStore((s) => s.pricings);
+  const pricings = useCustomPricingStore((s) => s.pricings);
 
   const { data: projects = [] } = useQuery(projectListOptions(wsId));
   const agentsQuery = useQuery(agentListOptions(wsId));
@@ -468,12 +468,12 @@ export function DashboardPage() {
 
   // Cost / token math — re-derived when usage, days, or pricings change.
   const totals = useMemo(
-    () => computeDailyTotals(dailyUsageInWindow),
-    [dailyUsageInWindow],
+    () => computeDailyTotals(dailyUsageInWindow, pricings),
+    [dailyUsageInWindow, pricings],
   );
   const dailyCost = useMemo(
-    () => aggregateDailyCost(dailyUsageInWindow),
-    [dailyUsageInWindow],
+    () => aggregateDailyCost(dailyUsageInWindow, pricings),
+    [dailyUsageInWindow, pricings],
   );
   const dailyTokens = useMemo(
     () => aggregateDailyTokens(dailyUsageInWindow),
@@ -553,8 +553,8 @@ export function DashboardPage() {
     [viewTZ, history.maxDays],
   );
   const weekly = useMemo(
-    () => aggregateByWeek(dailyUsage, viewTZ, weekCount, earliestDay, locales),
-    [dailyUsage, viewTZ, weekCount, locales],
+    () => aggregateByWeek(dailyUsage, viewTZ, weekCount, earliestDay, locales, pricings),
+    [dailyUsage, viewTZ, weekCount, earliestDay, locales, pricings],
   );
   const weeklyCost = weekly.weeklyCostStack;
   const weeklyTokens = weekly.weeklyTokens;
@@ -571,8 +571,8 @@ export function DashboardPage() {
     [failureDailyRows, viewTZ, weekCount, earliestDay],
   );
   const agentTokenRows = useMemo(
-    () => aggregateAgentTokens(byAgentUsage),
-    [byAgentUsage],
+    () => aggregateAgentTokens(byAgentUsage, pricings),
+    [byAgentUsage, pricings],
   );
 
   // Run-time totals — taskCount + failedCount summed for the KPI row.
@@ -612,8 +612,9 @@ export function DashboardPage() {
         squadRunTimeRows,
         knownAgentIds,
         knownSquadIds,
+        pricings,
       ),
-    [bySquadUsage, squadRunTimeRows, knownAgentIds, knownSquadIds],
+    [bySquadUsage, squadRunTimeRows, knownAgentIds, knownSquadIds, pricings],
   );
   const squadCostSummary = useMemo(() => {
     if (squadFilterParam !== null || totals.cost <= 0) return null;

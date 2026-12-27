@@ -10,6 +10,10 @@ import type { ApiClient } from "../api/client";
 import type { WSClient } from "../api/ws-client";
 import { useRecentContextStore } from "../chat/recent-context-store";
 import { issueKeys } from "../issues/queries";
+import { issueProgressKeys } from "../issue-progress";
+import { humanRequestKeys } from "../human-requests";
+import { projectDeliveryHistoryKey } from "../projects/delivery";
+import { projectSupervisionKey } from "../projects/supervision";
 import { projectDetailOptions, projectKeys } from "../projects/queries";
 import { createQueryClient } from "../query-client";
 import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
@@ -91,15 +95,37 @@ it("forgets a revoked project no page has open at once", () => {
     projectKeys.members("ws-1", "p1"),
     projectKeys.activity("ws-1", "p1"),
     [...detailKey, "resources"],
+    projectSupervisionKey("ws-1", "p1"),
+    projectDeliveryHistoryKey("ws-1", "p1", "batch"),
+    issueProgressKeys.view("ws-1", "member", { type: "project", id: "p1" }, { mine: true }),
+    humanRequestKeys.list("ws-1", { project_id: "p1" }),
+    humanRequestKeys.detail("ws-1", "request"),
+    ["project-execution-scope-bindings", "ws-1", "p1"],
+    ["project-chat-target", "ws-1", "member", "p1", "chat"],
   ];
-  under.forEach((key) => qc.setQueryData(key, { secret: true }));
+  const unrelated = [
+    projectSupervisionKey("ws-2", "p1"),
+    projectDeliveryHistoryKey("ws-1", "p2", "batch"),
+    issueProgressKeys.view("ws-1", "member", { type: "issue", id: "p1" }, {}),
+    humanRequestKeys.list("ws-1", { project_id: "p2" }),
+  ];
+  under.forEach((key) => qc.setQueryData(key, { project_id: "p1" }));
+  const issueRequests = humanRequestKeys.list("ws-1", { issue_id: "child-1" });
+  const chatRequests = humanRequestKeys.list("ws-1", { chat_session_id: "chat-1" });
+  const otherRequests = humanRequestKeys.list("ws-1", { issue_id: "child-2" });
+  qc.setQueryData(issueRequests, [{ project_id: "p1" }]);
+  qc.setQueryData(chatRequests, [{ project_id: "p1" }]);
+  qc.setQueryData(otherRequests, [{ project_id: "p2" }]);
+  unrelated.forEach((key) => qc.setQueryData(key, { visible: true }));
   const { recordVisit } = useRecentContextStore.getState();
   recordVisit("ws-1", { type: "project", id: "p1", label: "Secret" });
   recordVisit("ws-1", { type: "project", id: "p2", label: "Other" });
 
   // No timers run: nothing here may wait for a request.
   act(revoke);
-  expect([detailKey, ...under].filter((key) => qc.getQueryData(key) !== undefined)).toEqual([]);
+  expect([detailKey, ...under, issueRequests, chatRequests].filter((key) => qc.getQueryData(key) !== undefined)).toEqual([]);
+  expect(qc.getQueryData(otherRequests)).toEqual([{ project_id: "p2" }]);
+  for (const key of unrelated) expect(qc.getQueryData(key)).toEqual({ visible: true });
   expect(qc.getQueryData(listKey)).toEqual({ projects: [kept], total: 1 });
   expect(qc.getQueryData(projectKeys.detail("ws-1", "p2"))).toEqual(kept);
   expect(useRecentContextStore.getState().byWorkspace["ws-1"]?.map((visit) => visit.id)).toEqual(["p2"]);

@@ -516,6 +516,24 @@ describe("ProjectDetail rename", () => {
 });
 
 describe("ProjectDetail content navigation", () => {
+  it("leaves a linked attention tab for Overview without reopening Issues on reload", async () => {
+    const { rerender } = renderProjectDetail("project_tab=attention&view=saved");
+    expect(screen.getByRole("tabpanel", { name: "Needs attention" })).toBeVisible();
+    await userEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    const next = new URL(mocks.replace.mock.calls.at(-1)![0], "https://example.test");
+    expect(next.searchParams.has("project_tab")).toBe(false);
+    expect(next.searchParams.get("view")).toBe("saved");
+    rerender(projectDetailTree(next.search));
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("keeps the task list open after leaving a linked project section", async () => {
+    renderProjectDetail("project_tab=attention");
+    await userEvent.click(screen.getByRole("tab", { name: "Tasks" }));
+    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=issues");
+    expect(screen.getByRole("region", { name: "Project tasks" })).toBeVisible();
+  });
+
   it("shows one task surface and replaces it with the selected project content", async () => {
     const user = userEvent.setup();
     renderProjectDetail("tab=issues");

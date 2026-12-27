@@ -1,7 +1,7 @@
 "use client";
 
 import { chatPolicyFromDraft } from "@multica/core/chat/autonomy";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   Check,
   Clock3,
@@ -39,6 +39,7 @@ import { ProjectIcon } from "../../projects/components/project-icon";
 import { useT } from "../../i18n";
 
 interface ChatAddMenuProps {
+  draftActions?: ReactNode;
   /** Called with each selected file — the caller routes it through the
    *  editor's upload extension, same path as paste / drag-drop. */
   onSelectFile?: (file: File) => void;
@@ -62,6 +63,7 @@ interface ChatAddMenuProps {
  * point without crowding the input bar.
  */
 export function ChatAddMenu({
+  draftActions,
   onSelectFile,
   projects = [],
   projectId,
@@ -115,6 +117,7 @@ export function ChatAddMenu({
               {t(($) => $.input.upload_file)}
             </DropdownMenuItem>
           )}
+          {draftActions}
           {onSelectProject && (
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>

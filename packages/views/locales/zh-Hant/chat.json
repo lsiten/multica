@@ -23,6 +23,21 @@
     "all_chats": "全部對話",
     "more_other": "另外 {{count}} 個對話"
   },
+  "stash": {
+    "save": "暫存草稿",
+    "list": "暫存草稿（{{count}}）",
+    "private": "只儲存在此裝置的目前對話中。輸入框空白時可以還原。",
+    "restore": "還原草稿",
+    "restore_named": "還原「{{text}}」",
+    "delete_named": "刪除「{{text}}」",
+    "saved": "已暫存草稿",
+    "empty": "目前對話沒有暫存草稿。",
+    "busy": "請先完成上傳、語音輸入或目前的回覆，並移除頁面內容後再切換草稿。",
+    "full": "已暫存 100 份草稿。請先刪除一份再儲存。",
+    "unavailable": "無法存取本機草稿，已保留目前內容。",
+    "remove_failed": "無法移除暫存草稿。",
+    "occupied": "請先暫存或清空目前的草稿。"
+  },
   "input": {
     "page_context_add": "將目前頁面加入為上下文",
     "page_context_remove": "移除頁面上下文",
@@ -657,6 +672,10 @@
     "save_name_failed": "群聊名稱儲存失敗，你的修改仍保留在輸入框中。",
     "no_available_agents": "暫無可新增的智慧體"
   },
+  "collaboration": {
+    "edit_issue": "開啟任務共同編輯",
+    "finish_edit": "請先儲存或結束目前的編輯，再共同編輯任務。"
+  },
   "doc_mode": {
     "history_empty": "尚無儲存的歷史版本。",
     "issue": "議題",
@@ -909,7 +928,7 @@
     "changes_version_loading": "正在載入審閱版本…",
     "changes_version_files": "個檔案",
     "changes_version_summary": "{{count}} 個檔案 · +{{additions}} / -{{deletions}}",
-    "issues": "專案問題",
+    "issues": "專案任務",
     "no_attachments": "當前聊天暫無附件",
     "no_issues": "該專案暫無問題",
     "loading": "正在載入專案檔案…",

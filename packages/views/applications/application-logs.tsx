@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Download, Loader2, Pause, Play, RefreshCw } from "@multica/ui/icons";
 import { applicationLogsOptions, type Application, type ApplicationBoard } from "@multica/core/applications";
@@ -9,6 +9,19 @@ import { Input } from "@multica/ui/components/ui/input";
 import { useT } from "../i18n";
 import { ApplicationSelect } from "./controls";
 import { copyText } from "@multica/ui/lib/clipboard";
+
+const LogLines = memo(function LogLines({ text }: { text: string }) {
+  return (
+    <pre className="max-h-[65dvh] min-h-40 overflow-auto rounded-xl border bg-muted/30 p-4 font-mono text-caption">
+      <code>{text.split("\n").map((line, index) => (
+        <span key={index} className="block whitespace-pre-wrap break-words">
+          <span aria-hidden className="mr-4 inline-block w-8 select-none text-right text-faint-foreground">{index + 1}</span>
+          {line}
+        </span>
+      ))}</code>
+    </pre>
+  );
+});
 
 export function ApplicationLogs({ workspaceId, application, board }: { workspaceId: string; application: Application; board: ApplicationBoard }) {
   const { t } = useT("applications");
@@ -24,16 +37,18 @@ export function ApplicationLogs({ workspaceId, application, board }: { workspace
   const managed = application.config.mode === "managed";
   const logs = useQuery({ ...applicationLogsOptions(workspaceId, application.id, instanceId, client), enabled: !!instanceId && managed && !paused });
   const text = logs.data?.text ?? "";
-  const visibleText = text.split("\n").filter((line) => {
-    if (search && !line.toLocaleLowerCase().includes(search.toLocaleLowerCase())) return false;
-    if (level !== "all" && !new RegExp(`\\b${level}\\b`, "i").test(line)) return false;
-    if (since) {
-      const match = line.match(/(\\d{4}-\\d{2}-\\d{2}(?:[T ]\\d{2}:\\d{2}:\\d{2})?)/);
-      if (match?.[1] && new Date(match[1]).getTime() < new Date(`${since}T00:00:00`).getTime()) return false;
-    }
-    return true;
-  }).join("\n");
-  const lines = visibleText.split("\n");
+  const visibleText = useMemo(() => {
+    if (!search && level === "all" && !since) return text;
+    const needle = search.toLocaleLowerCase();
+    const severity = level === "all" ? null : new RegExp(`\\b${level}\\b`, "i");
+    return text.split("\n").filter((line) => {
+      if (needle && !line.toLocaleLowerCase().includes(needle)) return false;
+      if (severity && !severity.test(line)) return false;
+      // Compare the printed calendar date without shifting it to the viewer's time zone.
+      const date = since && line.match(/\b\d{4}-\d{2}-\d{2}/)?.[0];
+      return !date || date >= since;
+    }).join("\n");
+  }, [text, search, level, since]);
 
   function download() {
     const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
@@ -66,6 +81,6 @@ export function ApplicationLogs({ workspaceId, application, board }: { workspace
     {managed && instanceId && <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_10rem]"><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t(($) => $.search_logs)} aria-label={t(($) => $.search_logs)} /><ApplicationSelect value={level} onChange={setLevel} label={t(($) => $.log_level)} items={[{ value: "all", label: t(($) => $.all_log_levels) }, { value: "error", label: t(($) => $.log_error) }, { value: "warn", label: t(($) => $.log_warn) }, { value: "info", label: t(($) => $.log_info) }, { value: "debug", label: t(($) => $.log_debug) }]} /><label className="space-y-1 text-caption"><span>{t(($) => $.log_since)}</span><Input type="date" value={since} onChange={(event) => setSince(event.target.value)} /></label></div>}
     {logs.data?.gap && <p role="status" className="text-caption text-muted-foreground">{t(($) => $.log_gap)}</p>}
     {logs.data?.truncated && <p className="text-caption text-muted-foreground">{t(($) => $.log_truncated)}</p>}
-    {!managed ? <p className="text-caption text-muted-foreground">{t(($) => $.external_help)}</p> : !instanceId ? <p className="text-caption text-muted-foreground">{t(($) => $.no_instances)}</p> : logs.isPending ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" /> : logs.isError ? <p role="alert" className="break-words text-caption text-destructive">{logs.error.message}</p> : <pre className="max-h-[65dvh] min-h-40 overflow-auto rounded-xl border bg-muted/30 p-4 font-mono text-caption"><code>{lines.map((line, index) => <span key={`${index}-${line}`} className="block whitespace-pre-wrap break-words"><span aria-hidden className="mr-4 inline-block w-8 select-none text-right text-faint-foreground">{index + 1}</span>{line}</span>)}</code></pre>}
+    {!managed ? <p className="text-caption text-muted-foreground">{t(($) => $.external_help)}</p> : !instanceId ? <p className="text-caption text-muted-foreground">{t(($) => $.no_instances)}</p> : logs.isPending ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" /> : logs.isError ? <p role="alert" className="break-words text-caption text-destructive">{logs.error.message}</p> : <LogLines text={visibleText} />}
   </section>;
 }

@@ -15,6 +15,7 @@ import {
 import { api } from "@multica/core/api";
 import {
   chatKeys,
+  markTaskMessagesPurged,
   mergeTaskMessagesBySeq,
 } from "@multica/core/chat/queries";
 import type { AgentTask } from "@multica/core/types/agent";
@@ -305,6 +306,27 @@ describe("TranscriptButton", () => {
 
 
 describe("TranscriptButton hosted terminal dialog", () => {
+  it("does not hand a stale terminal snapshot to the host after the log was cleared elsewhere", async () => {
+    const qc = newClient();
+    const onOpenTranscript = vi.fn();
+    let finishRead!: (rows: TaskMessagePayload[]) => void;
+    listTaskMessages.mockReturnValueOnce(new Promise((resolve) => { finishRead = resolve; }));
+    renderWith(qc, <TranscriptButton
+      task={{ ...baseTask, status: "completed" }}
+      agentName="Demo agent"
+      onOpenTranscript={onOpenTranscript}
+    />);
+    const button = screen.getByRole("button", { name: "View transcript" });
+    fireEvent.click(button);
+    markTaskMessagesPurged(qc, LIVE_TASK_ID);
+    await act(async () => finishRead([msg(1, "Read")]));
+    expect(onOpenTranscript).toHaveBeenLastCalledWith([], true);
+    fireEvent.click(button);
+    expect(onOpenTranscript).toHaveBeenCalledTimes(2);
+    expect(onOpenTranscript).toHaveBeenLastCalledWith([], true);
+    expect(listTaskMessages).toHaveBeenCalledTimes(1);
+  });
+
   it("hands the loaded timeline and keyboard intent to the list owner", async () => {
     listTaskMessages.mockResolvedValue([msg(1, "Read")]);
     const onOpenTranscript = vi.fn();

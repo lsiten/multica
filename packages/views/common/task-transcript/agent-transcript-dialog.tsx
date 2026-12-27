@@ -58,7 +58,7 @@ import {
 } from "@multica/ui/components/ui/alert-dialog";
 import { canPurgeRunLog, useCurrentMember } from "@multica/core/permissions";
 import { useActorName } from "@multica/core/workspace/hooks";
-import { chatKeys } from "@multica/core/chat/queries";
+import { areTaskMessagesPurged, markTaskMessagesPurged } from "@multica/core/chat/queries";
 import { issueKeys, issueTimelineOptions } from "@multica/core/issues/queries";
 import { deliveredSteersForTask, type DeliveredSteer } from "@multica/core/issues/run-steering";
 import { agentTasksKeys, taskUsageOptions } from "@multica/core/agents/queries";
@@ -431,9 +431,10 @@ export function AgentTranscriptDialog({
       : null;
   const [confirmPurge, setConfirmPurge] = useState(false);
   const [purging, setPurging] = useState(false);
+  const cleared = !!purge || areTaskMessagesPurged(queryClient, task.id);
   const canPurge =
-    !purge && !isLive && PURGEABLE_STATUSES.has(task.status) && canPurgeRunLog({ userId, role }).allowed;
-  const items = purge ? NO_ITEMS : itemsProp;
+    !cleared && !isLive && PURGEABLE_STATUSES.has(task.status) && canPurgeRunLog({ userId, role }).allowed;
+  const items = cleared ? NO_ITEMS : itemsProp;
   const formatText = useTraceIssueLabels(wsId, task.issue_id, items, open);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(() => new Set());
@@ -570,10 +571,10 @@ export function AgentTranscriptDialog({
 
   const { data: fetchedSteers = NO_STEERS } = useQuery({
     ...issueTimelineOptions(task.issue_id),
-    enabled: open && !!task.issue_id && steersProp === undefined && !purge,
+    enabled: open && !!task.issue_id && steersProp === undefined && !cleared,
     select: useCallback((entries: TimelineEntry[]) => deliveredSteersForTask(entries, task.id), [task.id]),
   });
-  const steers = purge ? NO_STEERS : steersProp ?? fetchedSteers;
+  const steers = cleared ? NO_STEERS : steersProp ?? fetchedSteers;
 
   // ── Derived model ────────────────────────────────────────────────────────
 
@@ -977,7 +978,7 @@ export function AgentTranscriptDialog({
             by: res.transcript_purged_by || (userId ?? ""),
           });
           setConfirmPurge(false);
-          queryClient.setQueryData(chatKeys.taskMessages(task.id), []);
+          markTaskMessagesPurged(queryClient, task.id);
           void queryClient.invalidateQueries({ queryKey: issueKeys.tasksAll() });
           void queryClient.invalidateQueries({ queryKey: agentTasksKeys.all(wsId) });
           onTranscriptPurged?.();
@@ -1700,7 +1701,7 @@ export function AgentTranscriptDialog({
           )}
 
           <div className="relative min-h-0 flex-1">
-            {contentState ? (
+            {contentState && !cleared ? (
               <div className="flex h-full items-center justify-center p-4">{contentState}</div>
             ) : displayRows.length === 0 ? (
               <div className="flex h-full items-center justify-center text-body text-muted-foreground">

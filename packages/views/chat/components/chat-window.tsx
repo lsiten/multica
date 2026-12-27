@@ -201,12 +201,8 @@ export function ChatWindow() {
 
   const { renderWidth, renderHeight, isAtMax, boundsReady, isDragging, toggleExpand, startDrag } = useChatResize(windowRef);
   const reduceMotion = useReducedMotion();
-  const { markContentReady } = useChatOpenReveal(isOpen);
-
-  // Show the list (vs empty state) as soon as there's anything to display —
-  // a real message, or a pending task whose timeline will stream in.
-
-  const isVisible = isOpen && (isExpanded || boundsReady);
+  const { contentReady, markContentReady } = useChatOpenReveal(isOpen);
+  const isVisible = isOpen && (isExpanded || boundsReady) && contentReady;
 
   // Small screens drop the floating-card form entirely — a 90%-of-375px
   // "window" is all chrome and no content, so the panel goes full-screen
@@ -314,6 +310,9 @@ export function ChatWindow() {
         opacity: isVisible ? 1 : 0,
         scale: isVisible ? 1 : hiddenScale,
         y: isVisible ? 0 : hiddenY,
+        // The editor stays mounted between opens. Release the transform
+        // after the exit so it does not keep a hidden compositing layer.
+        transitionEnd: isOpen ? undefined : { scale: 1, y: 0 },
         ...motionSize,
       }}
       transition={{
@@ -328,7 +327,7 @@ export function ChatWindow() {
       {/* Header — ⊕ new + session dropdown | window tools. The title area is
           also a drag source: dropping it on the desktop tab strip promotes
           this floating chat into a first-class workspace tab. */}
-      <div className="flex items-center justify-between border-b px-4 py-2.5 gap-2">
+      <div className="flex items-center justify-between border-b px-4 py-2 gap-2">
         <button
           type="button"
           draggable={!!activeSessionId && !!workspaceSlug}

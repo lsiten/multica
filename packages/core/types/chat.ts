@@ -237,6 +237,8 @@ export interface ChatQuotedMessage {
 }
 
 export interface ChatMessage {
+  /** A recorded member answer, including card actions with no text receipt. */
+  is_human_reply?: boolean;
   human_request_id?: string | null;
   human_response?: import("./human-request").HumanResponseReceipt | null;
   id: string;
@@ -427,6 +429,7 @@ export interface ChatDraftRestoresResponse {
  * so the timer survives refresh / reopen without "resetting to 0s".
  */
 export interface ChatQueuedTask {
+  is_human_reply?: boolean;
   human_response?: import("./human-request").HumanResponseReceipt | null;
   /** Server order for follow-ups. Older servers and sparse events omit this. */
   priority?: number;
@@ -472,6 +475,8 @@ export interface ChatPendingTask {
   group_continuation?: boolean;
   /** This caller can add to the exact running turn; absent on older servers. */
   can_supplement?: boolean;
+  /** The running turn's project or squad cannot be verified against this session. */
+  supplement_unavailable_reason?: "scope_changed";
   /**
    * Ordered follow-ups behind the root task. The root may itself still have
    * database status `queued` before claim, but is never duplicated here.

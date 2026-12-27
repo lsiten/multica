@@ -168,33 +168,21 @@ export function createVscreenApi(
       );
     },
     async sendAgentDesktopControlInput(
+      controlId: string,
       input: AgentDesktopControlInput,
       viewerId?: string,
       signal?: AbortSignal,
-      order?: { controlId: string; stream: string; sequence: number },
+      order?: DesktopInputOrder,
     ) {
+      if (!controlId) throw new Error("Control lease unavailable");
       const raw = await request("/agent-desktop/control/input", {
-        headers: input.upload && viewerId ? { "X-Mirror-Viewer": viewerId } : undefined,
+        headers: {
+          "X-Mirror-Control-ID": controlId,
+          ...(input.upload && viewerId && { "X-Mirror-Viewer": viewerId }),
+        },
         method: "POST",
         signal,
-        body: JSON.stringify({
-          source: {
-            kind: input.source.kind,
-            source_id: input.source.sourceId,
-          },
-          action: input.action,
-          move_order: order && { control_id: order.controlId, stream: order.stream, sequence: order.sequence },
-          upload: input.upload,
-          x: input.x,
-          y: input.y,
-          x2: input.x2,
-          y2: input.y2,
-          dx: input.dx,
-          dy: input.dy,
-          button: input.button,
-          key: input.key,
-          text: input.text,
-        }),
+        body: viewerControlBody(controlId, input, order),
       });
       return AgentDesktopControlInputResultSchema.parse(raw);
     },

@@ -353,6 +353,8 @@ export interface Requirement {
   confirmed_by?: string | null;
   confirmed_at?: string | null;
   unconfirmed_change: boolean;
+  /** Readiness of the full delivery tree. Older servers only report acceptance. */
+  delivery_ready?: boolean;
   accepted_revision?: number;
   active_review?: {
     id: string;

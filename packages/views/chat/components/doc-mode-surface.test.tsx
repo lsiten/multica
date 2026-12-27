@@ -7,6 +7,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import enCommon from "../../locales/en/common.json";
 import enChat from "../../locales/en/chat.json";
 import { useDocModeStore, useWorkspaceFileEditStore } from "@multica/core/chat";
+import { chatSessionFilesOptions } from "@multica/core/chat/queries";
+import { workspaceKeys } from "@multica/core/workspace/queries";
+import { IssuePeekActionsContext, type IssuePeekActions } from "../../issues/surface/peek-context";
 import type { ChatSessionFilesResponse, RuntimeDevice } from "@multica/core/types";
 import { DocModeSurface } from "./doc-mode-surface";
 import { applyReviewFileEdit, requestReviewPage } from "../../platform/local-review-pages";
@@ -216,11 +219,13 @@ it("previews a project directory file without a run and keeps it read-only", asy
   expect(screen.queryByRole("button", { name: enChat.doc_mode.edit })).not.toBeInTheDocument();
 });
 
-function renderSurface(client = newClient(), sessionId = "session-1", reactStrictMode = false) {
+function renderSurface(client = newClient(), sessionId = "session-1", reactStrictMode = false, peek: IssuePeekActions | null = null) {
   return render(
     <QueryClientProvider client={client}>
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
-        <DocModeSurface wsId="ws-1" sessionId={sessionId} />
+        <IssuePeekActionsContext.Provider value={peek}>
+          <DocModeSurface wsId="ws-1" sessionId={sessionId} />
+        </IssuePeekActionsContext.Provider>
       </I18nProvider>
     </QueryClientProvider>,
     { reactStrictMode },
@@ -312,9 +317,24 @@ describe("DocModeSurface (workspace_file body + truncation notice)", () => {
     }
     vi.stubGlobal("URL", TestURL);
     try {
-      renderSurface();
+      const client = newClient();
+      const projection = Promise.withResolvers<ChatSessionFilesResponse>();
+      const loading = client.prefetchQuery({
+        ...chatSessionFilesOptions("ws-1", "session-1"),
+        queryFn: () => projection.promise,
+      });
+      renderSurface(client);
+      expect(screen.queryByRole("button", { name: enChat.doc_mode.download })).toBeNull();
+      await act(async () => {
+        projection.resolve(session.current.files);
+        await loading;
+      });
       fireEvent.click(await screen.findByRole("button", { name: enChat.doc_mode.download }));
+      expect(receiveWorkspaceDownload).toHaveBeenCalledExactlyOnceWith("ws-1", {
+        runtime_id: "rt-1", task_id: "task-1", path: "/work", file_id: "old-id",
+      }, expect.any(AbortSignal));
       const signal = vi.mocked(receiveWorkspaceDownload).mock.calls[0]?.[2];
+      expect(signal?.aborted).toBe(false);
       act(() => {
         useDocModeStore.getState().openDoc("session-1", { ...file, id: "next", fileId: "next-id", relativePath: "next.bin" });
       });
@@ -702,6 +722,47 @@ describe("DocModeSurface (requirement-doc human edit)", () => {
     // The Edit affordance is gated on a signed-in member + an issue's text doc.
     await screen.findByText("Edit");
     expect(screen.getByText("Edit")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: enChat.collaboration.edit_issue })).toBeNull();
+  });
+
+  function renderCollaborativeSurface() {
+    const client = newClient();
+    const members = workspaceKeys.members("ws-1");
+    client.setQueryDefaults(members, { staleTime: Infinity });
+    client.setQueryData(members, [{ workspace_id: "ws-1", user_id: "u1", name: "Author", role: "member" }]);
+    const open = vi.fn();
+    renderSurface(client, "session-1", false, { open, close: vi.fn(), toggle: vi.fn(), publishColumns: vi.fn() });
+    return open;
+  }
+
+  it("opens the actual issue in the chat peek and keeps the document tab without saving or quoting", async () => {
+    openIssueDoc();
+    cvs.record = vi.fn(async () => cvs.current);
+    const open = renderCollaborativeSurface();
+    fireEvent.click(await screen.findByRole("button", { name: enChat.collaboration.edit_issue }));
+    expect(open).toHaveBeenCalledWith("issue-1", { origin: expect.anything() });
+    expect(cvs.record).not.toHaveBeenCalled();
+    expect(useDocModeStore.getState().activeBySession["session-1"]).toBeNull();
+    expect(useDocModeStore.getState().openBySession["session-1"]).toContainEqual(expect.objectContaining({ id: "issue-1" }));
+  });
+
+  it("prevents opening a second editor over a pending document draft", async () => {
+    openIssueDoc();
+    const open = renderCollaborativeSurface();
+    fireEvent.click(await screen.findByRole("button", { name: enChat.doc_mode.edit }));
+    editDocument("Unpublished local changes");
+    const editTogether = screen.getByRole("button", { name: enChat.collaboration.edit_issue });
+    expect(editTogether).toBeDisabled();
+    fireEvent.click(editTogether);
+    expect(open).not.toHaveBeenCalled();
+    expect(screen.getByTestId("doc-edit-input")).toHaveTextContent("Unpublished local changes");
+  });
+
+  it("does not offer coediting for an issue reference from a different conversation", async () => {
+    useDocModeStore.getState().openDoc("session-1", { kind: "issue", id: "issue-1", sessionId: "other" });
+    renderCollaborativeSurface();
+    expect(await screen.findByRole("button", { name: enChat.doc_mode.edit })).toBeVisible();
+    expect(screen.queryByRole("button", { name: enChat.collaboration.edit_issue })).toBeNull();
   });
 
   it("offers source and preview editors for Markdown human edits", async () => {

@@ -704,7 +704,7 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
   );
 
   it("keeps the saved view and explicitly opens chat on refresh", () => {
-    navigation.searchParams = new URLSearchParams("view=saved");
+    navigation.searchParams = new URLSearchParams("view=saved&project_tab=attention");
     const active = useActiveIssueViewStore.getState();
     active.setActive("ws-1:project:proj-1", "saved");
     getIssueSurfaceViewStore("view:saved").getState().setViewMode("table");

@@ -26,6 +26,7 @@ import {
 } from "@multica/core/meetings/mutations";
 import type { Meeting, UpdateMeetingRequest } from "@multica/core/types";
 import { useT } from "../i18n";
+import { CollapsedNavTrigger } from "../layout/page-header";
 import { useNavigation } from "../navigation";
 import { useAuthStore } from "@multica/core/auth";
 import { useVoiceWorkspace } from "../voice/voice-routing";
@@ -157,13 +158,14 @@ export function MeetingsPage({ initialProjectId }: { readonly initialProjectId?:
   };
 
   return (
-    <main className="flex min-h-0 flex-1 flex-col gap-4 p-4" data-meetings-page>
+    <main className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 p-4" data-meetings-page>
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
+          {!initialProjectId && <CollapsedNavTrigger />}
           <AudioLines aria-hidden="true" />
           <h1 className="text-title font-semibold">{t(($) => $.input.meeting_page_title)}</h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <label className="text-caption text-muted-foreground" htmlFor="meeting-runtime">
             {t(($) => $.input.meeting_runtime)}
           </label>

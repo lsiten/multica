@@ -189,12 +189,30 @@ describe("Vscreen viewer consumer boundary", () => {
     expect(malformed.orderedScroll).toBeUndefined();
     expect((await control.getAgentDesktopControl()).orderedMoves).toBe(true);
     const stream = "d873c084-9067-4cd8-91e8-56c1f917b151";
-    await control.sendAgentDesktopControlInput({
+    await control.sendAgentDesktopControlInput("lease", {
       source: { kind: "physical", sourceId: "display:1" }, action: "move", x: 0.3, y: 0.4,
-    }, undefined, undefined, { controlId: "lease", sequence: 7, stream });
+    }, undefined, undefined, { sequence: 7, stream });
     const init = fetch.mock.calls[2]?.[1];
-    expect(new Headers(init?.headers).has("X-Mirror-Control-ID")).toBe(false);
+    expect(new Headers(init?.headers).get("X-Mirror-Control-ID")).toBe("lease");
     expect(JSON.parse(String(init?.body))).toMatchObject({ move_order: { control_id: "lease", sequence: 7, stream } });
+  });
+
+  it("binds uploads to both the viewer and the lease, and refuses an unbound input", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({ clipboard: null }));
+    vi.stubGlobal("fetch", fetch);
+    const control = new ApiClient(scope.backendIdentity).vscreen(scope);
+    const source = { kind: "physical" as const, sourceId: "display:1" };
+    await control.sendAgentDesktopControlInput("lease", {
+      source,
+      action: "upload",
+      upload: { id: "upload", name: "fixture.txt", size: 1, offset: 0, data: "YQ==" },
+    }, "viewer");
+    const headers = new Headers(fetch.mock.calls[0]?.[1]?.headers);
+    expect(headers.get("X-Mirror-Viewer")).toBe("viewer");
+    expect(headers.get("X-Mirror-Control-ID")).toBe("lease");
+    await expect(control.sendAgentDesktopControlInput("", { source, action: "press", key: "tab" }))
+      .rejects.toThrow("Control lease unavailable");
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it("identifies the exact session lease or pending request on viewer release", async () => {
@@ -222,7 +240,7 @@ describe("Vscreen viewer consumer boundary", () => {
 
     const status = await control.getAgentDesktopControl();
     const controller = new AbortController();
-    await control.sendAgentDesktopControlInput({
+    await control.sendAgentDesktopControlInput("lease", {
       source: { kind: "physical", sourceId: "display:1" },
       action: "click",
       x: 0.25,
@@ -231,6 +249,10 @@ describe("Vscreen viewer consumer boundary", () => {
     }, undefined, controller.signal);
     controller.abort();
     expect(fetch.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+    const headers = new Headers(fetch.mock.calls[1]?.[1]?.headers);
+    expect(headers.get("X-Mirror-Control-ID")).toBe("lease");
+    expect(headers.has("X-Mirror-Viewer")).toBe(false);
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).not.toHaveProperty("move_order");
 
     expect(status).toMatchObject({
       state: "approval_pending",

@@ -69,6 +69,21 @@ describe("desktop unsaved navigation", () => {
     expect(guard).toHaveBeenCalledOnce();
   });
 
+  it("appends and activates a fresh tab in one guarded store update", () => {
+    const guard = vi.fn(() => true);
+    unregister = registerNavigationGuard(guard);
+    const changed = vi.fn();
+    const unsubscribe = useTabStore.subscribe(changed);
+    try {
+      const id = useTabStore.getState().addTab("/acme/issues", "Issues", { activate: true });
+      expect(getActiveTab(useTabStore.getState())?.id).toBe(id);
+      expect(guard).toHaveBeenCalledOnce();
+      expect(changed).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("allows authoritative session reset and workspace removal", () => {
     const guard = vi.fn(() => false);
     unregister = registerNavigationGuard(guard);

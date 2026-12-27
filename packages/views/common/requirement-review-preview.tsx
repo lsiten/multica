@@ -79,7 +79,7 @@ export function RequirementReviewPreview({ request, documents, choice }: {
           : t(($) => $.requirement.scope_selected)}</p>}
       {!!request.payload.acceptance_checks?.length && <ul className="space-y-2">
         {request.payload.acceptance_checks.map(check => (
-          <li key={check.label} className="space-y-1 rounded-md border p-2.5 text-caption">
+          <li key={check.label} className="space-y-1 rounded-md border p-3 text-caption">
             <div className="flex flex-wrap items-baseline gap-2">
               <span className="font-medium">{check.label}</span>
               {check.needs_recheck && <span className="rounded-md bg-warning/15 px-1.5 py-0.5 text-warning">

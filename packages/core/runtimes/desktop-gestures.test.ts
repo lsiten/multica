@@ -40,6 +40,36 @@ it("accumulates fractional samples, preserves diagonal travel and immediately re
   expect(send.mock.calls.map(([{ dx, dy }]) => [dx, dy])).toEqual([[-1, 1], [-1, 1], [-1, 1], [1, -1]]);
 });
 
+it("does not saw back and forth when two resting fingers straddle a wheel line", () => {
+  const { gestures, send } = setup("pad");
+  gestures.start(pair(), 0);
+  [8.2, 7.8, 8.1, 7.9, 8.4, 7.9, 16, 24.1, 23.9, 24.2, 9].forEach((dy, index) =>
+    gestures.move(pair(0, dy), 16 * (index + 1)));
+  gestures.end(195);
+  expect(send.mock.calls.map(([event]) => event.dy)).toEqual([1, 1, -1]);
+});
+
+it("responds to a deliberate turn without dumping all previous axis drift", () => {
+  const { gestures, send } = setup("pad");
+  gestures.start(pair(), 0);
+  for (let i = 1; i <= 12; i++) gestures.move(pair(i * 2, i * 16), i * 16);
+  expect(send.mock.calls.every(([event]) => event.dx === 0)).toBe(true);
+  for (let i = 1; i <= 4; i++) gestures.move(pair(24 + i * 8, 192), 192 + i * 16);
+  gestures.end(270);
+  expect(send.mock.calls.filter(([event]) => !!event.dx).map(([event]) => event.dx)).toEqual([-1, -1]);
+});
+
+it("keeps a parallel swipe with uneven finger travel out of pinch mode", () => {
+  const { gestures, send, navigate } = setup("pad", false, frame, { mac: true });
+  const [a, b] = pair();
+  gestures.start(pair(), 0);
+  gestures.move([{ ...a!, x: 133 }, { ...b!, x: 228 }], 16);
+  gestures.move(pair(32), 32);
+  gestures.end(50);
+  expect(send.mock.calls.map(([event]) => [event.action, event.dx])).toEqual([["scroll", -1], ["scroll", -1]]);
+  expect(navigate).not.toHaveBeenCalled();
+});
+
 it("waits for the lagging finger and still supports an anchored pinch on release", () => {
   const { gestures, send } = setup("pad", false, frame, { mac: true });
   const [first, second] = pair();

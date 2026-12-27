@@ -4,7 +4,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@te
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { ChatExecutionScope } from "@multica/core/chat/execution-scope";
 import type { RuntimeDevice, VscreenScope } from "@multica/core/types";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getTestResources } from "../../../test/i18n";
 import { useMirrorAgentComposer } from "./mirror-agent-overlay";
 import { MirrorSurface, mirrorConnectionStage } from "./mirror-surface";
@@ -111,14 +111,14 @@ const videoFixture = vi.hoisted(() => {
     packetLossPercent: 0.5,
     roundTripTimeMs: 25,
   };
-  return { healthy, stats: healthy, profile: vi.fn(), reason: null as string | null, stream: null as MediaStream | null };
+  return { healthy, stats: healthy, profile: vi.fn(), state: "streaming", reason: null as string | null, stream: null as MediaStream | null };
 });
 vi.mock("./use-video-session", () => ({
   useVideoSession: (_scope: unknown, _binding: unknown, _retry: unknown, profile: string) => {
     videoFixture.profile(profile);
     return {
       stream: videoFixture.stream,
-      state: "streaming",
+      state: videoFixture.state,
       reason: videoFixture.reason,
       quality: {
         width: 1600,
@@ -159,18 +159,23 @@ vi.mock("./use-mirror-control", () => ({
   useMirrorControl: () => mirrorControl,
 }));
 
-function renderSurface(compact = false) {
+function mountSurface(compact = false, device = runtime) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  render(
+  const element = (identity: VscreenScope) => (
     <I18nProvider locale="en" resources={getTestResources()}>
       <QueryClientProvider client={queryClient}>
-        <MirrorSurface scope={scope} runtime={runtime} compact={compact} />
+        <MirrorSurface scope={identity} runtime={device} compact={compact} />
       </QueryClientProvider>
-    </I18nProvider>,
+    </I18nProvider>
   );
-  return queryClient;
+  const { rerender } = render(element(scope));
+  return { queryClient, update: (identity = scope) => rerender(element(identity)) };
+}
+
+function renderSurface(compact = false) {
+  return mountSurface(compact).queryClient;
 }
 
 class PortraitResizeObserver {
@@ -189,6 +194,7 @@ describe("MirrorSurface canvas-first viewing", () => {
   beforeEach(() => {
     sourceQuery.mockClear();
     videoFixture.stats = videoFixture.healthy;
+    videoFixture.state = "streaming";
     videoFixture.reason = null;
     videoFixture.stream = null;
     videoFixture.profile.mockClear();
@@ -264,6 +270,7 @@ describe("MirrorSurface canvas-first viewing", () => {
     } as const;
     expect(mirrorConnectionStage({ ...base, videoState: "closed" })).toBe(2);
     expect(mirrorConnectionStage({ ...base, videoState: "failed" })).toBe(2);
+    expect(mirrorConnectionStage({ ...base, videoState: "failed", reason: "viewer_revoked" })).toBe(0);
     expect(mirrorConnectionStage({ ...base, videoState: "negotiating" })).toBe(3);
     expect(mirrorConnectionStage({ ...base, videoState: "decoding" })).toBe(4);
     expect(mirrorConnectionStage({ ...base, videoState: "streaming" })).toBe(5);
@@ -295,6 +302,32 @@ describe("MirrorSurface canvas-first viewing", () => {
     observe(20, 10);
     expect(videoFixture.profile).toHaveBeenLastCalledWith("saver");
   });
+  it.each(["decoding", "failed"])("prevents requesting control while the selected screen is %s", async (state) => {
+    videoFixture.state = state;
+    videoFixture.reason = state === "failed" ? "viewer_revoked" : null;
+    renderSurface();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Screen source" })).toHaveAttribute("title", expect.stringContaining("Display 1")));
+    fireEvent.click(screen.getByRole("button", { name: "Mirror inspector" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Control" }));
+    for (const button of screen.getAllByRole("button", { name: "Request control" })) {
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+    }
+    expect(mirrorControl.request).not.toHaveBeenCalled();
+  });
+
+  it("still lets a controller release an existing lease after losing video", async () => {
+    videoFixture.state = "failed";
+    videoFixture.reason = "viewer_revoked";
+    mirrorControl.status = { state: "controlling", controlId: "observed" };
+    renderSurface();
+    fireEvent.click(screen.getByRole("button", { name: "Mirror inspector" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Control" }));
+    fireEvent.click(screen.getByRole("button", { name: "Emergency stop" }));
+    expect(mirrorControl.stop).toHaveBeenCalledOnce();
+    expect(mirrorControl.request).not.toHaveBeenCalled();
+  });
+
   it("shows measured receive statistics and starts an explicit control request", async () => {
     renderSurface();
     expect(
@@ -476,6 +509,146 @@ describe("MirrorSurface canvas-first viewing", () => {
     expect(mirrorControl.send).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "⌘ C" }));
     expect(mirrorControl.send).toHaveBeenCalledExactlyOnceWith({ source: source.source, action: "press", key: "cmd+c" });
+  });
+
+  describe("control handoff", () => {
+    const clipboard = { readText: vi.fn<() => Promise<string>>(), writeText: vi.fn<(value: string) => Promise<void>>() };
+    let descriptor: PropertyDescriptor | undefined;
+    beforeEach(() => {
+      mirrorControl.status = { state: "controlling", controlId: "first" };
+      mirrorControl.send.mockReset();
+      clipboard.readText.mockReset();
+      clipboard.writeText.mockReset().mockResolvedValue(undefined);
+      descriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: clipboard });
+    });
+    afterEach(() => {
+      if (descriptor) Object.defineProperty(navigator, "clipboard", descriptor);
+      else Reflect.deleteProperty(navigator, "clipboard");
+      vi.useRealTimers();
+    });
+    async function openInspector() {
+      const mounted = mountSurface(false, { ...runtime, visibility: "public" });
+      fireEvent.click(screen.getByRole("button", { name: "Mirror inspector" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Control" }));
+      const pull = screen.getByRole("button", { name: "Remote → browser" });
+      const push = screen.getByRole("button", { name: "Browser → remote" });
+      await waitFor(() => expect(pull).toBeEnabled());
+      return { ...mounted, pull, push };
+    }
+
+    it.each(["lease", "display user", "account", "revocation"])("clears the clipboard preview and status on %s change", async (change) => {
+      const { queryClient, update, pull } = await openInspector();
+      mirrorControl.send.mockResolvedValueOnce({ clipboard: "Synthetic clipboard" });
+      fireEvent.click(pull);
+      expect(await screen.findByText("Clipboard updated.")).toBeInTheDocument();
+      expect(screen.getByText("Synthetic clipboard")).toBeInTheDocument();
+      expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith("Synthetic clipboard");
+      if (change === "display user") {
+        queryClient.setQueryData(["sources"], { sources: [{ ...source, resource: { ...source.resource, uid: 502 } }] });
+      } else if (change === "account") {
+        update({ ...scope, accountId: "other" });
+      } else {
+        mirrorControl.status = change === "lease" ? { state: "controlling", controlId: "next" } : { state: "ended" };
+        update();
+      }
+      await waitFor(() => expect(screen.queryByText("Synthetic clipboard")).not.toBeInTheDocument());
+      expect(screen.queryByText("Clipboard updated.")).not.toBeInTheDocument();
+      expect(clipboard.writeText).toHaveBeenCalledOnce();
+    });
+
+    it.each(["browser read", "remote read", "browser write"])("ignores a late %s after the lease changes", async (step) => {
+      const { update, pull, push } = await openInspector();
+      const read = Promise.withResolvers<string>();
+      const remote = Promise.withResolvers<{ clipboard: string }>();
+      const write = Promise.withResolvers<void>();
+      if (step === "browser read") {
+        clipboard.readText.mockReturnValueOnce(read.promise);
+        fireEvent.click(push);
+        expect(clipboard.readText).toHaveBeenCalledOnce();
+      } else {
+        clipboard.writeText.mockReturnValueOnce(write.promise);
+        mirrorControl.send.mockReturnValueOnce(remote.promise);
+        fireEvent.click(pull);
+        expect(mirrorControl.send).toHaveBeenCalledExactlyOnceWith({ source: source.source, action: "clipboard_get" });
+        if (step === "browser write") {
+          await act(async () => { remote.resolve({ clipboard: "Synthetic clipboard" }); });
+          expect(clipboard.writeText).toHaveBeenCalledOnce();
+        }
+      }
+      mirrorControl.status = { state: "controlling", controlId: "next" };
+      update();
+      await act(async () => {
+        read.resolve("Synthetic clipboard");
+        remote.resolve({ clipboard: "Synthetic clipboard" });
+        write.resolve();
+      });
+      if (step === "browser read") expect(mirrorControl.send).not.toHaveBeenCalled();
+      if (step !== "browser write") expect(clipboard.writeText).not.toHaveBeenCalled();
+      expect(screen.queryByText("Synthetic clipboard")).not.toBeInTheDocument();
+      expect(screen.queryByText("Clipboard updated.")).not.toBeInTheDocument();
+      expect(screen.queryByText("Couldn't access the clipboard.")).not.toBeInTheDocument();
+      expect(pull).toBeEnabled();
+      expect(push).toBeEnabled();
+    });
+
+    it("accumulates fine wheel samples only on one target and reverses without old travel", async () => {
+      videoFixture.stream = {} as MediaStream;
+      mountSurface(true);
+      const video = await screen.findByLabelText("Live screen from Fixture runtime");
+      Object.defineProperties(video, {
+        videoWidth: { configurable: true, value: 800 }, videoHeight: { configurable: true, value: 400 },
+        clientWidth: { configurable: true, value: 800 }, clientHeight: { configurable: true, value: 400 },
+        getBoundingClientRect: { configurable: true, value: () => ({ left: 0, top: 0, width: 800, height: 400 }) },
+      });
+      const wheel = (deltaY: number, clientX = 400) => fireEvent.wheel(video, { clientX, clientY: 200, deltaY });
+      wheel(28, 200);
+      wheel(15);
+      expect(mirrorControl.send).not.toHaveBeenCalled();
+      wheel(25);
+      wheel(32);
+      wheel(-12);
+      wheel(-28);
+      expect(mirrorControl.send.mock.calls.map(([input]) => input)).toEqual([
+        { source: source.source, action: "scroll", x: 0.5, y: 0.5, dx: 0, dy: -1 },
+        { source: source.source, action: "scroll", x: 0.5, y: 0.5, dx: 0, dy: 1 },
+      ]);
+    });
+
+    it("never finishes the preceding lease's press or wheel gesture on a replacement lease", async () => {
+      videoFixture.stream = {} as MediaStream;
+      const { update } = mountSurface(true);
+      const label = "Live screen from Fixture runtime";
+      await screen.findByLabelText(label);
+      const currentVideo = () => {
+        const video = screen.getByLabelText(label);
+        Object.defineProperties(video, {
+          videoWidth: { configurable: true, value: 800 }, videoHeight: { configurable: true, value: 400 },
+          clientWidth: { configurable: true, value: 800 }, clientHeight: { configurable: true, value: 400 },
+          getBoundingClientRect: { configurable: true, value: () => ({ left: 0, top: 0, width: 800, height: 400 }) },
+          setPointerCapture: { configurable: true, value: vi.fn() },
+        });
+        return video;
+      };
+      const pointer = { pointerType: "touch", pointerId: 7, clientX: 400, clientY: 200 };
+      const first = currentVideo();
+      vi.useFakeTimers();
+      fireEvent.wheel(first, { ...pointer, deltaY: 25 });
+      fireEvent.pointerDown(first, pointer);
+      expect(first.setPointerCapture).toHaveBeenCalledWith(7);
+      mirrorControl.status = { state: "controlling", controlId: "next" };
+      update();
+      act(() => vi.advanceTimersByTime(450));
+      const next = currentVideo();
+      fireEvent.pointerUp(next, pointer);
+      fireEvent.wheel(next, { ...pointer, deltaY: 25 });
+      expect(mirrorControl.send).not.toHaveBeenCalled();
+      fireEvent.pointerDown(next, pointer);
+      fireEvent.pointerUp(next, pointer);
+      expect(mirrorControl.send).toHaveBeenCalledExactlyOnceWith({
+        source: source.source, action: "click", x: 0.5, y: 0.5, button: "left",
+      });
+    });
   });
 
   it("releases human control when Escape is pressed", async () => {

@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   isMobile: false as boolean | undefined,
   isTouchWeb: false,
   guest: false,
+  wsId: "ws-test",
 }));
 
 vi.mock("@multica/core/chat", () => ({
@@ -21,7 +22,7 @@ vi.mock("@multica/core/chat", () => ({
   ),
 }));
 vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "ws-test" }),
+  useCurrentWorkspace: () => ({ id: h.wsId }),
   useWorkspacePaths: () => ({ chat: () => "/acme/chat" }),
 }));
 vi.mock("@multica/core/permissions", () => ({
@@ -38,7 +39,7 @@ vi.mock("./components/chat-fab", () => ({
   ChatFab: () => <div data-testid="chat-fab" />,
 }));
 
-function renderOverlay(pathname = "/acme/issues") {
+function overlay(pathname = "/acme/issues") {
   const adapter: NavigationAdapter = {
     push: vi.fn(),
     replace: vi.fn(),
@@ -48,14 +49,19 @@ function renderOverlay(pathname = "/acme/issues") {
     hash: "",
     getShareableUrl: (path) => path,
   };
-  return render(
+  return (
     <NavigationProvider value={adapter}>
       <FloatingChat />
-    </NavigationProvider>,
+    </NavigationProvider>
   );
 }
 
+function renderOverlay(pathname?: string) {
+  return render(overlay(pathname));
+}
+
 beforeEach(() => {
+  h.wsId = "ws-test";
   h.chat.floatingChatEnabled = true;
   h.chat.isOpen = false;
   h.chat.setOpen.mockClear();
@@ -65,7 +71,32 @@ beforeEach(() => {
 });
 
 describe("FloatingChat", () => {
+  it("keeps only the launcher mounted before the first open", () => {
+    renderOverlay();
+
+    expect(screen.queryByTestId("chat-window")).not.toBeInTheDocument();
+    expect(screen.getByTestId("chat-fab")).toBeInTheDocument();
+  });
+
+  it("retains the live editor across minimize and discards it on workspace change", () => {
+    const { rerender } = renderOverlay();
+    h.chat.isOpen = true;
+    rerender(overlay());
+    const first = screen.getByTestId("chat-window");
+    h.chat.isOpen = false;
+    rerender(overlay());
+    expect(screen.getByTestId("chat-window")).toBe(first);
+    h.chat.isOpen = true;
+    rerender(overlay());
+    expect(screen.getByTestId("chat-window")).toBe(first);
+    h.chat.isOpen = false;
+    h.wsId = "different";
+    rerender(overlay());
+    expect(screen.queryByTestId("chat-window")).not.toBeInTheDocument();
+  });
+
   it("mounts ChatWindow and ChatFab on desktop wide viewports (including touch Desktop app)", () => {
+    h.chat.isOpen = true;
     renderOverlay();
 
     expect(screen.getByTestId("chat-window")).toBeInTheDocument();

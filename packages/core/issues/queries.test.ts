@@ -5,6 +5,7 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { setApiInstance } from "../api";
 import { ApiError, type ApiClient } from "../api/client";
 import { createQueryClient } from "../query-client";
+import { COALESCED_REFRESH_WINDOW_MS } from "../realtime/coalesced-refresh";
 import type {
   Issue,
   IssueEnvironment,
@@ -34,8 +35,10 @@ import {
   issueTableRowPageOptions,
   issueTasksOptions,
   issueTimelineOptions,
+  markRequirementForRefresh,
   prefetchIssuePage,
   projectGanttIssuesOptions,
+  requirementOptions,
   sidebarIssuesOptions,
   sourceContextPreviewOptions,
 } from "./queries";
@@ -43,6 +46,48 @@ import { onIssueUpdated } from "./ws-updaters";
 
 const WS_ID = "ws-1";
 const PROJECT_ID = "project-1";
+
+describe("requirementOptions", () => {
+  it("requires both identities and cancels an abandoned lifecycle read", () => {
+    expect(requirementOptions("", "issue-1").enabled).toBe(false);
+    expect(requirementOptions(WS_ID, "").enabled).toBe(false);
+    const qc = new QueryClient();
+    const getRequirement = vi.fn<ApiClient["getRequirement"]>(() => new Promise(() => {}));
+    setApiInstance({ getRequirement } as unknown as ApiClient);
+    const observer = new QueryObserver(qc, requirementOptions(WS_ID, "issue-1"));
+    const unsubscribe = observer.subscribe(() => {});
+    expect(getRequirement).toHaveBeenCalledWith("issue-1", { signal: expect.any(AbortSignal) });
+    const signal = getRequirement.mock.calls[0]?.[1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    unsubscribe();
+    expect(signal?.aborted).toBe(true);
+    qc.clear();
+  });
+
+  it("coalesces a review burst into one refresh for the affected requirement only", async () => {
+    vi.useFakeTimers();
+    const qc = new QueryClient();
+    const getRequirement = vi.fn<ApiClient["getRequirement"]>().mockResolvedValue(null);
+    setApiInstance({ getRequirement } as unknown as ApiClient);
+    const scopes = [[WS_ID, "issue-1"], [WS_ID, "issue-2"], ["ws-2", "issue-1"]] as const;
+    const close = scopes.map(([wsId, id]) => {
+      const options = requirementOptions(wsId, id);
+      qc.setQueryData(options.queryKey, null);
+      return new QueryObserver(qc, options).subscribe(() => {});
+    });
+    try {
+      for (let event = 0; event < 50; event++) markRequirementForRefresh(qc, WS_ID, "issue-1");
+      expect(getRequirement).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(getRequirement).toHaveBeenCalledTimes(1);
+      expect(getRequirement).toHaveBeenCalledWith("issue-1", { signal: expect.any(AbortSignal) });
+    } finally {
+      close.forEach((unsubscribe) => unsubscribe());
+      qc.clear();
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("sourceContextPreviewOptions", () => {
   it("isolates preview cache entries by workspace", () => {

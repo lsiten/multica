@@ -25,6 +25,21 @@
     "more_one": "{{count}} chat más",
     "more_other": "{{count}} chats más"
   },
+  "stash": {
+    "save": "Guardar borrador",
+    "list": "Borradores guardados ({{count}})",
+    "private": "Solo se guardan en este dispositivo y esta conversación. Vacía el cuadro de texto antes de restaurar uno.",
+    "restore": "Restaurar borrador",
+    "restore_named": "Restaurar «{{text}}»",
+    "delete_named": "Eliminar «{{text}}»",
+    "saved": "Borrador guardado",
+    "empty": "No hay borradores guardados en esta conversación.",
+    "busy": "Termina de subir los archivos, dictar o responder y quita el contexto de la página antes de cambiar de borrador.",
+    "full": "Ya hay 100 borradores. Elimina uno antes de guardar otro.",
+    "unavailable": "No se puede acceder a los borradores locales. Tu texto sigue intacto.",
+    "remove_failed": "No se pudo eliminar el borrador.",
+    "occupied": "Primero guarda o borra el borrador actual."
+  },
   "input": {
     "page_context_add": "Añadir esta página como contexto",
     "page_context_remove": "Quitar el contexto de la página",
@@ -666,6 +681,10 @@
     "add_selected_partial": "No se pudieron añadir algunos agentes. {{count}} siguen seleccionados para reintentar.",
     "save_name_failed": "No se pudo guardar el nombre del grupo. Tu cambio sigue aquí."
   },
+  "collaboration": {
+    "edit_issue": "Editar la tarea en equipo",
+    "finish_edit": "Guarda o termina la edición actual antes de editar esta tarea en equipo."
+  },
   "doc_mode": {
     "history_empty": "Todavía no hay versiones guardadas.",
     "issue": "Issue",
@@ -886,7 +905,7 @@
     "content_changed": "Este archivo cambió después de la búsqueda. Vuelve a buscar para localizar el texto actualizado.",
     "search_failed": "Búsqueda incompleta. Reintenta para continuar.",
     "no_match": "No matches",
-    "toggle": "Files",
+    "toggle": "Archivos",
     "empty": "No documents yet",
     "tabs_label": "Chat files",
     "projects_label": "Projects",
@@ -918,7 +937,7 @@
     "changes_version_loading": "Cargando versión de revisión…",
     "changes_version_files": "archivos",
     "changes_version_summary": "{{count}} archivos · +{{additions}} / -{{deletions}}",
-    "issues": "Issues",
+    "issues": "Tareas",
     "no_attachments": "No attachments in this chat",
     "no_issues": "No issues in this project",
     "loading": "Loading project files…",

@@ -32,7 +32,7 @@ export function RequirementBreakdownReview({ request, disabled, onSubmit }: {
         const owner = item.owner === "agent" ? getActorName("agent", request.agent_id)
           : item.owner === "member" ? getActorName("member", request.recipient_id)
             : t(($) => $.requirement.plan_unassigned);
-        return <li key={item.key} className="space-y-2 rounded-md border p-2.5 text-caption">
+        return <li key={item.key} className="space-y-2 rounded-md border p-3 text-caption">
           {item.existing_issue_id ? <AppLink
             className="font-medium underline underline-offset-2"
             href={paths.issueDetail(issueRouteRef({ id: item.existing_issue_id, identifier: undefined }))}>

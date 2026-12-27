@@ -34,13 +34,13 @@ import {
   PLUGINS_V1_FLAG,
 } from "@multica/core/feature-flags";
 import { useCurrentWorkspace } from "@multica/core/paths";
+import type { MemberRole } from "@multica/core/types";
 import {
   getSecretScanningExtension,
   useSecretScanningSettingsLabel,
 } from "../../extensions";
 import { useT } from "../../i18n";
 import { isDesktopShell } from "../../platform/local-directory";
-import { localVoiceAPI } from "../../platform/local-voice";
 
 export type SettingsScopeKey = "personal" | "workspace" | "device";
 
@@ -82,8 +82,7 @@ export interface VisibleSettingsTab extends SettingsTabMeta {
 }
 
 export interface UseVisibleSettingsTabsOptions {
-  /** Exclude workspace settings (guests only have personal and device settings). */
-  isGuest: boolean;
+  role: MemberRole | null;
   /**
    * Explicit device tabs supplied by the host (e.g. `SettingsPage`). When
    * omitted, desktop shells automatically include the built-in device tabs.
@@ -136,7 +135,7 @@ export function useDesktopDeviceSettingsTabs(): DesktopDeviceSettingsTabMeta[] {
  * `SettingsPage` and `⌘K` so their visibility rules can never diverge.
  */
 export function useVisibleSettingsTabs({
-  isGuest,
+  role,
   extraDeviceTabs,
 }: UseVisibleSettingsTabsOptions): {
   groups: SettingsScopeGroupMeta[];
@@ -151,11 +150,12 @@ export function useVisibleSettingsTabs({
     BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
     false,
   );
-  const voiceInputAvailable = localVoiceAPI() !== undefined;
   const secretScanning = getSecretScanningExtension()?.settings;
   const secretScanningLabel = useSecretScanningSettingsLabel();
   const desktopDeviceTabs = useDesktopDeviceSettingsTabs();
   const desktopShell = isDesktopShell();
+  const isGuest = role === "guest";
+  const canReadDecisionLogs = role === "owner" || role === "admin";
 
   return useMemo(() => {
     const hostDeviceTabs =
@@ -171,23 +171,11 @@ export function useVisibleSettingsTabs({
       options: { wide?: boolean; adminOnly?: boolean } = {},
     ): SettingsTabMeta => ({ value, label, icon, ...options });
 
-    // Place local voice input alongside Desktop's other device-bound tabs
-    // (after Daemon when present, otherwise at the start of This device).
-    const deviceEntries: SettingsTabMeta[] = [];
-    const voiceEntry = voiceInputAvailable
-      ? entry("voice-input", t(($) => $.page.tabs.voice_input), Mic)
-      : null;
-    let voiceInserted = false;
-    for (const tab of hostDeviceTabs) {
-      deviceEntries.push(tab);
-      if (voiceEntry && tab.value === "daemon") {
-        deviceEntries.push(voiceEntry);
-        voiceInserted = true;
-      }
-    }
-    if (voiceEntry && !voiceInserted) {
-      deviceEntries.unshift(voiceEntry);
-    }
+    // Web transcribes through a runtime. Desktop also offers local models
+    // and history inside the same tab, next to its daemon settings.
+    const deviceEntries: SettingsTabMeta[] = [...hostDeviceTabs];
+    const afterDaemon = deviceEntries.findIndex(tab => tab.value === "daemon") + 1;
+    deviceEntries.splice(afterDaemon, 0, entry("voice-input", t(($) => $.page.tabs.voice_input), Mic));
 
     const scopeGroups: SettingsScopeGroupMeta[] = [
       {
@@ -267,7 +255,9 @@ export function useVisibleSettingsTabs({
               entry("environments", t(($) => $.environments.title), Server, { wide: true }),
               entry("mirror-network", t(($) => $.mirror_network.title), Network, { adminOnly: true, wide: true }),
               entry("jev", t(($) => $.page.tabs.jev), Brain, { adminOnly: true }),
-              entry("jev-logs", t(($) => $.jev_logs.title), FileText, { adminOnly: true, wide: true }),
+              ...(canReadDecisionLogs
+                ? [entry("jev-logs", t(($) => $.jev_logs.title), FileText, { adminOnly: true, wide: true })]
+                : []),
               entry("code", t(($) => $.page.tabs.code), FolderGit2, {
                 adminOnly: true,
               }),
@@ -290,15 +280,11 @@ export function useVisibleSettingsTabs({
           },
         ],
       },
-      ...(deviceEntries.length > 0
-        ? [
-            {
-              key: "device" as const,
-              label: t(($) => $.page.groups.device),
-              subgroups: [{ key: "device", entries: deviceEntries }],
-            },
-          ]
-        : []),
+      {
+        key: "device",
+        label: t(($) => $.page.groups.device),
+        subgroups: [{ key: "device", entries: deviceEntries }],
+      },
     ];
 
     const groups = isGuest
@@ -324,6 +310,7 @@ export function useVisibleSettingsTabs({
     return { groups, tabs, tabByValue };
   }, [
     billingEnabled,
+    canReadDecisionLogs,
     desktopDeviceTabs,
     desktopShell,
     extraDeviceTabs,
@@ -332,7 +319,6 @@ export function useVisibleSettingsTabs({
     secretScanning,
     secretScanningLabel,
     t,
-    voiceInputAvailable,
     workspaceName,
   ]);
 }

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { View } from "react-native";
 import { router } from "expo-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { requirementNextStep } from "@multica/core/human-requests/requirements";
 import type { Issue } from "@multica/core/types";
 import { HumanRequestCard } from "@/components/human-requests/human-request-card";
 import { useIssueVersion } from "@/components/human-requests/requirement-review";
@@ -57,22 +58,19 @@ export function RequirementOverview({ issue }: { issue: Issue }) {
   const document = useIssueVersion(issue.id, show && baseline ? baseline : undefined);
   const review = current?.active_review;
   const agent = issue.assignee_type === "agent" ? issue.assignee_id : null;
-  const confirmed = baseline && current?.accepted_revision === baseline;
   const known = children.isSuccess && !children.isFetching && !children.isStale;
   const ready =
     known &&
     children.data.some((child) => issueBehavesAs(child, "done")) &&
     children.data.every((child) => issueBehavesAsAny(child, CLOSED_CATEGORIES));
-  const kind = current?.unconfirmed_change
-    ? "change"
-    : !baseline
-      ? "confirmation"
-      : ready && !confirmed
-        ? "acceptance"
-        : known && !ready
-          ? "breakdown"
-          : null;
+  const step = current && requirementNextStep(current, known ? children.data.length : null, ready);
+  const kind = step === "accepted" ? null : step;
+  const mutationKey = ["requirement-review", ws, issue.id];
+  const posting = useIsMutating({ mutationKey, exact: true }) > 0;
+  const requestKey = JSON.stringify([ws, issue.id, issue.description_revision ?? issue.revision, baseline, agent, kind]);
   const post = useMutation({
+    mutationKey,
+    retry: false,
     mutationFn: async () => {
       if (
         !agent ||
@@ -85,14 +83,16 @@ export function RequirementOverview({ issue }: { issue: Issue }) {
         throw new Error("Requirement changed");
       }
       const name = getName("agent", agent).replace(/[[\]\\()]/g, (character) => "\\" + character);
-      const instruction = t("requirement.request_" + kind);
+      const instruction = kind === "additional"
+        ? `${t("requirement.request_breakdown")} ${t("requirement.only_missing")}`
+        : t("requirement.request_" + kind);
       const posted = await api.createComment(
         issue.id,
         `[@${name}](mention://agent/${agent}) ${instruction}`,
         { workspaceId: ws },
       );
       if (!posted.id) throw new Error("Unconfirmed request");
-      return kind;
+      return requestKey;
     },
     onSettled: () =>
       Promise.all([
@@ -100,18 +100,17 @@ export function RequirementOverview({ issue }: { issue: Issue }) {
         client.invalidateQueries({ queryKey: ["requirements", ws, issue.id] }),
       ]),
   });
-  const status = current?.unconfirmed_change
-    ? "change_draft"
-    : !baseline
-      ? "not_submitted"
-      : confirmed && ready
-        ? "accepted"
-        : ready
-          ? "awaiting_acceptance"
-          : known && !children.data.length
-            ? "awaiting_breakdown"
-            : "confirmed";
-  const submitted = post.isSuccess && post.data === kind;
+  const status = step && {
+    change: "change_draft", confirmation: "not_submitted", accepted: "accepted",
+    acceptance: "awaiting_acceptance", breakdown: "awaiting_breakdown", additional: "delivery_pending",
+  }[step];
+  const reviewLabels: Record<string, string> = {
+    "requirement-confirm": "waiting_confirmation",
+    "requirement-change-review": "waiting_change",
+    "requirement-breakdown": "waiting_breakdown",
+    "requirement-acceptance": "waiting_acceptance",
+  };
+  const submitted = post.isSuccess && post.data === requestKey;
   return (
     <View className="gap-2 rounded-lg border border-border p-3">
       <Text className="font-semibold">{t("requirement.marker")}</Text>
@@ -126,10 +125,10 @@ export function RequirementOverview({ issue }: { issue: Issue }) {
           <Text>{t("requirement.reload")}</Text>
         </Button>
       ) : (
-        current && (
+        current && (review || status) && (
           <Text>
             {review
-              ? t("requirement.waiting_for", {
+              ? t("requirement." + (reviewLabels[review.key] ?? "waiting_for"), {
                   name: getName("member", review.recipient_id),
                   revision: review.revision,
                 })
@@ -172,8 +171,11 @@ export function RequirementOverview({ issue }: { issue: Issue }) {
         kind &&
         (agent ? (
           <Button
-            disabled={post.isPending || submitted || query.isError || query.isFetching}
-            onPress={() => post.mutate()}
+            variant={kind === "additional" ? "outline" : "default"}
+            disabled={posting || submitted || query.isError || query.isFetching || children.isError}
+            onPress={() => {
+              if (!client.isMutating({ mutationKey, exact: true })) post.mutate();
+            }}
           >
             <Text>
               {t(
@@ -181,7 +183,7 @@ export function RequirementOverview({ issue }: { issue: Issue }) {
                   ? "requirement.submit_acceptance"
                   : kind === "breakdown"
                     ? "requirement.submit_breakdown"
-                    : "requirement.submit_review",
+                    : kind === "additional" ? "requirement.submit_additional" : "requirement.submit_review",
               )}
             </Text>
           </Button>

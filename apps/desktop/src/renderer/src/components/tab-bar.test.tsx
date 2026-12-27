@@ -41,7 +41,7 @@ const state = vi.hoisted(() => ({
   moveTab: vi.fn<(from: number, to: number) => void>(),
   openTab: vi.fn<(path: string, title: string) => string>(),
   setOpen: vi.fn<(open: boolean) => void>(),
-  addTab: vi.fn<(path: string, title: string) => string>(),
+  addTab: vi.fn<(path: string, title: string, opts?: { activate?: boolean }) => string>(),
   updateTab: vi.fn<(tabId: string, patch: { title?: string }) => void>(),
   rememberIssueIdentity: vi.fn<(tabId: string, uuid: string, identifier: string) => void>(),
   clearTabAttention: vi.fn<(sequence: number) => void>(),
@@ -543,10 +543,10 @@ describe("TabBar overflow", () => {
 
     const newTabButton = getByLabelText("New tab");
     expect(tabScroller).not.toContainElement(newTabButton);
-    state.addTab.mockReturnValueOnce("new");
     fireEvent.click(newTabButton);
-    expect(state.addTab).toHaveBeenCalledWith(expect.stringMatching(/^\/acme\/compose\/.+/), "");
-    expect(state.setActiveTab).toHaveBeenCalledWith("new");
+    expect(state.addTab).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/acme\/compose\/.+/), "", { activate: true },
+    );
   });
 
   it("uses a directional mask instead of a visible scrollbar", async () => {
@@ -850,7 +850,6 @@ describe("TabBar context menu", () => {
   });
 
   it("opens a doc-detail or doc-history tab in a new tab preserving its original URL", async () => {
-    state.addTab.mockReturnValueOnce("tDocCopy").mockReturnValueOnce("tHistCopy");
     state.byWorkspace.acme.tabs = [
       {
         id: "tDoc",
@@ -873,8 +872,8 @@ describe("TabBar context menu", () => {
     expect(state.addTab).toHaveBeenCalledWith(
       "/acme/docs/doc-1?thread=t-1",
       "Architecture",
+      { activate: true },
     );
-    expect(state.setActiveTab).toHaveBeenCalledWith("tDocCopy");
 
     fireEvent.contextMenu(getByLabelText("History"));
     fireEvent.click(await findByText("Open in new tab"));
@@ -882,8 +881,8 @@ describe("TabBar context menu", () => {
     expect(state.addTab).toHaveBeenCalledWith(
       "/acme/docs/doc-1/history",
       "History",
+      { activate: true },
     );
-    expect(state.setActiveTab).toHaveBeenCalledWith("tHistCopy");
   });
 
   it("opens a doc-detail or doc-history tab as a dedicated window", async () => {

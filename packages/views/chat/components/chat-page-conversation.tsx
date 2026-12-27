@@ -127,7 +127,7 @@ export function ChatPageConversation({ controller: c, leading, onArchive, onOpen
         tabs={c.activeSessionId ? <ChatResourceTabs scope={viewScope} sessionId={viewId} /> : null}
         conversation={conversation}
         document={activeDoc ? <DocModeSurface key={`${activeDoc.kind}:${activeDoc.id}`} wsId={c.wsId} sessionId={sessionKey} onAddToChat={references.addReference} /> : null}
-        files={<ChatProjectPanel wsId={c.wsId} sessionId={c.activeSessionId} session={c.currentSession} agents={c.agents} executionProjects={c.projects.map((project) => project.id)} onStartProjectChat={onProjectChange} />}
+        files={(onCloseFiles) => <ChatProjectPanel onCloseFiles={onCloseFiles} wsId={c.wsId} sessionId={c.activeSessionId} session={c.currentSession} agents={c.agents} executionProjects={c.projects.map((project) => project.id)} onStartProjectChat={onProjectChange} />}
       />
       {messageActions.dialog}
     </div>

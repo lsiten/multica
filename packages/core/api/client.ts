@@ -1,7 +1,7 @@
 import { ChatMessageSourceSchema, matchesChatMessageSource, type ChatReference } from "../chat/document-reference";
 import { copyChatAttachmentPath } from "../chat/retry-draft";
 import { confirmsGroup, sameChatParticipant, type ChatGroupInput } from "../chat/group";
-import { sameScopeBindings, scopeBindingsUpdate, type ScopeDraft } from "../projects/coordination";
+import { confirmsSupervisionSave, sameScopeBindings, scopeBindingsUpdate, type ScopeDraft, type SupervisionDraft } from "../projects/coordination";
 import { assertEnvironmentOperation } from "../types/environment-operations";
 import { validatedApplicationLaunch } from "../applications/launch";
 import { assertLocalReviewActionSupported } from "../types/local-review-retirement";
@@ -606,7 +606,7 @@ import {
   SquadMemberStatusListResponseSchema,
   ProjectCollaborationGraphResponseSchema,
   ProjectExecutionScopeBindingsSchema,
-	ProjectSupervisionSchema,
+  ProjectSupervisionSchema,
   EMPTY_PROJECT_COLLABORATION_GRAPH_RESPONSE,
   ProjectCollaborationEvidenceResponseSchema,
   EMPTY_PROJECT_COLLABORATION_EVIDENCE_RESPONSE,
@@ -7541,7 +7541,7 @@ export class ApiClient {
   async getProjectDelivery(id: string, signal?: AbortSignal) {
     const raw = await this.fetch<unknown>(`/api/projects/${encodeURIComponent(id)}/delivery`, { signal });
     const parsed = parseWithFallback<ProjectDelivery | null>(raw, projectDeliverySchema, null, { endpoint: "GET /api/projects/:id/delivery" });
-    if (!parsed) throw new Error("Invalid delivery response");
+    if (!parsed || (parsed.project_id && parsed.project_id !== id)) throw new Error("Invalid delivery response");
     return parsed;
   }
 
@@ -7647,12 +7647,14 @@ export class ApiClient {
     return parsed;
   }
 
-  async getProjectSupervision(id:string):Promise<import("../types/project").ProjectSupervision> {
-    return this.parseProjectSupervision(await this.fetch<unknown>(`/api/projects/${id}/supervision`),id);
+  async getProjectSupervision(id: string, signal?: AbortSignal): Promise<import("../types/project").ProjectSupervision> {
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/supervision`, { signal });
+    return this.parseProjectSupervision(raw, id);
   }
-  async saveProjectSupervision(id:string,data:{enabled:boolean;revision:number;config:import("../types/project").ProjectSupervisionConfig}):Promise<import("../types/project").ProjectSupervision>{
-    const saved=this.parseProjectSupervision(await this.fetch<unknown>(`/api/projects/${id}/supervision`,{method:"PUT",body:JSON.stringify(data)}),id);
-    if(saved.revision<=data.revision||saved.enabled!==data.enabled)throw new Error("Project supervision save was not confirmed");
+  async saveProjectSupervision(id: string, data: SupervisionDraft): Promise<import("../types/project").ProjectSupervision> {
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/supervision`, { method: "PUT", body: JSON.stringify(data) });
+    const saved = this.parseProjectSupervision(raw, id);
+    if (!confirmsSupervisionSave(saved, data)) throw new Error("Project supervision save was not confirmed");
     return saved;
   }
   async checkProjectSupervision(id:string):Promise<import("../types/project").ProjectSupervision>{

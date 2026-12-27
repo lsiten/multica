@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useChatStore } from "@multica/core/chat";
 import { useV1LayoutOverride } from "@multica/core/navigation";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
@@ -67,12 +67,19 @@ export function FloatingChat() {
 
   return (
     <>
-      {/* ChatWindow owns the transcript, agent, project and scope queries.
-          Keep those observers out of every dashboard route until the user
-          opens the floating surface; ChatFab still provides the lightweight
-          launcher and pending-task signal while it is closed. */}
-      {isOpen && <ChatWindow />}
+      <LazyChatWindow key={workspace?.id} isOpen={isOpen} />
       <ChatFab />
     </>
   );
+}
+
+// Avoid starting chat queries on every dashboard visit. After the first open,
+// ChatWindow releases its list on minimize but keeps the editor and uploads.
+// The workspace key discards that live state when the workspace changes.
+function LazyChatWindow({ isOpen }: { isOpen: boolean }) {
+  const [hasOpened, setHasOpened] = useState(isOpen);
+  useEffect(() => {
+    if (isOpen) setHasOpened(true);
+  }, [isOpen]);
+  return isOpen || hasOpened ? <ChatWindow /> : null;
 }

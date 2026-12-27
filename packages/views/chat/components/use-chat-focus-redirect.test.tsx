@@ -137,6 +137,37 @@ describe("useChatFocusRedirect", () => {
     expect(onEditLatestQueued).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps Alt+Up native for selections, later paragraphs and repeat events", () => {
+    const editor = document.createElement("div");
+    editor.contentEditable = "true";
+    editor.setAttribute("contenteditable", "true");
+    const first = editor.appendChild(document.createElement("p")).appendChild(document.createTextNode("First"));
+    const next = editor.appendChild(document.createElement("p")).appendChild(document.createTextNode("Next"));
+    const handle = makeHandle({ containsNode: (node) => editor.contains(node) });
+    const onEditLatestQueued = vi.fn();
+    const { getByTestId, rerender } = render(<Harness handle={handle} onEditLatestQueued={onEditLatestQueued} />);
+    getByTestId("chat-stage").appendChild(editor);
+    const selection = document.getSelection()!;
+    const press = () => fireEvent.keyDown(editor, { key: "ArrowUp", altKey: true });
+    selection.collapse(first, 2);
+    expect(press()).toBe(true);
+    selection.collapse(next, 0);
+    expect(press()).toBe(true);
+    selection.setBaseAndExtent(first, 0, first, 4);
+    expect(press()).toBe(true);
+    selection.collapse(first, 0);
+    fireEvent.keyDown(editor, { key: "ArrowUp", altKey: true, repeat: true });
+    fireEvent.keyDown(editor, { key: "ArrowUp", altKey: true, isComposing: true });
+    fireEvent.keyDown(getByTestId("action-btn"), { key: "ArrowUp", altKey: true });
+    expect(onEditLatestQueued).not.toHaveBeenCalled();
+    expect(press()).toBe(false);
+    expect(onEditLatestQueued).toHaveBeenCalledTimes(1);
+    rerender(<Harness handle={handle} canType={false} onEditLatestQueued={onEditLatestQueued} />);
+    expect(press()).toBe(true);
+    expect(onEditLatestQueued).toHaveBeenCalledTimes(1);
+    selection.removeAllRanges();
+  });
+
   it("only suppresses Escape stop while a quotation overlay is open, preserving paste-anywhere, Alt+ArrowUp, and marker Esc stop", () => {
     const handle = makeHandle();
     const onStop = vi.fn();

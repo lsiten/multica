@@ -40,6 +40,13 @@
     "urgent": "緊急"
   },
   "requirement": {
+    "waiting_confirmation": "等待 {{name}} 確認 v{{revision}}",
+    "waiting_change": "等待 {{name}} 審查 v{{revision}} 的變更",
+    "waiting_breakdown": "等待 {{name}} 審查 v{{revision}} 的拆解方案",
+    "waiting_acceptance": "等待 {{name}} 驗收 v{{revision}} 的交付成果",
+    "delivery_pending": "交付待完成",
+    "submit_additional": "補充拆解",
+    "only_missing": "請先核對現有任務，只補充尚未涵蓋的工作。",
     "marker": "需求",
     "marker_short": "R",
     "pending_confirm": "待確認",

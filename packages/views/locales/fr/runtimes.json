@@ -921,9 +921,10 @@
     "verdict_ahead_short": "Rythme élevé · épuisé dans ~{{duration}}"
   },
   "desktop_deck": {
+    "more": "Plus",
+    "hide_tools": "Masquer les outils",
+    "show_tools": "Afficher les outils",
     "pad": "Pavé tactile",
-    "panel": "Panneau",
-    "options": "Options",
     "touch": "Tactile",
     "mouse": "Souris",
     "shot": "Capture",
@@ -945,7 +946,6 @@
     "toolbox": "Outils",
     "remote": "Contrôle à distance",
     "done": "Terminé",
-    "return_panel": "Retour au panneau",
     "shrink": "Réduire",
     "exit": "Déconnecter",
     "assist": "Touche de gestes",

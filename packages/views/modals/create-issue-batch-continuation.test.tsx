@@ -180,7 +180,7 @@ vi.mock("@multica/core/api", async () => {
       listSquads: async () => [],
       listRuntimes: async () => [{ id: "runtime-1", metadata: { cli_version: "1.2.3" } }],
       listProjects: async () => ({
-        projects: [{ id: "proj-1", title: "Web", archived_at: null }],
+        projects: [{ id: "proj-1", workspace_id: "ws-test", title: "Web", archived_at: null }],
       }),
       uploadFile: vi.fn(),
     },

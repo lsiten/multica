@@ -176,20 +176,25 @@ describe("Settings member-read error resilience (real QueryClient)", () => {
 
     // Default issue-labels view stays usable even though /members failed.
     expect(await screen.findByText("Bug")).toBeInTheDocument();
-    expect(listMembersMock).toHaveBeenCalledTimes(2);
+    expect(listMembersMock).toHaveBeenCalledTimes(1);
 
     // Switching to Properties (which reads memberListOptions with retryOnMount: false)
     // must render properties without re-triggering /members or looping SettingsPage.
     await user.click(screen.getByRole("tab", { name: /Properties/ }));
     expect(await screen.findByText("Component")).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(listMembersMock).toHaveBeenCalledTimes(2);
+    expect(listMembersMock).toHaveBeenCalledTimes(1);
 
     // Navigating to Members still shows a retryable error rather than looping.
     act(() => url.set("tab=members"));
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Couldn't load members.");
     await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(listMembersMock).toHaveBeenCalledTimes(1);
+
+    // Only an explicit retry should issue a second membership request.
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load members.");
     expect(listMembersMock).toHaveBeenCalledTimes(2);
   });
 

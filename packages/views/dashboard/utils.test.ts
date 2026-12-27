@@ -31,6 +31,22 @@ import {
 } from "./utils";
 
 describe("aggregateDailyCost", () => {
+  it("uses the same custom price snapshot for the daily chart, totals, agents and squads", () => {
+    const row = {
+      date: "2026-05-10", provider: "fictional", model: "test-model", input_tokens: 1_000_000,
+      output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, task_count: 1,
+      agent_id: "agent", squad_id: "squad",
+    };
+    const rows = [row];
+    const rates = { "fictional/test-model": { input: 3, output: 0, cacheRead: 0, cacheWrite: 0 } };
+    for (const [pricings, cost] of [[{}, 0], [rates, 3], [{}, 0]] as const) {
+      expect(aggregateDailyCost(rows, pricings)[0]?.total).toBe(cost);
+      expect(computeDailyTotals(rows, pricings).cost).toBe(cost);
+      expect(aggregateAgentTokens(rows, pricings)[0]?.cost).toBe(cost);
+      expect(aggregateSquadDashboardRows(rows, [], null, null, pricings)[0]?.cost).toBe(cost);
+    }
+  });
+
   it("collapses multiple rows per day into one stack and sorts by date asc", () => {
     const result = aggregateDailyCost([
       {

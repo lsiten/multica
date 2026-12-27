@@ -110,7 +110,7 @@ import {
 import { stripChatQuickActionsProtocol } from "../lib/quick-actions";
 import { useLocale, useT } from "../../i18n";
 import { commentHighlightQuietRowClass } from "../../issues/components/comment-highlight";
-import { isAnnotatableChatMessage, type ChatAnnotations } from "./use-chat-annotations";
+import { isAnnotatableChatMessage, type ChatAnnotationPagesSource, type ChatAnnotations } from "./use-chat-annotations";
 import {
   ChatWakeupCards,
   ChatWakeupDivider,
@@ -146,6 +146,7 @@ export interface ChatMessageListScrollHandle {
 
 interface ChatMessageListProps extends ChatMessageActionCallbacks {
   readonly readingContext?: ChatReadingContext;
+  readonly messagePagesSource?: ChatAnnotationPagesSource;
   referenceWorkspaceId?: string;
   onOpenDocumentReference?: (reference: SentDocumentReference) => void;
   onOpenMessageReference?: (reference: SentMessageReference) => void;
@@ -296,6 +297,7 @@ export function ChatMessageList({
   searchMatch,
   active = true,
   readingContext,
+  messagePagesSource,
   revealKey = null,
   enterTransition = null,
   onRevealed,
@@ -640,7 +642,18 @@ export function ChatMessageList({
   const quote = use(ChatQuoteContext);
   const revealSourceRef = annotations?.revealSourceRef;
   const readingRows = useMemo(() => renderItems.flatMap((item, index) => item.kind === "message" ? [{ messageId: item.message.id, createdAt: item.message.created_at, index }] : []), [renderItems]);
-  const reading = useChatReadingTarget({ context: readingContext, initial: initialReading, rows: readingRows, container: scrollContainerEl, list: listRef, active, explicitNavigation: searchMatch, disengage, pin: pinToLiveEnd });
+  const reading = useChatReadingTarget({
+    context: readingContext,
+    source: messagePagesSource,
+    initial: initialReading,
+    rows: readingRows,
+    container: scrollContainerEl,
+    list: listRef,
+    active,
+    explicitNavigation: searchMatch,
+    disengage,
+    pin: pinToLiveEnd,
+  });
   const cancelReadingRestore = reading.cancel;
   const followReadingLive = reading.followLatest;
   const takeReadingOwnership = useChatReadingCapture({ scope: readingScope, container: scrollContainerEl, active, ready: hasReachedLiveEnd && reading.ready, rows: readingRows, following: isLatched, onVisible: reading.restore, onNavigate: reading.cancel });
@@ -2002,7 +2015,7 @@ function MessageFooter({
   const showElapsed = !hideElapsed && message.elapsed_ms != null;
   if (!showElapsed && !showCopy && !timeLabel) return null;
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-1.5">
       {showElapsed ? (
         <ElapsedCaption
           variant={isNoResponse ? "finished" : "replied"}
@@ -2015,9 +2028,10 @@ function MessageFooter({
       {showCopy && (
         <MessageCopyButton content={copyContent} />
       )}
-      {!isPending && (onQuoteMessage || onStartDiscussion
-        ? <ChatMessageActions message={message} onQuoteMessage={onQuoteMessage} onStartDiscussion={onStartDiscussion} inline />
-        : <QuoteReplyButton message={message} />)}
+      {!isPending && <QuoteReplyButton message={message} />}
+      {!isPending && (onQuoteMessage || onStartDiscussion) && (
+        <ChatMessageActions message={message} onQuoteMessage={onQuoteMessage} onStartDiscussion={onStartDiscussion} inline />
+      )}
     </div>
   );
 }

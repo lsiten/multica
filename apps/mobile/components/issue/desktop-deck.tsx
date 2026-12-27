@@ -7,12 +7,12 @@ import { useT } from "@/lib/i18n";
 import { computerKeyboard as keyboard, keyLabel, modifiers } from "@multica/core/runtimes/desktop-tools";
 
 type Icon = ComponentProps<typeof Ionicons>["name"];
-export type DeckPanel = "pad" | "keyboard" | "actions";
+export type DeckPanel = "pad" | "keyboard";
 export type Assist = "once" | "hold" | null;
 type RailProps = {
-  wide: boolean; active: boolean; mac: boolean; gestureEnabled: boolean; panel: DeckPanel; direct: boolean;
+  wide: boolean; active: boolean; panel: DeckPanel; direct: boolean;
   open: (panel: DeckPanel) => void; options: () => void; mode: () => void;
-  press: (key: string) => void; assist: Assist; setAssist: (state: Assist) => void;
+  agent?: () => void; hideTools: () => void;
 };
 export function DeckAction({ icon, label, selected, disabled, onPress, wide, ...rest }: {
   icon: Icon; label: string; selected?: boolean; disabled?: boolean; onPress: () => void; wide: boolean;
@@ -21,35 +21,34 @@ export function DeckAction({ icon, label, selected, disabled, onPress, wide, ...
   const { colors } = useTheme();
   return <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled}
     accessibilityState={{ selected, disabled }} onPress={onPress} {...rest}
-    className={`items-center justify-center rounded-xl active:bg-brand/20 ${wide ? "h-12 w-14" : "h-14 flex-1"} ${selected ? "bg-brand/10" : ""} ${disabled ? "opacity-40" : ""}`}>
+    className={`min-w-0 items-center justify-center rounded-xl active:bg-brand/20 ${wide ? "h-12 w-14" : "min-h-11 flex-1"} ${selected ? "bg-brand/10" : ""} ${disabled ? "opacity-40" : ""}`}>
     <Ionicons name={icon} size={18} color={selected ? colors.primary : colors.text} />
     <Text numberOfLines={1} adjustsFontSizeToFit className={`mt-1 text-[10px] ${selected ? "text-brand" : "text-foreground"}`}>{label}</Text>
   </Pressable>;
 }
 
-export function GestureKey({ wide, assist, setAssist, active, mac, gestureEnabled }: Pick<RailProps, "wide"|"assist"|"setAssist"|"active"|"mac"|"gestureEnabled">) {
+export function GestureKey({ wide, assist, setAssist }: {
+  wide: boolean; assist: Assist; setAssist: (state: Assist) => void;
+}) {
   const { t } = useT("common");
-  if (!gestureEnabled) return null;
   return <DeckAction wide={wide} icon="hand-left-outline" selected={!!assist} label={t("desktop_tools.gesture")}
-    disabled={!active || !mac} onPress={() => setAssist(assist ? null : "once")}
+    onPress={() => setAssist(assist ? null : "once")}
     onLongPress={() => setAssist("hold")} onPressOut={() => { if (assist === "hold") setAssist(null); }} />;
 }
 
 export function RemoteRail(props: RailProps) {
   const { t } = useT("common");
-  const { wide, active, mac, panel, open, press } = props;
+  const { wide, active, panel, open } = props;
   const items = <>
-    {!wide && <GestureKey {...props} />}
-    <DeckAction wide={wide} icon="albums-outline" disabled={!active || !mac} label={t("desktop_tools.windows")} onPress={() => press("ctrl+up")} />
-    <DeckAction wide={wide} icon="desktop-outline" disabled={!active || !mac} label={t("desktop_tools.desktop")} onPress={() => press("f11")} />
+    {wide && <DeckAction wide icon="chevron-forward-outline" label={t("desktop_ref.hide_tools")} onPress={props.hideTools} />}
     <DeckAction wide={wide} icon="finger-print-outline" selected={panel === "pad"} label={t("desktop_ref.pad")} onPress={() => open("pad")} />
     <DeckAction wide={wide} icon="keypad-outline" disabled={!active} selected={panel === "keyboard"} label={t("desktop_control.keyboard")} onPress={() => open("keyboard")} />
-    <DeckAction wide={wide} icon="grid-outline" selected={panel === "actions"} label={t("desktop_ref.panel")} onPress={() => open("actions")} />
-    <DeckAction wide={wide} icon="options-outline" label={t("desktop_ref.options")} onPress={props.options} />
+    {props.agent && <DeckAction wide={wide} icon="chatbubble-ellipses-outline" label={t("desktop_tools.agent")} onPress={props.agent} />}
+    <DeckAction wide={wide} icon="ellipsis-horizontal" label={t("desktop_tools.more")} onPress={props.options} />
     {wide && <DeckAction wide icon="hand-right-outline" disabled={!active} selected={props.direct} label={t(props.direct ? "desktop_ref.touch" : "desktop_ref.mouse")} onPress={props.mode} />}
   </>;
   return wide ? <ScrollView className="w-14 grow-0" contentContainerClassName="flex-grow justify-between" keyboardShouldPersistTaps="handled">{items}</ScrollView>
-    : <View className="flex-row border-t border-border/60 bg-secondary px-1">{items}</View>;
+    : <View className="h-12 flex-row border-t border-border/60 bg-secondary px-1">{items}</View>;
 }
 
 export function KeyStrip({ keys, wide, active, mac, press, edit }: {

@@ -1,4 +1,24 @@
-import type { HumanRequest } from "../types";
+import type { HumanRequest, Requirement } from "../types";
+
+/** A new server verifies the complete delivery tree. The direct-child
+ * fallback is only for installations that do not report that result yet. */
+export function requirementNextStep(
+  requirement: Requirement,
+  childCount: number | null,
+  directChildrenReady: boolean,
+) {
+  if (requirement.active_review) return null;
+  const baseline = requirement.confirmed_revision;
+  if (!baseline) return requirement.lifecycle_status === "pending_confirm" ? "confirmation" : null;
+  if (requirement.unconfirmed_change) return "change";
+  const ready = requirement.delivery_ready ?? directChildrenReady;
+  if (requirement.accepted_revision === baseline && (ready || (requirement.delivery_ready == null && childCount == null))) {
+    return "accepted";
+  }
+  if (ready) return "acceptance";
+  if (childCount == null) return null;
+  return childCount === 0 ? "breakdown" : "additional";
+}
 
 export function isRequirementReviewCard(request: HumanRequest) {
   return [

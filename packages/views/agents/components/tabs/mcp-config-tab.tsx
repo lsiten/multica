@@ -61,6 +61,8 @@ import {
 } from "./mcp-config-model";
 import { McpServerDialog } from "./mcp-server-dialog";
 
+const EMPTY_SERVERS: readonly WorkspaceMcpServer[] = [];
+
 export function McpConfigTab({
   agent,
   runtime,
@@ -115,14 +117,14 @@ export function McpConfigTab({
     () => new Set(managedServers.map((server) => server.name)),
     [managedServers],
   );
-  const assignedServers = assignedQuery.data ?? [];
+  const assignedServers = assignedQuery.data ?? EMPTY_SERVERS;
   const assignedIds = useMemo(
     () => new Set(assignedServers.map((server) => server.id)),
     [assignedServers],
   );
   // What is still available to assign. An entry the agent already has is not
   // offered again.
-  const availableServers = (libraryQuery.data ?? []).filter(
+  const availableServers = (libraryQuery.data ?? EMPTY_SERVERS).filter(
     (server) => !assignedIds.has(server.id),
   );
   // Names that shadow a runtime server in the effective set. The daemon merges

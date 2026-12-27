@@ -38,6 +38,8 @@ export const issueWorkflowHandoffSchema = z.object({
 });
 
 export const projectDeliverySchema = z.object({
+  workspace_id: id.optional(),
+  project_id: id.optional(),
   batches: z.array(z.object({
     current: deliveryRevisionSchema,
     baseline: deliveryRevisionSchema,
@@ -57,6 +59,12 @@ export const projectDeliverySchema = z.object({
     title: z.string(),
     phase: z.string(),
     has_draft: z.boolean().default(false),
+    assignee_type: z.enum(["agent", "member", "squad", ""]).optional().catch(undefined),
+    assignee_id: id.optional().catch(undefined),
+    due_date: dueDate.optional().catch(undefined),
+    child_count: nonnegative.optional().catch(undefined),
+    review_id: id.optional().catch(undefined),
+    reviewer_id: id.optional().catch(undefined),
   })),
   handoffs: z.array(issueWorkflowHandoffSchema).default([]),
   queue: z.array(z.object({

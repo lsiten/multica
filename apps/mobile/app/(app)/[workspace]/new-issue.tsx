@@ -16,7 +16,9 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
-import { Stack, router } from "expo-router";
+import { Stack, router, useLocalSearchParams } from "expo-router";
+import { useQuery } from "@tanstack/react-query";
+import type { Project } from "@multica/core/types";
 import { Ionicons } from "@expo/vector-icons";
 import { Text } from "@/components/ui/text";
 import { Button } from "@/components/ui/button";
@@ -26,6 +28,8 @@ import { MentionSuggestionBar } from "@/components/issue/mention-suggestion-bar"
 import { DescriptionField } from "@/components/issue/description-field";
 import { MOBILE_PLACEHOLDER_COLOR } from "@/components/ui/input-tokens";
 import { useCreateIssue } from "@/data/mutations/issues";
+import { projectDetailOptions } from "@/data/queries/projects";
+import { useWorkspaceAccess } from "@/data/queries/workspace-access";
 import { useNewIssueDraftStore } from "@/data/stores/new-issue-draft-store";
 import { useActorLookup } from "@/data/use-actor-name";
 import { useIssueStatuses } from "@/lib/use-issue-statuses";
@@ -35,8 +39,26 @@ import { useMentionInput } from "@/lib/use-mention-input";
 import { useT } from "@/lib/i18n";
 
 export default function NewIssueModal() {
+  const { kind, projectId } = useLocalSearchParams<{ kind?: string; projectId?: string }>();
+  const target = kind === "requirement" && typeof projectId === "string" ? projectId : "";
+  return target ? <ProjectRequirementForm key={target} target={target} /> : <NewIssueForm />;
+}
+
+function ProjectRequirementForm({ target }: { target: string }) {
+  const { ws, member, loading } = useWorkspaceAccess();
+  const project = useQuery(projectDetailOptions(ws, target));
+  const { t } = useT("projects");
+  if (loading || project.isPending) return <Text className="p-4">{t("delivery.loading")}</Text>;
+  if (!member || !project.data || project.data.id !== target || project.data.workspace_id !== ws || project.data.archived_at) {
+    return <Text className="p-4">{t("delivery.unavailable")}</Text>;
+  }
+  return <NewIssueForm key={target} requirementProject={project.data} />;
+}
+
+function NewIssueForm({ requirementProject }: { requirementProject?: Project }) {
   const { t } = useT("issues");
-  const [kind, setKind] = useState<"task" | "requirement">("task");
+  const [kind, setKind] = useState<"task" | "requirement">(requirementProject ? "requirement" : "task");
+  const [initialProject] = useState(requirementProject);
   const [title, setTitle] = useState("");
   const description = useMentionInput();
   const [dictating, setDictating] = useState(false);
@@ -60,10 +82,11 @@ export default function NewIssueModal() {
 
   useEffect(() => {
     resetDraft();
+    if (initialProject) useNewIssueDraftStore.getState().setProject(initialProject);
     return () => {
       resetDraft();
     };
-  }, [resetDraft]);
+  }, [resetDraft, initialProject]);
 
   const createIssue = useCreateIssue();
   const isSubmitting = createIssue.isPending;

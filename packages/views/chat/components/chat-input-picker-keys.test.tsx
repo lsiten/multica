@@ -9,10 +9,12 @@ import { createChatStore, registerChatStore, useChatStore } from "@multica/core/
 import { I18nProvider } from "@multica/core/i18n/react";
 import { issueKeys } from "@multica/core/issues/queries";
 import { useCommentComposerStore } from "@multica/core/issues/stores";
+import { WorkspaceSlugProvider } from "@multica/core/paths";
 import { setCurrentWorkspace } from "@multica/core/platform";
 import { createQueryClient } from "@multica/core/query-client";
 import { getShortcutPlatform } from "@multica/core/shortcuts";
 import type { StorageAdapter } from "@multica/core/types";
+import { workspaceKeys } from "@multica/core/workspace/queries";
 import { armSuggestionTrigger } from "../../editor/extensions/suggestion-trigger-arming";
 import { getTestResources } from "../../test/i18n";
 import { ChatInput } from "./chat-input";
@@ -67,6 +69,7 @@ afterEach(() => {
 async function mountRunningChat() {
   const onSend = vi.fn<ChatInputOnSend>(async () => true);
   const queryClient = createQueryClient();
+  queryClient.setQueryData(workspaceKeys.list(), [{ id: WS, slug: "chat-picker" }]);
   queryClient.setQueryData(issueKeys.list(WS), {
     byStatus: {
       unstarted: {
@@ -78,14 +81,16 @@ async function mountRunningChat() {
   const view = render(
     <QueryClientProvider client={queryClient}>
       <I18nProvider locale="en" resources={getTestResources()}>
-        <ChatInput
-          agentName="Synthetic agent"
-          isRunning
-          allowSubmitWhileRunning
-          canSteerWhileRunning
-          slashSkills={[{ id: "550e8400-e29b-41d4-a716-446655440000", name: "release-notes", enabled: true }]}
-          onSend={onSend}
-        />
+        <WorkspaceSlugProvider slug="chat-picker">
+          <ChatInput
+            agentName="Synthetic agent"
+            isRunning
+            allowSubmitWhileRunning
+            canSteerWhileRunning
+            slashSkills={[{ id: "550e8400-e29b-41d4-a716-446655440000", name: "release-notes", enabled: true }]}
+            onSend={onSend}
+          />
+        </WorkspaceSlugProvider>
       </I18nProvider>
     </QueryClientProvider>,
   );

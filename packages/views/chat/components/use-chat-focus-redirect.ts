@@ -20,6 +20,21 @@ function isInteractiveControl(target: EventTarget | null): boolean {
   return target.closest(INTERACTIVE_SELECTOR) !== null;
 }
 
+// Option+Up is also native paragraph navigation. Only take it from the very
+// start of the main editor, never from a selection or a later paragraph.
+function atComposerStart(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const editor = target.closest('[contenteditable="true"]');
+  if (!editor) return false;
+  const selection = editor.ownerDocument.getSelection();
+  if (!selection?.anchorNode || !editor.contains(selection.anchorNode)) return !editor.textContent;
+  if (!selection.isCollapsed || selection.anchorOffset !== 0) return false;
+  for (let node: Node | null = selection.anchorNode; node && node !== editor; node = node.parentNode) {
+    if (node.previousSibling) return false;
+  }
+  return true;
+}
+
 function hasOpenOverlay(): boolean {
   if (useModalStore.getState().modal) return true;
   if (useSearchStore.getState().open) return true;
@@ -109,13 +124,15 @@ export function useChatFocusRedirect({
       // any active draft in the main composer. Ignore non-composer editable
       // targets (e.g. an open inline queue textarea or header rename input).
       if (
+        canType &&
+        !event.repeat &&
         event.altKey &&
         !event.metaKey &&
         !event.ctrlKey &&
         !event.shiftKey &&
         event.key === "ArrowUp" &&
         onEditLatestQueued &&
-        (insideComposer || (!isEditableShortcutTarget(target) && isOwnedTarget(target)))
+        (insideComposer ? atComposerStart(target) : !isInteractiveControl(target) && !isEditableShortcutTarget(target) && isOwnedTarget(target))
       ) {
         event.preventDefault();
         onEditLatestQueued();

@@ -3,7 +3,14 @@ import type {
   RuntimeUsage,
   RuntimeUsageByAgent,
 } from "@multica/core/types";
-import { getCustomPricing } from "@multica/core/runtimes/custom-pricing-store";
+import {
+  getCustomPricing,
+  type CustomPricingState,
+} from "@multica/core/runtimes/custom-pricing-store";
+
+// Charts pass the exact snapshot they subscribe to. Callers without a
+// snapshot keep using the current store, including non-React consumers.
+export type PricingSnapshot = Readonly<CustomPricingState["pricings"]>;
 
 // A live local daemon re-registers itself within seconds of a server-side
 // delete (daemon self-heal, #2404), so deleting an online local runtime from
@@ -599,7 +606,7 @@ const MODEL_PRICING: Record<
 // every candidate is tried `${provider}/…`-qualified first, then bare, so a
 // `cursor/auto` row wins for a Cursor row while an unqualified `auto` (no
 // provider) stays unmapped instead of silently borrowing Cursor's price.
-function resolvePricing(model: string, provider?: string) {
+function resolvePricing(model: string, provider?: string, pricings?: PricingSnapshot) {
   if (!model) return undefined;
 
   const candidates = pricingCandidates(model, provider);
@@ -608,7 +615,7 @@ function resolvePricing(model: string, provider?: string) {
     if (hit) return hit;
   }
   for (const candidate of candidates) {
-    const hit = getCustomPricing(candidate);
+    const hit = pricings ? pricings[candidate] : getCustomPricing(candidate);
     if (hit) return hit;
   }
   return undefined;
@@ -724,9 +731,9 @@ export function pricingKey(model: string, provider?: string): string {
 // so two providers reporting the same bare id don't merge into one mislabelled
 // row, and the label matches what `collectUnmappedModels` / the pricing dialog
 // surface.
-export function modelGroupingKey(model: string, provider?: string): string {
+export function modelGroupingKey(model: string, provider?: string, pricings?: PricingSnapshot): string {
   if (!model) return normalizeProvider(provider) || "unknown";
-  return isSelfResolvingId(model) ? model : pricingKey(model, provider);
+  return isSelfResolvingId(model, pricings) ? model : pricingKey(model, provider);
 }
 
 // Whether a model id prices on its own without a provider qualifier (a
@@ -737,8 +744,8 @@ export function modelGroupingKey(model: string, provider?: string): string {
 // qualified row report as self-resolving and collapse back to a bare key,
 // re-merging the cross-provider collision this scheme prevents. Keep the
 // argument list provider-free so that stays true.
-function isSelfResolvingId(model: string): boolean {
-  return isModelPriced(model);
+function isSelfResolvingId(model: string, pricings?: PricingSnapshot): boolean {
+  return resolvePricing(model, undefined, pricings) !== undefined;
 }
 
 // Generate the lookup candidates for a model string, in priority order:
@@ -958,9 +965,9 @@ function uncostedTokens(usage: Priceable): {
 // either side of a CLI upgrade). Custom pricing overrides still apply — but
 // only to the estimated half, since they are a user's guess at a rate and the
 // authoritative half is not a guess.
-export function estimateCost(usage: Priceable): number {
+export function estimateCost(usage: Priceable, pricings?: PricingSnapshot): number {
   const authoritative = (usage.cost_usd_ticks ?? 0) / COST_USD_TICKS_PER_USD;
-  const pricing = resolvePricing(usage.model, usage.provider);
+  const pricing = resolvePricing(usage.model, usage.provider, pricings);
   if (!pricing) return authoritative;
   const uncosted = uncostedTokens(usage);
   return (
@@ -986,8 +993,8 @@ export interface CostBreakdown {
 // Only the total is authoritative — the split is presentation, and doing it
 // this way keeps the stacked chart summing to the headline figure instead of
 // silently under-drawing every Grok row.
-export function estimateCostBreakdown(usage: Priceable): CostBreakdown {
-  const pricing = resolvePricing(usage.model, usage.provider);
+export function estimateCostBreakdown(usage: Priceable, pricings?: PricingSnapshot): CostBreakdown {
+  const pricing = resolvePricing(usage.model, usage.provider, pricings);
   if (!pricing) {
     // No rates to split by, but the provider may still have priced the turn
     // itself. Returning zeros here would make the stacked chart disagree with
@@ -1113,8 +1120,8 @@ export function summarizeTaskUsageAcross(
 // Cache savings: what cache *reads* would have cost at full input pricing
 // minus what they actually cost at the discounted cache-hit rate. This is a
 // reconstruction of "money the cache saved you", not real-world spend.
-export function estimateCacheSavings(usage: Priceable): number {
-  const pricing = resolvePricing(usage.model, usage.provider);
+export function estimateCacheSavings(usage: Priceable, pricings?: PricingSnapshot): number {
+  const pricing = resolvePricing(usage.model, usage.provider, pricings);
   if (!pricing) return 0;
   const wouldHaveCost = (usage.cache_read_tokens * pricing.input) / 1_000_000;
   const actualCost = (usage.cache_read_tokens * pricing.cacheRead) / 1_000_000;
@@ -1199,7 +1206,7 @@ export interface WeeklyCostStackData {
   total: number;
 }
 
-export function aggregateByDate(usage: RuntimeUsage[]): {
+export function aggregateByDate(usage: RuntimeUsage[], pricings?: PricingSnapshot): {
   dailyTokens: DailyTokenData[];
   dailyCost: DailyCostData[];
   dailyCostStack: DailyCostStackData[];
@@ -1227,10 +1234,11 @@ export function aggregateByDate(usage: RuntimeUsage[]): {
     existing.cacheWrite += u.cache_write_tokens;
     dateMap.set(u.date, existing);
 
-    const dayCost = (costMap.get(u.date) ?? 0) + estimateCost(u);
+    const cost = estimateCost(u, pricings);
+    const dayCost = (costMap.get(u.date) ?? 0) + cost;
     costMap.set(u.date, dayCost);
 
-    const breakdown = estimateCostBreakdown(u);
+    const breakdown = estimateCostBreakdown(u, pricings);
     const stack = stackMap.get(u.date) ?? {
       input: 0,
       output: 0,
@@ -1243,11 +1251,11 @@ export function aggregateByDate(usage: RuntimeUsage[]): {
     stack.cacheWrite += breakdown.cacheWrite;
     stackMap.set(u.date, stack);
 
-    const modelName = modelGroupingKey(u.model, u.provider);
+    const modelName = modelGroupingKey(u.model, u.provider, pricings);
     const m = modelMap.get(modelName) ?? { tokens: 0, cost: 0 };
     m.tokens +=
       u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens;
-    m.cost += estimateCost(u);
+    m.cost += cost;
     modelMap.set(modelName, m);
   }
 
@@ -1332,6 +1340,7 @@ export function aggregateByWeek(
   // week it cuts into is marked partial.
   earliestDay: string | null = null,
   locale = "en",
+  pricings?: PricingSnapshot,
 ): {
   weeklyTokens: WeeklyTokenData[];
   weeklyCostStack: WeeklyCostStackData[];
@@ -1375,7 +1384,7 @@ export function aggregateByWeek(
     tokens.cacheRead += u.cache_read_tokens;
     tokens.cacheWrite += u.cache_write_tokens;
 
-    const breakdown = estimateCostBreakdown(u);
+    const breakdown = estimateCostBreakdown(u, pricings);
     const stack = stackMap.get(wkStart);
     if (!stack) continue;
     stack.input += breakdown.input;
@@ -1526,7 +1535,7 @@ export interface CostByKey {
 // Per-(agent, model) rows → per-agent totals. Cost is summed across all
 // models for that agent, then the list is sorted by cost desc so the
 // heaviest-spending agent appears first.
-export function aggregateCostByAgent(rows: RuntimeUsageByAgent[]): CostByKey[] {
+export function aggregateCostByAgent(rows: RuntimeUsageByAgent[], pricings?: PricingSnapshot): CostByKey[] {
   const map = new Map<string, CostByKey>();
   for (const r of rows) {
     const entry = map.get(r.agent_id) ?? {
@@ -1537,7 +1546,7 @@ export function aggregateCostByAgent(rows: RuntimeUsageByAgent[]): CostByKey[] {
     };
     entry.tokens +=
       r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_write_tokens;
-    entry.cost += estimateCost(r);
+    entry.cost += estimateCost(r, pricings);
     entry.taskCount += r.task_count;
     map.set(r.agent_id, entry);
   }
@@ -1546,14 +1555,14 @@ export function aggregateCostByAgent(rows: RuntimeUsageByAgent[]): CostByKey[] {
 
 // Per-(date, model) rows → per-model totals (the "By model" tab reuses the
 // daily-grain data we already cache, so no extra request is needed).
-export function aggregateCostByModel(rows: RuntimeUsage[]): CostByKey[] {
+export function aggregateCostByModel(rows: RuntimeUsage[], pricings?: PricingSnapshot): CostByKey[] {
   const map = new Map<string, CostByKey>();
   for (const r of rows) {
-    const key = modelGroupingKey(r.model, r.provider);
+    const key = modelGroupingKey(r.model, r.provider, pricings);
     const entry = map.get(key) ?? { key, tokens: 0, cost: 0, taskCount: 0 };
     entry.tokens +=
       r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_write_tokens;
-    entry.cost += estimateCost(r);
+    entry.cost += estimateCost(r, pricings);
     map.set(key, entry);
   }
   return Array.from(map.values()).toSorted((a, b) => b.cost - a.cost);

@@ -1,8 +1,11 @@
 import { act, renderHook } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { attachmentToDraftUpload, type DraftUpload } from "@multica/core/drafts";
 import type { Attachment, ChatMessage } from "@multica/core/types";
+import { signInForTest, signOutForTest } from "../../test/session";
 import { useChatInputHistory } from "./use-chat-input-history";
+
+afterEach(signOutForTest);
 
 function message(id: string, content = id, overrides: Partial<ChatMessage> = {}): ChatMessage {
   return { id, content, role: "user", chat_session_id: "session", task_id: null, created_at: "", ...overrides };
@@ -17,6 +20,7 @@ const attachment: Attachment = {
 };
 
 function setup(messages: ChatMessage[] = [message("older"), message("latest")]) {
+  signInForTest({ userId: "user" });
   const hook = renderHook(useChatInputHistory, {
     initialProps: { scope: "workspace:session", sessionId: "session", messages },
   });
@@ -45,6 +49,37 @@ function setup(messages: ChatMessage[] = [message("older"), message("latest")]) 
 }
 
 describe("chat input history", () => {
+  it("recalls only this member's sent prompts, excluding recorded decisions and automatic inputs", () => {
+    const history = setup([
+      message("mine", "My group prompt", { author_type: "member", author_id: "user" }),
+      message("other", "Other member", { author_type: "member", author_id: "teammate" }),
+      message("agent", "Another role", { author_type: "agent", author_id: "user" }),
+      message("partial", "Unattributed", { author_type: "member" }),
+      message("receipt", "Answer", { human_response: { request_id: "request", revision: 1, label: "A" } }),
+      message("decision", "Formal reply", { human_request_id: "request" }),
+      message("card", "Card answer", { is_human_reply: true }),
+      message("wakeup", "Automatic", { wakeup_id: "wakeup" }),
+      message("optimistic:pending", "Not yet sent"),
+      message("whitespace", "   "),
+    ]);
+    expect(history.press("previous")).toBe(true);
+    expect(history.content()).toBe("My group prompt");
+    expect(history.press("next")).toBe(true);
+    expect(history.content()).toBe("");
+  });
+
+  it("leaves a recalled draft intact when the account changes and never recalls while signed out", () => {
+    const history = setup();
+    history.press("previous");
+    const next = signInForTest({ userId: "someone-else" });
+    expect(history.press("previous")).toBe(false);
+    expect(history.content()).toBe("latest");
+    history.edit("");
+    next.setState({ user: null });
+    expect(history.press("previous")).toBe(false);
+    expect(history.content()).toBe("");
+  });
+
   it("walks loaded user inputs, consumes the oldest boundary and returns to an empty draft", () => {
     const history = setup([
       message("older"), message("reply", "assistant", { role: "assistant" }),

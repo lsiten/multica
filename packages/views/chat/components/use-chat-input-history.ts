@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
+import { useAuthStore } from "@multica/core/auth";
 import { toUploadResult } from "@multica/core/hooks/use-file-upload";
 import type { DraftUpload } from "@multica/core/drafts";
 import type { Attachment, ChatMessage } from "@multica/core/types";
@@ -12,6 +13,7 @@ interface HistoryDraft {
 }
 
 interface HistoryCursor {
+  readonly userId: string;
   readonly messageId: string;
   readonly markdown: string;
   readonly attachmentIds: readonly string[];
@@ -24,7 +26,7 @@ export function useChatInputHistory(options: {
 }) {
   const cursor = useRef<HistoryCursor | null>(null);
   const reset = useCallback(() => { cursor.current = null; }, []);
-  useLayoutEffect(reset, [options.scope, reset]);
+  useLayoutEffect(reset, [options.scope, options.sessionId, reset]);
 
   const navigate = (
     input: {
@@ -35,6 +37,11 @@ export function useChatInputHistory(options: {
     },
     apply: (draft: HistoryDraft) => string,
   ): boolean => {
+    const userId = useAuthStore.getState?.().user?.id;
+    if (!userId || (cursor.current && cursor.current.userId !== userId)) {
+      reset();
+      return false;
+    }
     if (input.uploads.some((upload) => upload.status !== "uploaded")) return false;
     if (input.empty && input.uploads.length === 0) reset();
 
@@ -53,10 +60,16 @@ export function useChatInputHistory(options: {
       return false;
     }
 
+    // Direct chats omit authors. A group participant's words and formal
+    // decisions must never be offered as the current member's next prompt.
     const messages = options.messages.filter((message) =>
       message.chat_session_id === options.sessionId && message.role === "user" &&
+      ((message.author_type == null && message.author_id == null) ||
+        (message.author_type === "member" && message.author_id === userId)) &&
+      !message.is_human_reply && !message.human_response && !message.human_request_id && !message.wakeup_id &&
+      !message.id.startsWith("optimistic:") &&
       (!message.message_kind || message.message_kind === "message") &&
-      (message.content.length > 0 || (message.attachments?.length ?? 0) > 0),
+      (message.content.trim().length > 0 || (message.attachments?.length ?? 0) > 0),
     );
     const index = previous
       ? messages.findIndex((message) => message.id === previous.messageId)
@@ -101,6 +114,7 @@ export function useChatInputHistory(options: {
     }
     const markdown = apply({ content, attachments });
     cursor.current = {
+      userId,
       messageId: message.id,
       markdown,
       attachmentIds: attachments.map((attachment) => attachment.id),

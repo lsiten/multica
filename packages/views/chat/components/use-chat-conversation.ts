@@ -383,6 +383,7 @@ export function useChatSessionMessages({
   const {
     data: rawMessagePages,
     isLoading: messagesLoading,
+    isFetching,
     fetchNextPage: fetchOlderMessages,
     hasNextPage: hasOlderMessages,
     isFetchingNextPage: isFetchingOlderMessages,
@@ -425,10 +426,11 @@ export function useChatSessionMessages({
   const messagePagesSource = useMemo<ChatAnnotationPagesSource>(
     () => ({
       pages: sessionId ? rawMessagePages?.pages : undefined,
+      isFetching,
       hasNextPage: Boolean(hasOlderMessages),
       fetchNextPage: fetchOlderMessages,
     }),
-    [sessionId, rawMessagePages?.pages, hasOlderMessages, fetchOlderMessages],
+    [sessionId, rawMessagePages?.pages, isFetching, hasOlderMessages, fetchOlderMessages],
   );
 
   return {

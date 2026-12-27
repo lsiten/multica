@@ -44,7 +44,7 @@ it("retains the draft through a failed member lookup and retry until access is c
   listMembers.mockRejectedValue(new Error("offline"));
   const { url, key } = restoreDraft();
   const retry = await screen.findByRole("button");
-  expect(listMembers).toHaveBeenCalledTimes(2);
+  expect(listMembers).toHaveBeenCalledTimes(1);
   expect(activeUrl()).toBe(url);
   expect(localStorage.getItem(key)).toContain("Keep me");
   expect(screen.queryByText("Composer")).toBeNull();
@@ -52,6 +52,7 @@ it("retains the draft through a failed member lookup and retry until access is c
   listMembers.mockResolvedValue([{ user_id: "me", role: "member" }]);
   fireEvent.click(retry);
   expect(await screen.findByText("Composer")).toBeVisible();
+  expect(listMembers).toHaveBeenCalledTimes(2);
   expect(issueTabDraft(activeUrl()).getState().draft.description).toBe("Keep me");
 });
 

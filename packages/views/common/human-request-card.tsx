@@ -1,5 +1,5 @@
 "use client";
-import { issueRouteRef } from "@multica/core/paths/paths";
+import { cachedIssueRouteRef } from "@multica/core/issues/canonical-id";
 
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,7 +10,6 @@ import {
   humanRequestKeys,
   humanRequestOptions,
   useHumanRequestExpiry,
-  useHumanRequestRealtime,
   useRespondHumanRequest,
 } from "@multica/core/human-requests";
 import type { HumanRequest, HumanRequestAnswer } from "@multica/core/types";
@@ -28,7 +27,6 @@ export function HumanRequestCard({ requestId, fallbackContent }: {
 }) {
   const workspaceId = useWorkspaceId();
   const query = useQuery(humanRequestOptions(workspaceId, requestId));
-  useHumanRequestRealtime(workspaceId);
   useHumanRequestExpiry(workspaceId, query.data);
   const { t } = useT("common");
 
@@ -104,7 +102,7 @@ export function HumanRequestContent({ request, workspaceId }: {
       <h3 className="break-words font-medium">{payload.title}</h3>
       {(request.issue_id || request.chat_session_id) && (
         <div className="flex flex-wrap gap-2 text-caption">
-          {request.issue_id && <AppLink className="rounded-md border px-2 py-1 text-muted-foreground hover:bg-muted" href={paths.issueDetail(issueRouteRef({ id: request.issue_id, identifier: undefined }))}>{t($ => $.human_request.open_issue)}</AppLink>}
+          {request.issue_id && <AppLink className="rounded-md border px-2 py-1 text-muted-foreground hover:bg-muted" href={paths.issueDetail(cachedIssueRouteRef(client, workspaceId, request.issue_id))}>{t($ => $.human_request.open_issue)}</AppLink>}
           {request.chat_session_id && <AppLink className="rounded-md border px-2 py-1 text-muted-foreground hover:bg-muted" href={paths.chatSession(request.chat_session_id)}>{t($ => $.human_request.open_chat)}</AppLink>}
         </div>
       )}

@@ -38,6 +38,7 @@ import {
   pctChange,
   sliceWindow,
   type CostByKey,
+  type PricingSnapshot,
 } from "../utils";
 import { KpiCard } from "./shared";
 import { ActorAvatar } from "../../common/actor-avatar";
@@ -93,11 +94,7 @@ export function UsageSection({ runtime }: { runtime: AgentRuntime }) {
   );
   const usage = data ?? [];
   const [days, setDays] = useState<TimeRange>(30);
-  // Subscribe so the KPI cards (which call estimateCost at render-time, not
-  // through a memo) re-evaluate when the user saves a custom rate. The
-  // aggregate sub-components (WhenChart, CostByBlock, ActivityHeatmap) each
-  // subscribe on their own and pass pricings as a memo dep there.
-  useCustomPricingStore((s) => s.pricings);
+  const pricings = useCustomPricingStore((s) => s.pricings);
 
   if (loading) return <UsageSkeleton />;
   const reportContext = <div className="space-y-2 text-caption text-muted-foreground">
@@ -118,8 +115,8 @@ export function UsageSection({ runtime }: { runtime: AgentRuntime }) {
   // boundary the backend used when bucketing rows.
   const { filtered, prevFiltered } = sliceWindow(usage, days, tz);
 
-  const totals = computeTotals(filtered);
-  const prevTotals = computeTotals(prevFiltered);
+  const totals = computeTotals(filtered, pricings);
+  const prevTotals = computeTotals(prevFiltered, pricings);
 
   const tokensTotal =
     totals.input + totals.output + totals.cacheRead + totals.cacheWrite;
@@ -278,13 +275,10 @@ function WhenChart({
   const [showHeatmap, setShowHeatmap] = useState(false);
   // Daily and Weekly share a Cost-vs-Tokens metric toggle.
   const [chartMetric, setChartMetric] = useState<DailyMetric>("cost");
-  // Memo dep — the aggregates below run `estimateCost`, which now consults
-  // the user override store. Without listing pricings here the memos cache
-  // pre-override totals when query data hasn't changed.
   const pricings = useCustomPricingStore((s) => s.pricings);
 
   const { dailyCostStack, dailyTokens } = useMemo(
-    () => aggregateByDate(filtered),
+    () => aggregateByDate(filtered, pricings),
     [filtered, pricings],
   );
   // Weekly aggregation builds exactly N trailing calendar weeks anchored at
@@ -294,7 +288,7 @@ function WhenChart({
   // aggregate surfaced old populated weeks instead of in-range empty ones.
   const weekCount = Math.max(1, Math.ceil(days / 7));
   const { weeklyTokens, weeklyCostStack } = useMemo(
-    () => aggregateByWeek(usage, tz, weekCount, null, locale),
+    () => aggregateByWeek(usage, tz, weekCount, null, locale, pricings),
     [usage, tz, weekCount, locale, pricings],
   );
 
@@ -592,8 +586,6 @@ function CostByBlock({
 }) {
   const { t } = useT("runtimes");
   const [tab, setTab] = useState<"agent" | "model">("agent");
-  // Memo dep — same reason as WhenChart: aggregateCostBy{Agent,Model} call
-  // estimateCost, which now reads the override store.
   const pricings = useCustomPricingStore((s) => s.pricings);
 
   // by-agent is server-side aggregation (fetched lazily on tab activation).
@@ -607,11 +599,11 @@ function CostByBlock({
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
 
   const byAgent = useMemo(
-    () => aggregateCostByAgent(byAgentRows),
+    () => aggregateCostByAgent(byAgentRows, pricings),
     [byAgentRows, pricings],
   );
   const byModel = useMemo(
-    () => aggregateCostByModel(usage),
+    () => aggregateCostByModel(usage, pricings),
     [usage, pricings],
   );
 
@@ -830,15 +822,15 @@ interface UsageTotals {
   cacheSavings: number;
 }
 
-function computeTotals(rows: RuntimeUsage[]): UsageTotals {
+function computeTotals(rows: RuntimeUsage[], pricings: PricingSnapshot): UsageTotals {
   return rows.reduce<UsageTotals>(
     (acc, u) => ({
       input: acc.input + u.input_tokens,
       output: acc.output + u.output_tokens,
       cacheRead: acc.cacheRead + u.cache_read_tokens,
       cacheWrite: acc.cacheWrite + u.cache_write_tokens,
-      cost: acc.cost + estimateCost(u),
-      cacheSavings: acc.cacheSavings + estimateCacheSavings(u),
+      cost: acc.cost + estimateCost(u, pricings),
+      cacheSavings: acc.cacheSavings + estimateCacheSavings(u, pricings),
     }),
     { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, cacheSavings: 0 },
   );

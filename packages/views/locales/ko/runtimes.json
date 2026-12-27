@@ -900,9 +900,10 @@
     "verdict_ahead_short": "속도 초과 · 약 {{duration}} 후 소진"
   },
   "desktop_deck": {
+    "more": "더 보기",
+    "hide_tools": "도구 숨기기",
+    "show_tools": "도구 표시",
     "pad": "트랙패드",
-    "panel": "패널",
-    "options": "옵션",
     "touch": "터치",
     "mouse": "마우스",
     "shot": "캡처",
@@ -924,7 +925,6 @@
     "toolbox": "도구",
     "remote": "원격 제어",
     "done": "완료",
-    "return_panel": "제어판으로 돌아가기",
     "shrink": "최소화",
     "exit": "연결 해제",
     "assist": "제스처 키",

@@ -8,14 +8,13 @@ import { createSafeId } from "@multica/core/utils";
 import { isIssueDraftPath, resourceKeyForUrl, useTabStore, type WorkspaceTabGroup } from "./tab-store";
 
 export function openIssueTab() {
-  const { activeWorkspaceSlug, addTab, setActiveTab } = useTabStore.getState();
+  const { activeWorkspaceSlug, addTab } = useTabStore.getState();
   if (!activeWorkspaceSlug) return;
   const workspace = paths.workspace(activeWorkspaceSlug);
   const url = useIssueOpeningStore.getState().newTabTarget === "issues"
     ? workspace.issues()
     : workspace.composeIssue(createSafeId());
-  const id = addTab(url, "");
-  if (id) setActiveTab(id);
+  addTab(url, "", { activate: true });
 }
 
 const storageKey = "multica_issue_tab";
@@ -61,7 +60,7 @@ registerDraftCleanup({
 });
 
 // Only open history is persisted. Closed tabs stay in the bounded undo
-// stack for this session. Reopen pops and re-adds in two synchronous writes.
+// stack for this session. Reopen restores the tab and pops the undo entry in two writes.
 export function trackIssueTabs() {
   return useTabStore.subscribe((state, previous) => {
     if (!drafts.size) return;

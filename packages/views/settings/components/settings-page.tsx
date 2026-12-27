@@ -152,7 +152,6 @@ export function SettingsPage({
   } = useCurrentMember(workspace?.id ?? "");
   const [roleRetrying, setRoleRetrying] = useState(false);
   const isMember = role === "member";
-  const isGuest = role === "guest";
   const navigation = useNavigation();
   const paths = useWorkspacePaths();
   const shell = useAppShell();
@@ -162,7 +161,7 @@ export function SettingsPage({
   const hideInnerListColumn = v1Enabled && !sidebar?.isCompact;
   const listCollapsed = useListColumnCollapsed();
   const { groups, tabs, tabByValue } = useVisibleSettingsTabs({
-    isGuest,
+    role,
     extraDeviceTabs,
   });
   const location = resolveSettingsLocation(navigation.searchParams);

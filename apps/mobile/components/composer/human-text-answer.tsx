@@ -9,7 +9,7 @@ import { useAuthStore } from "@/data/auth-store";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { chatKeys } from "@/data/queries/chat";
 import { issueKeys } from "@/data/queries/issues";
-import { humanRequestKeys, useHumanRequestSync } from "@/data/queries/human-requests";
+import { humanRequestKeys } from "@/data/queries/human-requests";
 import { resolveTextAnswer, textRequests, type AnswerSelection } from "@/lib/human-text-reply";
 import { useT } from "@/lib/i18n";
 
@@ -32,12 +32,11 @@ export function useHumanTextAnswer(
   const key = JSON.stringify([workspaceId, member, channel, scopeId]);
   const enabled = !!(workspaceId && member && scopeId);
   const query = useQuery({
-    queryKey: [...humanRequestKeys.all(workspaceId), "composer", member, channel, scopeId],
+    queryKey: humanRequestKeys.composer(workspaceId, member, channel, scopeId),
     queryFn: ({ signal }) => api.listHumanRequests(target, signal),
     enabled,
     retry: false,
   });
-  useHumanRequestSync();
   const [selection, setSelection] = useState<{ scope: string; target: AnswerSelection | "plain" }>();
   const [snapshot, setSnapshot] = useState<Preview>();
   const [error, setError] = useState("");

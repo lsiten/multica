@@ -500,6 +500,21 @@
     "close_panel": "Fermer"
   },
   "supervision": {
+    "triage": "En attente de triage",
+    "explicit_backlog": "Dans le backlog",
+    "status_not_ready": "Travail suspendu par le statut actuel",
+    "dependency": "En attente d’un prérequis",
+    "explicit_block": "Marquée comme bloquée",
+    "no_active_run": "Aucune exécution en cours",
+    "focus_required": "Livraisons obligatoires uniquement",
+    "goal_help": "Faire avancer les exigences obligatoires des lots ouverts, leurs sous-tâches et leurs prérequis dans ce projet. Un membre valide chaque livraison.",
+    "whole_project": "Projet entier",
+    "no_required_delivery": "Aucun élément obligatoire dans les lots ouverts",
+    "delivery_complete": "Tous les éléments obligatoires sont acceptés",
+    "delivery_blocked": "Livraison obligatoire bloquée",
+    "awaiting_acceptance": "En attente de validation",
+    "excluded": "Hors objectif · {{count}}",
+    "acceptance_status": "En attente de validation · {{waiting}} · Demandes envoyées · {{requested}}",
     "unsaved": "Abandonner les paramètres de supervision non enregistrés et quitter ?",
     "title": "Supervision du projet",
     "loading": "Chargement de la supervision…",
@@ -686,6 +701,10 @@
     "action_failed": "Action non acceptée. Votre saisie est conservée."
   },
   "delivery": {
+    "create_requirement": "Nouvelle exigence",
+    "mine": "Mes affectations et revues",
+    "unplanned": "Sans lot ouvert",
+    "no_matches": "Aucune exigence correspondante",
     "title": "Lots de livraison",
     "create": "Nouveau lot",
     "empty": "Aucun lot pour le moment",

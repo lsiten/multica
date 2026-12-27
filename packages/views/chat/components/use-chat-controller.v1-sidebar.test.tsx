@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { chatExecutionScopeOptions } from "@multica/core/chat/queries";
 import {
   DEFAULT_V1_SIDEBAR_PREFS,
   type V1AgentEntryKey,
@@ -48,6 +49,10 @@ vi.mock("@multica/core/workspace/queries", () => ({
     queryKey: ["workspaces", h.wsId, "members"],
     queryFn: async () => [{ user_id: h.userId, role: "admin" }],
   }),
+  squadListOptions: () => ({
+    queryKey: ["workspaces", h.wsId, "squads"],
+    queryFn: async () => [],
+  }),
 }));
 
 vi.mock("@multica/core/projects/queries", () => ({
@@ -91,6 +96,7 @@ vi.mock("@multica/core/chat/queries", async (importOriginal) => {
 
 vi.mock("@multica/core/chat/mutations", () => ({
   useCreateChatSession: () => ({ mutateAsync: h.createChatSession }),
+  useCreateGroupChatSession: () => ({ mutateAsync: vi.fn() }),
   useSetChatSessionProject: () => ({ mutate: vi.fn() }),
   useSetChatSessionArchived: () => ({ mutate: vi.fn() }),
   useMarkChatSessionRead: () => ({ mutate: vi.fn() }),
@@ -101,11 +107,12 @@ vi.mock("@multica/core/chat/mutations", () => ({
   useFireChatWakeup: () => ({ mutate: vi.fn() }),
 }));
 
-vi.mock("@multica/core/chat", () => {
+vi.mock("@multica/core/chat", async (importOriginal) => {
   const storeState = () => ({
     activeSessionId: h.activeSessionId,
     selectedAgentId: h.selectedAgentId,
     selectedProjectId: null,
+    selectedSquadId: null,
     pendingSendRestores: {},
     setActiveSession: (id: string | null) => {
       h.activeSessionId = id;
@@ -114,11 +121,12 @@ vi.mock("@multica/core/chat", () => {
       h.selectedAgentId = id;
     },
     setSelectedProjectId: vi.fn(),
+    setSelectedSquadId: vi.fn(),
   });
   const useChatStore = (selector: (s: ReturnType<typeof storeState>) => unknown) =>
     selector(storeState());
   useChatStore.getState = storeState;
-  return { useChatStore };
+  return { ...(await importOriginal<typeof import("@multica/core/chat")>()), useChatStore };
 });
 
 vi.mock("@multica/core/api", () => ({
@@ -151,7 +159,7 @@ vi.mock("../../layout/app-shell-context", () => ({
 }));
 
 vi.mock("../../issues/components/pickers/assignee-picker", () => ({
-  canAssignAgent: () => ({ allowed: true }),
+  canAssignAgent: () => true,
 }));
 
 vi.mock("../../common/use-app-foreground", () => ({
@@ -181,6 +189,13 @@ function makeAgent(id: string, name: string, ownerId: string, createdAt: string)
 }
 
 function makeWrapper(qc: QueryClient) {
+  qc.setQueryData(["workspaces", h.wsId, "projects"], []);
+  qc.setQueryData(["workspaces", h.wsId, "squads"], []);
+  for (const agent of h.agents) {
+    qc.setQueryData(chatExecutionScopeOptions(h.wsId, h.userId, agent.id).queryKey, {
+      project_ids: [], squads: [], requires_project: false,
+    });
+  }
   return function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
   };
@@ -240,6 +255,7 @@ describe("useChatWorkspaceController V1 sidebar auto-add on 1:1 DM send", () => 
     await act(async () => {
       await result.current.handleSend("follow up in old session");
     });
+    expect(h.sendChatMessage).toHaveBeenCalledTimes(1);
     expect(h.createChatSession).not.toHaveBeenCalled();
     expect(h.addAgent).not.toHaveBeenCalled();
   });
@@ -356,6 +372,7 @@ describe("useChatWorkspaceController V1 sidebar auto-add on 1:1 DM send", () => 
     await act(async () => {
       await result.current.handleSend("ping A");
     });
+    expect(h.sendChatMessage).toHaveBeenCalledTimes(1);
     expect(h.addAgent).not.toHaveBeenCalled();
   });
 });

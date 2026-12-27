@@ -23,6 +23,21 @@
     "all_chats": "全部对话",
     "more_other": "另外 {{count}} 个对话"
   },
+  "stash": {
+    "save": "暂存草稿",
+    "list": "暂存草稿（{{count}}）",
+    "private": "仅保存在本机的当前对话中。输入框为空时可恢复。",
+    "restore": "恢复草稿",
+    "restore_named": "恢复“{{text}}”",
+    "delete_named": "删除“{{text}}”",
+    "saved": "草稿已暂存",
+    "empty": "当前对话没有暂存草稿。",
+    "busy": "请先完成上传、语音输入或当前回复，并移除页面上下文，再切换草稿。",
+    "full": "已暂存 100 份草稿。请先删除一份再保存。",
+    "unavailable": "无法访问本机草稿，当前内容已保留。",
+    "remove_failed": "未能移除暂存草稿。",
+    "occupied": "请先暂存或清空当前草稿。"
+  },
   "input": {
     "page_context_add": "将当前页面添加为上下文",
     "page_context_remove": "移除页面上下文",
@@ -657,6 +672,10 @@
     "save_name_failed": "群聊名称保存失败，你的修改仍保留在输入框中。",
     "no_available_agents": "暂无可添加的智能体"
   },
+  "collaboration": {
+    "edit_issue": "打开任务共同编辑",
+    "finish_edit": "请先保存或结束当前编辑，再共同编辑任务。"
+  },
   "doc_mode": {
     "history_empty": "暂无保存的历史版本。",
     "issue": "议题",
@@ -909,7 +928,7 @@
     "changes_version_loading": "正在加载审阅版本...",
     "changes_version_files": "个文件",
     "changes_version_summary": "{{count}} 个文件 · +{{additions}} / -{{deletions}}",
-    "issues": "项目问题",
+    "issues": "项目任务",
     "no_attachments": "当前聊天暂无附件",
     "no_issues": "该项目暂无问题",
     "loading": "正在加载项目文件...",

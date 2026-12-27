@@ -75,6 +75,14 @@ it("uses observed motion latency to gate inertia and preserves the original stre
   expect(control.canCoast()).toBe(false);
 });
 
+it("does not add momentum on a legacy server that only orders mouse moves", async () => {
+  const { control } = fixture({ orderedMoves: true });
+  await control.request();
+  await control.send({ action: "move", x: 0.5, y: 0.5 });
+  expect(control.canCoast()).toBe(false);
+  await control.stop();
+});
+
 it("keeps only three absolute moves in flight and waits for every reply before a click or drag", async () => {
   const { control, transport } = fixture({ orderedMoves: true });
   transport.send.mockImplementationOnce(slow(350)).mockImplementationOnce(slow(110)).mockImplementationOnce(slow(80));

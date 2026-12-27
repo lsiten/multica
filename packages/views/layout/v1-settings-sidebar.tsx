@@ -99,7 +99,7 @@ export function V1SettingsSidebar({
     groups: visibleGroups,
     tabs: visibleTabs = [],
     tabByValue = new Map(),
-  } = useVisibleSettingsTabs({ isGuest });
+  } = useVisibleSettingsTabs({ role });
   const lastWorkspacePath = useV1SidebarStore((s) => (wsId ? s.lastWorkspacePath[wsId] : undefined));
   const backHref = lastWorkspacePath || p.issues();
 

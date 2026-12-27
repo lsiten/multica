@@ -7,6 +7,7 @@ import {
   addDaysIso,
   aggregateByDate,
   aggregateByWeek,
+  aggregateCostByAgent,
   aggregateCostByModel,
   cacheHitRatePercent,
   collectUnmappedModels,
@@ -1739,7 +1740,7 @@ describe("user-supplied custom pricing", () => {
         input_tokens: 1_000_000,
         date: "2026-01-01",
         provider: "anthropic",
-        agent_count: 1,
+        runtime_id: "runtime",
       },
       {
         ...zeroUsage,
@@ -1747,11 +1748,10 @@ describe("user-supplied custom pricing", () => {
         input_tokens: 1_000_000,
         date: "2026-01-01",
         provider: "fictional",
-        agent_count: 1,
+        runtime_id: "runtime",
       },
     ];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const byModel = aggregateCostByModel(rows as any);
+    const byModel = aggregateCostByModel(rows);
     // Priced vendor-prefixed id stays bare; the unmapped generic id is
     // provider-qualified so it matches the unmapped notice / pricing dialog.
     const sonnet = byModel.find((r) => r.key === "claude-sonnet-4-6");
@@ -1760,8 +1760,7 @@ describe("user-supplied custom pricing", () => {
     expect(fictional?.cost).toBe(0);
     // The unmapped key is provider-qualified so a user can price this exact
     // (provider, model) pair without affecting another provider's same id.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    expect(collectUnmappedModels(rows as any)).toEqual(["fictional/fictional-model-x"]);
+    expect(collectUnmappedModels(rows)).toEqual(["fictional/fictional-model-x"]);
   });
 
   it("keeps the same generic model id from two providers as distinct by-model rows", () => {
@@ -1769,11 +1768,10 @@ describe("user-supplied custom pricing", () => {
     // mislabelled `auto` row — each is provider-qualified so the priced
     // (cursor) and unpriced (other) sides stay separable.
     const rows = [
-      { ...zeroUsage, model: "auto", provider: "cursor", input_tokens: 1_000_000, date: "2026-01-01" },
-      { ...zeroUsage, model: "auto", provider: "acme", input_tokens: 1_000_000, date: "2026-01-01" },
+      { ...zeroUsage, runtime_id: "runtime", model: "auto", provider: "cursor", input_tokens: 1_000_000, date: "2026-01-01" },
+      { ...zeroUsage, runtime_id: "runtime", model: "auto", provider: "acme", input_tokens: 1_000_000, date: "2026-01-01" },
     ];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const byModel = aggregateCostByModel(rows as any);
+    const byModel = aggregateCostByModel(rows);
     expect(byModel.map((r) => r.key).toSorted()).toEqual(["acme/auto", "cursor/auto"]);
     expect(byModel.find((r) => r.key === "cursor/auto")?.cost).toBeCloseTo(1.25, 5);
     expect(byModel.find((r) => r.key === "acme/auto")?.cost).toBe(0);
@@ -1791,11 +1789,10 @@ describe("user-supplied custom pricing", () => {
         input_tokens: 1_000_000,
         date: "2026-01-01",
         provider: "fictional",
-        agent_count: 1,
+        runtime_id: "runtime",
       },
     ];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const before = aggregateCostByModel(rows as any);
+    const before = aggregateCostByModel(rows);
     expect(before[0]?.cost).toBe(0);
 
     useCustomPricingStore.getState().setCustomPricing("fictional-model-x", {
@@ -1804,9 +1801,27 @@ describe("user-supplied custom pricing", () => {
       cacheRead: 0.2,
       cacheWrite: 2,
     });
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const after = aggregateCostByModel(rows as any);
+    const after = aggregateCostByModel(rows);
     expect(after[0]?.cost).toBeCloseTo(2, 5);
+  });
+
+  it("prices all charts and model labels from one snapshot even after the store changes", () => {
+    const row = {
+      ...zeroUsage, runtime_id: "runtime", date: todayIso("UTC"), provider: "fictional",
+      model: "fictional-model-x", input_tokens: 1_000_000,
+    };
+    const rate = { input: 2, output: 8, cacheRead: 0.2, cacheWrite: 2 };
+    const pricings = { "fictional/fictional-model-x": rate };
+    useCustomPricingStore.getState().setCustomPricing(row.model, { ...rate, input: 6 });
+    expect(estimateCost(row)).toBe(6);
+    expect(estimateCost(row, {})).toBe(0);
+    expect(estimateCost(row, pricings)).toBe(2);
+    const daily = aggregateByDate([row], pricings);
+    expect(daily.dailyCostStack[0]?.total).toBe(2);
+    expect(daily.modelDist[0]).toMatchObject({ model: "fictional/fictional-model-x", cost: 2 });
+    expect(aggregateByWeek([row], "UTC", 1, null, "en", pricings).weeklyCostStack[0]?.total).toBe(2);
+    expect(aggregateCostByModel([row], pricings)[0]).toMatchObject({ key: "fictional/fictional-model-x", cost: 2 });
+    expect(aggregateCostByAgent([{ ...row, agent_id: "agent", task_count: 1 }], pricings)[0]?.cost).toBe(2);
   });
 });
 

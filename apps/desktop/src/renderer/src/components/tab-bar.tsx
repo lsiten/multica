@@ -269,8 +269,7 @@ function SortableTabItem({
 
   const handleOpenInNewTab = () => {
     if (entityWindowPath?.kind !== "doc") return;
-    const tabId = addTab(tab.url, title);
-    if (tabId) setActiveTab(tabId);
+    addTab(tab.url, title, { activate: true });
   };
 
   const handleOpenAsWindow = () => {

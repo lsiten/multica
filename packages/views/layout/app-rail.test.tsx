@@ -209,9 +209,12 @@ describe("AppRail order", () => {
 });
 
 describe("AppRail spaces", () => {
-  it("opens Applications and keeps its space selected on application details", () => {
-    const { visit } = renderRail();
-    const applications = screen.getByRole("link", { name: "Apps" });
+  it.each([
+    { showLabels: false, name: "Applications" },
+    { showLabels: true, name: "Apps" },
+  ])("links $name and keeps its space selected on application details", ({ showLabels, name }) => {
+    const { visit } = renderRail(null, <AppRail showLabels={showLabels} />);
+    const applications = screen.getByRole("link", { name });
     expect(applications).toHaveAttribute("href", "/acme/applications");
 
     visit("/acme/applications/app-1");

@@ -5,13 +5,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ApiClient } from "@multica/core/api/client";
 import { createAuthStore, registerAuthStore, useAuthStore } from "@multica/core/auth";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { registerNavigationGuard } from "@multica/core/platform";
 import {
   V1_LAYOUT_OVERRIDE_STORAGE_KEY,
   useV1LayoutOverrideStore,
 } from "@multica/core/navigation";
 import { useSidebar } from "@multica/ui/components/ui/sidebar";
 import { RESOURCES } from "@multica/views/locales";
-import { useTabStore } from "@/stores/tab-store";
+import { getActiveTab, useTabStore } from "@/stores/tab-store";
 import type { AppMenuCommand } from "../../../shared/app-menu";
 
 const state = vi.hoisted(() => ({
@@ -65,7 +66,8 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
   };
 });
 
-vi.mock("@multica/core/platform", () => ({
+vi.mock("@multica/core/platform", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@multica/core/platform")>(),
   getCurrentSlug: () => "acme",
   subscribeToCurrentSlug: () => () => {},
 }));
@@ -310,6 +312,13 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
       state.menuHandler!("new-tab");
     });
     expect(useTabStore.getState().byWorkspace.acme.tabs.length).toBe(tabsBefore + 1);
+    const draft = getActiveTab(useTabStore.getState())!;
+    expect(draft.url).toMatch(/^\/acme\/compose\//);
+    act(() => useTabStore.getState().closeActiveTab());
+    expect(useTabStore.getState().byWorkspace.acme.tabs).toHaveLength(tabsBefore);
+    act(() => state.menuHandler!("reopen-closed-tab"));
+    expect(getActiveTab(useTabStore.getState())?.url).toBe(draft.url);
+    expect(useTabStore.getState().byWorkspace.acme.tabs).toHaveLength(tabsBefore + 1);
 
     act(() => {
       state.menuHandler!("toggle-chat");
@@ -325,6 +334,27 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     expect(state.chat.startNewChat).not.toHaveBeenCalled();
     expect(state.navPush).toHaveBeenCalledWith("/acme/chat?new=1");
   });
+
+  it.each(["new-tab", "reopen-closed-tab", "new-chat"] as const)(
+    "preserves tabs, the undo stack and chat when %s is declined",
+    (command) => {
+      renderDesktopShell();
+      act(() => state.menuHandler!("new-tab"));
+      act(() => useTabStore.getState().closeActiveTab());
+      const before = useTabStore.getState();
+      const guard = vi.fn(() => false);
+      const unregister = registerNavigationGuard(guard);
+      try {
+        act(() => state.menuHandler!(command));
+        expect(guard).toHaveBeenCalledOnce();
+        expect(useTabStore.getState()).toBe(before);
+        expect(state.chat.setActiveSession).not.toHaveBeenCalled();
+        expect(state.navPush).not.toHaveBeenCalled();
+      } finally {
+        unregister();
+      }
+    },
+  );
 
   it("keeps TabContent mounted and preserves unsaved drafts across bidirectional and cross-tab v1 <-> classic switches", () => {
     const { getByLabelText, getByTestId, queryByTestId } = renderDesktopShell();

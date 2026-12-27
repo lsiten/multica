@@ -10,6 +10,7 @@ import type { Agent, Squad, Workspace } from "../types";
 import {
   AGENT_AVAILABILITY_POLL_MS,
   agentListOptions,
+  memberListOptions,
   squadListOptions,
   subscribeAgentListPollResync,
   workspaceBySlugOptions,
@@ -74,6 +75,13 @@ function makeAgent(overrides: Partial<Agent> = {}): Agent {
     ...overrides,
   };
 }
+
+it("waits for the workspace identity before loading members or agents", () => {
+  for (const list of [memberListOptions, agentListOptions]) {
+    expect(list("").enabled).toBe(false);
+    expect(list("ws-1").enabled).toBe(true);
+  }
+});
 
 describe("agentListOptions", () => {
   afterEach(() => {

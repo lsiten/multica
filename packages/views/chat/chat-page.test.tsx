@@ -130,9 +130,6 @@ vi.mock("./components/chat-wakeups", () => ({
   ChatWakeupStrip: () => null,
   useChatWakeups: () => [],
 }));
-vi.mock("./components/chat-empty-state", () => ({
-  EmptyState: () => <div>chat-empty-state</div>,
-}));
 vi.mock("./components/new-chat-button", () => ({
   NewChatButton: () => <div>new-chat-button</div>,
   AgentPicker: () => <div>agent-picker</div>,
@@ -239,6 +236,8 @@ vi.mock("./components/use-chat-controller", async () => {
         () => storeRef.current,
       ).activeSessionId;
       const activeAgent = availableAgentsRef.current[0] ?? null;
+      const pendingTask = pendingTaskRef.current;
+      const pendingTaskId = pendingTask?.task_id ?? null;
       const handleSend = vi.fn();
       const handleStop = vi.fn();
       const handleRestoreDraftApplied = vi.fn();
@@ -268,10 +267,10 @@ vi.mock("./components/use-chat-controller", async () => {
         uploadEnabled: true,
         messages: [],
         visibleMessages: [],
-        pendingTask: null,
+        pendingTask,
         pendingTaskLoading: false,
-        pendingTaskId: null,
-        isRunning: false,
+        pendingTaskId,
+        isRunning: !!pendingTaskId,
         canStopInFlightSend: false,
         allowSubmitWhileRunning: false,
         canSteerWhileRunning: undefined,
@@ -333,9 +332,9 @@ vi.mock("./components/use-chat-controller", async () => {
         noAgent: false,
         availability: "online",
         messages: [],
-        pendingTask: null,
+        pendingTask: conversation.pendingTask,
         pendingTaskLoading: false,
-        pendingTaskId: null,
+        pendingTaskId: conversation.pendingTaskId,
         showSkeleton: false,
         hasMessages: mockHasMessages.current,
         hasOlderMessages: false,
@@ -696,7 +695,8 @@ describe("ChatPage responsive layout", () => {
       layout.width = width;
       renderPage("agent=agent-1");
 
-      const welcome = screen.getByText("chat-empty-state").parentElement;
+      const welcome = screen.getByRole("heading", { name: "Chat with Lambda" })
+        .closest('[data-slot="chat-draft-hero"]');
       expect(welcome).toHaveClass("flex-1", "min-h-0");
       expect(welcome).not.toContainElement(screen.getByText("chat-input"));
     },

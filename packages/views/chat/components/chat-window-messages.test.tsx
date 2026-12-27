@@ -77,7 +77,13 @@ function renderWindow(
     sessionId = "session-1",
     cached = true,
     onReady,
-  }: { sessionId?: string | null; cached?: boolean; onReady?: () => void } = {},
+    onPromptHistoryChange,
+  }: {
+    sessionId?: string | null;
+    cached?: boolean;
+    onReady?: () => void;
+    onPromptHistoryChange?: (messages: ChatMessage[]) => void;
+  } = {},
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const key = chatKeys.messagesPage("session-1");
@@ -95,6 +101,7 @@ function renderWindow(
             quickActionsDisabled={false}
             quickActionsPendingMessageId={null}
             onReady={onReady}
+            onPromptHistoryChange={onPromptHistoryChange}
           >
             <div>empty</div>
           </ChatWindowMessages>
@@ -159,6 +166,20 @@ describe("floating chat message readiness", () => {
 });
 
 describe("floating chat message lifetime", () => {
+  it("preserves original prompts without republishing history on assistant updates", async () => {
+    fetchMessages.mockReturnValue(new Promise(() => {}));
+    const onPromptHistoryChange = vi.fn();
+    const { qc, key } = renderWindow(true, { onPromptHistoryChange });
+    const prompt = { ...message("initial message"), author_id: "other", author_type: "member" as const };
+    const answer: ChatMessage = { ...message("stream"), role: "assistant" };
+    act(() => { qc.setQueryData(key, pages([prompt, answer])); });
+    await waitFor(() => expect(onPromptHistoryChange).toHaveBeenLastCalledWith([prompt]));
+    onPromptHistoryChange.mockClear();
+    act(() => { qc.setQueryData(key, pages([prompt, { ...answer, content: "More text" }])); });
+    expect(await screen.findByText("More text")).toBeInTheDocument();
+    expect(onPromptHistoryChange).not.toHaveBeenCalled();
+  });
+
   it("keeps message observers absent when the window starts closed", () => {
     const { observers } = renderWindow(false);
     expect(screen.queryByTestId("messages")).not.toBeInTheDocument();

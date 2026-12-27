@@ -8,6 +8,7 @@ import {
 } from "@tanstack/react-query";
 import { api, ApiError } from "../api";
 import { cacheIssueLabels } from "../labels/queries";
+import { markForCoalescedRefresh } from "../realtime/coalesced-refresh";
 import { useOptionalWS, type WSStatus } from "../realtime/context";
 import type {
   Issue,
@@ -39,15 +40,20 @@ export function issueTasksOptions(issueId: string, includeDescendants = false, v
   });
 }
 
-/** Lifecycle of a kind="requirement" issue (confirm / change). Returns null for
- * non-requirement issues or on an older backend. */
+/** The document, human review and delivery status share one workspace-scoped read. */
 export function requirementOptions(wsId: string, issueId: string) {
   return queryOptions({
-    queryKey: [...issueKeys.all(wsId), "requirement", issueId] as const,
-    queryFn: () => api.getRequirement(issueId),
-    enabled: !!issueId,
+    queryKey: issueKeys.requirement(wsId, issueId),
+    queryFn: ({ signal }) => api.getRequirement(issueId, { signal }),
+    enabled: !!wsId && !!issueId,
     staleTime: 30_000,
+    refetchOnWindowFocus: true,
   });
+}
+
+export function markRequirementForRefresh(qc: QueryClient, wsId: string, issueId: string) {
+  if (!wsId || !issueId) return;
+  markForCoalescedRefresh(qc, wsId, [{ queryKey: issueKeys.requirement(wsId, issueId), exact: true }]);
 }
 
 /** How often an open issue detail refreshes its runs, timeline, and state while realtime is down. */
@@ -151,6 +157,7 @@ export interface IssueSortParam {
 
 export const issueKeys = {
   all: (wsId: string) => ["issues", wsId] as const,
+  requirement: (wsId: string, issueId: string) => [...issueKeys.all(wsId), "requirement", issueId] as const,
   /** PREFIX for invalidation — no sort. */
   list: (wsId: string) => [...issueKeys.all(wsId), "list"] as const,
   /** FULL KEY for queryOptions — includes sort. */

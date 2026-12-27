@@ -16,6 +16,9 @@ import { childIssuesOptions, issueKeys } from "../issues/queries";
 import { documentContentVersionKeys } from "../chat/document-content-version-queries";
 import { issueSystemWakeupsOptions, issueWakeupsOptions } from "../issues/wakeups";
 import { chatKeys } from "../chat/queries";
+import { groupParticipantPrefix } from "../chat/group";
+import { humanRequestKeys } from "../human-requests";
+import { projectSupervisionKey } from "../projects/supervision";
 import { docKeys } from "../docs/queries";
 import { inboxKeys } from "../inbox/queries";
 import { autopilotKeys } from "../autopilots/queries";
@@ -216,18 +219,14 @@ describe("useRealtimeSync — ws instance change", () => {
     const ws2 = createMockWs();
     rerender({ ws: ws2 });
 
-    // Should have called invalidateQueries immediately for non-coalesced keys
-    // (issueKeys.all + inbox list/archived/snoozed + agentTaskSnapshot +
-    // workspaceWorkingAgents + chat sessions + the rest of chatKeys.all + 5
-    // per-issue prefixes + 6 per-chat prefixes + 1 workspaceKeys.list() + 1
-    // cross-workspace inbox unread summary + 1 issue unread marks + 1
-    // subscribed issue ids + 1 account invitation list = 22 calls). Workspace catalog, list, and aggregate queries go
-    // through the coalesced refresh instead.
-    //
-    // Awaited rather than counted synchronously: the inbox unread summary
-    // refresh cancels any in-flight request before invalidating (see
-    // onInboxSummaryInvalidate), so that one lands after the synchronous ones.
-    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(22));
+    // In addition to the regular workspace refresh, execution scopes and
+    // group membership each cancel pre-switch reads before re-fetching.
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: groupParticipantPrefix("ws-1") }));
+    const keys = vi.mocked(qc.invalidateQueries).mock.calls.map(([filter]) => filter?.queryKey);
+    expect(keys).toContainEqual(chatKeys.executionScopes("ws-1"));
+    expect(keys).toContainEqual(["project-execution-scope-bindings", "ws-1"]);
+    expect(keys).toContainEqual(workspaceKeys.list());
+    expect(new Set(keys.map(key => JSON.stringify(key))).size).toBe(keys.length);
   });
 
   it("shows a sub-issue created while another workspace was active when its parent is opened again", async () => {
@@ -684,24 +683,95 @@ describe("useRealtimeSync — ws instance change", () => {
     expect(calls).toContainEqual(chatKeys.messagesAll());
     expect(calls).toContainEqual(chatKeys.messagesPageAll());
     expect(calls).toContainEqual(chatKeys.pendingTaskAll());
-    expect(calls).toContainEqual(issueProgressKeys.all("ws-1"));
   });
 
-  it("refreshes progress for committed events without refreshing for streamed messages", async () => {
+  it("recovers progress, decisions and supervision after reconnect in the current workspace", async () => {
+    vi.useFakeTimers();
     const ws = createMockWs();
     const { unmount } = renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
-    const receive = vi.mocked(ws.onAny).mock.calls[0]?.[0];
-    if (!receive) throw new Error("Missing event listener");
-    const key = issueProgressKeys.view("ws-1", "u1", { type: "project", id: "project" }, {});
-    qc.setQueryData(key, { value: "before" });
-    receive({ type: "task:message", payload: { workspace_id: "ws-1" } } as never);
-    expect(qc.getQueryState(key)?.isInvalidated).toBe(false);
-    receive({ type: "task:running", payload: { workspace_id: "ws-1" } } as never);
-    await waitFor(() => expect(qc.getQueryState(key)?.isInvalidated).toBe(true));
-    qc.setQueryData(key, { value: "after" });
-    receive({ type: "task:failed", payload: { workspace_id: "ws-other" } } as never);
-    expect(qc.getQueryState(key)?.isInvalidated).toBe(false);
-    unmount();
+    const keys = (id: string) => [
+      issueProgressKeys.view(id, "u1", { type: "project", id: "project" }, {}),
+      projectSupervisionKey(id, "project"),
+      humanRequestKeys.detail(id, "request"),
+      humanRequestKeys.list(id, { issue_id: "issue" }),
+    ];
+    try {
+      for (const key of [...keys("ws-1"), ...keys("other")]) qc.setQueryData(key, {});
+      vi.mocked(ws.onReconnect).mock.calls[0]![0]();
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      for (const key of keys("ws-1")) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+      for (const key of keys("other")) expect(qc.getQueryState(key)?.isInvalidated).toBe(false);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps progress current during continuous task events without refetching per token", async () => {
+    vi.useFakeTimers();
+    const ws = createMockWs();
+    const { unmount } = renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+    const receive = vi.mocked(ws.onAny).mock.calls[0]![0];
+    const progress = issueProgressKeys.view("ws-1", "u1", { type: "project", id: "project" }, {});
+    const supervision = projectSupervisionKey("ws-1", "project");
+    const queries = [progress, supervision].map(queryKey => {
+      const queryFn = vi.fn(async () => "fresh");
+      qc.setQueryData(queryKey, "initial");
+      const unsubscribe = new QueryObserver(qc, { queryKey, queryFn, staleTime: Infinity }).subscribe(() => {});
+      return { queryFn, unsubscribe };
+    });
+    try {
+      receive({ type: "task:message", payload: { workspace_id: "ws-1" } });
+      receive({ type: "task:failed", payload: { workspace_id: "ws-other" } });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      for (const query of queries) expect(query.queryFn).not.toHaveBeenCalled();
+      for (let i = 0; i < 20; i++) {
+        receive({ type: "task:dispatch", payload: { workspace_id: "ws-1" } });
+        await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS / 20);
+      }
+      for (const query of queries) expect(query.queryFn).toHaveBeenCalledTimes(1);
+    } finally {
+      queries.forEach(query => query.unsubscribe());
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("refreshes only the affected decision and matching lists across a burst", async () => {
+    vi.useFakeTimers();
+    const ws = createMockWs();
+    const { unmount } = renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+    const receive = vi.mocked(ws.onAny).mock.calls[0]![0];
+    const affected = [
+      humanRequestKeys.detail("ws-1", "request"),
+      humanRequestKeys.list("ws-1", {}),
+      humanRequestKeys.list("ws-1", { issue_id: "issue" }),
+      humanRequestKeys.list("ws-1", { project_id: "project" }),
+      projectSupervisionKey("ws-1", "project"),
+    ];
+    const unrelated = [
+      humanRequestKeys.detail("ws-1", "another"),
+      humanRequestKeys.detail("other", "request"),
+      humanRequestKeys.list("ws-1", { issue_id: "other" }),
+      humanRequestKeys.list("ws-1", { chat_session_id: "chat" }),
+      projectSupervisionKey("ws-1", "another"),
+    ];
+    try {
+      for (const key of [...affected, ...unrelated]) qc.setQueryData(key, {});
+      for (let i = 0; i < 10; i++) {
+        receive({ type: "human-request:changed", payload: {
+          request_id: "request", issue_id: "issue", chat_session_id: "", project_id: "project",
+        } });
+        receive({ type: "project_supervision:updated", payload: { project_id: "project" } });
+      }
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      for (const key of affected) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+      for (const key of unrelated) expect(qc.getQueryState(key)?.isInvalidated).toBe(false);
+      expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
   });
 
   it("refreshes chat directory projections after persisted work directory changes", () => {

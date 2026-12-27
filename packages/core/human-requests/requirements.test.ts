@@ -1,6 +1,25 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { initialPlanDraft, reviewPlan } from "./requirements";
+import { initialPlanDraft, requirementNextStep, reviewPlan } from "./requirements";
+
+describe("requirement next step", () => {
+  const confirmed = { issue_id: "req", lifecycle_status: "confirmed", confirmed_revision: 2, unconfirmed_change: false } as const;
+  it("uses tree readiness even when every visible direct child is done", () => {
+    expect(requirementNextStep({ ...confirmed, delivery_ready: false }, 1, true)).toBe("additional");
+    expect(requirementNextStep({ ...confirmed, delivery_ready: true }, null, false)).toBe("acceptance");
+    expect(requirementNextStep({ ...confirmed, delivery_ready: true, accepted_revision: 2 }, null, false)).toBe("accepted");
+    expect(requirementNextStep({ ...confirmed, unconfirmed_change: true, delivery_ready: true }, 1, true)).toBe("change");
+    expect(requirementNextStep({ ...confirmed, delivery_ready: false }, 0, false)).toBe("breakdown");
+  });
+  it("distinguishes unknown children, a recorded receipt, and an active review", () => {
+    expect(requirementNextStep(confirmed, null, false)).toBeNull();
+    expect(requirementNextStep({ ...confirmed, accepted_revision: 2 }, null, false)).toBe("accepted");
+    expect(requirementNextStep(confirmed, 1, true)).toBe("acceptance");
+    expect(requirementNextStep({ ...confirmed, active_review: {
+      id: "r", recipient_id: "owner", key: "requirement-acceptance", revision: 2, expires_at: "2035-01-01T00:00:00Z",
+    } }, 1, true)).toBeNull();
+  });
+});
 
 function item(key: string, depends_on: string[] = []) {
   return {

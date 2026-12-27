@@ -48,13 +48,13 @@ function renderAdvancedFilterMenu(setup?: (store: StoreApi<IssueViewState>) => v
     }] : [] }),
     listMembers: async () => [],
     listAgents: async () => [
-      { id: "agent-lambda", name: "Lambda", archived_at: null, owner_id: "u-1" },
-      { id: "agent-eve", name: "Eve", archived_at: null, owner_id: "u-1" },
+      { id: "agent-lambda", workspace_id: "ws-1", name: "Lambda", archived_at: null, owner_id: "u-1" },
+      { id: "agent-eve", workspace_id: "ws-1", name: "Eve", archived_at: null, owner_id: "u-1" },
     ],
     listSquads: async () => [],
     listProjects: async () => ({ projects: [
-      { id: "project-launch", title: "Launch Plan" },
-      { id: "project-maintenance", title: "Maintenance" },
+      { id: "project-launch", workspace_id: "ws-1", title: "Launch Plan" },
+      { id: "project-maintenance", workspace_id: "ws-1", title: "Maintenance" },
     ], total: 2 }),
     listLabels: async () => ({ labels: [
       { id: "label-bug", name: "Bug", color: "#f00" },

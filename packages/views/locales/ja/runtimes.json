@@ -900,9 +900,10 @@
     "verdict_ahead_short": "ペース超過 · 約{{duration}}で到達"
   },
   "desktop_deck": {
+    "more": "その他",
+    "hide_tools": "ツールを隠す",
+    "show_tools": "ツールを表示",
     "pad": "トラックパッド",
-    "panel": "パネル",
-    "options": "操作",
     "touch": "タッチ",
     "mouse": "マウス",
     "shot": "撮影",
@@ -924,7 +925,6 @@
     "toolbox": "ツール",
     "remote": "リモート操作",
     "done": "完了",
-    "return_panel": "操作パネルに戻る",
     "shrink": "最小化",
     "exit": "切断",
     "assist": "ジェスチャーキー",

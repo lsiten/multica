@@ -1,5 +1,12 @@
 import { z } from "zod";
 
+export const HumanRequestChangedSchema = z.object({
+  request_id: z.string().min(1),
+  issue_id: z.string().optional(),
+  chat_session_id: z.string().optional(),
+  project_id: z.string().optional(),
+});
+
 export const HumanRequestAnswerSchema = z.object({
   revision: z.number().int().positive(),
   decision: z.enum(["approve", "reject", "choice", "input", "completed"]),

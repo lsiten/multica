@@ -1,15 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
 import type { ChatListHandle } from "./chat-virtual-list";
 import { useChatReadingPositionStore, type ChatReadingPosition } from "@multica/core/chat";
-import { chatMessagesPageOptions } from "@multica/core/chat/queries";
+import type { ChatAnnotationPagesSource } from "./use-chat-annotations";
 import { chatReadingScope, chatScrollerVisible, nearestChatReadingAnchor, type ChatReadingAnchor, type ChatReadingContext, type ChatReadingRow } from "./chat-reading-position";
 import type { ChatSearchMatch } from "./use-chat-search-match";
 
 export function useChatReadingTarget(input: {
   readonly context?: ChatReadingContext;
+  readonly source?: ChatAnnotationPagesSource;
   readonly initial: ChatReadingPosition | undefined;
   readonly rows: readonly ChatReadingRow[];
   readonly container: HTMLElement | null;
@@ -19,9 +19,8 @@ export function useChatReadingTarget(input: {
   readonly disengage: () => void;
   readonly pin: () => void;
 }) {
-  const { context, initial, rows, container, list, active, explicitNavigation, disengage, pin } = input;
+  const { context, source, initial, rows, container, list, active, explicitNavigation, disengage, pin } = input;
   const scope = chatReadingScope(context);
-  const { data, isFetching, hasNextPage, fetchNextPage } = useInfiniteQuery({ ...chatMessagesPageOptions(context?.sessionId ?? ""), enabled: false });
   const [target, setTarget] = useState<ChatReadingAnchor | null>(() => !explicitNavigation && initial?.kind === "message" ? initial : null);
   const [ready, setReady] = useState(target === null);
   const [failed, setFailed] = useState(false);
@@ -47,12 +46,12 @@ export function useChatReadingTarget(input: {
   const rowIndex = row?.index;
 
   useEffect(() => {
-    if (!scope || !target || row || ready || failed || !active || !container || !chatScrollerVisible(container) || isFetching || fetching.current) return;
-    const cached = data?.pages.some((page) => page.messages.some((message) => message.id === target.messageId));
+    if (!scope || !target || row || ready || failed || !active || !container || !chatScrollerVisible(container) || source?.isFetching || fetching.current) return;
+    const cached = source?.pages?.some((page) => page.messages.some((message) => message.id === target.messageId));
     if (cached) return;
     const oldest = rows[0];
     const passed = oldest && Date.parse(oldest.createdAt) < Date.parse(target.createdAt ?? "");
-    if (passed || !hasNextPage) {
+    if (passed || !source?.hasNextPage) {
       const nearest = nearestChatReadingAnchor(rows, target);
       if (nearest) setTarget(nearest);
       else followLatest();
@@ -60,13 +59,13 @@ export function useChatReadingTarget(input: {
     }
     const current = generation.current;
     fetching.current = true;
-    void fetchNextPage({ cancelRefetch: false }).then((result) => {
+    void source.fetchNextPage({ cancelRefetch: false }).then((result) => {
       fetching.current = false;
       if (current !== generation.current) return;
       if (result.isFetchNextPageError) { setFailed(true); setReady(true); }
       else setAttempt((value) => value + 1);
     });
-  }, [scope, target, row, ready, failed, active, container, rows, data, isFetching, hasNextPage, fetchNextPage, attempt, followLatest]);
+  }, [scope, target, row, ready, failed, active, container, rows, source, attempt, followLatest]);
 
   useEffect(() => {
     const element = container;

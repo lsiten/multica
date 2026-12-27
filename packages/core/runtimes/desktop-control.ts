@@ -17,19 +17,67 @@ type Job = {
   timeout?: ReturnType<typeof setTimeout>;
   final?: boolean;
 };
-type Motion = {
-  stream: string;
-  sequence: number;
-  nextAt: number;
-  roundTrip?: number;
-  scroll: boolean;
-  batch?: { first: number; input: DesktopInput; travelX: number; travelY: number };
-};
 const samePoint = (a: DesktopInput, b: DesktopInput) => a.x === b.x && a.y === b.y;
 const maxWheelLines = 200;
-const motionTimeout = 4000;
-const maxInFlight = 3;
+export const desktopInputLimits = { motionTimeout: 4_000, maxInFlight: 3, maxQueued: 16 } as const;
+const { motionTimeout, maxInFlight, maxQueued } = desktopInputLimits;
 const sampleSpacing = 32;
+
+// A stream belongs to exactly one control lease. Both the embedded task
+// viewer and the runtime mirror use cumulative scroll samples so a late
+// packet can be discarded without dropping travel or replaying a delta.
+export class DesktopMotion {
+  private sequence = 0;
+  private nextAt = 0;
+  private roundTrip?: number;
+  private batch?: { first: number; input: DesktopInput; travelX: number; travelY: number };
+
+  constructor(private readonly stream: string, private readonly orderedScroll: boolean) {}
+
+  record(elapsed: number) {
+    this.roundTrip = (this.roundTrip ?? elapsed) * 0.75 + elapsed * 0.25;
+  }
+
+  canCoast() {
+    return this.orderedScroll && (this.roundTrip ?? Infinity) < 110;
+  }
+
+  // A number means retry after the indicated delay. Undefined means wait
+  // for outstanding input to settle before crossing an ordering barrier.
+  next<T extends DesktopInput>(input: T, pending: DesktopInput | undefined, final = false):
+    { sample: T; order?: DesktopInputOrder } | number | undefined {
+    const scrolling = input.action === "scroll";
+    if (input.action !== "move" && !(scrolling && this.orderedScroll)) {
+      return pending ? undefined : { sample: input };
+    }
+    const batch = pending && scrolling ? this.batch : undefined;
+    const travelX = (batch?.travelX ?? 0) + Math.abs(input.dx ?? 0);
+    const travelY = (batch?.travelY ?? 0) + Math.abs(input.dy ?? 0);
+    const now = performance.now();
+    if (pending) {
+      if (pending.action !== input.action) return;
+      if (scrolling && (!batch || !samePoint(batch.input, input) || Math.max(travelX, travelY) > maxWheelLines)) return;
+      if (!final && this.nextAt > now) return Math.ceil(this.nextAt - now);
+    }
+    const sequence = ++this.sequence;
+    this.nextAt = now + Math.max(sampleSpacing, Math.min(120, (this.roundTrip ?? 0) / maxInFlight));
+    const order = { stream: this.stream, sequence };
+    if (!scrolling) return { sample: input, order };
+    const first = batch?.first ?? sequence;
+    const sample = { ...input, dx: (batch?.input.dx ?? 0) + (input.dx ?? 0), dy: (batch?.input.dy ?? 0) + (input.dy ?? 0) };
+    this.batch = { first, input: sample, travelX, travelY };
+    return { sample, order: { ...order, scrollBatch: first } };
+  }
+}
+
+export function combineWheelLines(previous: DesktopInput, next: DesktopInput) {
+  if (!samePoint(previous, next)) return;
+  const dx = (previous.dx ?? 0) + (next.dx ?? 0);
+  const dy = (previous.dy ?? 0) + (next.dy ?? 0);
+  if (Math.max(Math.abs(dx), Math.abs(dy)) > maxWheelLines) return;
+  return { dx, dy };
+}
+
 export type ControlView = {
   state:
     | "view"
@@ -55,7 +103,7 @@ export class DesktopControl {
   private expiry?: ReturnType<typeof setTimeout>;
   private jobs: Job[] = [];
   private inFlight = new Set<Job>();
-  private motion?: Motion;
+  private motion?: DesktopMotion;
   private wake?: ReturnType<typeof setTimeout>;
   private disposed = false;
   private requesting?: Promise<AgentDesktopControlStatus | null>;
@@ -103,7 +151,7 @@ export class DesktopControl {
         return void this.stop("ended");
       if (!this.controlId && status.orderedMoves) {
         const stream = this.api.newStream?.();
-        if (stream) this.motion = { stream, sequence: 0, nextAt: 0, scroll: !!status.orderedScroll };
+        if (stream) this.motion = new DesktopMotion(stream, !!status.orderedScroll);
       }
       this.controlId = status.controlId;
       this.stopTarget = { controlId: status.controlId };
@@ -193,11 +241,10 @@ export class DesktopControl {
       if (last?.input.action === "move" && (input.action === "move" || (positionedClick && samePoint(last.input, input)))) {
         last.finish(null);
         this.jobs.pop();
-      } else if (input.action === "scroll" && last?.input.action === "scroll" && samePoint(last.input, input)) {
-        const dx = (last.input.dx ?? 0) + (input.dx ?? 0);
-        const dy = (last.input.dy ?? 0) + (input.dy ?? 0);
-        // Never clamp away an unsent delta. A full job starts another batch.
-        if (Math.max(Math.abs(dx), Math.abs(dy)) <= maxWheelLines) {
+      } else if (input.action === "scroll" && last?.input.action === "scroll") {
+        const combined = combineWheelLines(last.input, input);
+        if (combined) {
+          const { dx, dy } = combined;
           last.finish(null);
           if (!dx && !dy) {
             this.jobs.pop();
@@ -209,7 +256,7 @@ export class DesktopControl {
           return;
         }
       }
-      if (this.jobs.length >= 16) {
+      if (this.jobs.length >= maxQueued) {
         finish(null);
         void this.stop("unknown");
         return;
@@ -229,7 +276,7 @@ export class DesktopControl {
   }
 
   canCoast() {
-    return this.current.state === "active" && (this.motion?.roundTrip ?? Infinity) < 110 &&
+    return this.current.state === "active" && this.motion?.canCoast() === true &&
       !this.jobs.length && this.inFlight.size < 2 &&
       (!this.inFlight.size || this.inFlight.values().next().value?.input.action === "scroll");
   }
@@ -239,44 +286,23 @@ export class DesktopControl {
     if (!job || !this.controlId || this.inFlight.size >= maxInFlight + (job.final ? 1 : 0)) return;
     if (Date.now() >= (this.current.deadline ?? 0)) return void this.stop("ended");
     const { input } = job;
-    const scrolling = input.action === "scroll";
-    const motion = input.action === "move" || (scrolling && this.motion?.scroll) ? this.motion : undefined;
-    const batch = this.inFlight.size && scrolling ? motion?.batch : undefined;
-    const travelX = (batch?.travelX ?? 0) + Math.abs(input.dx ?? 0);
-    const travelY = (batch?.travelY ?? 0) + Math.abs(input.dy ?? 0);
-    // Only overlap samples of the same kind. Every other action is a barrier,
-    // including a click, a drag, a change of scroll target or a text commit.
-    if (this.inFlight.size) {
-      if (!motion || this.inFlight.values().next().value?.input.action !== input.action) return;
-      if (scrolling && (!batch || !samePoint(batch.input, input) || Math.max(travelX, travelY) > maxWheelLines)) return;
-      const wait = motion.nextAt - performance.now();
-      if (!job.final && wait > 0) {
-        this.wake ??= setTimeout(() => {
-          this.wake = undefined;
-          this.drain();
-        }, Math.ceil(wait));
-        return;
-      }
+    const pending = this.inFlight.values().next().value?.input;
+    if (pending && !this.motion) return;
+    const plan = this.motion ? this.motion.next(input, pending, job.final) : { sample: input };
+    if (!plan) return;
+    if (typeof plan === "number") {
+      this.wake ??= setTimeout(() => {
+        this.wake = undefined;
+        this.drain();
+      }, plan);
+      return;
     }
     clearTimeout(this.wake);
     this.wake = undefined;
     this.jobs.shift();
     this.inFlight.add(job);
-    let sample = input;
-    let order: DesktopInputOrder | undefined;
-    if (motion) {
-      const sequence = ++motion.sequence;
-      const pacing = Math.min(120, (motion.roundTrip ?? 0) / maxInFlight);
-      motion.nextAt = performance.now() + Math.max(sampleSpacing, pacing);
-      order = { stream: motion.stream, sequence };
-      if (scrolling) {
-        const first = batch?.first ?? sequence;
-        sample = { ...input, dx: (batch?.input.dx ?? 0) + (input.dx ?? 0), dy: (batch?.input.dy ?? 0) + (input.dy ?? 0) };
-        motion.batch = { first, input: sample, travelX, travelY };
-        order = { ...order, scrollBatch: first };
-      }
-    }
-    if (scrolling || input.action === "move") {
+    const { sample, order } = plan;
+    if (input.action === "scroll" || input.action === "move") {
       job.timeout = setTimeout(() => void this.stop("unknown"), motionTimeout);
     }
     void this.dispatch(job, this.controlId, { ...sample, source: this.source }, order);
@@ -292,10 +318,7 @@ export class DesktopControl {
       result = null;
     }
     if (signal.aborted) return;
-    if (order && this.motion) {
-      const elapsed = performance.now() - started;
-      this.motion.roundTrip = (this.motion.roundTrip ?? elapsed) * 0.75 + elapsed * 0.25;
-    }
+    if (order) this.motion?.record(performance.now() - started);
     clearTimeout(job.timeout);
     this.inFlight.delete(job);
     job.finish(result);

@@ -28,7 +28,7 @@ import { issueDetailOptions, issueSubscribersOptions, issueTasksOptions, issueTi
 import { pinListOptions } from "@multica/core/pins";
 import { autopilotListOptions } from "@multica/core/autopilots/queries";
 import { createChatStore, registerChatStore, useChatStore } from "@multica/core/chat";
-import { chatSessionsOptions } from "@multica/core/chat/queries";
+import { chatExecutionScopeOptions, chatSessionsOptions } from "@multica/core/chat/queries";
 import { quickActionListOptions } from "@multica/core/quick-actions";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import { WORKSPACE_PAGES } from "@multica/core/paths";
@@ -1164,9 +1164,15 @@ describe("SearchCommand", () => {
       });
       seed(projectListOptions("ws-test"), {
         projects: [
-          { id: "orchard", title: "Orchard" },
-          { id: "north", title: "North Star" },
+          { id: "orchard", workspace_id: "ws-test", title: "Orchard" },
+          { id: "north", workspace_id: "ws-test", title: "North Star" },
+          { id: "north-restricted", workspace_id: "ws-test", title: "North Restricted" },
         ],
+      });
+      seed(chatExecutionScopeOptions("ws-test", ME, "agent-1"), {
+        project_ids: ["orchard", "north"],
+        squads: [],
+        requires_project: false,
       });
       renderSearch();
       await user.click(await rowText("Link to project..."));
@@ -1466,8 +1472,9 @@ describe("SearchCommand", () => {
         vi.setSystemTime(new Date(2026, 10, 16, 19, 15));
         const user = userEvent.setup();
         renderSearch();
-        await user.type(input(), "snooze");
+        fireEvent.change(input(), { target: { value: "snooze" } });
         await user.click(await rowText("Snooze"));
+        const field = screen.getByRole("combobox");
 
         expect(renderedValues()).toEqual([
           "snooze:hours_1",
@@ -1477,26 +1484,23 @@ describe("SearchCommand", () => {
           "snooze:next_month",
           "snooze:custom",
         ]);
-        await user.type(screen.getByRole("combobox"), "1 day");
+        fireEvent.change(field, { target: { value: "1 day" } });
         expect(renderedValues()).toEqual(["snooze:typed", "snooze:tomorrow", "snooze:custom"]);
-        await user.clear(screen.getByRole("combobox"));
-        await user.type(screen.getByRole("combobox"), "in 5 weeks");
+        fireEvent.change(field, { target: { value: "in 5 weeks" } });
         expect(renderedValues()).toEqual(["snooze:typed", "snooze:custom"]);
         expect(screen.getByText("Snooze until Mon, Dec 21, 7:15 PM")).toBeInTheDocument();
-        await user.clear(screen.getByRole("combobox"));
-        await user.type(screen.getByRole("combobox"), "monday");
+        fireEvent.change(field, { target: { value: "monday" } });
         expect(renderedValues()).toEqual(["snooze:typed", "snooze:custom"]);
         expect(screen.getByText("Snooze until Mon, Nov 23, 9:00 AM")).toBeInTheDocument();
-        await user.clear(screen.getByRole("combobox"));
-        await user.type(screen.getByRole("combobox"), "mond");
+        fireEvent.change(field, { target: { value: "mond" } });
         expect(renderedValues()).toEqual(["snooze:custom"]);
         expect(screen.queryByRole("status")).not.toBeInTheDocument();
-        await user.clear(screen.getByRole("combobox"));
-        await user.type(screen.getByRole("combobox"), "60 周后");
+        fireEvent.change(field, { target: { value: "60 周后" } });
         expect(renderedValues()).toEqual(["snooze:custom"]);
         expect(screen.getByRole("status")).toBeInTheDocument();
         // Enter on an invalid query must stay in the input (not auto-open Custom),
         // while ArrowDown + Enter still lets the user actively choose Custom.
+        await user.click(field);
         await user.keyboard("{Enter}");
         expect(mockOpenModal).not.toHaveBeenCalled();
         await user.keyboard("{ArrowDown}{Enter}");
@@ -1517,10 +1521,10 @@ describe("SearchCommand", () => {
       ]);
       const user = userEvent.setup();
       renderSearch();
-      await user.type(input(), "snooze");
+      fireEvent.change(input(), { target: { value: "snooze" } });
       await user.click(await rowText("Snooze"));
 
-      await user.type(screen.getByRole("combobox"), "cancel");
+      fireEvent.change(screen.getByRole("combobox"), { target: { value: "cancel" } });
       expect(renderedValues()).toEqual(["snooze:cancel", "snooze:custom"]);
       expect(screen.queryByRole("status")).not.toBeInTheDocument();
     });
@@ -1676,7 +1680,7 @@ describe("SearchCommand", () => {
     it("moves the issue to the matching project when pinyin also matches the no-project option", async () => {
       const user = userEvent.setup();
       registerContext({ kind: "issue", issue });
-      seed(projectListOptions("ws-test"), { projects: [{ id: "proj-1", title: "物流" }] });
+      seed(projectListOptions("ws-test"), { projects: [{ id: "proj-1", workspace_id: "ws-test", title: "物流" }] });
       renderWithI18n(<SearchCommand />, { locale: "zh-Hans" });
       press("P", { shiftKey: true });
 
@@ -2952,7 +2956,7 @@ describe("SearchCommand", () => {
       expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=channels&section=slack");
     });
 
-    it("gates voice-input sub-items on the voice-input toggle while keeping tab, toggle, and available history", async () => {
+    it("gates dictation controls while keeping desktop model management and available history searchable", async () => {
       const user = userEvent.setup();
       (window as unknown as { desktopAPI: Record<string, unknown> }).desktopAPI = {
         pickDirectory: vi.fn(),
@@ -2965,24 +2969,23 @@ describe("SearchCommand", () => {
       };
       renderSearch();
 
-      // Voice input defaults to off: sub-items stay hidden, while the tab, toggle, and history remain searchable.
-      for (const hiddenQuery of ["Speech model", "Test microphone", "Vocabulary"]) {
-        await user.clear(input());
-        await user.type(input(), hiddenQuery);
+      for (const hiddenQuery of ["Transcription priority", "Test microphone", "Vocabulary"]) {
+        fireEvent.change(input(), { target: { value: hiddenQuery } });
         expect(renderedValues().some((v) => v.startsWith("setting:voice-input#"))).toBe(false);
       }
 
-      await user.clear(input());
-      await user.type(input(), "Voice input");
+      fireEvent.change(input(), { target: { value: "Voice input" } });
       expect(renderedValues()).toContain("setting:voice-input");
       expect(renderedValues()).toContain("setting:voice-input#voice-enabled");
 
-      await user.clear(input());
-      await user.type(input(), "History");
+      fireEvent.change(input(), { target: { value: "History" } });
       expect(renderedValues()).toContain("setting:voice-input#voice-history");
+      fireEvent.change(input(), { target: { value: "Speech model" } });
+      expect(renderedValues()).toContain("setting:voice-input#voice-model");
 
-      // Turning voice input on exposes the 8 sub-items and deep-links to their anchors.
       act(() => useVoiceSettingsStore.getState().update({ enabled: true }));
+      fireEvent.change(input(), { target: { value: "Transcription priority" } });
+      expect(renderedValues()).toContain("setting:voice-input#voice-priority");
       await user.clear(input());
       await user.type(input(), "Speech model");
       expect(selectedValue()).toBe("setting:voice-input#voice-model");

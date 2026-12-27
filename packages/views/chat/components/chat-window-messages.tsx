@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -76,8 +76,8 @@ export function ChatWindowMessages({
   onReady?: () => void;
   /** Publishes this list's sole `messagesPage` query handle to sibling annotations. */
   onMessagesSourceChange?: (source: ChatAnnotationPagesSource | null) => void;
-  /** Publishes plain user prompts (oldest → newest) for composer ArrowUp recall. */
-  onPromptHistoryChange?: (prompts: string[]) => void;
+  /** Pass original user messages to the composer's history and attachment checks. */
+  onPromptHistoryChange?: (messages: ChatMessage[]) => void;
   annotations?: ComponentProps<typeof ChatMessageList>["annotations"];
   referenceWorkspaceId?: string;
   onOpenDocumentReference?: ComponentProps<typeof ChatMessageList>["onOpenDocumentReference"];
@@ -117,6 +117,7 @@ export function ChatWindowMessages({
   const {
     data,
     isLoading,
+    isFetching,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
@@ -124,10 +125,11 @@ export function ChatWindowMessages({
   const messagePagesSource = useMemo<ChatAnnotationPagesSource>(
     () => ({
       pages: sessionId ? data?.pages : undefined,
+      isFetching,
       hasNextPage: Boolean(hasNextPage),
       fetchNextPage,
     }),
-    [sessionId, data?.pages, hasNextPage, fetchNextPage],
+    [sessionId, data?.pages, isFetching, hasNextPage, fetchNextPage],
   );
   useEffect(() => {
     onMessagesSourceChange?.(messagePagesSource);
@@ -157,21 +159,16 @@ export function ChatWindowMessages({
       ),
     [optimisticBaselineById, optimisticMessages, pages, pendingTask],
   );
-  const promptHistory = useMemo(
-    () =>
-      messages
-        .filter(
-          (m) =>
-            m.role === "user" &&
-            (!m.message_kind || m.message_kind === "message") &&
-            m.content.trim().length > 0,
-        )
-        .map((m) => m.content),
-    [messages],
-  );
+  const publishedHistory = useRef<ChatMessage[] | null>(null);
   useEffect(() => {
-    onPromptHistoryChange?.(promptHistory);
-  }, [onPromptHistoryChange, promptHistory]);
+    if (!onPromptHistoryChange) return;
+    const prompts = isPresent ? messages.filter((message) => message.role === "user") : [];
+    // The query shares unchanged message objects across streamed assistant updates.
+    const previous = publishedHistory.current;
+    if (previous?.length === prompts.length && prompts.every((message, i) => message === previous[i])) return;
+    publishedHistory.current = prompts;
+    onPromptHistoryChange(prompts);
+  }, [isPresent, messages, onPromptHistoryChange]);
 
   const showSkeleton =
     !!sessionId && optimisticMessages.length === 0 && (isLoading || pendingTaskLoading);
@@ -206,6 +203,7 @@ export function ChatWindowMessages({
         <ChatMessageSkeleton />
       ) : showList ? (
         <ChatMessageList
+          messagePagesSource={messagePagesSource}
           readingContext={sessionId && referenceWorkspaceId ? { workspaceId: referenceWorkspaceId, sessionId } : undefined}
           onQuoteMessage={onQuoteMessage}
           onStartDiscussion={onStartDiscussion}

@@ -4933,6 +4933,7 @@
     "check_task": "Check the issue and refresh the inventory before retrying."
   },
   "jev": {
+    "model_guidance": "2B v12 usa menos memória. 4B v3 é adequado para decisões mais complexas. As pontuações não substituem evidências nem a aprovação de um membro.",
     "model_starting": "Starting model service",
     "model_downloading": "Downloading",
     "model_verifying": "Verifying",

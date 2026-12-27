@@ -111,5 +111,11 @@ export async function retryChatDraft(
     body.push(content);
   }
   const content = composeChatReferences(body.filter(Boolean).join("\n\n"), references);
-  return { id: "retry-" + original.id, sessionId, content, attachments };
+  return {
+    id: "retry-" + original.id,
+    sessionId,
+    content,
+    attachments,
+    ...(original.quoted_message && { quotedMessage: original.quoted_message }),
+  };
 }

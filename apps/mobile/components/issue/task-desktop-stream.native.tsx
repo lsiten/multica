@@ -3,7 +3,6 @@ import { AppState, NativeModules, View } from "react-native";
 import { onlineManager } from "@tanstack/react-query";
 import { z } from "zod";
 import type { MediaStream, RTCPeerConnection, RTCVideoViewProps } from "react-native-webrtc";
-import { parseVscreenVideoMetadata } from "@multica/core/api/vscreen-mirror";
 import { tlsRelayIceServers } from "@multica/core/platform/peer-ice";
 import { observeMirrorVideoStats, type MirrorVideoStats } from "@multica/core/runtimes/mirror-video-stats";
 import { readMirrorIceConfig, sendMirrorOfferWhenOnline } from "@multica/core/runtimes/mirror-signaling";
@@ -11,6 +10,7 @@ import type { VscreenViewerSession, MirrorVideoProfile } from "@multica/core/typ
 import { api, ApiError } from "@/data/api";
 import { subscribeSessionEpoch } from "@/data/session-epoch";
 import { TaskMirrorPlayback } from "@/data/task-mirror-playback";
+import { TaskMirrorMedia } from "@/data/task-mirror-media";
 import { scheduleTaskMirrorConnection } from "@/data/task-mirror-reconnect";
 import { maintainTaskMirrorGrant } from "@/data/task-mirror-grant";
 import { waitForTaskMirrorAnswer } from "@/data/task-mirror-answer";
@@ -83,6 +83,7 @@ function TaskDesktopStreamAttempt({ binding, taskId, accountId, label, profile, 
     const mirror = api.taskPreviewMirror(scope);
     let peer: RTCPeerConnection | undefined;
     let stream: MediaStream | undefined;
+    let localStream: MediaStream | undefined;
     let viewer: VscreenViewerSession | undefined;
     let requestKeyframe: (() => void) | undefined;
     let playback: TaskMirrorPlayback | undefined;
@@ -94,7 +95,11 @@ function TaskDesktopStreamAttempt({ binding, taskId, accountId, label, profile, 
       playback?.close();
       controller.abort();
       peer?.close();
-      for (const track of stream?.getTracks() ?? []) track.stop();
+      peer = undefined;
+      stream = undefined;
+      localStream?.release(false);
+      localStream = undefined;
+      refreshFrame.current = undefined;
       if (viewer) {
         const previous = viewer;
         viewer = undefined;
@@ -136,6 +141,7 @@ function TaskDesktopStreamAttempt({ binding, taskId, accountId, label, profile, 
       if (!ice || signal.aborted) return fail();
       const tlsRelay = isReconnect ? tlsRelayIceServers(ice.ice_servers) : [];
       const icePolicy = tlsRelay.length || ice.ice_transport_policy === "relay" ? "relay" : "all";
+      const media = new TaskMirrorMedia(source, signal, fail);
       peer = new Peer({ iceServers: tlsRelay.length ? tlsRelay : ice.ice_servers, iceTransportPolicy: icePolicy });
       peer.addTransceiver("video", { direction: "recvonly" });
       const channel = peer.createDataChannel("mirror-metadata", { ordered: true });
@@ -181,8 +187,8 @@ function TaskDesktopStreamAttempt({ binding, taskId, accountId, label, profile, 
         }
         if (!raw || typeof raw !== "object" || !("type" in raw)) return;
         if (raw.type === "mirror:error") return fail();
-        if (raw.type !== "mirror:video-meta" || !("geometry_revision" in raw) || typeof raw.geometry_revision !== "number") return;
-        const metadata = parseVscreenVideoMetadata(raw, { binding: source, geometryRevision: raw.geometry_revision });
+        if (raw.type !== "mirror:video-meta") return;
+        const metadata = media.metadata(raw);
         if (metadata?.playbackProbe) monitor.enable();
         if (metadata && metadata.ptsNanos > sourceFramePTS) {
           setRevision(metadata.geometryRevision);
@@ -191,9 +197,8 @@ function TaskDesktopStreamAttempt({ binding, taskId, accountId, label, profile, 
           monitor.progress();
         }
       };
-      peer.addEventListener("track", (event) => {
-        if (signal.aborted || !peer || !event.track || stream) return;
-        const initializedStream = event.streams[0] ?? new Stream([event.track]);
+      const showStream = (initializedStream: MediaStream) => {
+        if (signal.aborted || !peer) return;
         stream = initializedStream;
         observeMirrorVideoStats(peer, signal, { publish: setStats, playback: {
           active: () => frame.playing && peer?.connectionState === "connected",
@@ -213,6 +218,16 @@ function TaskDesktopStreamAttempt({ binding, taskId, accountId, label, profile, 
           monitor.progress();
           setState((current) => current.kind === "video" && current.url === url ? { ...current, ready: true } : current);
         } });
+      };
+      peer.addEventListener("track", (event) => {
+        const track = event.track;
+        if (!track) return;
+        const remote = event.streams[0];
+        media.receive(track, () => {
+          if (remote) return showStream(remote);
+          localStream = new Stream([track]);
+          showStream(localStream);
+        }, remote);
       });
       peer.onconnectionstatechange = () => {
         if (!peer || signal.aborted) return;
@@ -242,8 +257,8 @@ function TaskDesktopStreamAttempt({ binding, taskId, accountId, label, profile, 
       if (!session?.viewerGrant) return fail();
       const sessionViewer = { sessionId: session.id, viewerId, binding: source };
       viewer = sessionViewer;
-      setSessionId(session.id);
       if (signal.aborted) return close();
+      setSessionId(session.id);
       maintainTaskMirrorGrant(session.viewerGrant.expiresAt, {
         signal, connectivity: onlineManager,
         renew: (owner) => mirror.renew(sessionViewer, owner),

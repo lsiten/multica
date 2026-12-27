@@ -1,5 +1,6 @@
 {
   "jev": {
+    "model_guidance": "2B v12 占用更少内存，4B v3 适合较复杂的判断。分数不能代替交付证据或成员批准。",
     "model_starting": "模型服务启动中",
     "model_downloading": "下载中",
     "model_verifying": "校验中",

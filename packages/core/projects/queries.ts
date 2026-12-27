@@ -1,10 +1,13 @@
-import { infiniteQueryOptions, queryOptions, type QueryClient } from "@tanstack/react-query";
+import { infiniteQueryOptions, partialMatchKey, queryOptions, type QueryClient, type QueryFilters } from "@tanstack/react-query";
 import { api } from "../api";
 import { getCurrentSlug } from "../platform/workspace-storage";
 
 import { useRecentContextStore } from "../chat/recent-context-store";
 import type { ListProjectsResponse } from "../types";
 import { isProjectRefused } from "./retry";
+import { projectDeliveryKey } from "./delivery";
+import { projectSupervisionKey } from "./supervision";
+import { humanRequestKeys } from "../human-requests";
 
 export const projectKeys = {
   all: (wsId: string) => ["projects", wsId] as const,
@@ -41,12 +44,39 @@ export function projectListOptions(wsId: string) {
   });
 }
 
+// Some project surfaces have their own refresh cadence and cache roots.
+// They share the detail's lifetime when the project disappears.
+export function projectReadFilter(wsId: string, id: string): QueryFilters {
+  const prefixes = [
+    projectKeys.detail(wsId, id),
+    projectSupervisionKey(wsId, id),
+    projectDeliveryKey(wsId, id),
+    humanRequestKeys.list(wsId, { project_id: id }),
+    ["project-execution-scope-bindings", wsId, id],
+  ];
+  return {
+    predicate: ({ queryKey, state }) => {
+      if (queryKey[1] !== wsId) return false;
+      if (queryKey[0] === "issue-progress") return queryKey[3] === "project" && queryKey[4] === id;
+      if (queryKey[0] === "project-chat-target") return queryKey[3] === id;
+      if (queryKey[0] === "human-requests") {
+        const matches = (request: unknown) =>
+          !!request && typeof request === "object" && "project_id" in request && request.project_id === id;
+        if (queryKey[2] === "detail") return matches(state.data);
+        // A composer reads by issue or chat rather than by project.
+        if (Array.isArray(state.data) && state.data.some(matches)) return true;
+      }
+      return prefixes.some(prefix => partialMatchKey(queryKey, prefix));
+    },
+  };
+}
+
 // Drop everything read from a project that is gone for this viewer, so no
 // surface keeps showing it and a later failed refetch cannot bring it back.
 // The detail itself is left to the caller, which knows whether it is in use.
 function dropProjectReads(client: QueryClient, wsId: string, id: string) {
   const detail = client.getQueryCache().find({ queryKey: projectKeys.detail(wsId, id), exact: true });
-  for (const query of client.getQueryCache().findAll({ queryKey: projectKeys.detail(wsId, id) })) {
+  for (const query of client.getQueryCache().findAll(projectReadFilter(wsId, id))) {
     if (query !== detail) query.reset();
   }
   client.setQueryData<ListProjectsResponse>(projectKeys.list(wsId), (old) =>

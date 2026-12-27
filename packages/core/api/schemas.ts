@@ -1370,6 +1370,7 @@ const ChatQuotedMessageSchema = z.object({
 }).loose().optional().catch(undefined);
 
 export const ChatMessageSchema = z.object({
+  is_human_reply: z.boolean().optional().catch(undefined),
   human_request_id: z.string().nullable().optional().catch(undefined),
   human_response: HumanResponseReceiptSchema,
   id: z.string(),
@@ -2189,6 +2190,7 @@ export const RequirementSchema = z.object({
   confirmed_by: z.string().nullable().optional().catch(undefined),
   confirmed_at: z.string().nullable().optional().catch(undefined),
   unconfirmed_change: z.boolean().default(false),
+  delivery_ready: z.boolean().optional().catch(undefined),
   accepted_revision: z.number().int().positive().optional().catch(undefined),
   active_review: z.object({
     id: z.string().uuid(),
@@ -3428,6 +3430,7 @@ export const ChatDraftRestoresResponseSchema = z.object({
 }).loose();
 
 export const ChatQueuedTaskSchema: z.ZodType<ChatQueuedTask> = z.object({
+  is_human_reply: z.boolean().optional().catch(undefined),
   queue_after_task_id: z.string().optional().catch(undefined),
   priority: z.number().int().optional().catch(undefined),
   human_response: HumanResponseReceiptSchema,
@@ -3473,6 +3476,7 @@ export const ChatPendingTaskSchema: z.ZodType<ChatPendingTask> = z.object({
   supports_queue: z.boolean().optional(),
   group_continuation: z.boolean().optional().catch(undefined),
   can_supplement: z.boolean().optional().catch(undefined),
+  supplement_unavailable_reason: z.literal("scope_changed").optional().catch(undefined),
   queued_tasks: ChatQueuedTasksSchema.optional(),
 }).loose();
 

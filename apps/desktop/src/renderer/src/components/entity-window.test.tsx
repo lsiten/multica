@@ -73,6 +73,7 @@ vi.mock("./document-title-sync", () => ({
 }));
 
 vi.mock("@multica/views/voice", () => ({
+  VoiceWorkspaceProvider: ({ children }: { children: React.ReactNode }) => children,
   VoiceWorkspaceWords: () => null,
 }));
 

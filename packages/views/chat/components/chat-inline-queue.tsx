@@ -15,6 +15,12 @@ import { HumanResponseReceipt } from "../../common/human-response-receipt";
 import { QuotedMessageLine } from "./chat-quote";
 import { sentRowId } from "./chat-view-memory";
 
+export function isEditableQueuedTask(task: ChatQueuedTask) {
+  return task.status === "queued" && !task.task_id.startsWith("optimistic:") &&
+    (!task.message_kind || task.message_kind === "message") &&
+    !task.wakeup_id && !task.is_human_reply && !task.human_response;
+}
+
 export interface InlineChatQueueProps {
   tasks: ChatQueuedTask[];
   wakeups?: ChatWakeup[];
@@ -73,30 +79,30 @@ export function InlineChatQueue({
 
   // Drop stale inline edit state cleanly if the edited task was claimed or removed.
   const activeInlineEdit =
-    inlineEditing && tasks.some((task) => task.task_id === inlineEditing.taskId)
+    inlineEditing && tasks.some((task) => task.task_id === inlineEditing.taskId && isEditableQueuedTask(task))
       ? inlineEditing
       : null;
 
   useEffect(() => {
-    if (!inlineEditRequest || !onUpdate) return;
+    if (inlineEditing && !activeInlineEdit) setInlineEditing(null);
+  }, [activeInlineEdit, inlineEditing]);
+
+  useEffect(() => {
+    if (!inlineEditRequest) return;
     if (inlineEditRequest.nonce === lastEditRequestNonceRef.current) return;
     lastEditRequestNonceRef.current = inlineEditRequest.nonce;
-    setInlineEditing((current) => {
-      // Never reset unsaved edits or switch away from an already-open inline editor.
-      if (current && tasks.some((task) => task.task_id === current.taskId)) {
-        editTextareaRef.current?.focus();
-        return current;
-      }
-      const target = tasks.find(
-        (task) =>
-          task.task_id === inlineEditRequest.taskId &&
-          !task.wakeup_id &&
-          !task.task_id.startsWith("optimistic:"),
-      );
-      if (!target) return current;
-      return { taskId: target.task_id, draft: target.content ?? "" };
-    });
-  }, [inlineEditRequest, onUpdate, tasks]);
+    if (!onUpdate || busyRef.current || restoring || sendNowDisabled || editingTaskId) return;
+    // Repeating the shortcut must not replace unsaved edits, including when a
+    // newer message was queued while this row was being edited.
+    if (activeInlineEdit) {
+      editTextareaRef.current?.focus();
+      return;
+    }
+    const target = tasks.find(
+      (task) => task.task_id === inlineEditRequest.taskId && isEditableQueuedTask(task),
+    );
+    if (target) setInlineEditing({ taskId: target.task_id, draft: target.content ?? "" });
+  }, [activeInlineEdit, editingTaskId, inlineEditRequest, onUpdate, restoring, sendNowDisabled, tasks]);
 
   const activeInlineEditTaskId = activeInlineEdit?.taskId ?? null;
   useEffect(() => {
@@ -161,7 +167,8 @@ export function InlineChatQueue({
   };
 
   const commitInlineEdit = async (task: ChatQueuedTask) => {
-    if (!onUpdate || !activeInlineEdit || activeInlineEdit.taskId !== task.task_id) return;
+    if (!onUpdate || !activeInlineEdit || activeInlineEdit.taskId !== task.task_id ||
+      sendNowDisabled || restoring || busyRef.current || !isEditableQueuedTask(task)) return;
     const nextContent = activeInlineEdit.draft;
     if (!nextContent.trim()) return;
     if (nextContent === (task.content ?? "")) {
@@ -170,7 +177,7 @@ export function InlineChatQueue({
     }
     await run(`save:${task.task_id}`, async () => {
       const ok = await onUpdate(task.task_id, nextContent);
-      if (ok) setInlineEditing(null);
+      if (ok) setInlineEditing((current) => current === activeInlineEdit ? null : current);
     });
   };
 
@@ -307,7 +314,7 @@ export function InlineChatQueue({
                     <button
                       type="button"
                       disabled={
-                        busyAction !== null || activeInlineEdit.draft.trim().length === 0
+                        busyAction !== null || restoring || sendNowDisabled || !onUpdate || activeInlineEdit.draft.trim().length === 0
                       }
                       onClick={() => void commitInlineEdit(task)}
                       className="inline-flex h-5 items-center gap-1 rounded-xs px-1.5 text-micro font-medium text-foreground transition-colors hover:bg-surface-hover disabled:pointer-events-none disabled:opacity-45"
@@ -389,11 +396,11 @@ export function InlineChatQueue({
                         <span>{t(($) => $.queue.send_now_short)}</span>
                       </button>
                     </TooltipHint>
-                    {!task.wakeup_id && (
+                    {isEditableQueuedTask(task) && (
                       <TooltipHint label={t(($) => $.queue.edit)} side="top">
                         <button
                           type="button"
-                          disabled={actionsDisabled}
+                          disabled={actionsDisabled || sendNowDisabled}
                           aria-label={t(($) => $.queue.edit)}
                           onClick={() => {
                             if (onUpdate) {
