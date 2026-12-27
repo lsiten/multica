@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/storage"
@@ -90,20 +89,6 @@ func (f *workspaceObjectsFixture) upload(t *testing.T, filename string, data []b
 	return resp.ID
 }
 
-func (f *workspaceObjectsFixture) waitForFile(t *testing.T, key string) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if _, err := os.Stat(filepath.Join(f.dir, key)); err == nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s was never stored", key)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-}
-
 func (f *workspaceObjectsFixture) filesUnder(t *testing.T, prefix string) []string {
 	t.Helper()
 	var files []string
@@ -138,8 +123,18 @@ func TestDeleteWorkspace_DeletesStoredObjects(t *testing.T) {
 	f.upload(t, "log.txt", []byte("comment file"), map[string]string{"issue_id": issueID, "comment_id": commentID})
 	// Chat and doc editors upload before their message or doc exists.
 	f.upload(t, "draft.pdf", []byte("unbound file"), nil)
-	// The upload pre-renders the image's thumbnail in the background.
-	f.waitForFile(t, prefix+issueImage+".jpg.thumb")
+	// Join any upload prewarm and verify the stored object before deleting its workspace.
+	thumb := thumbnailRequest(t, issueImage)
+	if thumb.Code != http.StatusOK {
+		t.Fatalf("thumbnail: expected 200, got %d: %s", thumb.Code, thumb.Body.String())
+	}
+	stored, err := os.ReadFile(filepath.Join(f.dir, prefix+issueImage+".jpg.thumb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored) == 0 || !bytes.Equal(stored, thumb.Body.Bytes()) {
+		t.Fatal("stored thumbnail does not match the served image")
+	}
 	// Objects other paths write under the same prefix.
 	for _, key := range []string{prefix + "source-context/clone.txt", prefix + "slack/installation/media"} {
 		if _, err := f.store.Upload(context.Background(), key, []byte("x"), "", ""); err != nil {
