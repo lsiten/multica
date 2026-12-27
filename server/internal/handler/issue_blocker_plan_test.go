@@ -133,11 +133,17 @@ func TestListIssueBlockersGenericPlanLooksUpEachIssue(t *testing.T) {
 		return strings.Join(lines, "\n")
 	}
 	// PostgreSQL can also scan every parented row through the parent index
-	// and apply the requested IDs as a heap filter instead of an index key.
+	// and apply the requested IDs as a heap filter alongside the stage
+	// predicate. A matching Index Cond still counts as a keyed lookup.
 	scansWorkspace := func(plan string) bool {
-		return strings.Contains(plan, "idx_issue_workspace_position") ||
-			strings.Contains(plan, "Seq Scan on issue ") ||
-			strings.Contains(plan, "Filter: (id = ANY ($2))")
+		for line := range strings.SplitSeq(plan, "\n") {
+			if strings.Contains(line, "idx_issue_workspace_position") ||
+				strings.Contains(line, "Seq Scan on issue ") ||
+				(strings.HasPrefix(strings.TrimSpace(line), "Filter:") && strings.Contains(line, "(id = ANY ($2))")) {
+				return true
+			}
+		}
+		return false
 	}
 	if plan := explainGeneric(legacyListIssueBlockers); !scansWorkspace(plan) {
 		t.Fatalf("fixture no longer leads the old query to the workspace scan:\n%s", plan)
