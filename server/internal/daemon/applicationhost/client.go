@@ -53,6 +53,11 @@ func (c *Client) request(ctx context.Context, method, path string, body any, out
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
+		// Finish small rejection bodies before the next request. A background
+		// drain can race a new dial and leave an unused connection at shutdown.
+		if response.ContentLength > 0 && response.ContentLength <= 4096 {
+			_, _ = io.Copy(io.Discard, response.Body)
+		}
 		return fmt.Errorf("application host rejected the request (%d)", response.StatusCode)
 	}
 	return json.NewDecoder(io.LimitReader(response.Body, 128<<10)).Decode(out)
