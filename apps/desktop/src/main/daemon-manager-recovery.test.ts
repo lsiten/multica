@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { constants, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { access } from "fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,6 +27,10 @@ vi.mock("electron", () => ({
   },
 }));
 vi.mock("os", async (original) => ({ ...await original<typeof import("os")>(), homedir: () => fixture.root }));
+vi.mock("fs/promises", async (original) => {
+  const fs = await original<typeof import("fs/promises")>();
+  return { ...fs, access: vi.fn(fs.access) };
+});
 vi.mock("child_process", () => ({ execFile: fixture.exec }));
 vi.mock("./cli-bootstrap", () => ({
   managedCliPath: () => join(fixture.root, "fixture-cli"),
@@ -69,10 +74,10 @@ function installBundledCli() {
   writeFileSync(path, "fixture", { mode: 0o755 });
   return path;
 }
-function installDaemonAppCli(mode = 0o755) {
+function installDaemonAppCli() {
   const path = daemonAppCliPath();
   mkdirSync(join(path, ".."), { recursive: true });
-  writeFileSync(path, "fixture", { mode });
+  writeFileSync(path, "fixture", { mode: 0o755 });
   return path;
 }
 function mockPlatform(platform: NodeJS.Platform) {
@@ -82,6 +87,7 @@ function mockPlatform(platform: NodeJS.Platform) {
 describe("profile recovery budget across desktop startup IPC", () => {
   beforeEach(() => {
     fixture.packaged = true;
+    vi.mocked(access).mockReset();
     vi.resetModules();
     vi.useFakeTimers();
     fixture.handlers.clear();
@@ -209,11 +215,16 @@ describe("profile recovery budget across desktop startup IPC", () => {
     mockPlatform("darwin");
     const bin = installBundledCli();
     if (kind === "directory") mkdirSync(daemonAppCliPath(), { recursive: true });
-    else installDaemonAppCli(0o644);
+    else installDaemonAppCli();
     await boot();
     await invoke("daemon:set-target-api-url", "https://one.test");
+    if (kind === "non-executable") {
+      // Windows does not enforce POSIX execute bits on the fixture file.
+      vi.mocked(access).mockRejectedValueOnce(Object.assign(new Error("Permission denied"), { code: "EACCES" }));
+    }
     await invoke("daemon:start");
 
+    if (kind === "non-executable") expect(access).toHaveBeenCalledWith(daemonAppCliPath(), constants.X_OK);
     expect(starts()).toHaveLength(1);
     expect(starts()[0][0]).toBe(bin);
   });
