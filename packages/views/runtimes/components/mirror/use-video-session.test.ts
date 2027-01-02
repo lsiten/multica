@@ -42,6 +42,69 @@ async function advancePlaybackClock(milliseconds: number): Promise<void> {
   await act(async () => { await vi.advanceTimersByTimeAsync(milliseconds); });
 }
 
+it("advertises verified text decoding in the actual offer and waits for the matching geometry", async () => {
+  vi.useFakeTimers();
+  const sdp = [
+    "v=0", "m=video 9 UDP/TLS/RTP/SAVPF 96", "a=recvonly", "a=rtpmap:96 H264/90000",
+    "a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f", "",
+  ].join("\r\n");
+  class TextPeer extends Peer {
+    override localDescription = { type: "offer", sdp };
+  }
+  vi.stubGlobal("RTCPeerConnection", TextPeer);
+  vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
+  const decodingInfo = vi.fn().mockResolvedValue({ supported: true, smooth: true });
+  vi.stubGlobal("navigator", { mediaCapabilities: { decodingInfo } });
+  const fetch = vi.fn(mirrorSignaling().respond);
+  installMirrorApi(fetch);
+  const currentSource = { ...binding, geometryRevision: 2 };
+  const { result } = renderHook(() => useVideoSession(scope, currentSource, 0, "text"));
+  await advancePlaybackClock(0);
+  const peer = Peer.latest;
+  if (!peer) throw new Error("Missing text viewer");
+  const request = fetch.mock.calls.find(([, init]) => init?.method === "POST");
+  expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({
+    video_profile: "clear", prefer_text: true, offer: { sdp: expect.stringContaining("max-recv-level=e032") },
+  });
+  act(() => peer.onconnectionstatechange?.());
+  expect(result.current.state).toBe("decoding");
+  act(() => {
+    receiveVideoTrack(peer);
+    peer.channels.get("mirror-metadata")?.onmessage?.({ data: metadata });
+  });
+  expect(result.current).toMatchObject({ state: "failed", reason: "source_gone", stream: null });
+});
+
+it("times session creation, the first connection and presentation independently for each attempt", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("RTCPeerConnection", Peer);
+  vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
+  installMirrorApi(mirrorSignaling().respond);
+  const { result, rerender, unmount } = renderHook(
+    (retry: number) => useVideoSession(scope, binding, retry),
+    { initialProps: 0 },
+  );
+  await advancePlaybackClock(0);
+  const peer = Peer.latest;
+  if (!peer) throw new Error("Missing viewer");
+  expect(result.current).toMatchObject({ sessionMs: 0, connectedMs: undefined, firstFrameMs: null });
+  await advancePlaybackClock(85);
+  act(() => peer.onconnectionstatechange?.());
+  expect(result.current).toMatchObject({ connectedMs: 85, firstFrameMs: null });
+  await advancePlaybackClock(400);
+  act(() => {
+    peer.onconnectionstatechange?.();
+    receiveVideoTrack(peer);
+    peer.channels.get("mirror-metadata")?.onmessage?.({ data: metadata });
+  });
+  act(() => result.current.onFrame());
+  expect(result.current).toMatchObject({ sessionMs: 0, connectedMs: 85, firstFrameMs: 485 });
+  rerender(1);
+  await advancePlaybackClock(0);
+  expect(result.current).toMatchObject({ sessionMs: 0, connectedMs: undefined, firstFrameMs: null });
+  unmount();
+});
+
 it.each(["track", "metadata"] as const)("keeps one bound receiver when %s arrives first and releases late media on revocation", async (first) => {
   vi.useFakeTimers();
   vi.stubGlobal("RTCPeerConnection", Peer);
@@ -90,6 +153,45 @@ it.each(["track", "metadata"] as const)("keeps one bound receiver when %s arrive
   expect(track.stop).toHaveBeenCalledOnce();
   expect(fetch.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("replaces the viewer when geometry changes within the same capture generation", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("RTCPeerConnection", Peer);
+  vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
+  const signaling = mirrorSignaling();
+  installMirrorApi(vi.fn(signaling.respond));
+  const { result, rerender, unmount } = renderHook(
+    ({ source }) => useVideoSession(scope, source, 0),
+    { initialProps: { source: { ...binding, geometryRevision: 1 } } },
+  );
+  await advancePlaybackClock(0);
+  const initial = Peer.latest;
+  if (!initial) throw new Error("Missing initial mirror peer");
+  act(() => {
+    receiveVideoTrack(initial);
+    initial.channels.get("mirror-metadata")?.onmessage?.({ data: metadata });
+  });
+  act(() => result.current.onFrame());
+  const staleFrame = result.current.onFrame;
+
+  rerender({ source: { ...binding, geometryRevision: 2 } });
+  await advancePlaybackClock(0);
+  const rebound = Peer.latest;
+  if (!rebound || rebound === initial) throw new Error("Geometry revision did not replace the viewer");
+  expect(initial.closed).toBe(true);
+  expect(signaling.sessionNumber).toBe(2);
+  expect(result.current.stream).toBeNull();
+  act(() => staleFrame());
+  expect(result.current.stream).toBeNull();
+  act(() => {
+    receiveVideoTrack(rebound);
+    rebound.channels.get("mirror-metadata")?.onmessage?.({ data: JSON.stringify({ ...metadataPacket, geometry_revision: 2 }) });
+  });
+  act(() => result.current.onFrame());
+  expect(result.current.state).toBe("streaming");
+  unmount();
+  await advancePlaybackClock(0);
 });
 
 it.each([
@@ -561,7 +663,7 @@ it.each(["first frame", "playing", "playing with a new frame"] as const)("recove
   peer.decodeFrames = false;
   if (playing) channel.bufferedAmount = 1;
   await advancePlaybackClock(4_000);
-  expect(channel.sent).toEqual(playing ? [] : ["mirror:request-keyframe"]);
+  expect(channel.sent).toEqual(playing ? [] : ["mirror:request-keyframe", "mirror:request-keyframe"]);
   expect(result.current.state).toBe(playing ? "streaming" : "decoding");
 
   channel.bufferedAmount = 0;
@@ -574,7 +676,11 @@ it.each(["first frame", "playing", "playing with a new frame"] as const)("recove
     expect(channel.sent).toEqual(phase === "playing" ? ["mirror:request-keyframe"] : []);
   } else {
     await advancePlaybackClock(3_000);
-    expect(channel.sent).toEqual(["mirror:request-keyframe", "mirror:request-keyframe"]);
+    expect(channel.sent).toEqual([
+      "mirror:request-keyframe",
+      "mirror:request-keyframe",
+      "mirror:request-keyframe",
+    ]);
   }
   peer.decodeFrames = true;
   if (phase === "first frame") act(() => result.current.onFrame());
@@ -596,7 +702,7 @@ it.each(["first frame", "playing", "playing with a new frame"] as const)("recove
 });
 
 describe("mirror quality handoff", () => {
-  it.each(["replacement frame", "replacement timeout", "source removed", "active grant revoked"] as const)(
+  it.each(["replacement frame", "slow replacement", "source removed", "active grant revoked"] as const)(
     "settles both viewers without interrupting an authorized playing peer prematurely (%s)",
     async (outcome) => {
       vi.useFakeTimers();
@@ -640,11 +746,30 @@ describe("mirror quality handoff", () => {
         expect(result.current.layers).toMatchObject([{ slot: candidate.slot, visible: true, ready: true }]);
         expect(active.closed).toBe(true);
         expect(replacement.closed).toBe(false);
-      } else if (outcome === "replacement timeout") {
+      } else if (outcome === "slow replacement") {
         await advancePlaybackClock(8_000);
-        expect(result.current.stream).toBe(playing);
+        expect(result.current).toMatchObject({
+          stream: playing,
+          activeProfile: "smooth",
+          pendingProfile: "clear",
+          failedProfile: null,
+          handoffSlow: true,
+        });
         expect(active.closed).toBe(false);
-        expect(replacement.closed).toBe(true);
+        expect(replacement.closed).toBe(false);
+        if (!candidate) throw new Error("Missing slow replacement video layer");
+        act(() => candidate.onFrame());
+        await advancePlaybackClock(0);
+        expect(result.current).toMatchObject({
+          stream: candidate.stream,
+          firstFrameMs: 8_000,
+          activeProfile: "clear",
+          pendingProfile: null,
+          failedProfile: null,
+          handoffSlow: false,
+        });
+        expect(active.closed).toBe(true);
+        expect(replacement.closed).toBe(false);
       } else if (outcome === "source removed") {
         rerender({ profile: "clear", source: null });
         await advancePlaybackClock(0);
@@ -661,12 +786,214 @@ describe("mirror quality handoff", () => {
         expect(result.current).toMatchObject({ state: "failed", reason: "viewer_revoked", layers: [] });
         expect(active.closed).toBe(true);
         expect(replacement.closed).toBe(true);
+        act(() => candidate?.onFrame());
+        expect(result.current.stream).toBeNull();
       }
       expect(signaling.sessionNumber).toBe(2);
       unmount();
       await advancePlaybackClock(0);
     },
   );
+
+  it("retries only the timed-out candidate without restarting the playing viewer", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("RTCPeerConnection", Peer);
+    vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
+    const signaling = mirrorSignaling();
+    installMirrorApi(vi.fn(signaling.respond));
+    const { result, rerender, unmount } = renderHook(
+      ({ profile }) => useMirrorQualityHandoff(scope, binding, 0, profile),
+      { initialProps: { profile: "smooth" as "smooth" | "clear" } },
+    );
+    await advancePlaybackClock(0);
+    const active = Peer.latest;
+    if (!active) throw new Error("Missing active mirror peer");
+    act(() => {
+      receiveVideoTrack(active);
+      active.channels.get("mirror-metadata")?.onmessage?.({ data: metadata });
+    });
+    act(() => result.current.onFrame());
+    const playing = result.current.stream;
+
+    rerender({ profile: "clear" });
+    await advancePlaybackClock(0);
+    const failed = Peer.latest;
+    if (!failed || failed === active) throw new Error("Missing candidate mirror peer");
+    await advancePlaybackClock(15_000);
+    expect(result.current).toMatchObject({
+      state: "streaming",
+      stream: playing,
+      activeProfile: "smooth",
+      pendingProfile: null,
+      failedProfile: "clear",
+      handoffSlow: false,
+    });
+    expect(active.closed).toBe(false);
+    expect(failed.closed).toBe(true);
+    expect(signaling.sessionNumber).toBe(2);
+
+    act(() => result.current.retryHandoff());
+    await advancePlaybackClock(0);
+    const retried = Peer.latest;
+    if (!retried || retried === active || retried === failed) throw new Error("Candidate was not retried");
+    expect(signaling.sessionNumber).toBe(3);
+    expect(result.current).toMatchObject({
+      state: "streaming",
+      stream: playing,
+      activeProfile: "smooth",
+      pendingProfile: "clear",
+      failedProfile: null,
+    });
+    expect(active.closed).toBe(false);
+    act(() => result.current.retryHandoff());
+    await advancePlaybackClock(0);
+    expect(signaling.sessionNumber).toBe(3);
+    expect(Peer.latest).toBe(retried);
+
+    act(() => {
+      receiveVideoTrack(retried);
+      retried.channels.get("mirror-metadata")?.onmessage?.({ data: metadata });
+    });
+    const candidate = result.current.layers.find((layer) => !layer.visible);
+    if (!candidate) throw new Error("Missing retried candidate layer");
+    act(() => candidate.onFrame());
+    await advancePlaybackClock(0);
+    expect(result.current).toMatchObject({ activeProfile: "clear", pendingProfile: null, stream: candidate.stream });
+    expect(active.closed).toBe(true);
+    expect(retried.closed).toBe(false);
+    unmount();
+    await advancePlaybackClock(0);
+  });
+
+  it("rejects stale candidate frames after rapid target changes and changing back", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("RTCPeerConnection", Peer);
+    vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
+    const signaling = mirrorSignaling();
+    installMirrorApi(vi.fn(signaling.respond));
+    const { result, rerender, unmount } = renderHook(
+      ({ profile }) => useMirrorQualityHandoff(scope, binding, 0, profile),
+      { initialProps: { profile: "smooth" as "smooth" | "clear" | "saver" } },
+    );
+    await advancePlaybackClock(0);
+    const active = Peer.latest;
+    if (!active) throw new Error("Missing active mirror peer");
+    act(() => {
+      receiveVideoTrack(active);
+      active.channels.get("mirror-metadata")?.onmessage?.({ data: metadata });
+    });
+    act(() => result.current.onFrame());
+    const playing = result.current.stream;
+
+    rerender({ profile: "clear" });
+    await advancePlaybackClock(0);
+    const clearPeer = Peer.latest;
+    if (!clearPeer || clearPeer === active) throw new Error("Missing clear candidate");
+    act(() => {
+      receiveVideoTrack(clearPeer);
+      clearPeer.channels.get("mirror-metadata")?.onmessage?.({ data: metadata });
+    });
+    const clearLayer = result.current.layers.find((layer) => !layer.visible);
+    if (!clearLayer) throw new Error("Missing clear candidate layer");
+
+    rerender({ profile: "saver" });
+    await advancePlaybackClock(0);
+    const saverPeer = Peer.latest;
+    if (!saverPeer || saverPeer === clearPeer) throw new Error("Missing saver candidate");
+    expect(clearPeer.closed).toBe(true);
+    act(() => clearLayer.onFrame());
+    await advancePlaybackClock(0);
+    expect(result.current).toMatchObject({
+      stream: playing,
+      activeProfile: "smooth",
+      pendingProfile: "saver",
+      failedProfile: null,
+    });
+
+    act(() => {
+      receiveVideoTrack(saverPeer);
+      saverPeer.channels.get("mirror-metadata")?.onmessage?.({ data: metadata });
+    });
+    const saverLayer = result.current.layers.find((layer) => !layer.visible);
+    if (!saverLayer) throw new Error("Missing saver candidate layer");
+    rerender({ profile: "smooth" });
+    await advancePlaybackClock(0);
+    expect(saverPeer.closed).toBe(true);
+    expect(signaling.sessionNumber).toBe(3);
+    expect(result.current).toMatchObject({
+      stream: playing,
+      activeProfile: "smooth",
+      pendingProfile: null,
+      failedProfile: null,
+      handoffSlow: false,
+    });
+    act(() => saverLayer.onFrame());
+    await advancePlaybackClock(0);
+    expect(result.current).toMatchObject({ stream: playing, activeProfile: "smooth" });
+    expect(active.closed).toBe(false);
+    unmount();
+    await advancePlaybackClock(0);
+  });
+
+  it("rebinds both handoff and session identities when geometry revision changes", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("RTCPeerConnection", Peer);
+    vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
+    const signaling = mirrorSignaling();
+    installMirrorApi(vi.fn(signaling.respond));
+    const initialSource = { ...binding, geometryRevision: 1 };
+    const { result, rerender, unmount } = renderHook(
+      ({ profile, source }) => useMirrorQualityHandoff(scope, source, 0, profile),
+      { initialProps: { profile: "smooth" as "smooth" | "clear", source: initialSource } },
+    );
+    await advancePlaybackClock(0);
+    const active = Peer.latest;
+    if (!active) throw new Error("Missing active mirror peer");
+    act(() => {
+      receiveVideoTrack(active);
+      active.channels.get("mirror-metadata")?.onmessage?.({ data: metadata });
+    });
+    act(() => result.current.onFrame());
+
+    rerender({ profile: "clear", source: initialSource });
+    await advancePlaybackClock(0);
+    const candidatePeer = Peer.latest;
+    if (!candidatePeer || candidatePeer === active) throw new Error("Missing candidate before geometry change");
+    act(() => {
+      receiveVideoTrack(candidatePeer);
+      candidatePeer.channels.get("mirror-metadata")?.onmessage?.({ data: metadata });
+    });
+    const staleLayer = result.current.layers.find((layer) => !layer.visible);
+    if (!staleLayer) throw new Error("Missing stale candidate layer");
+
+    rerender({ profile: "clear", source: { ...binding, geometryRevision: 2 } });
+    await advancePlaybackClock(0);
+    const rebound = Peer.latest;
+    if (!rebound || rebound === active || rebound === candidatePeer) throw new Error("Geometry did not rebind the viewer");
+    expect(active.closed).toBe(true);
+    expect(candidatePeer.closed).toBe(true);
+    expect(signaling.sessionNumber).toBe(3);
+    expect(result.current).toMatchObject({
+      stream: null,
+      activeProfile: "clear",
+      pendingProfile: null,
+      failedProfile: null,
+      handoffSlow: false,
+      layers: [],
+    });
+    act(() => staleLayer.onFrame());
+    await advancePlaybackClock(0);
+    expect(result.current).toMatchObject({ stream: null, activeProfile: "clear", layers: [] });
+
+    act(() => {
+      receiveVideoTrack(rebound);
+      rebound.channels.get("mirror-metadata")?.onmessage?.({ data: JSON.stringify({ ...metadataPacket, geometry_revision: 2 }) });
+    });
+    act(() => result.current.onFrame());
+    expect(result.current).toMatchObject({ state: "streaming", activeProfile: "clear" });
+    unmount();
+    await advancePlaybackClock(0);
+  });
 });
 
 describe("mirror signaling answer", () => {
@@ -768,7 +1095,7 @@ it.each(["connected", "connects later", "frame before connected"] as const)("req
   const channel = peer?.channels.get("mirror-metadata");
   if (!peer || !channel) throw new Error("Viewer did not negotiate a metadata channel");
   if (state !== "connected") peer.connectionState = "connecting";
-  await advancePlaybackClock(4_999);
+  await advancePlaybackClock(249);
   expect(channel.sent).toEqual([]);
   await advancePlaybackClock(1);
   expect(channel.sent).toEqual(state === "connected" ? ["mirror:request-keyframe"] : []);
@@ -786,6 +1113,108 @@ it.each(["connected", "connects later", "frame before connected"] as const)("req
   await advancePlaybackClock(10_000);
   expect(result.current.state).toBe("streaming");
   expect(signaling.sessionNumber).toBe(1);
+  unmount();
+});
+
+it("bounds startup keyframe recovery before the existing first-frame timeout", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("RTCPeerConnection", Peer);
+  vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  installMirrorApi(vi.fn(mirrorSignaling().respond));
+  const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
+  await advancePlaybackClock(0);
+  const peer = Peer.latest;
+  const channel = peer?.channels.get("mirror-metadata");
+  if (!peer || !channel) throw new Error("Viewer did not negotiate a metadata channel");
+  act(() => {
+    receiveVideoTrack(peer);
+    channel.onmessage?.({ data: metadata });
+  });
+  await advancePlaybackClock(5_000);
+  expect(channel.sent).toEqual([
+    "mirror:request-keyframe",
+    "mirror:request-keyframe",
+    "mirror:request-keyframe",
+  ]);
+  await advancePlaybackClock(9_999);
+  expect(result.current.state).toBe("decoding");
+  expect(peer.closed).toBe(false);
+  expect(channel.sent).toHaveLength(3);
+  await advancePlaybackClock(1);
+  expect(result.current).toMatchObject({ state: "failed", reason: "transport" });
+  expect(peer.closed).toBe(true);
+  expect(channel.sent).toHaveLength(3);
+  unmount();
+  await advancePlaybackClock(0);
+});
+
+it.each(["connecting", "backlogged"] as const)("coalesces startup recovery while the metadata channel is %s", async (block) => {
+  vi.useFakeTimers();
+  vi.stubGlobal("RTCPeerConnection", Peer);
+  vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  installMirrorApi(vi.fn(mirrorSignaling().respond));
+  const { result, unmount } = renderHook(() => useVideoSession(scope, binding, 0));
+  await advancePlaybackClock(0);
+  const peer = Peer.latest;
+  const channel = peer?.channels.get("mirror-metadata");
+  if (!peer || !channel) throw new Error("Viewer did not negotiate a metadata channel");
+  act(() => {
+    receiveVideoTrack(peer);
+    channel.onmessage?.({ data: metadata });
+  });
+  if (block === "connecting") channel.readyState = "connecting";
+  else channel.bufferedAmount = 8;
+  await advancePlaybackClock(5_000);
+  expect(channel.sent).toEqual([]);
+
+  channel.readyState = "open";
+  channel.bufferedAmount = 0;
+  act(() => {
+    if (block === "connecting") channel.onopen?.();
+    else channel.onbufferedamountlow?.();
+    channel.onbufferedamountlow?.();
+  });
+  expect(channel.sent).toEqual(["mirror:request-keyframe"]);
+  act(() => result.current.onFrame());
+  await advancePlaybackClock(10_000);
+  expect(result.current.state).toBe("streaming");
+  expect(channel.sent).toEqual(["mirror:request-keyframe"]);
+  unmount();
+});
+
+it("drops queued first-frame requests while the viewer is hidden", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("RTCPeerConnection", Peer);
+  vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  installMirrorApi(mirrorSignaling().respond);
+  const { unmount } = renderHook(() => useVideoSession(scope, binding, 0));
+  await advancePlaybackClock(0);
+  const peer = Peer.latest;
+  const channel = peer?.channels.get("mirror-metadata");
+  if (!peer || !channel) throw new Error("Viewer did not negotiate a metadata channel");
+  act(() => {
+    receiveVideoTrack(peer);
+    channel.onmessage?.({ data: metadata });
+  });
+  channel.bufferedAmount = 8;
+  await advancePlaybackClock(250);
+  act(() => {
+    visibility.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    channel.bufferedAmount = 0;
+    channel.onbufferedamountlow?.();
+  });
+  await advancePlaybackClock(5_000);
+  expect(channel.sent).toEqual([]);
+  act(() => {
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await advancePlaybackClock(250);
+  expect(channel.sent).toEqual(["mirror:request-keyframe"]);
   unmount();
 });
 

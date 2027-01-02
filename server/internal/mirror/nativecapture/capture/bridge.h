@@ -1,7 +1,9 @@
 #include <stddef.h>
 #include <stdint.h>
 typedef struct {
-  uint32_t display_id, width, height, fps, bitrate, max_level;
+  uint32_t display_id, window_id, window_process_id, width, height, fps, bitrate,
+      max_level;
+  double window_width, window_height, window_scale;
   const uint32_t *excluded;
   uint32_t excluded_count;
   int cursor;

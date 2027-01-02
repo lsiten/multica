@@ -4,6 +4,7 @@ import type { VscreenScope } from "../types/vscreen";
 export const VSCREEN_CAPABILITIES = {
   video: "screen-mirror-video-v2",
   viewerGrant: "mirror-viewer-grant-v1",
+  window: "screen-mirror-window-v1",
 } as const;
 
 export interface VscreenAuthorization {

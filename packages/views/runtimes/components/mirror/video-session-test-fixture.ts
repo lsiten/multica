@@ -111,15 +111,15 @@ export function mirrorSignaling(
     (_url, _init, session) => new Response(JSON.stringify(session)),
   grantLifetimeMs = 30_000,
 ) {
-  let viewerId = "";
+  const viewers = new Map<string, string>();
   let sessionNumber = 0;
-  const grant = () => ({
-    grant_id: `viewer-grant-${sessionNumber}`,
-    session_id: `session-${sessionNumber}`,
+  const grant = (id: string) => ({
+    grant_id: `viewer-grant-${id.slice("session-".length)}`,
+    session_id: id,
     workspace_id: "ws-1",
     runtime_id: "runtime-1",
     user_id: "user-1",
-    viewer_id: viewerId,
+    viewer_id: viewers.get(id),
     native_epoch: "native-1",
     source: sourceWire.source,
     source_generation: "capture-1",
@@ -133,8 +133,9 @@ export function mirrorSignaling(
       );
     if (init?.method === "DELETE")
       return new Response(null, { status: 204 });
+    let id = /\/sessions\/(session-\d+)/.exec(path)?.[1] ?? "";
     if (path.endsWith("/renew"))
-      return new Response(JSON.stringify(grant()));
+      return new Response(JSON.stringify(grant(id)));
     if (typeof init?.body === "string") {
       const input: unknown = JSON.parse(init.body);
       if (
@@ -143,23 +144,23 @@ export function mirrorSignaling(
         "viewer_id" in input &&
         typeof input.viewer_id === "string"
       ) {
-        viewerId = input.viewer_id;
-        sessionNumber += 1;
+        id = `session-${++sessionNumber}`;
+        viewers.set(id, input.viewer_id);
       }
     }
     const session = {
-      id: `session-${sessionNumber}`,
+      id,
       workspace_id: "ws-1",
       runtime_id: "runtime-1",
       user_id: "user-1",
-      viewer_id: viewerId,
+      viewer_id: viewers.get(id),
       daemon_id: "daemon-1",
       created_at: new Date().toISOString(),
-      expires_at: grant().expires_at,
+      expires_at: grant(id).expires_at,
       state: "answered",
       answer: { type: "answer", sdp: "v=0" },
       ice_config: { ice_servers: [], turn_configured: false },
-      viewer_grant: grant(),
+      viewer_grant: grant(id),
     };
     return init?.method === "POST"
       ? new Response(JSON.stringify(session), { status: 201 })

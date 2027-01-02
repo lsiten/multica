@@ -81,6 +81,12 @@ func (h *Handler) refreshViewerCredential(ctx context.Context, record *mirror.Vi
 	if !service.RuntimeAllowsUser(rt, member.UserID) || !rt.DaemonID.Valid || rt.DaemonID.String != record.DaemonID || rt.Status != "online" {
 		return mirror.ErrSessionIdentityMismatch
 	}
+	if record.Grant.Source.Kind == protocol.MirrorSourceWindow {
+		if record.Legacy || record.TaskID != "" || !rt.OwnerID.Valid || rt.OwnerID != userID ||
+			record.Grant.UserID != uuidToString(rt.OwnerID) || record.Grant.Source.Validate() != nil {
+			return mirror.ErrSessionIdentityMismatch
+		}
+	}
 	if record.TaskID != "" {
 		return h.validateTaskMirrorAccess(ctx, member, rt, *record)
 	}
@@ -91,7 +97,10 @@ func (h *Handler) renewViewerGrant(ctx context.Context, record mirror.ViewerGran
 	if err := h.refreshViewerCredential(ctx, &record); err != nil {
 		return mirror.ViewerGrantRecord{}, err
 	}
-	catalog, err := h.DaemonHub.QueryMirrorSourcesForGeneration(ctx, record.Grant.WorkspaceID, record.Grant.RuntimeID, record.DaemonID, record.DaemonGeneration)
+	includeWindows := record.Grant.Source.Kind == protocol.MirrorSourceWindow
+	catalog, err := h.DaemonHub.QueryMirrorSourcesForGenerationWithWindows(
+		ctx, record.Grant.WorkspaceID, record.Grant.RuntimeID, record.DaemonID, record.DaemonGeneration, includeWindows,
+	)
 	if err != nil {
 		if errors.Is(err, daemonws.ErrMirrorGenerationUnavailable) {
 			return mirror.ViewerGrantRecord{}, errMirrorControlReplaced
@@ -106,7 +115,8 @@ func (h *Handler) renewViewerGrant(ctx context.Context, record mirror.ViewerGran
 	}
 	found := false
 	for _, source := range catalog.Sources {
-		if source.Source == record.Grant.Source && source.Generation == record.Grant.SourceGeneration && source.NativeEpoch == record.Grant.NativeEpoch && (!record.Legacy || source.Primary) {
+		if source.Source == record.Grant.Source && source.Generation == record.Grant.SourceGeneration && source.NativeEpoch == record.Grant.NativeEpoch && (!record.Legacy || source.Primary) &&
+			(!includeWindows || !source.Primary) {
 			found = true
 			break
 		}

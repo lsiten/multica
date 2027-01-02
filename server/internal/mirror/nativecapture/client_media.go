@@ -24,14 +24,21 @@ type EncodedSelection struct {
 
 func (c *Client) validateMediaResponse(request Request, response Response) error {
 	if request.Operation == "sources" {
-		seen := make(map[string]bool)
+		if len(response.Sources) > maxSourceCount {
+			return ErrProtocol
+		}
+		seen := make(map[protocol.MirrorSource]bool)
+		windowsStarted := false
 		for _, source := range response.Sources {
 			resource := request.Resource
 			resource.DisplayID = source.DisplayID
-			if !c.validSource(source, resource) || seen[source.Source.SourceID] {
+			isWindow := source.Source.Kind == protocol.MirrorSourceWindow
+			if !c.validSource(source, resource) || seen[source.Source] ||
+				!request.IncludeWindows && isWindow || windowsStarted && !isWindow {
 				return ErrProtocol
 			}
-			seen[source.Source.SourceID] = true
+			windowsStarted = windowsStarted || isWindow
+			seen[source.Source] = true
 		}
 		return nil
 	}
@@ -51,7 +58,7 @@ func (c *Client) validateMediaResponse(request Request, response Response) error
 	c.mediaMu.Lock()
 	stream := c.streams[descriptor.StreamID]
 	c.mediaMu.Unlock()
-	if stream == nil || descriptor.Source != stream.selection.Source {
+	if stream == nil || !matchesCaptureSource(descriptor.Source, stream.selection.Source) {
 		return ErrProtocol
 	}
 	layout, err := capture.FitLayout(stream.selection.Source.LogicalWidth, stream.selection.Source.LogicalHeight, stream.selection.Width, stream.selection.Height)
@@ -62,8 +69,24 @@ func (c *Client) validateMediaResponse(request Request, response Response) error
 	return nil
 }
 
+func matchesCaptureSource(current, selected SourceDescriptor) bool {
+	// An independent window can move or change its title between enumeration
+	// and stream startup. The owner, identity, display and size must still match.
+	if selected.Source.Kind == protocol.MirrorSourceWindow {
+		current.Name, current.X, current.Y = selected.Name, selected.X, selected.Y
+	}
+	return current == selected
+}
+
 func (c *Client) Sources(ctx context.Context, resource protocol.ResourceKey) ([]SourceDescriptor, error) {
 	response, err := c.Call(ctx, Request{Operation: "sources", Resource: resource})
+	return response.Sources, err
+}
+
+// SourcesWithWindows explicitly opts into visible-window enumeration. Displays
+// remain first and window failures are projected by the helper as displays only.
+func (c *Client) SourcesWithWindows(ctx context.Context, resource protocol.ResourceKey) ([]SourceDescriptor, error) {
+	response, err := c.Call(ctx, Request{Operation: "sources", IncludeWindows: true, Resource: resource})
 	return response.Sources, err
 }
 
@@ -71,7 +94,7 @@ func (c *Client) OpenStream(ctx context.Context, selection EncodedSelection) (*S
 	if !c.validSource(selection.Source, selection.Source.Resource) || selection.Width == 0 ||
 		selection.Height == 0 || selection.Width > 8192 || selection.Height > 8192 ||
 		selection.FPS == 0 || selection.FPS > 120 || selection.Bitrate == 0 ||
-		(selection.MaxLevelIDC != 31 && selection.MaxLevelIDC != 40) {
+		(selection.MaxLevelIDC != 31 && selection.MaxLevelIDC != 40 && selection.MaxLevelIDC != 50) {
 		return nil, ErrProtocol
 	}
 	var id [16]byte

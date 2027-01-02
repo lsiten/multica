@@ -25,11 +25,12 @@ import {
   ZoomIn,
   ZoomOut,
 } from "@multica/ui/icons";
-import type { RuntimeDevice, VscreenScope } from "@multica/core/types";
+import type { MirrorSourceDescriptor, RuntimeDevice, VscreenScope } from "@multica/core/types";
 import { defaultStorage } from "@multica/core/platform";
 import {
   agentDesktopReadinessOptions,
   runtimeDisplayLabel,
+  VSCREEN_CAPABILITIES,
   vscreenSourcesOptions,
 } from "@multica/core/runtimes";
 import { getApi, vscreenErrorReason } from "@multica/core/api";
@@ -45,8 +46,10 @@ import { MirrorVideo } from "./mirror-video";
 import { useMirrorPlatform } from "./mirror-platform";
 import { MirrorSourcePicker, mirrorSourceKey } from "./mirror-source-picker";
 import {
+  mirrorQualityModes,
   parseMirrorQualityMode,
   selectAdaptiveVideoProfile,
+  type AdaptiveProfile,
   type MirrorQualityMode,
 } from "./mirror-quality";
 import { useMirrorControl } from "./use-mirror-control";
@@ -56,6 +59,16 @@ import { assertNever } from "./assert-never";
 
 type MirrorViewMode = "fit" | "actual" | "fill";
 type MirrorInspectorTab = "ai" | "session" | "display" | "control" | "takeover" | "diagnostics";
+
+// Display UUIDs survive a capture restart. A selection only identifies a
+// display in the current account's authorized catalog, never a reusable grant.
+function displaySelection(accountId: string, entry: MirrorSourceDescriptor) {
+  const { resource, source } = entry;
+  return JSON.stringify([
+    resource.backendIdentity, accountId, resource.workspaceId, resource.runtimeId,
+    resource.uid, source.kind, source.sourceId.startsWith("display:") ? source.sourceId : mirrorSourceKey(entry),
+  ]);
+}
 
 export function mirrorConnectionStage(input: {
   readonly readable: boolean;
@@ -98,22 +111,37 @@ export function MirrorSurface({
     (runtime.owner_id === scope.accountId || runtime.visibility === "public");
   const online = runtime.status === "online" && !!runtime.daemon_id;
   const [sourcePickerOpen, setSourcePickerOpen] = useState(false);
+  const windowScope = JSON.stringify([scope.backendIdentity, scope.accountId, scope.workspaceId, scope.runtimeId]);
+  const [windowPickerScope, setWindowPickerScope] = useState<string>();
+  const [selection, setSelection] = useState<{ key: string; windowScope?: string }>();
+  const windowSelected = selection?.windowScope === windowScope;
+  const capabilities = runtime.metadata.capabilities;
+  const canListWindows = runtime.id === scope.runtimeId && runtime.workspace_id === scope.workspaceId &&
+    runtime.owner_id === scope.accountId &&
+    Array.isArray(capabilities) && capabilities.includes(VSCREEN_CAPABILITIES.window);
+  const includeWindows = canListWindows && (windowSelected || windowPickerScope === windowScope);
+  const windows = useQuery({
+    ...vscreenSourcesOptions(scope, true, true),
+    enabled: online && includeWindows,
+  });
   const sources = useQuery({
     ...vscreenSourcesOptions(scope, sourcePickerOpen),
     enabled: online && readable,
   });
-  const { refetch: refreshSources } = sources;
+  const refreshSources = windowSelected && canListWindows ? windows.refetch : sources.refetch;
   const readiness = useQuery({
     ...agentDesktopReadinessOptions(scope),
     enabled: online && readable,
   });
-  const [selected, setSelected] = useState("");
+  const [resolution, setResolution] = useState<string | null>(null);
   const retry = 0;
   const [floatingError, setFloatingError] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [fullscreenInspectorOpen, setFullscreenInspectorOpen] = useState(false);
   const [selectedInspectorTab, setInspectorTab] = useState<MirrorInspectorTab>("ai");
-  const inspectorTab = !readable && selectedInspectorTab === "ai" ? "session" : selectedInspectorTab;
+  const interactive = readable && !windowSelected;
+  const inspectorTab = !interactive && (selectedInspectorTab === "ai" || selectedInspectorTab === "control" || selectedInspectorTab === "takeover")
+    ? "session" : selectedInspectorTab;
   const [windowedInspectorOpen, setWindowedInspectorOpen] = useState(() =>
     typeof window === "undefined"
       ? !compact
@@ -142,7 +170,7 @@ export function MirrorSurface({
   const [qualityMode, setQualityMode] = useState<MirrorQualityMode>(() =>
     parseMirrorQualityMode(defaultStorage.getItem(qualityStorageKey)),
   );
-  const [adaptiveProfile, setAdaptiveProfile] = useState<"smooth" | "clear" | "saver">("smooth");
+  const [adaptiveProfile, setAdaptiveProfile] = useState<AdaptiveProfile>("smooth");
   const adaptiveCandidate = useRef<{
     sample: MirrorVideoStats;
     profile: MirrorQualityMode;
@@ -188,31 +216,37 @@ export function MirrorSurface({
   const lastTouchScrollAt = useRef(0);
   const touchLongPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inspectorPanelId = useId();
-  const selectedOnce = useRef(false);
-  const catalog = useMemo(
-    () => sources.isError ? [] : (sources.data?.sources ?? []),
-    [sources.data?.sources, sources.isError],
-  );
-  const source = catalog.find(
-    (binding) => mirrorSourceKey(binding) === selected,
-  );
+  const catalog = useMemo(() => {
+    const displays = sources.isError ? [] : sources.data?.sources ?? [];
+    if (!includeWindows || !online || windows.isError || !windows.data) return displays;
+    return [...displays, ...windows.data.sources.filter((entry) => entry.source.kind === "window")];
+  }, [includeWindows, online, sources.data, sources.isError, windows.data, windows.isError]);
+  const source = catalog.find((entry) => displaySelection(scope.accountId, entry) === selection?.key);
+  const selected = source ? mirrorSourceKey(source) : selection?.key ?? "";
   const binding = online && readable && source ? source : null;
   const effectiveVideoProfile = qualityMode === "auto" ? adaptiveProfile : qualityMode;
   const video = useMirrorQualityHandoff(scope, binding, retry, effectiveVideoProfile);
-  const inputSource = binding ? JSON.stringify([mirrorSourceKey(binding), binding.resource.uid]) : null;
+  const inputSource = binding
+    ? JSON.stringify([mirrorSourceKey(binding), binding.resource.uid, binding.geometryRevision])
+    : null;
   const control = useMirrorControl(
     scope,
-    online && readable,
+    online && interactive,
     video.state === "streaming" ? inputSource : null,
+    video.sessionId,
   );
   const sourceLost =
     video.reason === "source_gone" ||
+    video.reason === "stale_generation" ||
     video.reason === "source_unavailable" ||
     video.reason === "no-display";
 
+  const previousDaemon = useRef(runtime.daemon_id);
   useEffect(() => {
-    if (online && readable && sourceLost) void refreshSources({ cancelRefetch: false });
-  }, [online, readable, refreshSources, sourceLost]);
+    const replaced = previousDaemon.current && previousDaemon.current !== runtime.daemon_id;
+    previousDaemon.current = runtime.daemon_id;
+    if (online && readable && (sourceLost || replaced)) void refreshSources({ cancelRefetch: false });
+  }, [online, readable, refreshSources, runtime.daemon_id, sourceLost]);
 
   useEffect(() => {
     setQualityMode(parseMirrorQualityMode(defaultStorage.getItem(qualityStorageKey)));
@@ -222,7 +256,7 @@ export function MirrorSurface({
   useEffect(() => {
     const targetQuality = video.quality ?? video.metadata?.quality;
     const sample = video.statistics;
-    if (!binding || qualityMode !== "auto" || video.state !== "streaming" || !sample || !targetQuality) {
+    if (!binding || qualityMode !== "auto" || video.state !== "streaming" || video.pendingProfile || !sample || !targetQuality) {
       adaptiveCandidate.current = null;
       return;
     }
@@ -233,14 +267,15 @@ export function MirrorSurface({
       roundTripTimeMs: sample.roundTripTimeMs,
       packetLossPercent: sample.packetLossPercent,
       framesPerSecond: sample.framesPerSecond,
+      receivedFramesPerSecond: sample.receivedFramesPerSecond,
       targetFramesPerSecond: targetQuality.fps,
     });
     const samples = previous?.profile === next ? previous.samples + 1 : 1;
     adaptiveCandidate.current = { sample, profile: next, samples };
-    if (next === "auto" || next === adaptiveProfile) return;
+    if (next === adaptiveProfile) return;
     // Only sustained observations justify opening a replacement viewer.
     if (samples >= 3) setAdaptiveProfile(next);
-  }, [adaptiveProfile, binding, qualityMode, video.metadata?.quality, video.quality, video.state, video.statistics]);
+  }, [adaptiveProfile, binding, qualityMode, video.metadata?.quality, video.pendingProfile, video.quality, video.state, video.statistics]);
 
   useEffect(() => {
     if (video.retryAt === null) return;
@@ -249,13 +284,10 @@ export function MirrorSurface({
   }, [video.retryAt]);
 
   useEffect(() => {
-    if (selectedOnce.current || !sources.isSuccess || catalog.length === 0) {
-      return;
-    }
-    selectedOnce.current = true;
-    const primary = catalog.find((entry) => entry.primary) ?? catalog[0];
-    if (primary) setSelected(mirrorSourceKey(primary));
-  }, [catalog, sources.isSuccess]);
+    if (selection || !online || !readable || !sources.isSuccess) return;
+    const primary = catalog.find((entry) => entry.primary) ?? catalog.find((entry) => entry.source.kind !== "window");
+    if (primary) setSelection({ key: displaySelection(scope.accountId, primary) });
+  }, [catalog, online, readable, scope.accountId, selection, sources.isSuccess]);
 
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -323,12 +355,35 @@ export function MirrorSurface({
                         ? t(($) => $.vscreen.choose_source)
                         : video.state === "streaming"
                           ? t(($) => $.vscreen.streaming)
-                          : t(($) => $.vscreen.negotiating);
+                          : video.state === "decoding"
+                            ? t(($) => $.vscreen.waiting_for_frame)
+                            : t(($) => $.vscreen.negotiating);
   const label = runtimeDisplayLabel(runtime);
   const quality = video.quality ?? video.metadata?.quality;
   const statistics = video.statistics;
-  const measuredStats = quality && [
-    `${Math.round(statistics?.framesPerSecond ?? quality.fps)} FPS`,
+  const decodedSize = video.state === "streaming"
+    ? resolution ?? (statistics?.decodedWidth && statistics.decodedHeight
+      ? `${statistics.decodedWidth} × ${statistics.decodedHeight}`
+      : null)
+    : null;
+  const qualityName = (mode: MirrorQualityMode) => t(($) => $.vscreen[`quality_${mode}`]);
+  const qualityOptions = mirrorQualityModes.map((mode) => (
+    <option key={mode} value={mode}>{qualityName(mode)}</option>
+  ));
+  const target = video.failedProfile ?? video.pendingProfile;
+  const limitedQuality = quality && (
+    (video.activeProfile === "text" && quality.maxLevelIdc < 50) ||
+    (qualityMode === "clear" && video.activeProfile === "clear" && quality.maxLevelIdc < 40 &&
+      source && (source.width > 1280 || source.height > 720))
+  );
+  const qualityNotice = target
+    ? t(($) => $.vscreen[video.failedProfile ? "quality_failed" : video.handoffSlow ? "quality_slow" : "quality_switching"], {
+        quality: qualityName(target),
+      })
+    : limitedQuality ? t(($) => $.vscreen.quality_fallback, { quality: qualityName(video.activeProfile) }) : null;
+  const measuredStats = [
+    decodedSize,
+    statistics?.framesPerSecond == null ? null : `${Math.round(statistics.framesPerSecond)} FPS`,
     statistics?.bitsPerSecond === null ||
     statistics?.bitsPerSecond === undefined
       ? null
@@ -344,6 +399,9 @@ export function MirrorSurface({
   ]
     .filter((value): value is string => value !== null)
     .join(" · ");
+  const mediaRoute = statistics?.candidateType === "relay"
+    ? t(($) => $.vscreen.media_relay)
+    : statistics?.candidateType ? t(($) => $.vscreen.media_direct) : "—";
   const networkHealth =
     statistics?.roundTripTimeMs === undefined ||
     statistics.roundTripTimeMs === null
@@ -397,12 +455,12 @@ export function MirrorSurface({
   };
   const updateQualityMode = (next: MirrorQualityMode) => {
     if (next === "auto" && qualityMode !== "auto") {
-      setAdaptiveProfile(qualityMode);
+      setAdaptiveProfile(qualityMode === "text" ? "clear" : qualityMode);
     }
     setQualityMode(next);
     defaultStorage.setItem(qualityStorageKey, next);
   };
-  const controlState = control.status?.state ?? "view_only";
+  const controlState = interactive ? control.status?.state ?? "view_only" : "view_only";
   const canManageControl =
     runtime.owner_id === scope.accountId ||
     role === "owner" ||
@@ -410,13 +468,14 @@ export function MirrorSurface({
   const hasControl = controlState === "controlling";
   const viewing = !!binding && video.state === "streaming";
   const controlling = hasControl && viewing;
-  const canRequestControl = viewing && !control.pending &&
+  const canRequestControl = interactive && viewing && !control.pending &&
     (control.status?.state === "view_only" || control.status?.state === "ended");
   const deckEnabled = !!video.stream && !!binding && (!compact || fullscreen);
   const compactDeck = deckEnabled && !deckLayout.roomy;
   const live = status === t(($) => $.vscreen.streaming);
   const aiPanelOpen = inspectorOpen ? inspectorTab === "ai" : !compactDeck && agentOverlayOpen;
   const renderControlAction = (overlay: boolean) => {
+    if (windowSelected) return <span className="px-1 text-caption">{t(($) => $.vscreen.view_only)}</span>;
     const overlayClass = "text-white hover:bg-white/15 hover:text-white";
     if (hasControl) {
       return (
@@ -812,14 +871,14 @@ export function MirrorSurface({
     }
   };
   const agentComposer = useMirrorAgentComposer({
-    enabled: online && readable,
+    enabled: online && interactive,
     scope,
-    binding,
+    binding: interactive ? binding : null,
     sourceLabel,
     runtimeLabel: label,
   });
   const updateInspectorOpen = (open: boolean) => {
-    if (readable) {
+    if (interactive) {
       if (open) setInspectorTab("ai");
       else setAgentOverlayOpen(true);
     }
@@ -834,7 +893,8 @@ export function MirrorSurface({
     ["takeover", t(($) => $.vscreen.tab_takeover), UserRound],
     ["diagnostics", t(($) => $.vscreen.tab_diagnostics), Gauge],
   ] as const;
-  const visibleInspectorTabs = readable ? inspectorTabs : inspectorTabs.filter(([id]) => id !== "ai");
+  const visibleInspectorTabs = interactive ? inspectorTabs : inspectorTabs.filter(([id]) =>
+    id !== "ai" && id !== "control" && id !== "takeover");
   const handleInspectorTabKeyDown = (
     event: ReactKeyboardEvent<HTMLButtonElement>,
     currentIndex: number,
@@ -949,7 +1009,7 @@ export function MirrorSurface({
                   attempt: video.retryAttempt,
                 })}</p>
                 <div className="mt-2 flex gap-1">
-                  <Button size="xs" onClick={() => { void sources.refetch(); video.retryNow(); }}>
+                  <Button size="xs" onClick={() => { void refreshSources(); video.retryNow(); }}>
                     {t(($) => $.vscreen.retry_now)}
                   </Button>
                   <Button size="xs" variant="ghost" onClick={video.cancelAutoRetry}>
@@ -962,7 +1022,7 @@ export function MirrorSurface({
               <section className="rounded-md border bg-muted/20 p-2">
                 <p className="font-medium">{t(($) => $.vscreen.next_step)}</p>
                 <p className="mt-1 text-muted-foreground">{status}</p>
-                <Button className="mt-2" size="xs" variant="outline" onClick={() => { void sources.refetch(); video.retryNow(); }}>
+                <Button className="mt-2" size="xs" variant="outline" onClick={() => { void refreshSources(); video.retryNow(); }}>
                   {t(($) => $.vscreen.retry)}
                 </Button>
               </section>
@@ -998,13 +1058,11 @@ export function MirrorSurface({
             </section>
             <section>
               <label className="block font-semibold" htmlFor="mirror-quality">{t(($) => $.vscreen.quality)}</label>
-              <select id="mirror-quality" value={qualityMode} onChange={(event) => updateQualityMode(event.target.value as MirrorQualityMode)} className="mt-1 h-8 w-full rounded-md border bg-background px-2">
-                <option value="auto">{t(($) => $.vscreen.quality_auto)}</option>
-                <option value="clear">{t(($) => $.vscreen.quality_clear)}</option>
-                <option value="smooth">{t(($) => $.vscreen.quality_smooth)}</option>
-                <option value="saver">{t(($) => $.vscreen.quality_saver)}</option>
+              <select id="mirror-quality" value={qualityMode} onChange={(event) => updateQualityMode(parseMirrorQualityMode(event.target.value))} className="mt-1 h-8 w-full rounded-md border bg-background px-2">
+                {qualityOptions}
               </select>
               <p className="mt-1 text-muted-foreground">{t(($) => $.vscreen.quality_hint)}</p>
+              {decodedSize && <p className="mt-1 tabular-nums">{t(($) => $.vscreen.decoded_size)} · {decodedSize}</p>}
             </section>
           </div>
         )}
@@ -1183,12 +1241,34 @@ export function MirrorSurface({
               </p>
             </section>
             <dl className="grid grid-cols-2 gap-2">
-              <div className="rounded-md border p-2"><dt className="text-muted-foreground">FPS</dt><dd className="text-body font-medium tabular-nums">{Math.round(statistics?.framesPerSecond ?? quality?.fps ?? 0)}</dd></div>
-              <div className="rounded-md border p-2"><dt className="text-muted-foreground">{t(($) => $.vscreen.mbps)}</dt><dd className="text-body font-medium tabular-nums">{((statistics?.bitsPerSecond ?? quality?.bitrate ?? 0) / 1_000_000).toFixed(1)}</dd></div>
-              <div className="rounded-md border p-2"><dt className="text-muted-foreground">{t(($) => $.vscreen.rtt)}</dt><dd className="text-body font-medium tabular-nums">{t(($) => $.vscreen.milliseconds, { value: Math.round(statistics?.roundTripTimeMs ?? 0) })}</dd></div>
-              <div className="rounded-md border p-2"><dt className="text-muted-foreground">{t(($) => $.vscreen.packet_loss)}</dt><dd className="text-body font-medium tabular-nums">{(statistics?.packetLossPercent ?? 0).toFixed(1)}%</dd></div>
+              <div className="rounded-md border p-2"><dt className="text-muted-foreground">FPS</dt><dd className="text-body font-medium tabular-nums">{statistics?.framesPerSecond == null ? "—" : Math.round(statistics.framesPerSecond)}</dd></div>
+              <div className="rounded-md border p-2"><dt className="text-muted-foreground">{t(($) => $.vscreen.mbps)}</dt><dd className="text-body font-medium tabular-nums">{statistics?.bitsPerSecond == null ? "—" : (statistics.bitsPerSecond / 1_000_000).toFixed(1)}</dd></div>
+              <div className="rounded-md border p-2"><dt className="text-muted-foreground">{t(($) => $.vscreen.rtt)}</dt><dd className="text-body font-medium tabular-nums">{statistics?.roundTripTimeMs == null ? "—" : t(($) => $.vscreen.milliseconds, { value: Math.round(statistics.roundTripTimeMs) })}</dd></div>
+              <div className="rounded-md border p-2"><dt className="text-muted-foreground">{t(($) => $.vscreen.packet_loss)}</dt><dd className="text-body font-medium tabular-nums">{statistics?.packetLossPercent == null ? "—" : `${statistics.packetLossPercent.toFixed(1)}%`}</dd></div>
               <div className="rounded-md border p-2"><dt className="text-muted-foreground">{t(($) => $.vscreen.candidate_type)}</dt><dd className="text-body font-medium">{statistics?.candidateType ?? "—"}</dd></div>
+              <div className="rounded-md border p-2"><dt className="text-muted-foreground">{t(($) => $.vscreen.jitter)}</dt><dd className="text-body font-medium tabular-nums">{statistics?.jitterMs == null ? "—" : t(($) => $.vscreen.milliseconds, { value: Math.round(statistics.jitterMs) })}</dd></div>
             </dl>
+            <section>
+              <h3 className="font-semibold">{t(($) => $.vscreen.media_path)}</h3>
+              <p className="mt-1">{mediaRoute}</p>
+              <p className="text-muted-foreground">{t(($) => $.vscreen.system_egress_unknown)}</p>
+            </section>
+            <section>
+              <h3 className="font-semibold">{t(($) => $.vscreen.decoded_size)}</h3>
+              <p className="mt-1 tabular-nums">{decodedSize ?? "—"}</p>
+              <dl className="mt-1 space-y-1 text-muted-foreground">
+                {([
+                  ["session_time", video.sessionMs],
+                  ["connection_time", video.connectedMs],
+                  ["first_frame_time", video.firstFrameMs],
+                ] as const).map(([key, value]) => value == null ? null : (
+                  <div key={key} className="flex flex-wrap justify-between gap-x-2">
+                    <dt>{t(($) => $.vscreen[key])}</dt>
+                    <dd className="tabular-nums">{t(($) => $.vscreen.milliseconds, { value })}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
             <section>
               <h3 className="font-semibold">{t(($) => $.vscreen.negotiated_quality)}</h3>
               <p className="mt-1 text-muted-foreground">{quality ? `${quality.width} × ${quality.height} · ${quality.fps} FPS · ${(quality.bitrate / 1_000_000).toFixed(1)} Mbps` : t(($) => $.vscreen.measuring)}</p>
@@ -1231,27 +1311,49 @@ export function MirrorSurface({
             enabled={online && readable && !sources.isPending}
             compact={compact || compactDeck}
             portalContainer={fullscreen ? surfaceRef.current : undefined}
+            onShowWindows={canListWindows ? () => {
+              if (includeWindows) void windows.refetch();
+              else setWindowPickerScope(windowScope);
+            } : undefined}
+            windowList={!includeWindows ? undefined : windows.isPending ? "loading" : windows.isError || !windows.data ? "failed" : "ready"}
             onOpenChange={(open) => {
               setSourcePickerOpen(open);
-              if (open && online && readable) void refreshSources({ cancelRefetch: false });
+              if (!open) setWindowPickerScope(undefined);
+              if (open && online && readable) void sources.refetch({ cancelRefetch: false });
             }}
             onSelect={(key) => {
-              selectedOnce.current = true;
-              setSelected(key);
+              const entry = catalog.find((item) => mirrorSourceKey(item) === key);
+              if (!entry) return;
+              if (entry.source.kind === "window" && (hasControl || controlState === "waiting_for_approval")) {
+                void control.stop();
+              }
+              setSelection({
+                key: displaySelection(scope.accountId, entry),
+                windowScope: entry.source.kind === "window" ? windowScope : undefined,
+              });
               resetView();
             }}
           />}
           {!fullscreen && !compactDeck && <label className="flex items-center gap-1 text-caption text-muted-foreground">
             <span className="hidden sm:inline">{t(($) => $.vscreen.quality)}</span>
-            <select value={qualityMode} onChange={(event) => updateQualityMode(event.target.value as MirrorQualityMode)} aria-label={t(($) => $.vscreen.quality)} className="h-8 rounded-md border bg-background px-2 text-caption text-foreground">
-              <option value="auto">{t(($) => $.vscreen.quality_auto)}</option>
-              <option value="clear">{t(($) => $.vscreen.quality_clear)}</option>
-              <option value="smooth">{t(($) => $.vscreen.quality_smooth)}</option>
-              <option value="saver">{t(($) => $.vscreen.quality_saver)}</option>
+            <select value={qualityMode} onChange={(event) => updateQualityMode(parseMirrorQualityMode(event.target.value))} aria-label={t(($) => $.vscreen.quality)} className="h-8 rounded-md border bg-background px-2 text-caption text-foreground">
+              {qualityOptions}
             </select>
           </label>}
+          {live && qualityNotice && (
+            <div className="flex min-w-0 flex-wrap items-center gap-1 text-caption">
+              <span aria-live="polite" className={video.failedProfile ? "text-warning" : "text-muted-foreground"}>
+                {qualityNotice} · {decodedSize ?? (limitedQuality ? "—" : qualityName(video.activeProfile))}
+              </span>
+              {video.failedProfile && (
+                <Button size="xs" variant="outline" onClick={video.retryHandoff}>
+                  {t(($) => $.vscreen.retry_quality)}
+                </Button>
+              )}
+            </div>
+          )}
           <div className="ml-auto flex items-center gap-1">
-            {(!fullscreen || inspectorOpen) && <Button size="icon-sm" variant="ghost" aria-label={t(($) => $.vscreen.retry)} onClick={() => { void sources.refetch(); video.retryNow(); }}>
+            {(!fullscreen || inspectorOpen) && <Button size="icon-sm" variant="ghost" aria-label={t(($) => $.vscreen.retry)} onClick={() => { void refreshSources(); video.retryNow(); }}>
               <RefreshCw aria-hidden="true" />
             </Button>}
             {!fullscreen && !compact && !compactDeck && platform.openFloating && (
@@ -1272,7 +1374,7 @@ export function MirrorSurface({
                 <PictureInPicture2 aria-hidden="true" />
               </Button>
             )}
-            {readable && (
+            {interactive && (
               <Button
                 size="icon-sm"
                 variant={aiPanelOpen ? "secondary" : "ghost"}
@@ -1313,8 +1415,8 @@ export function MirrorSurface({
               <label className="flex flex-auto items-center gap-2 text-body">
                 {t($ => $.vscreen.quality)}
                 <select className="h-10 min-w-0 flex-1 rounded-md border bg-background px-2 text-body" value={qualityMode} aria-label={t($ => $.vscreen.quality)}
-                  onChange={event => updateQualityMode(event.target.value as MirrorQualityMode)}>
-                  {(["auto", "smooth", "clear", "saver"] as const).map(value => <option key={value} value={value}>{t($ => $.vscreen[`quality_${value}`])}</option>)}
+                  onChange={event => updateQualityMode(parseMirrorQualityMode(event.target.value))}>
+                  {qualityOptions}
                 </select>
               </label>
               <Button className="min-h-10 flex-auto" variant="outline" onClick={() => { close(); updateInspectorOpen(true); setInspectorTab("diagnostics"); }}>{t($ => $.vscreen.tab_diagnostics)}</Button>
@@ -1337,6 +1439,7 @@ export function MirrorSurface({
                   <MirrorVideo
                     stream={stream}
                     onFrame={onFrame}
+                    onResolution={setResolution}
                     ready={ready}
                     label={t(($) => $.mirror.frame_alt, { runtime: label })}
                     fit={viewMode === "actual" ? "actual" : viewMode === "fit" ? "contain" : "cover"}
@@ -1357,7 +1460,7 @@ export function MirrorSurface({
             <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
               <Monitor className="size-7 text-muted-foreground" aria-hidden="true" />
               <p className="max-w-md text-caption text-muted-foreground">{status}</p>
-              <Button size="sm" variant="outline" onClick={() => { void sources.refetch(); video.retryNow(); }}>{t(($) => $.vscreen.retry)}</Button>
+              <Button size="sm" variant="outline" onClick={() => { void refreshSources(); video.retryNow(); }}>{t(($) => $.vscreen.retry)}</Button>
             </div>
           )}
           {video.stream && video.state !== "streaming" && (
@@ -1408,7 +1511,7 @@ export function MirrorSurface({
                   </Button>
                 )}
               </div>
-              {readable && !inspectorOpen && (
+              {interactive && !inspectorOpen && (
                 <MirrorAgentOverlay
                   id={agentOverlayId}
                   open={agentOverlayOpen}
@@ -1423,7 +1526,9 @@ export function MirrorSurface({
         <div className={`${fullscreen ? "hidden" : "flex"} shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-t px-3 py-2 text-caption text-muted-foreground max-md:min-h-12 max-md:pe-chat-launcher`}>
           <span className="flex items-center gap-1.5"><Wifi className="size-3.5" aria-hidden="true" />{networkHealth === "good" ? t(($) => $.vscreen.network_good) : networkHealth === "fair" ? t(($) => $.vscreen.network_fair) : networkHealth === "poor" ? t(($) => $.vscreen.network_poor) : t(($) => $.vscreen.measuring)}</span>
           {!compact && (!deckEnabled || !deckLayout.wide) && <span className="text-micro text-muted-foreground lg:hidden">{t(($) => $.vscreen.rotate_hint)}</span>}
-          {!compact && !compactDeck && measuredStats && <span className="ml-auto tabular-nums">{quality.width} × {quality.height} · {measuredStats}</span>}
+          {live && !qualityNotice && (
+            <span className="ml-auto tabular-nums">{compact || compactDeck ? decodedSize : measuredStats}</span>
+          )}
         </div>
       </div>
       {inspectorOpen && inspector}

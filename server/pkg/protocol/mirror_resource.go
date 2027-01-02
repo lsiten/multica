@@ -10,6 +10,7 @@ import (
 
 const (
 	DaemonCapabilityScreenMirrorVideoV2 = "screen-mirror-video-v2"
+	DaemonCapabilityMirrorWindowV1      = "screen-mirror-window-v1"
 	DaemonCapabilityMirrorViewerGrantV1 = "mirror-viewer-grant-v1"
 	EventMirrorViewerRevoke             = "mirror:viewer-revoke"
 )

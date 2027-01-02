@@ -1,8 +1,10 @@
 //go:build darwin && cgo
 
 #import "encoder_internal.h"
+#import "window.h"
 #import <CoreGraphics/CoreGraphics.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
+#include <math.h>
 #include <stdatomic.h>
 #include "live_resources.h"
 
@@ -11,7 +13,7 @@ uint32_t vs_capture_live_count(void) {return atomic_load(&liveCaptures);}
 
 @interface VSCapture : NSObject <SCStreamOutput, SCStreamDelegate> {
   SCStream *_stream;
-  uint32_t _displayID;
+  uint32_t _displayID, _windowID;
   VSEncoder *_encoder;
   dispatch_queue_t _deliveryQueue;
   NSCondition *_condition;
@@ -21,6 +23,7 @@ uint32_t vs_capture_live_count(void) {return atomic_load(&liveCaptures);}
 - (instancetype)initWithConfig:(VSCaptureConfig)config
                        content:(SCShareableContent *)content
                        display:(SCDisplay *)display
+                        window:(SCWindow *)window
                         status:(int *)status;
 - (int)updateExclusions:(NSArray<NSNumber *> *)ids timeout:(uint32_t)milliseconds;
 - (int)start;
@@ -34,6 +37,7 @@ uint32_t vs_capture_live_count(void) {return atomic_load(&liveCaptures);}
 - (instancetype)initWithConfig:(VSCaptureConfig)config
                        content:(SCShareableContent *)content
                        display:(SCDisplay *)display
+                        window:(SCWindow *)window
                         status:(int *)status {
   if (!(self = [super init])) {
     *status = 7;
@@ -45,35 +49,50 @@ uint32_t vs_capture_live_count(void) {return atomic_load(&liveCaptures);}
     return nil;
   }
   _displayID = config.display_id;
+  _windowID = config.window_id;
   _condition = [NSCondition new];
   _deliveryQueue = dispatch_queue_create("ai.multica.vscreen.capture",
                                          DISPATCH_QUEUE_SERIAL);
   _encoder = [[VSEncoder alloc] initWithConfig:config status:status];
   if (!_encoder)
     return nil;
-  NSMutableArray<SCWindow *> *excluded = [NSMutableArray new];
-  for (SCWindow *window in content.windows)
+  SCContentFilter *filter = nil;
+  CGRect source;
+  if (window) {
+    // An independent-window filter can never fall back to a display. Every
+    // non-target window is inherently excluded; targeting an excluded window
+    // is rejected before stream construction.
     for (uint32_t i = 0; i < config.excluded_count; i++)
-      if (window.windowID == config.excluded[i]) {
-        [excluded addObject:window];
-        break;
+      if (config.excluded[i] == config.window_id) {
+        [_encoder close:5000];
+        *status = 3;
+        return nil;
       }
-  if (excluded.count != config.excluded_count) {
-    [_encoder close:5000];
-    *status = 3;
-    return nil;
+    filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
+    source = CGRectMake(0, 0, window.frame.size.width, window.frame.size.height);
+  } else {
+    NSMutableArray<SCWindow *> *excluded = [NSMutableArray new];
+    for (SCWindow *candidate in content.windows)
+      for (uint32_t i = 0; i < config.excluded_count; i++)
+        if (candidate.windowID == config.excluded[i]) {
+          [excluded addObject:candidate];
+          break;
+        }
+    if (excluded.count != config.excluded_count) {
+      [_encoder close:5000];
+      *status = 3;
+      return nil;
+    }
+    filter = [[SCContentFilter alloc] initWithDisplay:display
+                                      excludingWindows:excluded];
+    source = CGRectMake(0, 0, display.frame.size.width, display.frame.size.height);
   }
-  SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display
-                                                    excludingWindows:excluded];
   SCStreamConfiguration *settings = [SCStreamConfiguration new];
   settings.width = config.width;
   settings.height = config.height;
   settings.minimumFrameInterval = CMTimeMake(1, config.fps);
-  // Capture the full logical display, fitting it into a centered output
-  // rectangle.
-  CGRect source =
-      CGRectMake(0, 0, display.frame.size.width, display.frame.size.height);
-  if (source.size.width <= 0 || source.size.height <= 0) {
+  // Fit the exact authorized source into a centered output rectangle.
+  if (!filter || source.size.width <= 0 || source.size.height <= 0) {
     [_encoder close:5000];
     *status = 3;
     return nil;
@@ -177,6 +196,11 @@ uint32_t vs_capture_live_count(void) {return atomic_load(&liveCaptures);}
   BOOL closing = _closing;
   [_condition unlock];
   if (closing) return 6;
+  if (_windowID != 0) {
+    // Independent-window capture already excludes every other window. Never
+    // permit an update to include the target when policy excludes it.
+    return [ids containsObject:@(_windowID)] ? 3 : 0;
+  }
   dispatch_semaphore_t ready = dispatch_semaphore_create(0);
   __block int status = 7;
   __block BOOL abandoned = NO;
@@ -267,7 +291,7 @@ int vs_capture_open(VSCaptureConfig config, uintptr_t *handle) {
       __block BOOL failed = NO;
       [SCShareableContent
           getShareableContentExcludingDesktopWindows:YES
-                                 onScreenWindowsOnly:NO
+                                 onScreenWindowsOnly:config.window_id != 0
                                    completionHandler:^(
                                        SCShareableContent *result,
                                        NSError *error) {
@@ -280,18 +304,38 @@ int vs_capture_open(VSCaptureConfig config, uintptr_t *handle) {
         return 5;
       if (failed || !content)
         return 7;
+      SCWindow *window = nil;
       SCDisplay *display = nil;
-      for (SCDisplay *candidate in content.displays)
-        if (candidate.displayID == config.display_id) {
-          display = candidate;
-          break;
-        }
+      if (config.window_id != 0) {
+        window = vs_find_window(content, config.window_id,
+                                config.window_process_id);
+        if (!window)
+          return 3;
+        display = vs_window_display(window, content.displays);
+        if (!display || display.displayID != config.display_id)
+          return 3;
+        double scale = CGDisplayPixelsWide(display.displayID) / display.frame.size.width;
+        if (fabs(window.frame.size.width - config.window_width) > 0.001 ||
+            fabs(window.frame.size.height - config.window_height) > 0.001 ||
+            fabs(scale - config.window_scale) > 0.001)
+          return 3;
+        for (uint32_t i = 0; i < config.excluded_count; i++)
+          if (config.excluded[i] == config.window_id)
+            return 3;
+      } else {
+        for (SCDisplay *candidate in content.displays)
+          if (candidate.displayID == config.display_id) {
+            display = candidate;
+            break;
+          }
+      }
       if (!display)
         return 3;
       int status = 0;
       VSCapture *capture = [[VSCapture alloc] initWithConfig:config
                                                      content:content
                                                      display:display
+                                                      window:window
                                                       status:&status];
       if (!capture)
         return status;

@@ -17,12 +17,13 @@ export const vscreenKeys = {
     [...vscreenKeys.all(scope), "agent-desktop"] as const,
 };
 
-export function vscreenSourcesOptions(scope: VscreenScope, pickerOpen = false) {
+export function vscreenSourcesOptions(scope: VscreenScope, pickerOpen = false, includeWindows = false) {
   return queryOptions({
-    queryKey: vscreenKeys.sources(scope),
-    queryFn: ({ signal }) => getApi().vscreen(scope).getSources(signal),
+    queryKey: includeWindows ? [...vscreenKeys.sources(scope), "windows"] : vscreenKeys.sources(scope),
+    queryFn: ({ signal }) => getApi().vscreen(scope).getSources(signal, includeWindows),
     staleTime: 0,
-    refetchInterval: pickerOpen ? 5_000 : false,
+    ...(includeWindows && { gcTime: 0 }),
+    refetchInterval: pickerOpen || includeWindows ? 5_000 : false,
     retry: false,
   });
 }

@@ -69,6 +69,24 @@ func annexBNALTypes(annex []byte) []uint8 {
 func TestVideoToolboxSyntheticEncode(t *testing.T) {
 	encodeSynthetic(t, Config{DisplayID: 1, Width: 1600, Height: 900, FPS: 30, Bitrate: 4000000, MaxLevelIDC: 40})
 }
+
+func TestVideoToolboxTextQuality(t *testing.T) {
+	for name, height := range map[string]uint32{"ultrawide": 1072, "wide": 1440} {
+		t.Run(name, func(t *testing.T) {
+			root := os.Getenv("MULTICA_VSCREEN_SMOKE_EVIDENCE")
+			if root == "" {
+				root = t.TempDir()
+			}
+			dir := filepath.Join(root, "encoder-text-"+name)
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("MULTICA_VSCREEN_SMOKE_EVIDENCE", dir)
+			encodeSynthetic(t, Config{DisplayID: 1, Width: 2560, Height: height, FPS: 20, Bitrate: 20_000_000, MaxLevelIDC: 50})
+		})
+	}
+}
+
 func TestVideoToolboxNegotiated720p(t *testing.T) {
 	evidence := os.Getenv("MULTICA_VSCREEN_SMOKE_EVIDENCE")
 	if evidence == "" {

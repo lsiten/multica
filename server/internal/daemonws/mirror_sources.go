@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -18,6 +19,7 @@ type mirrorSourceLookupKey struct {
 	workspaceID, runtimeID string
 	connection             *client
 	pinned                 bool
+	includeWindows         bool
 }
 
 type mirrorSourceLookup struct {
@@ -45,20 +47,29 @@ func (h *Hub) mirrorClientForGenerationLocked(workspaceID, runtimeID, daemonID, 
 }
 
 // QueryMirrorSources waits at most five seconds for this runtime's current
-// daemon to report its authorized read-only display sources.
+// daemon to report its authorized read-only display sources. It never returns windows.
 func (h *Hub) QueryMirrorSources(ctx context.Context, workspaceID, runtimeID, daemonID string) (protocol.MirrorSourcesResult, error) {
-	return h.queryMirrorSources(ctx, workspaceID, runtimeID, daemonID, "")
+	return h.queryMirrorSources(ctx, workspaceID, runtimeID, daemonID, "", false)
+}
+
+// QueryMirrorSourcesWithWindows explicitly opts into window sources alongside displays.
+func (h *Hub) QueryMirrorSourcesWithWindows(ctx context.Context, workspaceID, runtimeID, daemonID string, includeWindows bool) (protocol.MirrorSourcesResult, error) {
+	return h.queryMirrorSources(ctx, workspaceID, runtimeID, daemonID, "", includeWindows)
 }
 
 func (h *Hub) QueryMirrorSourcesForGeneration(ctx context.Context, workspaceID, runtimeID, daemonID, generation string) (protocol.MirrorSourcesResult, error) {
+	return h.QueryMirrorSourcesForGenerationWithWindows(ctx, workspaceID, runtimeID, daemonID, generation, false)
+}
+
+func (h *Hub) QueryMirrorSourcesForGenerationWithWindows(ctx context.Context, workspaceID, runtimeID, daemonID, generation string, includeWindows bool) (protocol.MirrorSourcesResult, error) {
 	if generation == "" {
 		return protocol.MirrorSourcesResult{}, ErrMirrorGenerationUnavailable
 	}
-	return h.queryMirrorSources(ctx, workspaceID, runtimeID, daemonID, generation)
+	return h.queryMirrorSources(ctx, workspaceID, runtimeID, daemonID, generation, includeWindows)
 }
 
-func (h *Hub) queryMirrorSources(ctx context.Context, workspaceID, runtimeID, daemonID, generation string) (protocol.MirrorSourcesResult, error) {
-	raw, err := h.readMirrorSources(ctx, workspaceID, runtimeID, daemonID, generation)
+func (h *Hub) queryMirrorSources(ctx context.Context, workspaceID, runtimeID, daemonID, generation string, includeWindows bool) (protocol.MirrorSourcesResult, error) {
+	raw, err := h.readMirrorSources(ctx, workspaceID, runtimeID, daemonID, generation, includeWindows)
 	if err != nil {
 		return protocol.MirrorSourcesResult{}, err
 	}
@@ -69,10 +80,18 @@ func (h *Hub) queryMirrorSources(ctx context.Context, workspaceID, runtimeID, da
 	if err := result.Validate(); err != nil {
 		return protocol.MirrorSourcesResult{}, err
 	}
+	if !includeWindows && result.Reason == "" {
+		result.Sources = slices.DeleteFunc(result.Sources, func(source protocol.MirrorSourceDescriptor) bool {
+			return source.Source.Kind == protocol.MirrorSourceWindow
+		})
+		if len(result.Sources) == 0 {
+			return protocol.MirrorSourcesResult{}, protocol.ErrInvalidMirrorContract
+		}
+	}
 	return result, nil
 }
 
-func (h *Hub) readMirrorSources(ctx context.Context, workspaceID, runtimeID, daemonID, generation string) (json.RawMessage, error) {
+func (h *Hub) readMirrorSources(ctx context.Context, workspaceID, runtimeID, daemonID, generation string, includeWindows bool) (json.RawMessage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -85,7 +104,7 @@ func (h *Hub) readMirrorSources(ctx context.Context, workspaceID, runtimeID, dae
 		}
 		return nil, ErrMirrorUnavailable
 	}
-	key := mirrorSourceLookupKey{workspaceID: workspaceID, runtimeID: runtimeID, connection: connection, pinned: generation != ""}
+	key := mirrorSourceLookupKey{workspaceID: workspaceID, runtimeID: runtimeID, connection: connection, pinned: generation != "", includeWindows: includeWindows}
 	lookup := h.mirrorSourceLookups[key]
 	if lookup == nil {
 		if len(h.mirrorSourceLookups) >= maxRuntimeQueries {
@@ -129,7 +148,7 @@ func (h *Hub) runMirrorSourceLookup(ctx context.Context, key mirrorSourceLookupK
 		event:       protocol.EventMirrorSourcesQuery,
 		resultEvent: protocol.EventMirrorSourcesResult,
 		payload: func(envelope protocol.RuntimeEnvelope) (json.RawMessage, error) {
-			return json.Marshal(protocol.MirrorSourcesQuery{RuntimeEnvelope: envelope})
+			return json.Marshal(protocol.MirrorSourcesQuery{RuntimeEnvelope: envelope, IncludeWindows: key.includeWindows})
 		},
 	})
 	h.mu.Lock()

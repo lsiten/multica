@@ -28,7 +28,7 @@ const runtime: RuntimeDevice = {
   provider: "fixture",
   launch_header: "",
   device_info: "",
-  metadata: { capabilities: [] },
+  metadata: { capabilities: ["screen-mirror-window-v1"] },
   last_seen_at: null,
   created_at: "2026-09-19T00:00:00Z",
   updated_at: "2026-09-19T00:00:00Z",
@@ -57,6 +57,11 @@ const source = {
 };
 
 const sourceQuery = vi.fn(async () => ({ sources: [source] }));
+const windowQuery = vi.fn(async () => ({ sources: [
+  source,
+  { ...source, name: "Editor", source: { kind: "window", sourceId: "window:editor" }, primary: false },
+  { ...source, name: "Terminal", source: { kind: "window", sourceId: "window:terminal" }, primary: false },
+]}));
 const chatApi = vi.hoisted(() => ({
   getChatExecutionScope: vi.fn(async (): Promise<ChatExecutionScope> => ({ project_ids: [], squads: [], requires_project: false })),
   createChatSession: vi.fn(),
@@ -84,15 +89,16 @@ vi.mock("@multica/core/permissions", () => ({
   useCurrentMember: () => ({ role: "owner" }),
 }));
 vi.mock("@multica/core/runtimes", () => ({
+  VSCREEN_CAPABILITIES: { window: "screen-mirror-window-v1" },
   runtimeDisplayLabel: () => "Fixture runtime",
-  vscreenSourcesOptions: () => ({
-    queryKey: ["sources"],
-    queryFn: sourceQuery,
+  vscreenSourcesOptions: (_scope: VscreenScope, _pickerOpen: boolean, windows?: boolean) => ({
+    queryKey: windows ? ["windows"] : ["sources"],
+    queryFn: windows ? windowQuery : sourceQuery,
   }),
   agentDesktopReadinessOptions: () => ({
     queryKey: ["agent-desktop"],
     queryFn: async () => ({
-      platform: "darwin",
+      platform: "macos",
       version: "1",
       permissions: {
         accessibility: "granted",
@@ -106,26 +112,44 @@ vi.mock("@multica/core/runtimes", () => ({
 }));
 const videoFixture = vi.hoisted(() => {
   const healthy = {
+    decodedWidth: 1280,
+    decodedHeight: 536,
+    candidateType: "host",
+    jitterMs: 7,
     framesPerSecond: 24,
     bitsPerSecond: 2_000_000,
     packetLossPercent: 0.5,
     roundTripTimeMs: 25,
   };
-  return { healthy, stats: healthy, profile: vi.fn(), state: "streaming", reason: null as string | null, stream: null as MediaStream | null };
+  return {
+    healthy, stats: healthy, profile: vi.fn(), state: "streaming", retryHandoff: vi.fn(), maxLevelIdc: 40,
+    pendingProfile: null as string | null, failedProfile: null as string | null,
+    reason: null as string | null, stream: null as MediaStream | null,
+  };
 });
-vi.mock("./use-video-session", () => ({
-  useVideoSession: (_scope: unknown, _binding: unknown, _retry: unknown, profile: string) => {
+vi.mock("./use-mirror-quality-handoff", () => ({
+  useMirrorQualityHandoff: (_scope: unknown, _binding: unknown, _retry: unknown, profile: string) => {
     videoFixture.profile(profile);
     return {
       stream: videoFixture.stream,
       state: videoFixture.state,
+      sessionMs: 80,
+      connectedMs: 195,
+      firstFrameMs: 412,
+      activeProfile: videoFixture.failedProfile || videoFixture.pendingProfile ? "smooth" : profile,
+      pendingProfile: videoFixture.pendingProfile,
+      failedProfile: videoFixture.failedProfile,
+      retryHandoff: videoFixture.retryHandoff,
+      layers: videoFixture.stream
+        ? [{ slot: 0, stream: videoFixture.stream, visible: true, ready: videoFixture.state === "streaming", onFrame: vi.fn() }]
+        : [],
       reason: videoFixture.reason,
       quality: {
-        width: 1600,
-        height: 900,
+        width: videoFixture.maxLevelIdc === 31 ? 1280 : 1600,
+        height: videoFixture.maxLevelIdc === 31 ? 536 : 900,
         fps: 30,
         bitrate: 4_000_000,
-        maxLevelIdc: 31,
+        maxLevelIdc: videoFixture.maxLevelIdc,
       },
       metadata: null,
       statistics: videoFixture.stats,
@@ -193,8 +217,13 @@ class PortraitResizeObserver {
 describe("MirrorSurface canvas-first viewing", () => {
   beforeEach(() => {
     sourceQuery.mockClear();
+    windowQuery.mockClear();
     videoFixture.stats = videoFixture.healthy;
     videoFixture.state = "streaming";
+    videoFixture.maxLevelIdc = 40;
+    videoFixture.failedProfile = null;
+    videoFixture.pendingProfile = null;
+    videoFixture.retryHandoff.mockClear();
     videoFixture.reason = null;
     videoFixture.stream = null;
     videoFixture.profile.mockClear();
@@ -242,6 +271,116 @@ describe("MirrorSurface canvas-first viewing", () => {
     expect(await screen.findByRole("option", { name: /Display 1/ })).toBeInTheDocument();
     await waitFor(() => expect(sourceQuery).toHaveBeenCalledTimes(2));
   });
+  it("lists windows only on demand, searches them and never switches a lost window to a display", async () => {
+    mirrorControl.status = { state: "controlling", controlId: "old-display" };
+    const client = renderSurface();
+    const trigger = screen.getByRole("button", { name: "Screen source" });
+    await waitFor(() => expect(trigger).toHaveAttribute("title", expect.stringContaining("Display 1")));
+    fireEvent.click(trigger);
+    expect(windowQuery).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "View application windows" }));
+    const search = await screen.findByRole("searchbox", { name: "Search displays and windows" });
+    expect(screen.getByRole("option", { name: /Terminal/ })).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "edit" } });
+    expect(screen.queryByRole("option", { name: /Terminal/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("option", { name: /Editor/ }));
+    expect(mirrorControl.stop).toHaveBeenCalledOnce();
+    expect(trigger).toHaveAttribute("title", "App window · Editor");
+    expect(screen.queryByRole("button", { name: "Request control" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "AI" })).not.toBeInTheDocument();
+    client.setQueryData(["windows"], { sources: [source] });
+    await waitFor(() => expect(trigger).toHaveAttribute("title", expect.stringContaining("no longer available")));
+  });
+
+  it("shows the requested quality and active resolution during a failed switch and its retry", async () => {
+    videoFixture.stream = {} as MediaStream;
+    const { update } = mountSurface();
+    await screen.findByText(/1280 × 536 · 24 FPS/);
+    const picker = screen.getByRole("combobox", { name: "Quality" });
+    videoFixture.failedProfile = "text";
+    fireEvent.change(picker, { target: { value: "text" } });
+    expect(picker).toHaveValue("text");
+    expect(await screen.findByText("Couldn’t switch to HD text · 1280 × 536")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry switch" }));
+    expect(videoFixture.retryHandoff).toHaveBeenCalledOnce();
+    videoFixture.failedProfile = null;
+    videoFixture.pendingProfile = "text";
+    update();
+    expect(screen.getByText("Switching to HD text… · 1280 × 536")).toBeInTheDocument();
+    videoFixture.pendingProfile = null;
+    update();
+    expect(await screen.findByText("HD text unavailable · 1280 × 536")).toBeInTheDocument();
+    fireEvent.change(picker, { target: { value: "auto" } });
+  });
+
+  it("reports a negotiated 720p limit on an explicit clear request without calling a small source degraded", async () => {
+    videoFixture.maxLevelIdc = 31;
+    const client = renderSurface();
+    await screen.findByText(/1280 × 536 · 24 FPS/);
+    const picker = screen.getByRole("combobox", { name: "Quality" });
+    fireEvent.change(picker, { target: { value: "clear" } });
+    expect(await screen.findByText("Clear unavailable · 1280 × 536")).toBeInTheDocument();
+    client.setQueryData(["sources"], { sources: [{ ...source, width: 1280, height: 536 }] });
+    await waitFor(() => expect(screen.queryByText("Clear unavailable · 1280 × 536")).not.toBeInTheDocument());
+    fireEvent.change(picker, { target: { value: "auto" } });
+  });
+
+  it.each([
+    { ...runtime, owner_id: "another-owner", visibility: "public" as const },
+    { ...runtime, metadata: { capabilities: ["screen-mirror-video-v2"] } },
+    { ...runtime, id: "different-runtime" },
+    { ...runtime, workspace_id: "different-workspace" },
+  ])("keeps window enumeration off for non-owners, older daemons and other runtimes", async (device) => {
+    mountSurface(false, device);
+    const trigger = screen.getByRole("button", { name: "Screen source" });
+    await waitFor(() => expect(trigger).toBeEnabled());
+    fireEvent.click(trigger);
+    await screen.findByRole("option", { name: /Display 1/ });
+    expect(screen.queryByRole("button", { name: "View application windows" })).not.toBeInTheDocument();
+    expect(windowQuery).not.toHaveBeenCalled();
+  });
+
+  it("does not carry a request for window titles to a different backend", async () => {
+    const { update } = mountSurface();
+    const trigger = screen.getByRole("button", { name: "Screen source" });
+    await waitFor(() => expect(trigger).toBeEnabled());
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("button", { name: "View application windows" }));
+    await screen.findByRole("option", { name: /Editor/ });
+    update({ ...scope, backendIdentity: "https://other.invalid" });
+    expect(screen.queryByRole("option", { name: /Editor/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "View application windows" })).toBeInTheDocument();
+  });
+
+  it("follows a renewed display identity but refuses a different primary display or desktop user", async () => {
+    const client = renderSurface();
+    const trigger = screen.getByRole("button", { name: "Screen source" });
+    await waitFor(() => expect(trigger).toHaveAttribute("title", expect.stringContaining("Display 1")));
+    const renewed = { ...source, generation: "next", nativeEpoch: "restarted", geometryRevision: 2, name: "HiDPI" };
+    client.setQueryData(["sources"], { sources: [renewed] });
+    await waitFor(() => expect(trigger).toHaveAttribute("title", expect.stringContaining("HiDPI")));
+    for (const replacement of [
+      { ...renewed, source: { ...source.source, sourceId: "display:other" } },
+      { ...renewed, resource: { ...source.resource, uid: 502 } },
+    ]) {
+      client.setQueryData(["sources"], { sources: [replacement] });
+      await waitFor(() => expect(trigger).toHaveAttribute("title", expect.stringContaining("no longer available")));
+    }
+  });
+
+  it("shows the received dimensions separately from the negotiated target and proxy decision", async () => {
+    renderSurface();
+    await screen.findByText(/1280 × 536 · 24 FPS/);
+    fireEvent.click(screen.getByRole("button", { name: "Mirror inspector" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Diagnostics" }));
+    expect(screen.getByText("1280 × 536")).toBeInTheDocument();
+    for (const value of ["80 ms", "195 ms", "412 ms"]) {
+      expect(screen.getByText(value)).toBeInTheDocument();
+    }
+    expect(screen.getByText("1600 × 900 · 30 FPS · 4.0 Mbps")).toBeInTheDocument();
+    expect(screen.getByText("Direct WebRTC")).toBeInTheDocument();
+    expect(screen.getByText("System routing is unverified.")).toBeInTheDocument();
+  });
   it("refreshes once when the active peer reports that its screen disappeared", async () => {
     const queryClient = new QueryClient();
     const surface = () => (
@@ -252,7 +391,7 @@ describe("MirrorSurface canvas-first viewing", () => {
       </I18nProvider>
     );
     const view = render(surface());
-    await screen.findByText("1600 × 900 · 24 FPS · 2.0 Mbps · 25 ms RTT · 0.5% loss");
+    await screen.findByText("1280 × 536 · 24 FPS · 2.0 Mbps · 25 ms RTT · 0.5% loss");
     expect(sourceQuery).toHaveBeenCalledTimes(1);
     videoFixture.reason = "source_gone";
     view.rerender(surface());
@@ -285,7 +424,7 @@ describe("MirrorSurface canvas-first viewing", () => {
       </I18nProvider>
     );
     const view = render(surface());
-    await screen.findByText("1600 × 900 · 24 FPS · 2.0 Mbps · 25 ms RTT · 0.5% loss");
+    await screen.findByText("1280 × 536 · 24 FPS · 2.0 Mbps · 25 ms RTT · 0.5% loss");
     const observe = (framesPerSecond: number, packetLossPercent: number) => {
       videoFixture.stats = { ...videoFixture.healthy, framesPerSecond, packetLossPercent };
       view.rerender(surface());
@@ -332,7 +471,7 @@ describe("MirrorSurface canvas-first viewing", () => {
     renderSurface();
     expect(
       await screen.findByText(
-        "1600 × 900 · 24 FPS · 2.0 Mbps · 25 ms RTT · 0.5% loss",
+        "1280 × 536 · 24 FPS · 2.0 Mbps · 25 ms RTT · 0.5% loss",
       ),
     ).toBeInTheDocument();
     fireEvent.click(

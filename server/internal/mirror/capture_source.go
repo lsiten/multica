@@ -13,6 +13,7 @@ type EncodedSource struct {
 	Binding                     protocol.MirrorSourceBinding
 	GeometryRevision            uint64
 	MaxLevelIDC                 uint8
+	PreferText                  bool
 	DisplayID                   uint32
 	Width, Height, FPS, Bitrate int
 	ShowCursor                  bool

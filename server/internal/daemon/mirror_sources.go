@@ -14,7 +14,7 @@ func (d *Daemon) handleMirrorSourcesQuery(ctx context.Context, query protocol.Mi
 		return
 	}
 	result := protocol.MirrorSourcesResult{RuntimeEnvelope: query.RuntimeEnvelope}
-	sources, err := d.vscreenSources(ctx, query.WorkspaceID, query.RuntimeID)
+	sources, err := d.mirrorSourceCatalog(ctx, query.WorkspaceID, query.RuntimeID, query.IncludeWindows)
 	if err != nil {
 		result.Reason = protocol.MirrorSourceReason(mirrorFailureReason(err))
 	} else {
@@ -41,9 +41,13 @@ func (d *Daemon) handleMirrorSourcesQuery(ctx context.Context, query protocol.Mi
 }
 
 func (d *Daemon) vscreenSources(ctx context.Context, workspaceID, runtimeID string) ([]nativecapture.SourceDescriptor, error) {
+	return d.mirrorSourceCatalog(ctx, workspaceID, runtimeID, false)
+}
+
+func (d *Daemon) mirrorSourceCatalog(ctx context.Context, workspaceID, runtimeID string, includeWindows bool) ([]nativecapture.SourceDescriptor, error) {
 	if d.mirrorProcessMode() {
 		var value []nativecapture.SourceDescriptor
-		err := d.mirrorCall(ctx, mirrorProcessRequest{Operation: "sources", WorkspaceID: workspaceID, RuntimeID: runtimeID}, &value)
+		err := d.mirrorCall(ctx, mirrorProcessRequest{Operation: "sources", WorkspaceID: workspaceID, RuntimeID: runtimeID, IncludeWindows: includeWindows}, &value)
 		return value, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -59,7 +63,14 @@ func (d *Daemon) vscreenSources(ctx context.Context, workspaceID, runtimeID stri
 	if err = d.startVscreenHost(ctx, runtime); err != nil {
 		return nil, err
 	}
-	return runtime.client.Sources(ctx, key)
+	return nativeMirrorSources(ctx, runtime.client, key, includeWindows)
+}
+
+func nativeMirrorSources(ctx context.Context, client *nativecapture.Client, key protocol.ResourceKey, includeWindows bool) ([]nativecapture.SourceDescriptor, error) {
+	if includeWindows {
+		return client.SourcesWithWindows(ctx, key)
+	}
+	return client.Sources(ctx, key)
 }
 
 func mirrorFailureReason(err error) string {

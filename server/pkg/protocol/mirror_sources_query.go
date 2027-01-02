@@ -28,9 +28,10 @@ func (r MirrorSourceReason) Valid() bool {
 }
 
 // MirrorSourcesQuery asks the current daemon connection for authorized,
-// read-only physical and system sources.
+// read-only physical and system sources, and optionally read-only windows.
 type MirrorSourcesQuery struct {
 	RuntimeEnvelope
+	IncludeWindows bool `json:"include_windows,omitempty"`
 }
 
 // MirrorSourcesResult returns display metadata bound to one exact source grant.
@@ -63,7 +64,8 @@ func (r MirrorSourcesResult) Validate() error {
 		if !sameDisplayResource(first.Resource, source.Resource) || source.NativeEpoch != first.NativeEpoch {
 			return fmt.Errorf("%w: mixed source catalog", ErrInvalidMirrorContract)
 		}
-		if seen[source.Source] || primary && source.Primary || source.Source.Kind == MirrorSourceKind("virtual") {
+		if seen[source.Source] || primary && source.Primary || source.Source.Kind == MirrorSourceKind("virtual") ||
+			(source.Source.Kind == MirrorSourceWindow && source.Primary) {
 			return fmt.Errorf("%w: invalid source catalog entry", ErrInvalidMirrorContract)
 		}
 		seen[source.Source] = true

@@ -14,6 +14,7 @@ export type MirrorVideoState =
 
 export interface MirrorVideoCallbacks {
   readonly session?: (id: string) => void;
+  readonly connected?: () => void;
   readonly state: (state: MirrorVideoState, reason?: string) => void;
   readonly stream: (stream: MediaStream | null) => void;
   readonly quality?: (quality: VscreenVideoQuality | null) => void;

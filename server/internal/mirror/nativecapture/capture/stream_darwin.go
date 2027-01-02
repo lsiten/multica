@@ -23,7 +23,11 @@ type Stream struct {
 }
 
 func nativeConfig(config Config) C.VSCaptureConfig {
-	result := C.VSCaptureConfig{display_id: C.uint32_t(config.DisplayID), width: C.uint32_t(config.Width), height: C.uint32_t(config.Height), fps: C.uint32_t(config.FPS), bitrate: C.uint32_t(config.Bitrate), max_level: C.uint32_t(config.MaxLevelIDC)}
+	result := C.VSCaptureConfig{
+		display_id: C.uint32_t(config.DisplayID), window_id: C.uint32_t(config.WindowID), window_process_id: C.uint32_t(config.WindowProcessID),
+		window_width: C.double(config.WindowWidth), window_height: C.double(config.WindowHeight), window_scale: C.double(config.WindowScale),
+		width: C.uint32_t(config.Width), height: C.uint32_t(config.Height), fps: C.uint32_t(config.FPS), bitrate: C.uint32_t(config.Bitrate), max_level: C.uint32_t(config.MaxLevelIDC),
+	}
 	if config.ShowCursor {
 		result.cursor = 1
 	}

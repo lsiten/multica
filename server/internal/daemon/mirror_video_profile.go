@@ -8,14 +8,17 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-func mirrorVideoSelection(source nativecapture.SourceDescriptor, profile string) mirror.EncodedSource {
+func mirrorVideoSelection(source nativecapture.SourceDescriptor, profile string, preferText bool) mirror.EncodedSource {
 	maxWidth, maxHeight, fps, bitrate := 1600, 900, 30, 8_000_000
-	switch profile {
-	case protocol.MirrorVideoProfileClear:
+	textPreferred := profile == protocol.MirrorVideoProfileClear && preferText
+	switch {
+	case textPreferred:
+		maxWidth, maxHeight, bitrate = 2560, 1440, 20_000_000
+	case profile == protocol.MirrorVideoProfileClear:
 		bitrate = 20_000_000
-	case protocol.MirrorVideoProfileSaver:
+	case profile == protocol.MirrorVideoProfileSaver:
 		maxWidth, maxHeight, fps, bitrate = 960, 540, 20, 2_000_000
-	case protocol.MirrorVideoProfileSmooth, protocol.MirrorVideoProfileAuto, "":
+	case profile == protocol.MirrorVideoProfileSmooth, profile == protocol.MirrorVideoProfileAuto, profile == "":
 		maxWidth, maxHeight = 1280, 720
 	}
 	width, height := fitVideoDimensions(int(source.Width), int(source.Height), maxWidth, maxHeight)
@@ -27,6 +30,7 @@ func mirrorVideoSelection(source nativecapture.SourceDescriptor, profile string)
 		Height:           height,
 		FPS:              fps,
 		Bitrate:          bitrate,
+		PreferText:       textPreferred,
 		ShowCursor:       true,
 	}
 }

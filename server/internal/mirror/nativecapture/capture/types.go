@@ -4,6 +4,7 @@ package capture
 import (
 	"context"
 	"errors"
+	"math"
 )
 
 const MaxSampleBytes = 8 * 1024 * 1024
@@ -19,10 +20,16 @@ var (
 	ErrStream      = errors.New("native capture stream failed")
 )
 
-// Config selects one exact system display. Its caller must authorize that source.
-// Width and Height scale capture output; they never change display configuration.
+// Config selects one exact display or helper-authorized window. Window IDs and
+// process IDs stay inside the native capture boundary and never come from viewers.
+// Width and Height scale capture output; they never change source configuration.
 type Config struct {
 	DisplayID         uint32   `json:"display_id"`
+	WindowID          uint32   `json:"window_id,omitempty"`
+	WindowProcessID   uint32   `json:"-"`
+	WindowWidth       float64  `json:"-"`
+	WindowHeight      float64  `json:"-"`
+	WindowScale       float64  `json:"-"`
 	Width             uint32   `json:"width"`
 	Height            uint32   `json:"height"`
 	FPS               uint32   `json:"fps"`
@@ -32,19 +39,49 @@ type Config struct {
 	MaxLevelIDC       uint32   `json:"max_level_idc,omitempty"`
 }
 
+// ShareableWindow is a native snapshot used only inside the capture helper.
+type ShareableWindow struct {
+	ID                 uint32
+	ProcessID          uint32
+	DisplayID          uint32
+	X                  int32
+	Y                  int32
+	LogicalWidth       float64
+	LogicalHeight      float64
+	Scale              float64
+	Title              string
+	ApplicationName    string
+	BundleIdentifier   string
+	Layer              int32
+	OnScreen           bool
+	RegularApplication bool
+	Hidden             bool
+	Shareable          bool
+}
+
 func (c Config) validate() error {
 	if c.DisplayID == 0 || c.Width < 16 || c.Width > 4096 || c.Height < 16 || c.Height > 2160 || c.Width%2 != 0 || c.Height%2 != 0 || c.FPS < 1 || c.FPS > 60 || c.Bitrate < 100000 || c.Bitrate > 50000000 || len(c.ExcludedWindowIDs) > 128 {
 		return ErrConfig
 	}
+	if c.WindowID == 0 {
+		if c.WindowProcessID != 0 || c.WindowWidth != 0 || c.WindowHeight != 0 || c.WindowScale != 0 {
+			return ErrConfig
+		}
+	} else if c.WindowProcessID == 0 || c.WindowWidth < 64 || c.WindowHeight < 64 || c.WindowScale <= 0 || c.WindowScale > 16 ||
+		math.IsNaN(c.WindowWidth) || math.IsInf(c.WindowWidth, 0) ||
+		math.IsNaN(c.WindowHeight) || math.IsInf(c.WindowHeight, 0) ||
+		math.IsNaN(c.WindowScale) || math.IsInf(c.WindowScale, 0) {
+		return ErrConfig
+	}
 	if c.MaxLevelIDC != 0 {
-		limits, ok := map[uint32][2]uint64{31: {3600, 108000}, 40: {8192, 245760}}[c.MaxLevelIDC]
+		limits, ok := map[uint32][2]uint64{31: {3600, 108000}, 40: {8192, 245760}, 50: {22080, 589824}}[c.MaxLevelIDC]
 		blocks := uint64((c.Width+15)/16) * uint64((c.Height+15)/16)
 		if !ok || blocks > limits[0] || blocks*uint64(c.FPS) > limits[1] {
 			return ErrConfig
 		}
 	}
 	for _, id := range c.ExcludedWindowIDs {
-		if id == 0 {
+		if id == 0 || id == c.WindowID {
 			return ErrConfig
 		}
 	}
@@ -60,7 +97,7 @@ type Sample struct {
 	KeyFrame      bool
 }
 
-// Open starts a continuous exact-display stream after nonprompting TCC preflight.
+// Open starts a continuous display or window stream after nonprompting TCC preflight.
 // If cancellation cleanup is uncertain, it returns a nonnil Stream with the error;
 // the caller must retain that stream and retry Close before releasing ownership.
 func Open(ctx context.Context, config Config) (*Stream, error) {

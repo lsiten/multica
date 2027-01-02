@@ -21,6 +21,10 @@ func (h *Handler) resolveMirrorSource(
 	source protocol.MirrorSource,
 	generation string,
 ) (protocol.MirrorSourceBinding, string, bool) {
+	if source.Kind == protocol.MirrorSourceWindow {
+		writeMirrorReason(w, http.StatusForbidden, "window_source_forbidden")
+		return protocol.MirrorSourceBinding{}, "", false
+	}
 	catalog, err := h.DaemonHub.QueryMirrorSources(r.Context(), uuidToString(rt.WorkspaceID), uuidToString(rt.ID), rt.DaemonID.String)
 	if err != nil {
 		writeMirrorError(w, err)
@@ -76,7 +80,24 @@ func (h *Handler) configureMirrorGrant(w http.ResponseWriter, r *http.Request, r
 		writeMirrorReason(w, http.StatusBadRequest, "invalid_mirror_protocol")
 		return "", false
 	}
-	catalog, err := h.DaemonHub.QueryMirrorSources(r.Context(), payload.WorkspaceID, payload.RuntimeID, payload.DaemonID)
+	windowSource := req.Source != nil && req.Source.Kind == protocol.MirrorSourceWindow
+	if windowSource {
+		if req.TaskID != "" {
+			writeMirrorReason(w, http.StatusForbidden, "window_task_forbidden")
+			return "", false
+		}
+		if !isWindowMirrorOwnerRequest(r, rt) || credential.UserID != uuidToString(rt.OwnerID) {
+			writeMirrorReason(w, http.StatusForbidden, "window_owner_required")
+			return "", false
+		}
+		if req.Source.Validate() != nil {
+			writeMirrorReason(w, http.StatusBadRequest, "invalid_mirror_protocol")
+			return "", false
+		}
+	}
+	catalog, err := h.DaemonHub.QueryMirrorSourcesWithWindows(
+		r.Context(), payload.WorkspaceID, payload.RuntimeID, payload.DaemonID, windowSource,
+	)
 	if err != nil {
 		writeMirrorError(w, err)
 		return "", false
@@ -89,6 +110,11 @@ func (h *Handler) configureMirrorGrant(w http.ResponseWriter, r *http.Request, r
 	staleGeneration := false
 	for _, descriptor := range catalog.Sources {
 		binding := descriptor.MirrorSourceBinding
+		if windowSource {
+			if binding.Primary || binding.Source.Kind != protocol.MirrorSourceWindow {
+				continue
+			}
+		}
 		if req.ProtocolVersion == 2 {
 			if binding.Source == *req.Source && binding.Generation != req.SourceGeneration {
 				staleGeneration = true

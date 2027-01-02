@@ -15,6 +15,7 @@ export function MirrorVideo({
   stream,
   label,
   onFrame,
+  onResolution,
   ready,
   fit = "contain",
   zoom = 1,
@@ -31,6 +32,7 @@ export function MirrorVideo({
   readonly stream: MediaStream;
   readonly label: string;
   readonly onFrame: (compositor?: boolean) => void;
+  readonly onResolution?: (size: string | null) => void;
   readonly ready: boolean;
   readonly fit?: "contain" | "cover" | "actual";
   readonly zoom?: number;
@@ -45,6 +47,21 @@ export function MirrorVideo({
   readonly onKeyDown?: (event: ReactKeyboardEvent<HTMLVideoElement>) => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const element = video.current;
+    if (!ready || !element || !onResolution) return;
+    const measure = () => {
+      if (element.srcObject !== stream) return;
+      const { videoWidth, videoHeight } = element;
+      onResolution(videoWidth && videoHeight ? `${videoWidth} × ${videoHeight}` : null);
+    };
+    measure();
+    element.addEventListener("resize", measure);
+    return () => {
+      element.removeEventListener("resize", measure);
+      onResolution(null);
+    };
+  }, [ready, stream, onResolution]);
   const reportFrame = useEffectEvent((presentedStream: MediaStream, compositor: boolean) => {
     if (stream === presentedStream) onFrame(compositor);
   });

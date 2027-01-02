@@ -10,7 +10,7 @@ const previewStepSchema = z.object({
 }).refine((step) => step.index <= step.total).optional().catch(undefined);
 
 export const taskOperationPreviewSchema = z.discriminatedUnion("kind", [
-  z.object({ id: z.string().min(1), kind: z.literal("desktop"), source: MirrorSourceBindingSchema,
+  z.object({ id: z.string().min(1), kind: z.literal("desktop"), source: MirrorSourceBindingSchema.refine((binding) => binding.source.kind !== "window"),
     chat_session_id: z.uuid().optional().catch(undefined), agent_name: z.string().optional().catch(undefined),
     runtime_name: z.string().optional().catch(undefined) }),
   z.object({

@@ -6,13 +6,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({
   root: "",
+  packaged: true,
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   exec: vi.fn(),
 }));
 vi.mock("electron", () => ({
   app: {
     getPath: () => fixture.root,
-    getAppPath: () => fixture.root,
+    getAppPath: () => fixture.packaged ? join(fixture.root, "app.asar") : fixture.root,
+    get isPackaged() { return fixture.packaged; },
     getPreferredSystemLanguages: () => ["en"],
     on: vi.fn(),
   },
@@ -55,9 +57,31 @@ async function boot() {
 function starts() {
   return fixture.exec.mock.calls.filter(([, args]) => args[0] === "daemon" && args[1] === "start");
 }
+function bundledCliPath() {
+  return join(fixture.root, fixture.packaged ? "app.asar.unpacked" : "", "resources", "bin", "multica");
+}
+function daemonAppCliPath() {
+  return join(fixture.root, fixture.packaged ? "app.asar.unpacked" : "", "resources", "MulticaDaemon.app", "Contents", "MacOS", "multica");
+}
+function installBundledCli() {
+  const path = bundledCliPath();
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, "fixture", { mode: 0o755 });
+  return path;
+}
+function installDaemonAppCli(mode = 0o755) {
+  const path = daemonAppCliPath();
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, "fixture", { mode });
+  return path;
+}
+function mockPlatform(platform: NodeJS.Platform) {
+  vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+}
 
 describe("profile recovery budget across desktop startup IPC", () => {
   beforeEach(() => {
+    fixture.packaged = true;
     vi.resetModules();
     vi.useFakeTimers();
     fixture.handlers.clear();
@@ -72,6 +96,7 @@ describe("profile recovery budget across desktop startup IPC", () => {
   afterEach(() => {
     vi.clearAllTimers();
     vi.useRealTimers();
+    vi.restoreAllMocks();
     rmSync(fixture.root, { recursive: true });
   });
 
@@ -152,5 +177,79 @@ describe("profile recovery budget across desktop startup IPC", () => {
     await invoke("daemon:auto-start");
     expect(starts()).toHaveLength(1);
     expect(await invoke("daemon:get-status")).toMatchObject({ state: "recovery_paused" });
+  });
+
+  it.each(["daemon:start", "daemon:restart"])("uses the packaged macOS daemon app for %s without changing other CLI commands", async (manualAction) => {
+    mockPlatform("darwin");
+    const bin = installBundledCli();
+    const daemonBin = installDaemonAppCli();
+    await boot();
+    await invoke("daemon:set-target-api-url", "https://one.test");
+    await invoke(manualAction);
+
+    expect(starts()).toHaveLength(1);
+    expect(starts()[0][0]).toBe(daemonBin);
+    const otherCalls = fixture.exec.mock.calls.filter(([, args]) => args[0] !== "daemon" || args[1] !== "start");
+    expect(otherCalls.length).toBeGreaterThan(0);
+    expect(otherCalls.every(([binary]) => binary === bin)).toBe(true);
+  });
+
+  it.each(["daemon:start", "daemon:restart"])("falls back to the bundled CLI for %s when the daemon app is missing", async (manualAction) => {
+    mockPlatform("darwin");
+    const bin = installBundledCli();
+    await boot();
+    await invoke("daemon:set-target-api-url", "https://one.test");
+    await invoke(manualAction);
+
+    expect(starts()).toHaveLength(1);
+    expect(starts()[0][0]).toBe(bin);
+  });
+
+  it.each(["non-executable", "directory"])("keeps the bundled CLI when the daemon app is %s", async (kind) => {
+    mockPlatform("darwin");
+    const bin = installBundledCli();
+    if (kind === "directory") mkdirSync(daemonAppCliPath(), { recursive: true });
+    else installDaemonAppCli(0o644);
+    await boot();
+    await invoke("daemon:set-target-api-url", "https://one.test");
+    await invoke("daemon:start");
+
+    expect(starts()).toHaveLength(1);
+    expect(starts()[0][0]).toBe(bin);
+  });
+
+  it("does not redirect a managed macOS CLI to the bundled daemon app", async () => {
+    mockPlatform("darwin");
+    installDaemonAppCli();
+    await boot();
+    await invoke("daemon:set-target-api-url", "https://one.test");
+    await invoke("daemon:start");
+
+    expect(starts()).toHaveLength(1);
+    expect(starts()[0][0]).toBe(join(fixture.root, "fixture-cli"));
+  });
+
+  it("keeps the development CLI even if a previous build left a daemon app", async () => {
+    mockPlatform("darwin");
+    fixture.packaged = false;
+    const bin = installBundledCli();
+    installDaemonAppCli();
+    await boot();
+    await invoke("daemon:set-target-api-url", "https://one.test");
+    await invoke("daemon:start");
+    expect(starts()).toHaveLength(1);
+    expect(starts()[0][0]).toBe(bin);
+  });
+
+  it("does not redirect a bundled CLI on non-macOS platforms", async () => {
+    mockPlatform("linux");
+    const bin = installBundledCli();
+    installDaemonAppCli();
+    await boot();
+    await invoke("daemon:set-target-api-url", "https://one.test");
+    await invoke("daemon:start");
+
+    expect(starts()).toHaveLength(1);
+    expect(starts()[0][0]).toBe(bin);
   });
 });

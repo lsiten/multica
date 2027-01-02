@@ -341,6 +341,10 @@ On the runtime detail page, open the actions menu and choose **Delete runtime**.
 
 Select a physical or system display to watch it live. On Web and Desktop, **Request control** becomes available after Multica verifies the selected display and shows the first frame. Wait for approval before using your mouse or keyboard. If control expires or is revoked, Multica discards unsent input. You can still release control if the video stops.
 
+On Web and Desktop, select **HD text** to request up to 2560 × 1440 at 20 FPS. The picture keeps its aspect ratio. Older runtimes or viewers with limited decoding support use a lower resolution. During a switch, the current video stays visible until the first new frame arrives. If the switch fails, choose **Retry switch** to retry just that quality setting. Diagnostics shows the decoded resolution and WebRTC media path. It also shows the elapsed time from the start of each attempt to session creation, WebRTC connection and the first displayed frame. A direct media connection can still travel through a system VPN.
+
+On supported macOS runtimes, the runtime owner can open the screen source picker, choose **View application windows** and search for a visible app window. Windows are view-only. If the window closes, select a new source. Switch to a display to request control or send an agent an instruction.
+
 If a pointer move or scroll goes unacknowledged for four seconds, or too many actions are waiting, Multica discards unsent input and requests an end to control. Check the screen before requesting control again.
 
 In full screen, use the floating toolbar to open the inspector. The inspector overlays the picture and can be closed to uncover the display. While you have control, click the display to send keyboard input to the remote computer. Some system shortcuts are reserved by your device or browser. Press **Esc** or select **Stop control** to release control.

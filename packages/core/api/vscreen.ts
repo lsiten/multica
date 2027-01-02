@@ -111,10 +111,11 @@ export function createVscreenApi(
           }
         : null;
     },
-    async getSources(signal?: AbortSignal) {
+    async getSources(signal?: AbortSignal, includeWindows = false) {
       return parseVscreenSources(
-        await request("/mirror/sources", { signal }),
+        await request(includeWindows ? "/mirror/sources?include_windows=1" : "/mirror/sources", { signal }),
         identity,
+        includeWindows,
       );
     },
     async getAgentDesktopReadiness(signal?: AbortSignal) {
@@ -199,6 +200,7 @@ export function createVscreenApi(
     },
     async createMirrorSession(input: VscreenMirrorRequest) {
       requireBinding(input.binding);
+      if (input.taskId && input.binding.source.kind === "window") throw new VscreenScopeError();
       const raw = await request("/mirror/sessions", {
         method: "POST",
         body: JSON.stringify({
@@ -212,7 +214,8 @@ export function createVscreenApi(
             source_id: input.binding.source.sourceId,
           },
           source_generation: input.binding.generation,
-          video_profile: input.videoProfile,
+          video_profile: input.videoProfile === "text" ? "clear" : input.videoProfile,
+          ...(input.videoProfile === "text" ? { prefer_text: true } : {}),
         }),
       });
       if (input.taskId) {

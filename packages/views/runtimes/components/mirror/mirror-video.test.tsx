@@ -4,6 +4,28 @@ import { MirrorVideo } from "./mirror-video";
 beforeEach(() => vi.stubGlobal("MediaStream", class {}));
 afterEach(() => vi.unstubAllGlobals());
 describe("MirrorVideo first frame", () => {
+  it("reports the active player's intrinsic size on handoff and subsequent resizes", () => {
+    const stream = new MediaStream();
+    const size = vi.fn();
+    const element = (ready: boolean) => (
+      <MirrorVideo stream={stream} label="Viewer" onResolution={size} onFrame={vi.fn()} ready={ready} />
+    );
+    const { getByLabelText, rerender, unmount } = render(element(false));
+    const video = getByLabelText("Viewer");
+    Object.defineProperties(video, {
+      videoWidth: { value: 1280, configurable: true },
+      videoHeight: { value: 536, configurable: true },
+    });
+    fireEvent.resize(video);
+    expect(size).not.toHaveBeenCalled();
+    rerender(element(true));
+    expect(size).toHaveBeenLastCalledWith("1280 × 536");
+    Object.defineProperties(video, { videoWidth: { value: 1600 }, videoHeight: { value: 670 } });
+    fireEvent.resize(video);
+    expect(size).toHaveBeenLastCalledWith("1600 × 670");
+    unmount();
+    expect(size).toHaveBeenLastCalledWith(null);
+  });
   it("waits for an actual decoded frame before reporting readiness", () => {
     // Given
     const onFrame = vi.fn();

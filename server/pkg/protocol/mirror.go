@@ -101,6 +101,7 @@ type MirrorOfferPayload struct {
 	SourceGeneration string                   `json:"source_generation,omitempty"`
 	NativeEpoch      string                   `json:"native_epoch,omitempty"`
 	VideoProfile     string                   `json:"video_profile,omitempty"`
+	PreferText       bool                     `json:"prefer_text,omitempty"`
 	ViewerGrant      *MirrorViewerGrant       `json:"viewer_grant,omitempty"`
 	SessionID        string                   `json:"session_id"`
 	WorkspaceID      string                   `json:"workspace_id"`
@@ -159,6 +160,9 @@ type MirrorViewerPayload struct {
 func (p MirrorOfferPayload) Validate() error {
 	if !validMirrorVideoProfile(p.VideoProfile) {
 		return fmt.Errorf("%w: unknown mirror video profile", ErrInvalidMirrorDescription)
+	}
+	if p.PreferText && p.VideoProfile != MirrorVideoProfileClear {
+		return fmt.Errorf("%w: prefer_text requires clear video profile", ErrInvalidMirrorDescription)
 	}
 	if err := p.validateSourceContract(); err != nil {
 		return err
@@ -235,13 +239,17 @@ type MirrorVideoQuality struct {
 
 // Validate rejects encoding metadata outside the negotiated level limits.
 func (q MirrorVideoQuality) Validate() error {
-	w, h, b := 1600, 900, 20000000
-	if q.MaxLevelIDC == 31 {
+	w, h, b, maxFPS := 1600, 900, 20000000, 30
+	switch q.MaxLevelIDC {
+	case 31:
 		w, h, b = 1280, 720, 14000000
-	} else if q.MaxLevelIDC != 40 {
+	case 40:
+	case 50:
+		w, h, maxFPS = 2560, 1440, 20
+	default:
 		return ErrInvalidMirrorDescription
 	}
-	if q.Width < 2 || q.Width > w || q.Width%2 != 0 || q.Height < 2 || q.Height > h || q.Height%2 != 0 || q.FPS < 1 || q.FPS > 30 || q.Bitrate < 1 || q.Bitrate > b {
+	if q.Width < 2 || q.Width > w || q.Width%2 != 0 || q.Height < 2 || q.Height > h || q.Height%2 != 0 || q.FPS < 1 || q.FPS > maxFPS || q.Bitrate < 1 || q.Bitrate > b {
 		return ErrInvalidMirrorDescription
 	}
 	return nil

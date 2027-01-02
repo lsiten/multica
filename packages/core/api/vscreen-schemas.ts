@@ -58,7 +58,8 @@ export const VscreenResourceSchema = z
     displayId: wire.display_id,
   }));
 export const MirrorSourceSchema = z
-  .object({ kind: z.enum(["physical", "system"]), source_id: id })
+  .object({ kind: z.enum(["physical", "system", "window"]), source_id: id })
+  .refine(({ kind, source_id }) => kind !== "window" || /^window:\S+$/.test(source_id))
   .transform((wire) => ({ kind: wire.kind, sourceId: wire.source_id }));
 export const MirrorSourceBindingSchema = z
   .object({
@@ -227,17 +228,17 @@ export const AgentDesktopControlInputResultSchema = z
 
 export const VscreenVideoQualitySchema = z
   .object({
-    width: z.number().int().positive().max(1600).multipleOf(2),
-    height: z.number().int().positive().max(900).multipleOf(2),
+    width: z.number().int().positive().max(2560).multipleOf(2),
+    height: z.number().int().positive().max(1440).multipleOf(2),
     fps: z.number().int().positive().max(30),
     bitrate: z.number().int().positive().max(20_000_000),
-    max_level_idc: z.union([z.literal(31), z.literal(40)]),
+    max_level_idc: z.union([z.literal(31), z.literal(40), z.literal(50)]),
   })
-  .refine(
-    (wire) =>
-      wire.max_level_idc === 40 ||
-      (wire.width <= 1280 && wire.height <= 720 && wire.bitrate <= 14_000_000),
-  )
+  .refine((wire) => {
+    if (wire.max_level_idc === 50) return wire.fps <= 20;
+    if (wire.max_level_idc === 40) return wire.width <= 1600 && wire.height <= 900;
+    return wire.width <= 1280 && wire.height <= 720 && wire.bitrate <= 14_000_000;
+  })
   .transform((wire) => ({
     width: wire.width,
     height: wire.height,

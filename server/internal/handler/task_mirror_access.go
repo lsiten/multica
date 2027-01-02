@@ -12,6 +12,9 @@ import (
 )
 
 func (h *Handler) validateTaskMirrorAccess(ctx context.Context, member db.Member, runtime db.AgentRuntime, record mirror.ViewerGrantRecord) error {
+	if record.Grant.Source.Kind == protocol.MirrorSourceWindow {
+		return mirror.ErrSessionIdentityMismatch
+	}
 	taskID, err := util.ParseUUID(record.TaskID)
 	if err != nil {
 		return mirror.ErrSessionIdentityMismatch

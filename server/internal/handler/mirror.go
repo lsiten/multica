@@ -23,6 +23,7 @@ type createMirrorSessionRequest struct {
 	SourceGeneration string                            `json:"source_generation,omitempty"`
 	TaskID           string                            `json:"task_id,omitempty"`
 	VideoProfile     string                            `json:"video_profile,omitempty"`
+	PreferText       bool                              `json:"prefer_text,omitempty"`
 	Offer            protocol.MirrorSessionDescription `json:"offer"`
 }
 
@@ -78,6 +79,10 @@ func (h *Handler) CreateMirrorSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid video profile")
 		return
 	}
+	if req.PreferText && req.VideoProfile != protocol.MirrorVideoProfileClear {
+		writeError(w, http.StatusBadRequest, "prefer_text requires clear video profile")
+		return
+	}
 	identity := mirror.SessionIdentity{
 		WorkspaceID: uuidToString(rt.WorkspaceID),
 		RuntimeID:   uuidToString(rt.ID),
@@ -107,7 +112,7 @@ func (h *Handler) CreateMirrorSession(w http.ResponseWriter, r *http.Request) {
 	payload := protocol.MirrorOfferPayload{
 		SessionID: session.ID, WorkspaceID: session.WorkspaceID, RuntimeID: session.RuntimeID,
 		UserID: session.UserID, DaemonID: session.DaemonID, ViewerID: session.ViewerID,
-		Offer: offer, VideoProfile: req.VideoProfile, ICEConfig: icePlan.Protocol(), ExpiresAt: session.ExpiresAt,
+		Offer: offer, VideoProfile: req.VideoProfile, PreferText: req.PreferText, ICEConfig: icePlan.Protocol(), ExpiresAt: session.ExpiresAt,
 	}
 	generation, configured := h.configureMirrorGrant(w, r, rt, req, &payload)
 	if !configured {

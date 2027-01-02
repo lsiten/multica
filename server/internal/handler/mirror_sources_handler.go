@@ -4,11 +4,16 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
+func isWindowMirrorOwnerRequest(r *http.Request, rt db.AgentRuntime) bool {
+	return rt.OwnerID.Valid && !isTaskTokenRequest(r) && requestUserID(r) == uuidToString(rt.OwnerID)
+}
+
 // GetMirrorSources returns the current daemon's authorized, read-only display
-// catalog. The catalog contains no ability to send pointer, keyboard, window,
-// or takeover commands.
+// catalog. Window metadata is queried only when the runtime owner explicitly
+// opts in with include_windows=1. The catalog grants no input capability.
 func (h *Handler) GetMirrorSources(w http.ResponseWriter, r *http.Request) {
 	rt, _, ok := h.requireRuntimeReadAccess(w, r, "mirror_sources", chi.URLParam(r, "runtimeId"))
 	if !ok {
@@ -18,11 +23,9 @@ func (h *Handler) GetMirrorSources(w http.ResponseWriter, r *http.Request) {
 		writeMirrorReason(w, http.StatusServiceUnavailable, "daemon_unavailable")
 		return
 	}
-	result, err := h.DaemonHub.QueryMirrorSources(
-		r.Context(),
-		uuidToString(rt.WorkspaceID),
-		uuidToString(rt.ID),
-		rt.DaemonID.String,
+	includeWindows := r.URL.Query().Get("include_windows") == "1" && isWindowMirrorOwnerRequest(r, rt)
+	result, err := h.DaemonHub.QueryMirrorSourcesWithWindows(
+		r.Context(), uuidToString(rt.WorkspaceID), uuidToString(rt.ID), rt.DaemonID.String, includeWindows,
 	)
 	if err != nil {
 		writeMirrorError(w, err)

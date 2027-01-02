@@ -83,6 +83,9 @@ func (c AgentDesktopControlInput) Validate() error {
 	if err := c.Source.Validate(); err != nil {
 		return err
 	}
+	if c.Source.Kind == MirrorSourceWindow {
+		return fmt.Errorf("%w: window sources are read-only", ErrInvalidMirrorContract)
+	}
 	if c.Upload != nil && c.Action != AgentDesktopControlUpload && c.Action != AgentDesktopControlCancelUpload {
 		return ErrInvalidMirrorContract
 	}

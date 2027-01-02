@@ -3,6 +3,7 @@ import { saveRuntimeNetworkPreferences } from "./network-preferences";
 import { app, ipcMain, BrowserWindow, shell, dialog, net, type MessageBoxOptions } from "electron";
 import { execFile } from "child_process";
 import {
+  access,
   readFile,
   writeFile,
   mkdir,
@@ -11,12 +12,13 @@ import {
   stat,
 } from "fs/promises";
 import {
+  constants,
   existsSync,
   watchFile,
   unwatchFile,
   type StatsListener,
 } from "fs";
-import { isAbsolute, join, relative, resolve } from "path";
+import { dirname, isAbsolute, join, relative, resolve } from "path";
 import { homedir, hostname } from "os";
 import type {
   CodexHookSetting,
@@ -874,6 +876,25 @@ function bundledCliPath(): string {
   );
 }
 
+async function daemonStartCliPath(bin: string): Promise<string> {
+  if (process.platform !== "darwin" || !app.isPackaged || bin !== bundledCliPath()) return bin;
+  const daemonBin = resolve(
+    dirname(bin),
+    "..",
+    "MulticaDaemon.app",
+    "Contents",
+    "MacOS",
+    "multica",
+  );
+  try {
+    if (!(await stat(daemonBin)).isFile()) return bin;
+    await access(daemonBin, constants.X_OK);
+    return daemonBin;
+  } catch {
+    return bin;
+  }
+}
+
 async function probeCliBinary(
   bin: string,
   source: "bundled" | "managed" | "path",
@@ -1405,6 +1426,7 @@ async function startDaemon(
   ) {
     return { success: false, error: getDaemonErrorCopy(currentLanguage()).recoverySuperseded };
   }
+  const startBin = await daemonStartCliPath(bin);
   const existing = await fetchProfileHealth(active);
   if (daemonStatusAlive(existing?.status)) {
     // A daemon is already up ("running") or booting ("starting") on this port —
@@ -1448,7 +1470,7 @@ async function startDaemon(
 
   return new Promise((resolve) => {
     execFile(
-      bin,
+      startBin,
       args,
       { timeout: DAEMON_START_EXEC_TIMEOUT_MS, env: desktopSpawnEnv() },
       (err) => {

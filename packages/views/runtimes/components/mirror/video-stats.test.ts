@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { observeMirrorVideoStats, type MirrorVideoStats } from "./video-stats";
 
 function report(
-  input: { timestamp: number; bytesReceived?: number; framesDecoded?: number; packetsReceived?: number; packetsLost?: number; id?: string },
+  input: { timestamp: number; bytesReceived?: number; framesDecoded?: number; framesReceived?: number; frameWidth?: number; frameHeight?: number; jitter?: number; packetsReceived?: number; packetsLost?: number; id?: string },
   candidates: { readonly local: string; readonly remote?: string } = { local: "relay", remote: "host" },
 ) {
   return new Map<string, unknown>([
@@ -18,6 +18,28 @@ function report(
 }
 
 afterEach(() => { vi.useRealTimers(); });
+
+it("reports only decoded frame dimensions and distinguishes arrivals from decoding", async () => {
+  vi.useFakeTimers();
+  const controller = new AbortController();
+  const publish = vi.fn<(stats: MirrorVideoStats | null) => void>();
+  const frames = { frameWidth: 1280, frameHeight: 536 };
+  const peer = { getStats: vi.fn<() => Promise<RTCStatsReport>>()
+    .mockResolvedValueOnce(report({ timestamp: 0, ...frames, framesReceived: 1, framesDecoded: 0 }))
+    .mockResolvedValueOnce(report({ timestamp: 1000, ...frames, framesReceived: 13, framesDecoded: 8, jitter: 0.012 }))
+    .mockResolvedValueOnce(report({ timestamp: 2000, ...frames, frameHeight: 0, framesReceived: 13, framesDecoded: 8 })) };
+  observeMirrorVideoStats(peer, controller.signal, { publish });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(publish.mock.lastCall?.[0]?.decodedWidth).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(publish.mock.lastCall?.[0]).toMatchObject({
+    decodedWidth: 1280, decodedHeight: 536, framesPerSecond: 8, receivedFramesPerSecond: 12, jitterMs: 12,
+  });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(publish.mock.lastCall?.[0]?.decodedWidth).toBeUndefined();
+  expect(publish.mock.lastCall?.[0]?.framesPerSecond).toBe(0);
+  controller.abort();
+});
 
 it.each([
   { local: "host", remote: "relay", expected: "relay" },

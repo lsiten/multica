@@ -65,7 +65,7 @@ function mergeInput(previous: AgentDesktopControlInput, next: AgentDesktopContro
   }
 }
 
-export function useMirrorControl(scope: VscreenScope, enabled: boolean, sourceKey?: string | null) {
+export function useMirrorControl(scope: VscreenScope, enabled: boolean, sourceKey?: string | null, viewerSessionId?: string) {
   const [actionPending, setActionPending] = useState(false);
   const [error, setError] = useState(false);
   const [rejectedLease, setRejectedLease] = useState<string>();
@@ -80,6 +80,7 @@ export function useMirrorControl(scope: VscreenScope, enabled: boolean, sourceKe
       scope.accountId,
       scope.workspaceId,
       scope.runtimeId,
+      viewerSessionId,
     ],
     queryFn: ({ signal }) => api.getAgentDesktopControl(signal),
     enabled,
@@ -110,7 +111,7 @@ export function useMirrorControl(scope: VscreenScope, enabled: boolean, sourceKe
   const deadline = Math.min(Date.parse(control?.leaseExpiresAt ?? ""), Date.parse(control?.leaseMaxExpiresAt ?? ""));
   const active = control?.state === "controlling" && !!control.controlId && leaseKey !== rejectedLease &&
     deadline > Math.max(now, status.dataUpdatedAt);
-  const owner = useMemo(() => ({ leaseKey, sourceKey, active }), [leaseKey, sourceKey, active]);
+  const owner = useMemo(() => ({ leaseKey, sourceKey, viewerSessionId, active }), [leaseKey, sourceKey, viewerSessionId, active]);
   useLayoutEffect(() => {
     expiresAt.current = deadline;
     if (!active) return;

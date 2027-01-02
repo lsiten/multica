@@ -30,6 +30,7 @@ export function matchesVscreenScope(
 export function parseVscreenSources(
   raw: unknown,
   scope: VscreenScope,
+  includeWindows = false,
 ): VscreenSourcesResponse | null {
   const result = parseWithFallback<VscreenSourcesResponse | null>(
     raw,
@@ -44,6 +45,7 @@ export function parseVscreenSources(
   for (const binding of result.sources) {
     const sourceKey = `${binding.source.kind}:${binding.source.sourceId}`;
     if (
+      (binding.source.kind === "window" && (!includeWindows || binding.primary)) ||
       !matchesVscreenScope(binding.resource, scope) ||
       binding.resource.backendIdentity !== scope.backendIdentity ||
       binding.resource.uid !== first?.resource.uid ||

@@ -192,7 +192,11 @@ func sourceEpoch(source SourceDescriptor) Epoch {
 }
 
 func (c *Client) validSource(source SourceDescriptor, resource protocol.ResourceKey) bool {
-	return source.Resource == resource && source.Source.Validate() == nil &&
+	validIdentity := source.Source.Validate() == nil
+	if source.Source.Kind == protocol.MirrorSourceWindow {
+		validIdentity = validWindowSource(source.Source) && !source.Primary
+	}
+	return source.Resource == resource && validIdentity &&
 		sourceEpoch(source).Validate() == nil && source.NativeEpoch == c.epoch &&
 		source.DisplayID != 0 && source.Width > 0 && source.Height > 0 &&
 		source.LogicalWidth > 0 && source.LogicalHeight > 0 && source.Scale > 0

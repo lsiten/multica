@@ -13,15 +13,16 @@ import (
 const MaxMessageBytes = 65536
 
 type Request struct {
-	Version   int                  `json:"version"`
-	Build     string               `json:"build"`
-	Token     []byte               `json:"token,omitempty"`
-	Media     bool                 `json:"media,omitempty"`
-	ID        string               `json:"id"`
-	Operation string               `json:"operation"`
-	Resource  protocol.ResourceKey `json:"resource"`
-	Epoch     Epoch                `json:"epoch"`
-	Capture   *CaptureOptions      `json:"capture,omitempty"`
+	Version        int                  `json:"version"`
+	Build          string               `json:"build"`
+	Token          []byte               `json:"token,omitempty"`
+	Media          bool                 `json:"media,omitempty"`
+	ID             string               `json:"id"`
+	Operation      string               `json:"operation"`
+	IncludeWindows bool                 `json:"include_windows,omitempty"`
+	Resource       protocol.ResourceKey `json:"resource"`
+	Epoch          Epoch                `json:"epoch"`
+	Capture        *CaptureOptions      `json:"capture,omitempty"`
 }
 
 type Response struct {

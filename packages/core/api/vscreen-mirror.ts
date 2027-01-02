@@ -22,6 +22,7 @@ import { matchesVscreenScope } from "./vscreen-state";
 export { AgentDesktopReadinessSchema, AgentDesktopControlStatusSchema, AgentDesktopControlInputResultSchema } from "./vscreen-schemas";
 
 export function viewerControlBody(controlId: string, input: AgentDesktopControlInput, order?: DesktopInputOrder) {
+  if (input.source.kind === "window") throw new Error("Window mirrors are read-only");
   return JSON.stringify({
     ...input,
     source: { kind: input.source.kind, source_id: input.source.sourceId },

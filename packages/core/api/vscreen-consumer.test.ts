@@ -177,6 +177,67 @@ describe("Vscreen viewer consumer boundary", () => {
       transport: "video",
     });
   });
+  it("maps text profile to wire-compatible clear profile with prefer_text flag only for text", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () =>
+      new Response(JSON.stringify(session), { status: 201 }));
+    vi.stubGlobal("fetch", fetch);
+    const api = new ApiClient(scope.backendIdentity).vscreen(scope);
+
+    await api.createMirrorSession({
+      viewerId: "viewer-1",
+      offer: { type: "offer", sdp: "v=0" },
+      binding: viewer().binding,
+      videoProfile: "text",
+    });
+    const textBody = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
+    expect(textBody).toMatchObject({ video_profile: "clear", prefer_text: true });
+    expect(textBody).not.toHaveProperty("video_profile", "text");
+
+    for (const videoProfile of ["auto", "clear", "smooth", "saver", undefined] as const) {
+      fetch.mockClear();
+      await api.createMirrorSession({
+        viewerId: "viewer-1",
+        offer: { type: "offer", sdp: "v=0" },
+        binding: viewer().binding,
+        videoProfile,
+      });
+      const body = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
+      expect(body).not.toHaveProperty("prefer_text");
+      expect(body.video_profile).toBe(videoProfile);
+    }
+  });
+  it("accepts level 5.0 video quality within 2560x1440@20 and 20Mbps", () => {
+    const result = parseVscreenMirrorSession(
+      {
+        ...session,
+        video_quality: { width: 2560, height: 1440, fps: 20, bitrate: 20_000_000, max_level_idc: 50 },
+      },
+      scope,
+      viewer(),
+    );
+    expect(result?.videoQuality).toEqual({
+      width: 2560, height: 1440, fps: 20, bitrate: 20_000_000, maxLevelIdc: 50,
+    });
+  });
+  it.each([
+    { width: 2559, height: 1440, fps: 20, bitrate: 20_000_000, max_level_idc: 50 },
+    { width: 2560, height: 1439, fps: 20, bitrate: 20_000_000, max_level_idc: 50 },
+    { width: 2562, height: 1440, fps: 20, bitrate: 20_000_000, max_level_idc: 50 },
+    { width: 2560, height: 1442, fps: 20, bitrate: 20_000_000, max_level_idc: 50 },
+    { width: 2560, height: 1440, fps: 21, bitrate: 20_000_000, max_level_idc: 50 },
+    { width: 2560, height: 1440, fps: 30, bitrate: 20_000_000, max_level_idc: 50 },
+    { width: 2560, height: 1440, fps: 20, bitrate: 20_000_001, max_level_idc: 50 },
+    { width: 2560, height: 1440, fps: 20, bitrate: 20_000_001, max_level_idc: 40 },
+    { width: 1600, height: 900, fps: 30, bitrate: 20_000_001, max_level_idc: 40 },
+    { width: 1920, height: 900, fps: 30, bitrate: 20_000_000, max_level_idc: 40 },
+    { width: 1600, height: 900, fps: 31, bitrate: 20_000_000, max_level_idc: 40 },
+    { width: 1280, height: 720, fps: 30, bitrate: 14_000_001, max_level_idc: 31 },
+    { width: 1282, height: 720, fps: 30, bitrate: 14_000_000, max_level_idc: 31 },
+    { width: 640, height: 360, fps: 20, bitrate: 2_000_000, max_level_idc: 51 },
+  ])("rejects out-of-bounds video quality $quality", (quality) => {
+    const result = parseVscreenMirrorSession({ ...session, video_quality: quality }, scope, viewer());
+    expect(result).toBeNull();
+  });
   it("opts into ordered moves only with a valid capability and binds each sample to its lease", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(Response.json({ state: "controlling", control_id: "lease", ordered_moves: "true", ordered_scroll: 1 }))

@@ -6,6 +6,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/mirror"
 	"github.com/multica-ai/multica/server/internal/mirror/nativecapture"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // MirrorCaptureProvider adapts the read-only native capture host to CaptureHub.
@@ -25,7 +26,7 @@ func (p MirrorCaptureProvider) Open(ctx context.Context, selected mirror.Encoded
 		return nil, err
 	}
 	nativeCtx := context.WithoutCancel(ctx)
-	sources, err := p.Client.Sources(nativeCtx, selected.Binding.Resource)
+	sources, err := nativeMirrorSources(nativeCtx, p.Client, selected.Binding.Resource, selected.Binding.Source.Kind == protocol.MirrorSourceWindow)
 	if err != nil {
 		return nil, mirrorCaptureError(err)
 	}

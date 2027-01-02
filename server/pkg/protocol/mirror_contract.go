@@ -3,7 +3,9 @@ package protocol
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
 )
 
 // MirrorSourceKind describes a read-only viewer source, never an AI input target.
@@ -12,9 +14,10 @@ type MirrorSourceKind string
 const (
 	MirrorSourcePhysical MirrorSourceKind = "physical"
 	MirrorSourceSystem   MirrorSourceKind = "system"
+	MirrorSourceWindow   MirrorSourceKind = "window"
 )
 
-// MirrorSource selects an exact display. Missing displays cannot fall back to a primary screen.
+// MirrorSource selects an exact display or read-only window. Missing sources cannot fall back to a primary screen.
 type MirrorSource struct {
 	Kind     MirrorSourceKind `json:"kind"`
 	SourceID string           `json:"source_id"`
@@ -27,6 +30,12 @@ func (s MirrorSource) Validate() error {
 	}
 	switch s.Kind {
 	case MirrorSourcePhysical, MirrorSourceSystem:
+		return nil
+	case MirrorSourceWindow:
+		token, ok := strings.CutPrefix(s.SourceID, "window:")
+		if !ok || token == "" || strings.IndexFunc(token, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+			return fmt.Errorf("%w: invalid window source identity", ErrInvalidMirrorContract)
+		}
 		return nil
 	default:
 		return fmt.Errorf("%w: unknown source kind", ErrInvalidMirrorContract)
@@ -60,6 +69,9 @@ func (c MirrorChatTaskContext) Validate() error {
 	}
 	if err := c.Source.Source.Validate(); err != nil {
 		return err
+	}
+	if c.Source.Source.Kind == MirrorSourceWindow {
+		return fmt.Errorf("%w: window sources cannot bind chat tasks", ErrInvalidMirrorContract)
 	}
 	if err := c.Source.Resource.Validate(); err != nil {
 		return err
@@ -123,7 +135,7 @@ func (p MirrorOfferPayload) validateSourceContract() error {
 		if p.Source != nil || p.Transport != "" || p.SourceGeneration != "" || p.NativeEpoch != "" {
 			return fmt.Errorf("%w: source selection requires mirror v2", ErrInvalidMirrorDescription)
 		}
-		if p.ViewerGrant != nil && p.ViewerGrant.Source.Kind == "" {
+		if p.ViewerGrant != nil && p.ViewerGrant.Source.Kind != MirrorSourcePhysical && p.ViewerGrant.Source.Kind != MirrorSourceSystem {
 			return fmt.Errorf("%w: legacy grant requires physical or system source", ErrInvalidMirrorDescription)
 		}
 		return nil
@@ -185,8 +197,11 @@ func ParseMirrorOffer(raw []byte, auth MirrorAuthorization) (MirrorOfferPayload,
 		return MirrorOfferPayload{}, fmt.Errorf("%w: stale native epoch or viewer grant", ErrInvalidMirrorDescription)
 	}
 	for _, binding := range auth.Sources {
+		if binding.Source.Kind == MirrorSourceWindow && binding.Primary {
+			continue
+		}
 		if binding.Resource == auth.Resource && binding.Source == g.Source && binding.NativeEpoch == g.NativeEpoch && binding.Generation == g.SourceGeneration {
-			if p.ProtocolVersion != 2 && !binding.Primary {
+			if p.ProtocolVersion != 2 && (!binding.Primary || binding.Source.Kind == MirrorSourceWindow) {
 				return MirrorOfferPayload{}, fmt.Errorf("%w: legacy viewer requires current primary source", ErrInvalidMirrorDescription)
 			}
 			return p, nil

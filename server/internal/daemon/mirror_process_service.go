@@ -340,7 +340,7 @@ func (s *mirrorProcessService) execute(ctx context.Context, input mirrorProcessR
 		}
 		return marshalRaw(struct{}{}), nil
 	case "sources":
-		value, err := d.vscreenSources(ctx, input.WorkspaceID, input.RuntimeID)
+		value, err := d.mirrorSourceCatalog(ctx, input.WorkspaceID, input.RuntimeID, input.IncludeWindows)
 		return marshalRaw(value), err
 	case "remove":
 		return marshalRaw(struct{}{}), s.removeRuntime(ctx, input.RuntimeID)

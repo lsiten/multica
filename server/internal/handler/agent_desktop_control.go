@@ -40,6 +40,7 @@ func (h *Handler) viewerControlAllowed(r *http.Request, rt db.AgentRuntime, memb
 	record, err := h.MirrorGrants.Lookup(sessionID, requestUserID(r), uuidToString(rt.ID), time.Now())
 	credential, ok := middleware.ViewerCredentialFromContext(r.Context())
 	return err == nil && ok && record.Active && !record.Legacy && record.DaemonID == rt.DaemonID.String &&
+		record.Grant.Source.Kind != protocol.MirrorSourceWindow &&
 		record.Grant.WorkspaceID == uuidToString(rt.WorkspaceID) &&
 		credential.Hash == record.CredentialHash && credential.UserID == record.Grant.UserID &&
 		(source == nil || record.Grant.Source == *source) &&
@@ -128,6 +129,7 @@ func (h *Handler) ApproveAgentDesktopControl(w http.ResponseWriter, r *http.Requ
 	if request.SessionID != "" {
 		record, err := h.MirrorGrants.Lookup(request.SessionID, request.UserID, request.RuntimeID, time.Now())
 		if err != nil || !record.Active || record.Legacy || record.DaemonID != rt.DaemonID.String ||
+			record.Grant.Source.Kind == protocol.MirrorSourceWindow ||
 			record.Grant.WorkspaceID != uuidToString(rt.WorkspaceID) || h.validateViewerCredential(r.Context(), record) != nil {
 			h.mirrorControls.deny(request.RuntimeID, request.ID, time.Now())
 			writeMirrorReason(w, http.StatusConflict, "viewer_not_active")
@@ -197,7 +199,7 @@ func (h *Handler) SendAgentDesktopControlInput(w http.ResponseWriter, r *http.Re
 	if input.Upload != nil && chi.URLParam(r, "sessionId") == "" {
 		record, err := h.MirrorGrants.Lookup(r.Header.Get("X-Mirror-Viewer"), requestUserID(r), uuidToString(rt.ID), time.Now())
 		credential, valid := middleware.ViewerCredentialFromContext(r.Context())
-		if err != nil || !record.Active || record.TaskID != "" || record.Grant.Source != input.Source || record.DaemonID != rt.DaemonID.String || !valid || credential.Hash != record.CredentialHash || credential.UserID != record.Grant.UserID {
+		if err != nil || !record.Active || record.TaskID != "" || record.Grant.Source != input.Source || record.Grant.Source.Kind == protocol.MirrorSourceWindow || record.DaemonID != rt.DaemonID.String || !valid || credential.Hash != record.CredentialHash || credential.UserID != record.Grant.UserID {
 			writeMirrorReason(w, http.StatusForbidden, "viewer_not_active")
 			return
 		}

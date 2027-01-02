@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/mirror/nativecapture/capture"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 type nativeCaptureStream interface {
@@ -24,6 +25,7 @@ type nativeCaptureStream interface {
 type capturedStream struct {
 	descriptor CaptureDescriptor
 	options    CaptureOptions
+	window     Window
 	stream     nativeCaptureStream
 	cancel     context.CancelFunc
 	done       chan struct{}
@@ -32,19 +34,23 @@ type capturedStream struct {
 }
 
 type captureHost struct {
-	token       [32]byte
-	media       net.Conn
-	writeMu     sync.Mutex
-	mediaFailed atomic.Bool
-	displays    displayInventory
-	streams     map[string]*capturedStream
-	used        map[string]bool
+	token           [32]byte
+	media           net.Conn
+	writeMu         sync.Mutex
+	mediaFailed     atomic.Bool
+	displays        displayInventory
+	windowSnapshots windowInventory
+	windows         windowCatalog
+	streams         map[string]*capturedStream
+	used            map[string]bool
 }
 
 func newCaptureHost(token [32]byte) *captureHost {
 	return &captureHost{
 		token: token, streams: make(map[string]*capturedStream), used: make(map[string]bool),
-		displays: displayInventory{state: nativeDisplayState, enumerate: listDisplays},
+		displays:        displayInventory{state: nativeDisplayState, enumerate: listDisplays},
+		windowSnapshots: windowInventory{enumerate: capture.ShareableWindows, now: time.Now, maxAge: 250 * time.Millisecond},
+		windows:         make(windowCatalog),
 	}
 }
 
@@ -69,6 +75,14 @@ func (h *captureHost) start(request Request, sources []SourceDescriptor) (*Captu
 	}
 	if request.Epoch != (Epoch{NativeEpoch: source.NativeEpoch, DisplayGeneration: source.Generation, GeometryRevision: source.GeometryRevision}) {
 		return nil, errors.New("stale_epoch")
+	}
+	var authorized Window
+	if source.Source.Kind == protocol.MirrorSourceWindow {
+		var ok bool
+		authorized, ok = h.windows.authorizedWindow(source)
+		if !ok {
+			return nil, ErrUnavailable
+		}
 	}
 	if current := h.streams[options.StreamID]; current != nil {
 		if current.descriptor.Source != source || !reflect.DeepEqual(current.options, options) {
@@ -115,6 +129,11 @@ func (h *captureHost) start(request Request, sources []SourceDescriptor) (*Captu
 	ctx, cancel := context.WithCancel(context.Background())
 	stream, err := capture.Open(ctx, capture.Config{
 		DisplayID:         source.DisplayID,
+		WindowID:          authorized.ID,
+		WindowProcessID:   authorized.ProcessID,
+		WindowWidth:       authorized.LogicalWidth,
+		WindowHeight:      authorized.LogicalHeight,
+		WindowScale:       authorized.Scale,
 		Width:             width,
 		Height:            height,
 		FPS:               fps,
@@ -128,7 +147,7 @@ func (h *captureHost) start(request Request, sources []SourceDescriptor) (*Captu
 		return nil, err
 	}
 	descriptor := CaptureDescriptor{StreamID: options.StreamID, Source: source, Layout: layout, FPS: fps, Bitrate: bitrate, MaxLevelIDC: options.MaxLevelIDC}
-	current := &capturedStream{descriptor: descriptor, options: options, stream: stream, cancel: cancel, done: make(chan struct{})}
+	current := &capturedStream{descriptor: descriptor, options: options, window: authorized, stream: stream, cancel: cancel, done: make(chan struct{})}
 	h.streams[options.StreamID] = current
 	h.used[options.StreamID] = true
 	go h.deliver(ctx, current)
@@ -154,7 +173,16 @@ func (h *captureHost) deliver(ctx context.Context, current *capturedStream) {
 		if errors.Is(err, errDisplayReconfiguring) {
 			continue
 		}
-		if err != nil || !sourcePresent(displays, current.descriptor.Source) {
+		if err != nil {
+			current.err = ErrUnavailable
+			return
+		}
+		present := sourcePresent(displays, current.descriptor.Source)
+		if current.window.ID != 0 {
+			windows, windowErr := h.windowSnapshots.current(false)
+			present = windowErr == nil && windowSourcePresent(windows, displays, current.descriptor.Source, current.window)
+		}
+		if !present {
 			current.err = ErrUnavailable
 			return
 		}

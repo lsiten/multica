@@ -26,6 +26,8 @@ const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listen
 const isOnline = () => onlineManager.isOnline();
 const serverOnline = () => true;
 
+type StartupTimes = Partial<Record<"sessionMs" | "connectedMs" | "firstFrameMs", number>>;
+
 export function useVideoSession(
   scope: VscreenScope,
   binding: MirrorSourceBinding | null,
@@ -37,6 +39,8 @@ export function useVideoSession(
   const online = useSyncExternalStore(subscribeOnline, isOnline, serverOnline);
   const [sessionId, setSessionId] = useState<string>();
   const [stream, setStream] = useState<MediaStream | null>(null);
+  const [startup, setStartup] = useState<StartupTimes>({});
+  const startedAt = useRef<number | null>(null);
   const [statistics, setStatistics] = useState<MirrorVideoStats | null>(null);
   const [quality, setQuality] = useState<VscreenVideoQuality | null>(null);
   const [metadata, setMetadata] = useState<VscreenVideoMetadata | null>(null);
@@ -64,6 +68,7 @@ export function useVideoSession(
     binding?.source.sourceId,
     binding?.nativeEpoch,
     binding?.generation,
+    binding?.geometryRevision,
     videoProfile,
     taskId,
   ]);
@@ -72,6 +77,11 @@ export function useVideoSession(
   const hasBinding = binding !== null;
   useEffect(() => {
     let active = true;
+    const recordStartup = (phase: keyof StartupTimes) => {
+      if (!active || startedAt.current === null) return;
+      const elapsed = Math.round(performance.now() - startedAt.current);
+      setStartup((times) => times[phase] === undefined ? { ...times, [phase]: elapsed } : times);
+    };
     const sameViewer = renderedIdentity.current === identity && renderedRetry.current === retry;
     const attempt = sameViewer ? autoRetryAttempt.current : 0;
     const session = binding
@@ -88,7 +98,11 @@ export function useVideoSession(
             quality: (value) => {
               if (active) setQuality(value);
             },
-            session: (id) => { if (active) setSessionId(id); },
+            session: (id) => {
+              if (active) setSessionId(id);
+              recordStartup("sessionMs");
+            },
+            connected: () => recordStartup("connectedMs"),
             stream: (value) => {
               if (active) setStream(value);
             },
@@ -99,6 +113,8 @@ export function useVideoSession(
               if (active) {
                 setStatus({ state, reason });
                 if (state === "streaming") {
+                  recordStartup("firstFrameMs");
+                  startedAt.current = null;
                   setReconnecting(false);
                   clearTimeout(stableConnectionTimer.current);
                   stableConnectionTimer.current = setTimeout(() => {
@@ -127,6 +143,8 @@ export function useVideoSession(
     renderedIdentity.current = identity;
     renderedRetry.current = retry;
     setStream(null);
+    startedAt.current = null;
+    setStartup({});
     setMetadata(null);
     setQuality(null);
     setStatistics(null);
@@ -155,7 +173,10 @@ export function useVideoSession(
     const session = sessionRef.current;
     let active = true;
     void closing.current.then(() => {
-      if (active && isOnline()) return session?.start();
+      if (active && session && isOnline()) {
+        startedAt.current ??= performance.now();
+        return session.start();
+      }
       return undefined;
     });
     return () => { active = false; };
@@ -203,6 +224,9 @@ export function useVideoSession(
   return {
     sessionId: current && status.state === "streaming" ? sessionId : undefined,
     stream: current ? stream : null,
+    sessionMs: current ? startup.sessionMs : undefined,
+    connectedMs: current ? startup.connectedMs : undefined,
+    firstFrameMs: current && status.state === "streaming" ? startup.firstFrameMs ?? null : null,
     metadata: current ? metadata : null,
     quality: current ? quality : null,
     statistics: current ? statistics : null,

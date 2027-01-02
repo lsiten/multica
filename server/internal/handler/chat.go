@@ -1554,6 +1554,10 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	var mirrorSource *protocol.MirrorSourceBinding
 	if req.MirrorSource != nil {
+		if req.MirrorSource.Source.Kind == protocol.MirrorSourceWindow {
+			writeMirrorReason(w, http.StatusForbidden, "window_source_forbidden")
+			return
+		}
 		if !agent.RuntimeID.Valid || req.MirrorSource.Resource.RuntimeID != uuidToString(agent.RuntimeID) {
 			writeMirrorReason(w, http.StatusConflict, "source_unavailable")
 			return

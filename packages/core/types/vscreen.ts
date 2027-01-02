@@ -21,17 +21,19 @@ export interface VscreenEnvelope {
 }
 
 export interface MirrorSource {
-  readonly kind: "physical" | "system";
+  readonly kind: "physical" | "system" | "window";
   readonly sourceId: string;
 }
 
-export type MirrorVideoProfile = "auto" | "clear" | "smooth" | "saver";
+export type MirrorVideoProfile = "auto" | "clear" | "smooth" | "saver" | "text";
 
 export interface MirrorSourceBinding {
   readonly resource: VscreenResource;
   readonly source: MirrorSource;
   readonly nativeEpoch: string;
   readonly generation: string;
+  /** Present on catalog selections. Grant-only bindings learn it from the first frame. */
+  readonly geometryRevision?: number;
   readonly primary: boolean;
   readonly displayId?: number;
 }

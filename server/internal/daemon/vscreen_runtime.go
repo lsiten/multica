@@ -172,7 +172,11 @@ func managedMirrorCapabilities() []string {
 	if !nativecapture.Supported() {
 		return nil
 	}
-	return []string{protocol.DaemonCapabilityScreenMirrorVideoV2, protocol.DaemonCapabilityMirrorViewerGrantV1}
+	return []string{
+		protocol.DaemonCapabilityScreenMirrorVideoV2,
+		protocol.DaemonCapabilityMirrorViewerGrantV1,
+		protocol.DaemonCapabilityMirrorWindowV1,
+	}
 }
 
 func (d *Daemon) suspendVscreens(g mirrorConnectionGeneration) {

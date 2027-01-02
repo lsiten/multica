@@ -2,7 +2,7 @@
  * Declare queried H264 receive capacity without replacing the browser's codec.
  * Self-contained so the same function can run in a private browser page.
  * This is a support estimate for the sender's bounded target, not sustained FPS
- * or a certification of every stream permitted by H264 Level 4 (RFC 6184 §8.1).
+ * or a certification of every stream permitted by the given H264 level.
  */
 export async function prepareVscreenReceiveOffer(offer, options = {}) {
   const signal = options.signal;
@@ -11,8 +11,17 @@ export async function prepareVscreenReceiveOffer(offer, options = {}) {
   };
   aborted();
   if (offer?.type !== "offer" || typeof offer.sdp !== "string" || offer.sdp.length > 65536) return offer;
-  const target = options.target ?? { width: 1600, height: 900, bitrate: 20000000, framerate: 30 };
-  if (![target.width, target.height, target.bitrate, target.framerate].every((n) => Number.isFinite(n) && n > 0) || !Number.isInteger(target.width) || !Number.isInteger(target.height) || target.width > 1600 || target.height > 900 || target.bitrate > 20000000 || target.framerate > 30) return offer;
+  const preferText = options.preferText === true;
+  const clear = { width: 1600, height: 900, bitrate: 20000000, framerate: 30 };
+  const textTarget = { width: 2560, height: 1440, bitrate: 20000000, framerate: 20 };
+  // A lower custom probe must never advertise the full text-mode ceiling.
+  const target = preferText ? textTarget : options.target ?? clear;
+  if (!preferText && (
+    ![target.width, target.height, target.bitrate, target.framerate].every((n) => Number.isFinite(n) && n > 0) ||
+    !Number.isInteger(target.width) || !Number.isInteger(target.height) ||
+    target.width > clear.width || target.height > clear.height ||
+    target.bitrate > clear.bitrate || target.framerate > clear.framerate
+  )) return offer;
   let query = options.decodingInfo;
   if (!query) {
     const capabilities = globalThis.navigator?.mediaCapabilities;
@@ -50,37 +59,53 @@ export async function prepareVscreenReceiveOffer(offer, options = {}) {
       const blocks = Math.ceil(target.width / 16) * Math.ceil(target.height / 16);
       const currentMax = profile.endsWith("1f") ? 3600 : 5120;
       if (blocks <= currentMax && blocks * target.framerate <= (currentMax === 3600 ? 108000 : 216000)) continue;
-      candidates.push({ index, profile, receiveLevel: profile.slice(2, 4) + "28" });
+      candidates.push({ index, profile, levelPrefix: profile.slice(2, 4) });
     }
     start = end - 1;
   }
   if (!candidates.length || candidates.length > 16) return offer;
   const profiles = [...new Set(candidates.map((candidate) => candidate.profile.slice(0, 4)))];
-  let timer;
-  let cancel;
-  try {
-    const supported = await new Promise((resolve, reject) => {
-      cancel = () => reject(new globalThis.DOMException("Receive offer cancelled", "AbortError"));
-      signal?.addEventListener("abort", cancel, { once: true });
-      timer = globalThis.setTimeout(() => resolve(new Set()), Math.min(timeout, 2000));
-      Promise.all(profiles.map(async (profile) => {
-        try {
-          const result = await query({ type: "webrtc", video: { contentType: `video/H264;level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=${profile}28`, ...target } });
-          return result?.supported === true && result?.smooth === true ? profile : null;
-        } catch { return null; }
-      })).then((values) => resolve(new Set(values.filter(Boolean))));
-      if (signal?.aborted) cancel();
-    });
+  const probe = (probeTarget, levelHex) => new Promise((resolve, reject) => {
+    let timer;
+    const cancel = () => {
+      globalThis.clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+      reject(new globalThis.DOMException("Receive offer cancelled", "AbortError"));
+    };
+    const settle = (value) => {
+      globalThis.clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+      resolve(value);
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
+    timer = globalThis.setTimeout(() => settle(null), Math.min(timeout, 2000));
+    Promise.all(profiles.map(async (profile) => {
+      try {
+        const result = await query({ type: "webrtc", video: { contentType: `video/H264;level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=${profile}${levelHex}`, ...probeTarget } });
+        return result?.supported === true && result?.smooth === true ? profile : null;
+      } catch { return null; }
+    })).then((values) => settle(new Set(values.filter(Boolean))));
+    if (signal?.aborted) cancel();
+  });
+  let preferred = null;
+  if (preferText) {
+    preferred = await probe(target, "32");
     aborted();
-    let changed = false;
-    for (const candidate of candidates) {
-      if (!supported.has(candidate.profile.slice(0, 4))) continue;
-      lines[candidate.index] = lines[candidate.index].replace(/(\r?)$/, `;max-recv-level=${candidate.receiveLevel}$1`);
-      changed = true;
-    }
-    return changed ? { ...offer, type: offer.type, sdp: lines.join("\n") } : offer;
-  } finally {
-    globalThis.clearTimeout(timer);
-    if (cancel) signal?.removeEventListener("abort", cancel);
+    if (preferred === null) return offer;
   }
+  const fallback = preferred?.size ? null : await probe(preferText ? clear : target, "28");
+  aborted();
+  let changed = false;
+  for (const candidate of candidates) {
+    const key = candidate.profile.slice(0, 4);
+    const receiveLevel = preferred?.has(key)
+      ? `${candidate.levelPrefix}32`
+      : fallback?.has(key)
+        ? `${candidate.levelPrefix}28`
+        : null;
+    if (!receiveLevel) continue;
+    lines[candidate.index] = lines[candidate.index].replace(/(\r?)$/, `;max-recv-level=${receiveLevel}$1`);
+    changed = true;
+  }
+  return changed ? { ...offer, type: offer.type, sdp: lines.join("\n") } : offer;
 }

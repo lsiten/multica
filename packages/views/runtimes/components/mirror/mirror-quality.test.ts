@@ -1,9 +1,23 @@
 // @vitest-environment node
 
 import { describe, expect, it } from "vitest";
-import { selectAdaptiveVideoProfile } from "./mirror-quality";
+import { parseMirrorQualityMode, selectAdaptiveVideoProfile } from "./mirror-quality";
 
 describe("mirror adaptive quality", () => {
+  it("preserves an explicit text preference without automatically promoting to it", () => {
+    expect(parseMirrorQualityMode("text")).toBe("text");
+    expect(parseMirrorQualityMode("unknown")).toBe("auto");
+  });
+
+  it("holds the current quality when the desktop delivers only occasional updates", () => {
+    const input = {
+      current: "clear" as const, framesPerSecond: 3, targetFramesPerSecond: 30,
+      roundTripTimeMs: 24, packetLossPercent: 0,
+    };
+    expect(selectAdaptiveVideoProfile({ ...input, receivedFramesPerSecond: 3 })).toBe("clear");
+    expect(selectAdaptiveVideoProfile({ ...input, receivedFramesPerSecond: 30 })).toBe("saver");
+    expect(selectAdaptiveVideoProfile({ ...input, current: "smooth", receivedFramesPerSecond: 3 })).toBe("smooth");
+  });
   it("moves to saver quality when loss or decoded frame rate collapses", () => {
     expect(selectAdaptiveVideoProfile({
       current: "smooth",

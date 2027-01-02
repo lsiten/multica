@@ -18,6 +18,9 @@ const inboundVideo = z.object({
   bytesReceived: counter,
   framesReceived: counter,
   framesDecoded: counter,
+  frameWidth: z.number().int().positive().optional().catch(undefined),
+  frameHeight: z.number().int().positive().optional().catch(undefined),
+  jitter: counter.catch(undefined),
   packetsReceived: counter,
   packetsLost: z.number().finite().optional(),
 });
@@ -40,6 +43,10 @@ type VideoSample = z.infer<typeof inboundVideo>;
 
 export interface MirrorVideoStats {
   readonly framesPerSecond: number | null;
+  readonly receivedFramesPerSecond?: number;
+  readonly decodedWidth?: number;
+  readonly decodedHeight?: number;
+  readonly jitterMs?: number;
   readonly bitsPerSecond: number | null;
   readonly packetLossPercent: number | null;
   readonly roundTripTimeMs: number | null;
@@ -84,6 +91,10 @@ function measure(report: MirrorStatsReport, previous: VideoSample | null) {
     : (remoteType === null ? null : localType);
   const roundTripTime = pair?.currentRoundTripTime;
   const stats: MirrorVideoStats = {
+    ...(sample.frameWidth && sample.frameHeight && sample.framesDecoded
+      ? { decodedWidth: sample.frameWidth, decodedHeight: sample.frameHeight }
+      : {}),
+    ...(sample.jitter !== undefined && { jitterMs: sample.jitter * 1000 }),
     framesPerSecond: null,
     bitsPerSecond: null,
     packetLossPercent: null,
@@ -107,6 +118,7 @@ function measure(report: MirrorStatsReport, previous: VideoSample | null) {
       ...stats,
       bitsPerSecond: bytes === null ? null : (bytes * 8) / seconds,
       framesPerSecond: frames === null ? null : frames / seconds,
+      ...(completeFrames !== null && { receivedFramesPerSecond: completeFrames / seconds }),
       packetLossPercent: received === null || lost === null || received + lost === 0
         ? null : (lost * 100) / (received + lost),
     },

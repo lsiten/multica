@@ -16,7 +16,7 @@ import { firstMirrorIceServers, peerIceServers } from "./mirror-peer";
 import { waitForMirrorAnswer } from "./video-answer";
 import { gatherPeerIce, tlsRelayIceServers } from "@multica/core/platform/peer-ice";
 import { MirrorIceConfigUnavailable, readMirrorIceConfig, sendMirrorOfferWhenOnline } from "@multica/core/runtimes/mirror-signaling";
-import { MIRROR_DISCONNECT_FRAME_GRACE_MS, MIRROR_FIRST_FRAME_KEYFRAME_DELAY_MS } from "@multica/core/runtimes/mirror-video-stats";
+import { MIRROR_DISCONNECT_FRAME_GRACE_MS } from "@multica/core/runtimes/mirror-video-stats";
 import { observeMirrorVideoStats } from "./video-stats";
 import {
   MirrorVideoError,
@@ -30,6 +30,8 @@ export type {
 } from "./video-session-types";
 
 const FIRST_FRAME_TIMEOUT_MS = 15_000;
+// Give natural media a brief start, then make only three bounded recovery attempts.
+const FIRST_FRAME_KEYFRAME_DELAYS_MS = [250, 2_000, 5_000] as const;
 const GRANT_RENEW_INTERVAL_MS = 10_000;
 const RECENT_SOURCE_FRAME_MS = 2_500;
 const PRESENTATION_GAP_MS = 2_500;
@@ -67,7 +69,6 @@ export class MirrorVideoSession {
   private lastCompositorFrameAt: number | undefined;
   private firstFrameTimeout: ReturnType<typeof setTimeout> | undefined;
   private firstFrameKeyframe: ReturnType<typeof setTimeout> | undefined;
-  private firstFrameKeyframeRequested = false;
   private starting: Promise<void> | null = null;
   private closing?: Promise<void>;
   private readonly abort = new AbortController();
@@ -120,6 +121,8 @@ export class MirrorVideoSession {
   private clearFirstFrameWatch(): void {
     clearTimeout(this.firstFrameTimeout);
     clearTimeout(this.firstFrameKeyframe);
+    this.firstFrameTimeout = undefined;
+    this.firstFrameKeyframe = undefined;
   }
 
   private checkConnectionGrace(peer: RTCPeerConnection): void {
@@ -133,15 +136,27 @@ export class MirrorVideoSession {
 
   private watchFirstFrame(requestKeyframe: () => void): void {
     this.clearFirstFrameWatch();
-    if (this.disposed || this.framePresented || this.connectionGrace !== undefined ||
-      (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
-    this.firstFrameKeyframe = setTimeout(() => {
-      if (!this.firstFrameKeyframeRequested) requestKeyframe();
-    }, MIRROR_FIRST_FRAME_KEYFRAME_DELAY_MS);
-    this.firstFrameTimeout = setTimeout(
-      () => this.fail(new MirrorVideoError("transport")),
-      FIRST_FRAME_TIMEOUT_MS,
-    );
+    if (!this.framePresented) this.keyframePending = false;
+    const canRecover = () => !this.disposed && !this.framePresented && this.connectionGrace === undefined &&
+      (typeof document === "undefined" || document.visibilityState !== "hidden");
+    if (!canRecover()) return;
+    const attempt = (index: number) => {
+      this.firstFrameKeyframe = undefined;
+      if (!canRecover()) return;
+      requestKeyframe();
+      const next = index + 1;
+      if (next < FIRST_FRAME_KEYFRAME_DELAYS_MS.length && canRecover()) {
+        this.firstFrameKeyframe = setTimeout(
+          () => attempt(next),
+          FIRST_FRAME_KEYFRAME_DELAYS_MS[next]! - FIRST_FRAME_KEYFRAME_DELAYS_MS[index]!,
+        );
+      }
+    };
+    this.firstFrameTimeout = setTimeout(() => {
+      this.firstFrameTimeout = undefined;
+      if (canRecover()) this.fail(new MirrorVideoError("transport"));
+    }, FIRST_FRAME_TIMEOUT_MS);
+    this.firstFrameKeyframe = setTimeout(() => attempt(0), FIRST_FRAME_KEYFRAME_DELAYS_MS[0]);
   }
 
   private armGrant(expiresAt: string): void {
@@ -239,7 +254,7 @@ export class MirrorVideoSession {
       return;
     const metadata = parseVscreenVideoMetadata(raw, {
       binding: this.options.binding,
-      geometryRevision: this.geometryRevision ?? raw.geometry_revision,
+      geometryRevision: this.geometryRevision ?? this.options.binding.geometryRevision ?? raw.geometry_revision,
     });
     if (!metadata) {
       this.fail(new MirrorVideoError("source_gone"));
@@ -272,7 +287,7 @@ export class MirrorVideoSession {
   }
 
   private probeIdlePlayback(peer: RTCPeerConnection, channel: RTCDataChannel, idle: boolean, decoding: boolean): void {
-    if (decoding && this.lastCompositorFrameAt === undefined) this.keyframePending = false;
+    if (this.framePresented && decoding && this.lastCompositorFrameAt === undefined) this.keyframePending = false;
     if (this.disposed || !this.playbackProbeSupported || !this.framePresented ||
         channel.readyState !== "open") return;
     if (decoding) return this.markPlaybackActivity();
@@ -396,7 +411,6 @@ export class MirrorVideoSession {
         if (peer.connectionState === "connected") this.flushKeyframe(dataChannel);
       };
       const requestKeyframe = () => {
-        if (!this.framePresented) this.firstFrameKeyframeRequested = true;
         this.keyframePending = true;
         flushKeyframe();
       };
@@ -411,7 +425,10 @@ export class MirrorVideoSession {
           presentationStalled: () => this.lastCompositorFrameAt !== undefined &&
             Date.now() - this.lastCompositorFrameAt >= PRESENTATION_GAP_MS,
           probeIdle: (idle, decoding) => this.probeIdlePlayback(peer, dataChannel, idle, decoding),
-          requestKeyframe,
+          requestKeyframe: () => {
+            // Startup recovery is owned by the bounded first-frame schedule.
+            if (this.framePresented) requestKeyframe();
+          },
           stalled: () => {
             if (this.framePresented) this.failPlaybackTransport();
           },
@@ -437,13 +454,15 @@ export class MirrorVideoSession {
         if (this.disposed) return;
         if (this.metadataCheck && !this.metadataCheck.canRecover) return;
         if (peer.connectionState === "connected") {
+          this.options.callbacks.connected?.();
+          if (!this.framePresented && !this.published) this.options.callbacks.state("decoding");
           const recovering = this.connectionGrace !== undefined;
           clearTimeout(this.connectionGrace);
           this.connectionGrace = undefined;
           if (recovering) {
             watchFirstFrame();
             this.deferPlaybackProbe();
-            requestKeyframe();
+            if (this.framePresented) requestKeyframe();
           }
           flushKeyframe();
           return;
@@ -471,6 +490,7 @@ export class MirrorVideoSession {
       if (this.disposed) return;
       const receiveOffer = await prepareVscreenReceiveOffer(createdOffer, {
         signal: this.abort.signal,
+        preferText: this.options.videoProfile === "text",
       });
       if (this.disposed) return;
       await peer.setLocalDescription(receiveOffer);

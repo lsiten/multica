@@ -171,4 +171,31 @@ describe("Vscreen viewer bindings", () => {
     expect(results[0]?.ptsNanos).toBe(123);
     expect(results.slice(1)).toEqual([null, null]);
   });
+it("accepts level 5.0 viewer video metadata and keeps old level limits unchanged", () => {
+    const base = {
+      type: "mirror:video-meta",
+      source_binding: sourceWire,
+      geometry_revision: 2,
+      pts_nanos: 123,
+    };
+    const expected = { binding: fixtureBinding(), geometryRevision: 2 };
+    const parse = (quality: Record<string, number>) => parseVscreenVideoMetadata({ ...base, quality }, expected);
+    expect(parse({ width: 2560, height: 1440, fps: 20, bitrate: 20_000_000, max_level_idc: 50 })?.quality.maxLevelIdc).toBe(50);
+    expect(parse({ width: 1600, height: 900, fps: 30, bitrate: 20_000_000, max_level_idc: 40 })?.quality.maxLevelIdc).toBe(40);
+    expect(parse({ width: 1280, height: 720, fps: 30, bitrate: 14_000_000, max_level_idc: 31 })?.quality.maxLevelIdc).toBe(31);
+    for (const quality of [
+      { width: 2560, height: 1440, fps: 20, bitrate: 20_000_001, max_level_idc: 50 },
+      { width: 2561, height: 1440, fps: 20, bitrate: 20_000_000, max_level_idc: 50 },
+      { width: 2560, height: 1441, fps: 20, bitrate: 20_000_000, max_level_idc: 50 },
+      { width: 2560, height: 1440, fps: 21, bitrate: 20_000_000, max_level_idc: 50 },
+      { width: 2560, height: 1440, fps: 0, bitrate: 20_000_000, max_level_idc: 50 },
+      { width: 0, height: 1440, fps: 20, bitrate: 20_000_000, max_level_idc: 50 },
+      { width: 1602, height: 900, fps: 30, bitrate: 20_000_000, max_level_idc: 40 },
+      { width: 1920, height: 1080, fps: 30, bitrate: 20_000_000, max_level_idc: 40 },
+      { width: 1600, height: 900, fps: 20, bitrate: 20_000_000, max_level_idc: 31 },
+      { width: 2560, height: 1440, fps: 20, bitrate: 20_000_000, max_level_idc: 52 },
+    ]) {
+      expect(parse(quality)).toBeNull();
+    }
+  });
 });

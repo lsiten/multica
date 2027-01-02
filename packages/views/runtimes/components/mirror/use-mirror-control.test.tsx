@@ -70,6 +70,25 @@ describe("useMirrorControl input queue", () => {
     expect(apiMock.stopAgentDesktopControl).toHaveBeenCalledWith("lease");
   });
 
+  it.each(["view_only", "controlling"] as const)("checks a replacement viewer before accepting %s access", async (state) => {
+    const gate = deferred<AgentDesktopControlStatus>();
+    const { result, rerender } = renderHook(
+      (id: string) => useMirrorControl(scope, true, "same-display", id),
+      { wrapper: Wrapper, initialProps: "first" },
+    );
+    await waitFor(() => expect(result.current.status?.state).toBe("controlling"));
+    const oldSend = result.current.send;
+    apiMock.getAgentDesktopControl.mockReturnValueOnce(gate.promise);
+    rerender("second");
+    expect(result.current.status).toBeUndefined();
+    await expect(result.current.send({ source, action: "press", key: "a" })).resolves.toBeNull();
+    expect(apiMock.sendAgentDesktopControlInput).not.toHaveBeenCalled();
+    gate.resolve(state === "controlling" ? lease() : { state });
+    await waitFor(() => expect(result.current.status?.state).toBe(state));
+    await expect(oldSend({ source, action: "press", key: "a" })).resolves.toBeNull();
+    expect(apiMock.sendAgentDesktopControlInput).not.toHaveBeenCalled();
+  });
+
   it("drops delayed clicks after a stalled scroll even when lease polling still works", async () => {
     vi.useFakeTimers();
     try {

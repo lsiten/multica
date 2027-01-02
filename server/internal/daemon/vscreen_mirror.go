@@ -89,7 +89,8 @@ func (d *Daemon) handleManagedMirrorOffer(ctx context.Context, msg mirrorOfferMe
 			d.managedMirrorFailure(msg, offer, err)
 			return
 		}
-		sources, err := d.vscreenSources(answerCtx, offer.WorkspaceID, offer.RuntimeID)
+		includeWindows := offer.ProtocolVersion == 2 && offer.ViewerGrant.Source.Kind == protocol.MirrorSourceWindow
+		sources, err := d.mirrorSourceCatalog(answerCtx, offer.WorkspaceID, offer.RuntimeID, includeWindows)
 		if err != nil {
 			d.managedMirrorFailure(msg, offer, err)
 			return
@@ -125,7 +126,7 @@ func (d *Daemon) handleManagedMirrorOffer(ctx context.Context, msg mirrorOfferMe
 		if offer.ProtocolVersion == 2 {
 			for _, source := range sources {
 				if source.Source == *offer.Source {
-					selection := mirrorVideoSelection(source, offer.VideoProfile)
+					selection := mirrorVideoSelection(source, offer.VideoProfile, offer.PreferText)
 					answer, err = rm.AnswerVideo(answerCtx, offer.ViewerID, mirror.SessionDescription{Type: offer.Offer.Type, SDP: offer.Offer.SDP}, mirror.ICEConfigFromProtocol(offer.ICEConfig), selection, *offer.ViewerGrant, uint64(msg.controlGeneration))
 					break
 				}

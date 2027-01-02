@@ -11,7 +11,9 @@ export interface VscreenReceiveCapabilityQuery {
 export interface VscreenReceiveOfferOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
-  /** Actual sender ceiling, never a lower probe-only bitrate. Default: 1600×900 / 20 Mbps / 30 fps. */
+  /** Probe H264 level 5.0 at 2560×1440 / 20 fps / 20 Mbps only when explicitly true; falls back to level 4.0. */
+  preferText?: boolean;
+  /** Sender ceiling for regular modes. Text mode always probes its full ceiling. */
   target?: VscreenReceiveTarget;
   decodingInfo?: (configuration: VscreenReceiveCapabilityQuery) => Promise<{ supported: boolean; smooth: boolean }>;
 }

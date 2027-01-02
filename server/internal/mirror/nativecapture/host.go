@@ -11,6 +11,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/multica-ai/multica/server/pkg/protocol"
 	"golang.org/x/sys/unix"
 )
 
@@ -124,8 +125,25 @@ func handleCaptureRequest(host *captureHost, catalog sourceCatalog, nativeEpoch 
 			response.Error = projectErr.Error()
 			return response
 		}
+		includeWindows := request.Operation == "sources" && request.IncludeWindows ||
+			request.Operation == "start_capture" && request.Capture != nil && request.Capture.Source.Kind == protocol.MirrorSourceWindow
+		if includeWindows {
+			// Window enumeration is best-effort for catalog queries. A failed or
+			// empty scan clears stale window identities but never hides displays.
+			windows, _ := host.windowSnapshots.current(true)
+			host.windows.refresh(windows, displays)
+			windowSources, windowErr := host.windows.project(request.Resource, nativeEpoch)
+			if windowErr != nil {
+				response.Error = windowErr.Error()
+				return response
+			}
+			sources = combinedSources(sources, windowSources)
+		}
 		if request.Operation == "sources" {
 			response.Sources = sources
+			if request.IncludeWindows {
+				limitWindowCatalog(&response)
+			}
 			return response
 		}
 		descriptor, err = host.start(request, sources)
